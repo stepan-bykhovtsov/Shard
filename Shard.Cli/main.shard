@@ -1,4 +1,19 @@
-﻿fun main(System sys) {
+﻿interface Test {
+    mut fun increment()
+    fun print()
+}
+
+Console:Test uses ConsoleOutput cout {
+    var a = 0
+    mut fun increment() {
+        a = a + 1
+    }
+    fun print() {
+    }
+}
+
+fun main(System sys) {
     use sys.console
-    readName()
+    mut val a = Console:Test()
+    a.increment()
 }

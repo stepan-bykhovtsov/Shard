@@ -8,7 +8,9 @@ public sealed record VarDeclStmt(
     bool IsVar,
     TypeRef? ExplicitType,
     string Name,
-    Expr? Initializer) : Stmt;
+    Expr? Initializer,
+    bool IsMutable = false,
+    bool IsInner = false) : Stmt;
 
 public sealed record UseStmt(
     Expr Target,

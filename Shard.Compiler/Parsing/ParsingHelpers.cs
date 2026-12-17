@@ -111,6 +111,28 @@ internal static class ParsingHelpers
         return parseExpr(tokens);
     }
 
+    public static bool IsInnerModifier(ITokenStream tokens, int offset = 0)
+    {
+        if (tokens.Peek(offset).Kind != TokenKind.Identifier || tokens.Peek(offset).Lexeme != "inner")
+            return false;
+
+        var next = tokens.Peek(offset + 1).Kind;
+        if (next is TokenKind.KwVal or TokenKind.KwVar or TokenKind.KwMut or TokenKind.KwUses)
+            return true;
+
+        if (next == TokenKind.Identifier)
+        {
+            int typeEnd = offset + 2;
+            if (tokens.Peek(typeEnd).Kind == TokenKind.Less && TryFindClosingGenericBracket(tokens, typeEnd, out int closing))
+                typeEnd = closing + 1;
+            if (tokens.Peek(typeEnd).Kind == TokenKind.Question)
+                typeEnd++;
+            return tokens.Peek(typeEnd).Kind == TokenKind.Identifier;
+        }
+
+        return false;
+    }
+
     private static bool TryStepGenericDepth(TokenKind kind, ref int depth)
     {
         if (kind == TokenKind.Less)

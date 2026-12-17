@@ -48,8 +48,12 @@ public sealed class StatementParser : IStatementParser
             _ => ParseTerminatedSimpleStatement(tokens)
         };
 
-    public VarDeclStmt ParseValVarDecl(ITokenStream tokens)
+    public VarDeclStmt ParseValVarDecl(ITokenStream tokens) =>
+        ParseValVarDecl(tokens, isInner: false);
+
+    private VarDeclStmt ParseValVarDecl(ITokenStream tokens, bool isInner)
     {
+        bool isMutPrefix = tokens.Match(TokenKind.KwMut);
         bool isVar = tokens.Advance().Kind == TokenKind.KwVar;
         TypeRef? explicitType = null;
         string name;
@@ -61,10 +65,22 @@ public sealed class StatementParser : IStatementParser
         else
         {
             explicitType = _typeParser.ParseTypeRef(tokens);
+            if (isMutPrefix)
+            {
+                if (explicitType.IsMutable)
+                    throw new ParseException("Duplicate 'mut' modifier on variable declaration", tokens.Previous());
+                explicitType = explicitType with { IsMutable = true };
+            }
             name = tokens.Consume(TokenKind.Identifier, "Expected variable name").Lexeme;
         }
 
-        return new VarDeclStmt(isVar, explicitType, name, ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)));
+        return new VarDeclStmt(
+            isVar,
+            explicitType,
+            name,
+            ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)),
+            isMutPrefix || (explicitType?.IsMutable ?? false),
+            isInner);
     }
 
     private Stmt ParseTerminatedDirectiveOrJump(ITokenStream tokens)
@@ -91,14 +107,31 @@ public sealed class StatementParser : IStatementParser
 
     private Stmt ParseSimpleStatement(ITokenStream tokens)
     {
-        if (tokens.Check(TokenKind.KwVal) || tokens.Check(TokenKind.KwVar))
-            return ParseValVarDecl(tokens);
+        bool isInner = false;
+        if (ParsingHelpers.IsInnerModifier(tokens))
+        {
+            tokens.Advance();
+            isInner = true;
+        }
 
-        if (IsTypedVarDeclStart(tokens))
+        if (tokens.Check(TokenKind.KwVal)
+            || tokens.Check(TokenKind.KwVar)
+            || (tokens.Check(TokenKind.KwMut) && tokens.Peek(1).Kind is TokenKind.KwVal or TokenKind.KwVar))
+        {
+            return ParseValVarDecl(tokens, isInner);
+        }
+
+        if (isInner || IsTypedVarDeclStart(tokens))
         {
             var type = _typeParser.ParseTypeRef(tokens);
             string name = tokens.Consume(TokenKind.Identifier, "Expected variable name").Lexeme;
-            return new VarDeclStmt(false, type, name, ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)));
+            return new VarDeclStmt(
+                false,
+                type,
+                name,
+                ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)),
+                type.IsMutable,
+                isInner);
         }
 
         var expr = _exprParser.ParseExpression(tokens, this);

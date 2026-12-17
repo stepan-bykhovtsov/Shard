@@ -28,7 +28,9 @@ public sealed record ErrorVariantDecl(
 public sealed record FieldDecl(
     TypeRef Type,
     string Name,
-    Expr? Initializer = null) : AstNode;
+    Expr? Initializer = null,
+    bool IsVar = false,
+    bool IsInner = false) : AstNode;
 
 public sealed record ImplementationDecl(
     string Name,
@@ -55,7 +57,8 @@ public sealed record FunctionDecl(
     string Name,
     List<Parameter> Parameters,
     List<CapabilityRequirement> WithCapabilities,
-    FunctionBody? Body) : TopLevelDecl;
+    FunctionBody? Body,
+    bool IsMutable = false) : TopLevelDecl;
 
 public abstract record FunctionBody : AstNode;
 public sealed record BlockBody(BlockStmt Block) : FunctionBody;

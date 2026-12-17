@@ -26,7 +26,7 @@ internal static class TypeCompatibility
         {
             (ShardType.NamedType s, ShardType.NamedType t) => IsNamedAssignable(s, t, symbols),
             (ShardType.ImplType s, ShardType.NamedType t) => IsImplToNamedAssignable(s, t, symbols),
-            (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && (!s.IsNullable || t.IsNullable),
+            (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && (!s.IsNullable || t.IsNullable) && (s.IsMutable || !t.IsMutable),
             (ShardType.ErrorVariantType s, ShardType.ErrorFamilyType t) => s.ErrorName == t.Name,
             (ShardType.ErrorUnionType s, ShardType.ErrorUnionType t) => s.ErrorTypeName == t.ErrorTypeName && IsAssignable(s.ValueType, t.ValueType, symbols),
             _ => false
@@ -48,8 +48,14 @@ internal static class TypeCompatibility
         if (typeRef is null)
             return;
 
+        if (typeRef.IsMutable && typeRef.Name is "int" or "double" or "bool" or "string" or "void")
+            diagnostics.Error($"Primitive type '{typeRef.Name}' cannot be 'mut'; use 'var {typeRef.Name}' for a mutable variable.");
+
         if (typeRef.IsNullable && typeRef.Name == "void")
             diagnostics.Error("Type 'void' cannot be nullable.");
+
+        foreach (var arg in typeRef.TypeArgs.OfType<TypeRefArg>())
+            ValidateTypeRef(arg.Type, symbols, diagnostics);
 
         if (typeRef.ErrorType is not { } errRef)
             return;
@@ -104,14 +110,39 @@ internal static class TypeCompatibility
 
     private static bool IsNamedAssignable(ShardType.NamedType source, ShardType.NamedType target, ISymbolTable symbols)
     {
+        if (!source.IsMutable && target.IsMutable)
+            return false;
+
         if (source.IsNullable && !target.IsNullable)
             return false;
 
-        return source.Name == target.Name || symbols.CanCastUp(source.Name, target.Name);
+        if (!(source.Name == target.Name || symbols.CanCastUp(source.Name, target.Name)))
+            return false;
+
+        if (source.TypeArgs is { Count: > 0 } && target.TypeArgs is { Count: > 0 })
+        {
+            if (source.TypeArgs.Count != target.TypeArgs.Count)
+                return false;
+
+            for (int i = 0; i < source.TypeArgs.Count; i++)
+            {
+                var sArg = source.TypeArgs[i];
+                var tArg = target.TypeArgs[i];
+                if (target.IsMutable && sArg.IsMutableType != tArg.IsMutableType)
+                    return false;
+                if (!IsAssignable(sArg, tArg, symbols))
+                    return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsImplToNamedAssignable(ShardType.ImplType source, ShardType.NamedType target, ISymbolTable symbols)
     {
+        if (!source.IsMutable && target.IsMutable)
+            return false;
+
         if (source.IsNullable && !target.IsNullable)
             return false;
 

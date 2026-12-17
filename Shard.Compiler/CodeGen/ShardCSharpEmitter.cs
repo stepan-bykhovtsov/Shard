@@ -125,7 +125,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
             case MemberFieldDecl mf:
                 var f = mf.Field;
-                var accessor = f.Type.IsMutable ? "{ get; set; }" : "{ get; }";
+                var accessor = f.IsVar ? "{ get; set; }" : "{ get; }";
                 sb.AppendLine($"    {_typeMapper.MapType(f.Type, symbols)} {_typeMapper.EscapeIdentifier(f.Name)} {accessor}");
                 break;
         }

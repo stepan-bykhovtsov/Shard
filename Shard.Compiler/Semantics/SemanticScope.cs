@@ -11,6 +11,9 @@ public sealed class SemanticScope
     private readonly SemanticScope? _parent;
     private readonly Dictionary<string, ShardType> _declaredTypes = new();
     private readonly Dictionary<string, ShardType> _narrowedTypes = new();
+    private readonly Dictionary<string, bool> _isVarBindings = new();
+    private readonly Dictionary<string, bool> _isInnerBindings = new();
+    private readonly Dictionary<string, bool> _isMemberField = new();
 
     public Dictionary<string, string> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; }
@@ -18,6 +21,8 @@ public sealed class SemanticScope
 
     internal ShardType? CurrentFunctionReturnType { get; set; }
     internal ShardType? ErrorVarType { get; set; }
+    internal bool IsInsideImpl { get; set; }
+    internal bool IsInsideMutableMethod { get; set; }
 
     public SemanticScope(ICapabilityContainer capabilities)
     {
@@ -33,6 +38,8 @@ public sealed class SemanticScope
         Capabilities = parent.Capabilities.Fork();
         CurrentFunctionReturnType = parent.CurrentFunctionReturnType;
         ErrorVarType = parent.ErrorVarType;
+        IsInsideImpl = parent.IsInsideImpl;
+        IsInsideMutableMethod = parent.IsInsideMutableMethod;
     }
 
     public SemanticScope CreateChild() => new(this);
@@ -40,12 +47,24 @@ public sealed class SemanticScope
     public string? LookupLocalType(string name) =>
         LookupLocalShardType(name)?.ToSymbolName();
 
-    internal void SetLocal(string name, ShardType type)
+    internal void SetLocal(string name, ShardType type, bool isVar = false, bool isInner = false, bool isMemberField = false)
     {
         _declaredTypes[name] = type;
         _narrowedTypes.Remove(name);
+        _isVarBindings[name] = isVar;
+        _isInnerBindings[name] = isInner;
+        _isMemberField[name] = isMemberField;
         SyncLegacyLocal(name, type);
     }
+
+    internal bool IsVarBinding(string name) =>
+        _isVarBindings.TryGetValue(name, out var isVar) ? isVar : _parent?.IsVarBinding(name) ?? false;
+
+    internal bool IsInnerBinding(string name) =>
+        _isInnerBindings.TryGetValue(name, out var isInner) ? isInner : _parent?.IsInnerBinding(name) ?? false;
+
+    internal bool IsMemberField(string name) =>
+        _isMemberField.TryGetValue(name, out var isField) ? isField : _parent?.IsMemberField(name) ?? false;
 
     internal void SetNarrowed(string name, ShardType type)
     {

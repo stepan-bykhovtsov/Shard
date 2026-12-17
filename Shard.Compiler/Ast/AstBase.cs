@@ -16,4 +16,4 @@ public sealed record TypeRef(
     TypeRef? ErrorType = null) : AstNode;
 
 public sealed record Parameter(TypeRef Type, string? Name) : AstNode;
-public sealed record CapabilityRequirement(TypeRef Type, string? Alias) : AstNode;
+public sealed record CapabilityRequirement(TypeRef Type, string? Alias, bool IsInner = false) : AstNode;

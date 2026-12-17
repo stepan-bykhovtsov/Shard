@@ -4,10 +4,11 @@ namespace Shard.Compiler.Semantics;
 /// Represents an active capability binding inside a lexical <see cref="ICapabilityContainer"/>.
 /// Tracks whether the binding was ever read in its defining block so redundant <c>use</c> directives can be warned.
 /// </summary>
-public sealed class CapabilityEntry(string key, IReadOnlySet<string> parts)
+public sealed class CapabilityEntry(string key, IReadOnlySet<string> parts, bool isMutable = false)
 {
     public string Key { get; } = key;
     public IReadOnlySet<string> Parts { get; } = parts;
+    public bool IsMutable { get; } = isMutable;
     public bool WasRead { get; set; }
 }
 
@@ -44,7 +45,10 @@ public interface ICapabilityContainer
     /// <item>Otherwise adds the entry and clears its parts from the revoked set.</item>
     /// </list>
     /// </summary>
-    void TryUse(ISymbolTable symbols, string keyInterface, Action<string> error, Action<string> warn);
+    void TryUse(ISymbolTable symbols, string keyInterface, Action<string> error, Action<string> warn) =>
+        TryUse(symbols, keyInterface, isMutable: false, error, warn);
+
+    void TryUse(ISymbolTable symbols, string keyInterface, bool isMutable, Action<string> error, Action<string> warn);
 
     /// <summary>
     /// Revokes <paramref name="keyInterface"/> from the container and records its closure parts as revoked.

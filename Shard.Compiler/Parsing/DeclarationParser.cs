@@ -112,7 +112,29 @@ public sealed class DeclarationParser(
 
     private FieldDecl ParseDataField(ITokenStream tokens)
     {
-        var field = ParseFieldDecl(tokens);
+        bool isInner = false;
+        if (ParsingHelpers.IsInnerModifier(tokens))
+        {
+            tokens.Advance();
+            isInner = true;
+        }
+
+        bool isMutPrefix = false;
+        if (tokens.Check(TokenKind.KwMut) && tokens.Peek(1).Kind is TokenKind.KwVal or TokenKind.KwVar)
+        {
+            tokens.Advance();
+            isMutPrefix = true;
+        }
+
+        bool isVar = false;
+        if (tokens.Match(TokenKind.KwVar))
+            isVar = true;
+        else
+            tokens.Match(TokenKind.KwVal);
+
+        var field = ParseFieldDecl(tokens, isVar, isInner);
+        if (isMutPrefix)
+            field = field with { Type = field.Type with { IsMutable = true } };
         tokens.ExpectEndOfStatement();
         return field;
     }
@@ -124,8 +146,15 @@ public sealed class DeclarationParser(
         var ifaceType = typeParser.ParseTypeRef(tokens);
 
         var ctorParams = tokens.Match(TokenKind.LParen) ? ParseParameterList(tokens) : [];
+        bool innerUses = false;
+        if (ParsingHelpers.IsInnerModifier(tokens) && tokens.Peek(1).Kind == TokenKind.KwUses)
+        {
+            tokens.Advance();
+            innerUses = true;
+        }
+
         var uses = ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.KwUses)
-            ? ParseCapabilityList(tokens)
+            ? ParseCapabilityList(tokens, innerUses)
             : [];
 
         return new ImplementationDecl(name, ifaceType, ctorParams, uses, ParseMemberBlock(tokens));
@@ -148,16 +177,33 @@ public sealed class DeclarationParser(
         if (tokens.Check(TokenKind.KwFun))
             return new MemberMethodDecl(ParseFunctionDecl(tokens, requireBody: false));
 
-        if (tokens.Check(TokenKind.KwVal) || tokens.Check(TokenKind.KwVar))
-            return ParseMemberVar(tokens);
+        if (tokens.Check(TokenKind.KwMut) && tokens.Peek(1).Kind == TokenKind.KwFun)
+        {
+            tokens.Advance();
+            return new MemberMethodDecl(ParseFunctionDecl(tokens, requireBody: false, isMutable: true));
+        }
 
-        if (IsDelegateMemberStart(tokens))
+        bool isInner = false;
+        if (ParsingHelpers.IsInnerModifier(tokens))
+        {
+            tokens.Advance();
+            isInner = true;
+        }
+
+        if (tokens.Check(TokenKind.KwVal)
+            || tokens.Check(TokenKind.KwVar)
+            || (tokens.Check(TokenKind.KwMut) && tokens.Peek(1).Kind is TokenKind.KwVal or TokenKind.KwVar))
+        {
+            return ParseMemberVar(tokens, isInner);
+        }
+
+        if (!isInner && IsDelegateMemberStart(tokens))
             return ParseDelegateMember(tokens);
 
-        if (tokens.Check(TokenKind.Identifier) && tokens.Peek(1).Kind == TokenKind.Equals)
+        if (!isInner && tokens.Check(TokenKind.Identifier) && tokens.Peek(1).Kind == TokenKind.Equals)
             return ParseMemberAssign(tokens);
 
-        var field = ParseFieldDecl(tokens);
+        var field = ParseFieldDecl(tokens, isVar: false, isInner: isInner);
         tokens.ExpectEndOfStatement();
         return new MemberFieldDecl(field);
     }
@@ -185,10 +231,13 @@ public sealed class DeclarationParser(
         return new DelegateAllDecl(target);
     }
 
-    private MemberVarDecl ParseMemberVar(ITokenStream tokens)
+    private MemberDecl ParseMemberVar(ITokenStream tokens, bool isInner)
     {
-        var varDecl = statementParser.ParseValVarDecl(tokens);
+        var varDecl = statementParser.ParseValVarDecl(tokens) with { IsInner = isInner };
         tokens.ExpectEndOfStatement();
+        if (varDecl.ExplicitType is { } explicitType)
+            return new MemberFieldDecl(new FieldDecl(explicitType, varDecl.Name, varDecl.Initializer, varDecl.IsVar, varDecl.IsInner));
+
         return new MemberVarDecl(varDecl);
     }
 
@@ -211,15 +260,15 @@ public sealed class DeclarationParser(
         return new MemberAssignDecl(name, val);
     }
 
-    private FieldDecl ParseFieldDecl(ITokenStream tokens)
+    private FieldDecl ParseFieldDecl(ITokenStream tokens, bool isVar = false, bool isInner = false)
     {
         var type = typeParser.ParseTypeRef(tokens);
         string fieldName = tokens.Consume(TokenKind.Identifier, "Expected field name").Lexeme;
         var init = ParsingHelpers.ParseOptionalInitializer(tokens, t => exprParser.ParseExpression(t, statementParser));
-        return new FieldDecl(type, fieldName, init);
+        return new FieldDecl(type, fieldName, init, isVar, isInner);
     }
 
-    private FunctionDecl ParseFunctionDecl(ITokenStream tokens, bool requireBody)
+    private FunctionDecl ParseFunctionDecl(ITokenStream tokens, bool requireBody, bool isMutable = false)
     {
         tokens.Consume(TokenKind.KwFun, "Expected 'fun'");
         string name = tokens.Consume(TokenKind.Identifier, "Expected function name").Lexeme;
@@ -235,7 +284,7 @@ public sealed class DeclarationParser(
             withCaps = TryParseWithClause(tokens);
 
         FunctionBody? body = ParseFunctionBody(tokens, requireBody);
-        return new FunctionDecl(returnType, name, parameters, withCaps, body);
+        return new FunctionDecl(returnType, name, parameters, withCaps, body, isMutable);
     }
 
     private List<CapabilityRequirement> TryParseWithClause(ITokenStream tokens) =>
@@ -280,13 +329,20 @@ public sealed class DeclarationParser(
         return new Parameter(type, name);
     }
 
-    private List<CapabilityRequirement> ParseCapabilityList(ITokenStream tokens) =>
-        ParsingHelpers.ParseSeparatedList(tokens, ParseCapabilityRequirement);
+    private List<CapabilityRequirement> ParseCapabilityList(ITokenStream tokens, bool defaultInner = false) =>
+        ParsingHelpers.ParseSeparatedList(tokens, t => ParseCapabilityRequirement(t, defaultInner));
 
-    private CapabilityRequirement ParseCapabilityRequirement(ITokenStream tokens)
+    private CapabilityRequirement ParseCapabilityRequirement(ITokenStream tokens, bool defaultInner = false)
     {
+        bool isInner = defaultInner;
+        if (ParsingHelpers.IsInnerModifier(tokens))
+        {
+            tokens.Advance();
+            isInner = true;
+        }
+
         var type = typeParser.ParseTypeRef(tokens);
         string? alias = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : null;
-        return new CapabilityRequirement(type, alias);
+        return new CapabilityRequirement(type, alias, isInner);
     }
 }

@@ -48,6 +48,14 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
     {
         switch (decl)
         {
+            case InterfaceDecl iface:
+                AnalyzeInterfaceDecl(iface, diagnostics.ForContext($"{fileName} -> interface {iface.Name}"));
+                break;
+
+            case DataDecl data:
+                AnalyzeDataDecl(data, diagnostics.ForContext($"{fileName} -> data {data.Name}"));
+                break;
+
             case ErrorDecl err:
                 AnalyzeErrorDecl(err, seenErrors, diagnostics.ForContext($"{fileName} -> error {err.Name}"));
                 break;
@@ -72,6 +80,36 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     testScope,
                     diagnostics.ForContext($"{fileName} -> test \"{test.Name}\""));
                 break;
+        }
+    }
+
+    private void AnalyzeInterfaceDecl(InterfaceDecl iface, IDiagnosticSink diagnostics)
+    {
+        foreach (var member in iface.Members)
+        {
+            switch (member)
+            {
+                case MemberFieldDecl mf:
+                    if (mf.Field.IsInner)
+                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mf.Field.Name}' in interface '{iface.Name}'.");
+                    TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics);
+                    break;
+                case MemberVarDecl mv:
+                    if (mv.VarDecl.IsInner)
+                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mv.VarDecl.Name}' in interface '{iface.Name}'.");
+                    TypeCompatibility.ValidateTypeRef(mv.VarDecl.ExplicitType, _symbols, diagnostics);
+                    break;
+            }
+        }
+    }
+
+    private void AnalyzeDataDecl(DataDecl data, IDiagnosticSink diagnostics)
+    {
+        foreach (var field in data.Fields)
+        {
+            if (field.IsInner)
+                diagnostics.Error($"Modifier 'inner' is not allowed on field '{field.Name}' in data type '{data.Name}'.");
+            TypeCompatibility.ValidateTypeRef(field.Type, _symbols, diagnostics);
         }
     }
 

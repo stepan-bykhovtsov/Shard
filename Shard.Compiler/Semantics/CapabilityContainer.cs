@@ -21,7 +21,7 @@ public sealed class CapabilityContainer : ICapabilityContainer
 
     public ICapabilityContainer Fork() =>
         new CapabilityContainer(
-            _entries.Select(e => (e.Entry, false)).ToList(),
+            _entries.Select(e => (new CapabilityEntry(e.Entry.Key, e.Entry.Parts, e.Entry.IsMutable) { WasRead = e.Entry.WasRead }, false)).ToList(),
             new HashSet<string>(_revokedParts));
 
     public CapabilityEntry? FindProvider(string interfaceName)
@@ -36,17 +36,20 @@ public sealed class CapabilityContainer : ICapabilityContainer
 
     public bool WasRevoked(string interfaceName) => _revokedParts.Contains(interfaceName);
 
-    public void TryUse(ISymbolTable symbols, string keyInterface, Action<string> error, Action<string> warn)
+    public void TryUse(ISymbolTable symbols, string keyInterface, Action<string> error, Action<string> warn) =>
+        TryUse(symbols, keyInterface, isMutable: false, error, warn);
+
+    public void TryUse(ISymbolTable symbols, string keyInterface, bool isMutable, Action<string> error, Action<string> warn)
     {
         var newParts = symbols.GetInterfaceClosure(keyInterface).ToHashSet();
 
-        if (TryReplaceSameKey(keyInterface, newParts, warn))
+        if (TryReplaceSameKey(keyInterface, newParts, isMutable, warn))
             return;
 
         if (HasOverlapError(keyInterface, newParts, error))
             return;
 
-        _entries.Add((new CapabilityEntry(keyInterface, newParts), true));
+        _entries.Add((new CapabilityEntry(keyInterface, newParts, isMutable), true));
         ClearRevokedParts(newParts);
     }
 
@@ -72,7 +75,7 @@ public sealed class CapabilityContainer : ICapabilityContainer
         error($"Cannot revoke '{keyInterface}' because it is not present in the container.");
     }
 
-    private bool TryReplaceSameKey(string keyInterface, HashSet<string> newParts, Action<string> warn)
+    private bool TryReplaceSameKey(string keyInterface, HashSet<string> newParts, bool isMutable, Action<string> warn)
     {
         int sameKeyIdx = _entries.FindIndex(e => e.Entry.Key == keyInterface);
         if (sameKeyIdx < 0)
@@ -82,7 +85,7 @@ public sealed class CapabilityContainer : ICapabilityContainer
         if (declaredHere && !prevEntry.WasRead)
             warn($"Redundant 'use {keyInterface}': previous 'use {keyInterface}' in this block was never used before being replaced.");
 
-        _entries[sameKeyIdx] = (new CapabilityEntry(keyInterface, newParts), true);
+        _entries[sameKeyIdx] = (new CapabilityEntry(keyInterface, newParts, isMutable), true);
         ClearRevokedParts(newParts);
         return true;
     }

@@ -38,6 +38,9 @@ public sealed class StatementAnalyzer(
 
     private void AnalyzeVarDecl(VarDeclStmt varDecl, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        if (varDecl.IsInner)
+            diagnostics.Error($"Modifier 'inner' is not allowed on local variable '{varDecl.Name}'; it is only allowed on fields inside an implementation or anonymous 'use' block.");
+
         TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics);
 
         var initType = varDecl.Initializer is not null
@@ -46,7 +49,16 @@ public sealed class StatementAnalyzer(
 
         if (varDecl.ExplicitType is null)
         {
-            scope.SetLocal(varDecl.Name, initType);
+            if (varDecl.IsMutable)
+            {
+                if (varDecl.Initializer is not null && initType is not ShardType.UnknownType && !initType.IsMutableType)
+                    diagnostics.Error($"Cannot initialize 'mut' variable '{varDecl.Name}' with read-only value of type '{initType.DisplayName}'.");
+                scope.SetLocal(varDecl.Name, initType.AsMutable(), isVar: varDecl.IsVar);
+            }
+            else
+            {
+                scope.SetLocal(varDecl.Name, initType.AsReadOnly(), isVar: varDecl.IsVar);
+            }
             return;
         }
 
@@ -54,13 +66,15 @@ public sealed class StatementAnalyzer(
         if (varDecl.Initializer is not null && !TypeCompatibility.IsAssignable(initType, explicitType, symbols))
             diagnostics.Error($"Cannot assign value of type '{initType.DisplayName}' to variable '{varDecl.Name}' of type '{explicitType.DisplayName}'.");
 
-        scope.SetLocal(varDecl.Name, explicitType);
+        scope.SetLocal(varDecl.Name, explicitType, isVar: varDecl.IsVar);
     }
 
     private void AnalyzeAssign(AssignStmt assign, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         var targetType = expressions.AnalyzeShardType(assign.Target, scope, diagnostics);
         var valueType = expressions.AnalyzeShardType(assign.Value, scope, diagnostics);
+
+        ValidateAssignTargetMutability(assign.Target, scope, diagnostics);
 
         if (assign.Operator != "=")
         {
@@ -76,6 +90,31 @@ public sealed class StatementAnalyzer(
 
         if (targetType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(valueType, targetType, symbols))
             diagnostics.Error($"Cannot assign value of type '{valueType.DisplayName}' to '{targetType.DisplayName}'.");
+    }
+
+    private void ValidateAssignTargetMutability(Expr target, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (target is IdentifierExpr id && scope.LookupDeclaredShardType(id.Name) is not null)
+        {
+            if (!scope.IsVarBinding(id.Name))
+                diagnostics.Error($"Cannot reassign immutable 'val' binding '{id.Name}'.");
+            else if (scope.IsInsideImpl && !scope.IsInsideMutableMethod && scope.IsMemberField(id.Name) && !scope.IsInnerBinding(id.Name))
+                diagnostics.Error($"Cannot modify field '{id.Name}' inside non-mut method; mark the method 'mut fun' or the field 'inner'.");
+            return;
+        }
+
+        if (target is MemberAccessExpr ma && symbols.GetExprType(ma.Target) is { } objType && objType is not ShardType.UnknownType)
+        {
+            if (objType.AsNonNullable().ToSymbolName() is string typeName)
+            {
+                var field = symbols.FindField(typeName, ma.MemberName);
+                if (field is not null && !field.IsVar)
+                    diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}' on '{typeName}'.");
+            }
+
+            if (!objType.IsMutableType)
+                diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
+        }
     }
 
     private static void ValidateCompoundAssign(string op, ShardType targetType, ShardType valueType, IDiagnosticSink diagnostics)
@@ -268,7 +307,7 @@ public sealed class StatementAnalyzer(
             anonScope,
             diagnostics);
 
-        scope.Capabilities.TryUse(symbols, ifaceId.Name, diagnostics.Error, diagnostics.Warning);
+        scope.Capabilities.TryUse(symbols, ifaceId.Name, isMutable: true, diagnostics.Error, diagnostics.Warning);
     }
 
     private void AnalyzeExpressionUse(Expr target, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -301,6 +340,6 @@ public sealed class StatementAnalyzer(
                 diagnostics))
             return;
 
-        scope.Capabilities.TryUse(symbols, ifaceType, diagnostics.Error, diagnostics.Warning);
+        scope.Capabilities.TryUse(symbols, ifaceType, isMutable: targetType.IsMutableType, diagnostics.Error, diagnostics.Warning);
     }
 }

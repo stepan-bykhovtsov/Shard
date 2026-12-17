@@ -65,18 +65,21 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         IDiagnosticSink diagnostics)
     {
         foreach (var req in requirements)
-            CheckSingleCapability(req.Type.Name, scope, ownerDisplay, diagnostics);
+            CheckSingleCapability(req, scope, ownerDisplay, diagnostics);
     }
 
     private void CheckSingleCapability(
-        string requiredInterface,
+        CapabilityRequirement req,
         SemanticScope scope,
         string ownerDisplay,
         IDiagnosticSink diagnostics)
     {
+        string requiredInterface = req.Type.Name;
         if (scope.Capabilities.FindProvider(requiredInterface) is { } provider)
         {
             provider.WasRead = true;
+            if (req.Type.IsMutable && !provider.IsMutable)
+                diagnostics.Error($"{ownerDisplay} requires mutable capability 'mut {requiredInterface}', but '{requiredInterface}' in scope is read-only.");
             return;
         }
 
@@ -118,13 +121,15 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             if (scope.IsNarrowed(id.Name))
                 (_symbols as SymbolTable)?.RecordNarrowedIdentifier(id, localType);
+            if (scope.IsInsideImpl && !scope.IsInsideMutableMethod && scope.IsMemberField(id.Name) && !scope.IsInnerBinding(id.Name))
+                return localType.AsReadOnly();
             return localType;
         }
 
         if (scope.Capabilities.FindProvider(id.Name) is { } entry)
         {
             entry.WasRead = true;
-            return ShardType.Named(id.Name);
+            return ShardType.Named(id.Name, isMutable: entry.IsMutable);
         }
 
         return ResolveNonLocalIdentifier(id.Name, scope, diagnostics);
@@ -168,13 +173,14 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         }
 
         CheckRequiredCapabilities(implDecl.UsesDependencies, scope, $"Implementation '{displayKey}'", diagnostics);
-        return ShardType.Impl(implRef.ImplName, implRef.InterfaceType.Name);
+        return ShardType.Impl(implRef.ImplName, implRef.InterfaceType.Name, isMutable: true);
     }
 
     private ShardType AnalyzeAsExpr(AsExpr asExpr, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         var sourceType = AnalyzeExpr(asExpr.Target, scope, diagnostics);
         string targetType = asExpr.TargetType.Name;
+        TypeCompatibility.ValidateTypeRef(asExpr.TargetType, _symbols, diagnostics);
 
         if (!_symbols.IsKnownType(targetType))
         {
@@ -184,6 +190,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
         if (sourceType is ShardType.ErrorUnionType)
             diagnostics.Error($"Cannot cast error union '{sourceType.DisplayName}' with 'as'; handle the error with 'or' first.");
+        else if (sourceType is not ShardType.UnknownType && !sourceType.IsMutableType && asExpr.TargetType.IsMutable)
+            diagnostics.Error($"Cannot cast read-only '{sourceType.DisplayName}' to mutable 'mut {targetType}' with 'as'.");
         else if (sourceType is not ShardType.UnknownType && !CanCastUp(sourceType, targetType))
             ReportInvalidCast(sourceType, targetType, diagnostics);
 
@@ -277,7 +285,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         if (TryResolveTargetTypeName(targetType, "contain member", ma.MemberName, diagnostics) is not string typeName)
             return ShardType.Unknown;
 
-        return ResolveMemberAccessType(typeName, ma.MemberName, diagnostics);
+        return ResolveMemberAccessType(typeName, ma.MemberName, targetType.IsMutableType, diagnostics);
     }
 
     private ShardType AnalyzeErrorVariantValueAccess(
@@ -315,10 +323,13 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         return ShardType.FromTypeRef(field.Type, _symbols);
     }
 
-    private ShardType ResolveMemberAccessType(string typeName, string memberName, IDiagnosticSink diagnostics)
+    private ShardType ResolveMemberAccessType(string typeName, string memberName, bool isTargetMutable, IDiagnosticSink diagnostics)
     {
         if (_symbols.FindField(typeName, memberName) is { } field)
-            return ShardType.FromTypeRef(field.Type, _symbols);
+        {
+            var fieldType = ShardType.FromTypeRef(field.Type, _symbols);
+            return isTargetMutable ? fieldType : fieldType.AsReadOnly();
+        }
 
         if (_symbols.FindMethod(typeName, memberName) is { } method)
             return ShardType.FromTypeRef(method.ReturnType, _symbols);
@@ -346,15 +357,15 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     {
         if (init.TypeTarget is IdentifierExpr dataId && _symbols.DataTypes.TryGetValue(dataId.Name, out var dataDecl))
         {
-            (_symbols as SymbolTable)?.RecordExprType(dataId, ShardType.Named(dataId.Name));
+            (_symbols as SymbolTable)?.RecordExprType(dataId, ShardType.Named(dataId.Name, isMutable: true));
             ValidateObjectInitFields(dataDecl, init.Fields, scope, diagnostics);
-            return ShardType.Named(dataId.Name);
+            return ShardType.Named(dataId.Name, isMutable: true);
         }
 
         foreach (var (_, val) in init.Fields)
             AnalyzeExpr(val, scope, diagnostics);
 
-        return init.TypeTarget is GenericRefExpr gen ? ShardType.Named(gen.Name) : ShardType.Unknown;
+        return init.TypeTarget is GenericRefExpr gen ? ShardType.Named(gen.Name, isMutable: true) : ShardType.Unknown;
     }
 
     private void ValidateObjectInitFields(
@@ -426,6 +437,9 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         var fnDecl = scope.Methods.GetValueOrDefault(fnId.Name) ?? _symbols.Functions.GetValueOrDefault(fnId.Name);
         if (fnDecl is not null)
         {
+            if (scope.Methods.ContainsKey(fnId.Name) && scope.IsInsideImpl && !scope.IsInsideMutableMethod && fnDecl.IsMutable)
+                diagnostics.Error($"Cannot call 'mut fun {fnDecl.Name}' from non-mut method.");
+
             CheckRequiredCapabilities(fnDecl.WithCapabilities, scope, $"Function '{fnDecl.Name}'", diagnostics);
             ReturnValidator.ValidateArguments($"function '{fnDecl.Name}'", fnDecl.Parameters, arguments, argTypes, _symbols, diagnostics);
             return ShardType.FromTypeRef(fnDecl.ReturnType, _symbols);
@@ -458,6 +472,9 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             diagnostics.Error($"Type '{typeName}' does not have method '{ma.MemberName}'.");
             return ShardType.Unknown;
         }
+
+        if (method.IsMutable && !targetType.IsMutableType)
+            diagnostics.Error($"Cannot call 'mut fun {ma.MemberName}' on read-only '{targetType.DisplayName}'.");
 
         CheckRequiredCapabilities(method.WithCapabilities, scope, $"Method '{ma.MemberName}'", diagnostics);
         ReturnValidator.ValidateArguments($"method '{ma.MemberName}'", method.Parameters, arguments, argTypes, _symbols, diagnostics);
@@ -602,7 +619,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     {
         foreach (var el in arr.Elements)
             AnalyzeExpr(el, scope, diagnostics);
-        return ShardType.Named("List");
+        return ShardType.Named("List", isMutable: true);
     }
 
     private ShardType AnalyzeLambda(LambdaExpr lambda, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -630,6 +647,20 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     {
         var opType = AnalyzeExpr(post.Operand, scope, diagnostics);
         RejectErrorUnionOrNullable(opType, $"operator '{post.Operator}'", diagnostics);
+        if (post.Operand is IdentifierExpr id && scope.LookupDeclaredShardType(id.Name) is not null)
+        {
+            if (!scope.IsVarBinding(id.Name))
+                diagnostics.Error($"Cannot reassign immutable 'val' binding '{id.Name}'.");
+            else if (scope.IsInsideImpl && !scope.IsInsideMutableMethod && scope.IsMemberField(id.Name) && !scope.IsInnerBinding(id.Name))
+                diagnostics.Error($"Cannot modify field '{id.Name}' inside non-mut method; mark the method 'mut fun' or the field 'inner'.");
+        }
+        else if (post.Operand is MemberAccessExpr ma && _symbols.GetExprType(ma.Target) is { } objType && objType is not ShardType.UnknownType)
+        {
+            if (objType.AsNonNullable().ToSymbolName() is string typeName && _symbols.FindField(typeName, ma.MemberName) is { IsVar: false })
+                diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}' on '{typeName}'.");
+            if (!objType.IsMutableType)
+                diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
+        }
         return opType;
     }
 

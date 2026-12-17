@@ -9,7 +9,11 @@ public sealed class ImplementationAnalyzer(
 {
     public void AnalyzeFunction(FunctionDecl function, SemanticScope parentScope, IDiagnosticSink diagnostics)
     {
+        if (function.IsMutable && !parentScope.IsInsideImpl)
+            diagnostics.Error($"Top-level function '{function.Name}' cannot be marked 'mut'; 'mut fun' is only allowed on interfaces and implementations.");
+
         var scope = parentScope.CreateChild();
+        scope.IsInsideMutableMethod = function.IsMutable;
         ValidateSignatureTypes(function, diagnostics);
         scope.CurrentFunctionReturnType = ShardType.FromTypeRef(function.ReturnType, symbols);
 
@@ -27,7 +31,7 @@ public sealed class ImplementationAnalyzer(
             return;
         }
 
-        var implScope = new SemanticScope(new CapabilityContainer());
+        var implScope = new SemanticScope(new CapabilityContainer()) { IsInsideImpl = true };
         foreach (var p in implementation.ConstructorParams)
             TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics);
 
@@ -39,7 +43,8 @@ public sealed class ImplementationAnalyzer(
             interfaceName,
             implementation.Members,
             implScope,
-            diagnostics);
+            diagnostics,
+            implementation.UsesDependencies);
     }
 
     public void AnalyzeMembers(
@@ -47,8 +52,18 @@ public sealed class ImplementationAnalyzer(
         string interfaceName,
         IReadOnlyList<MemberDecl> members,
         SemanticScope memberScope,
-        IDiagnosticSink diagnostics)
+        IDiagnosticSink diagnostics) =>
+        AnalyzeMembers(implDisplayName, interfaceName, members, memberScope, diagnostics, usesDependencies: null);
+
+    private void AnalyzeMembers(
+        string implDisplayName,
+        string interfaceName,
+        IReadOnlyList<MemberDecl> members,
+        SemanticScope memberScope,
+        IDiagnosticSink diagnostics,
+        IReadOnlyList<CapabilityRequirement>? usesDependencies)
     {
+        memberScope.IsInsideImpl = true;
         SeedInterfaceFields(interfaceName, memberScope);
 
         var implementedMethods = new HashSet<string>();
@@ -58,7 +73,13 @@ public sealed class ImplementationAnalyzer(
             AnalyzeMemberDeclaration(member, implDisplayName, interfaceName, memberScope, diagnostics, implementedMethods, delegatedInterfaces);
 
         foreach (var mm in members.OfType<MemberMethodDecl>())
-            AnalyzeFunction(mm.Method, memberScope.CreateChild(), diagnostics);
+        {
+            VerifyMethodSignatureMutability(implDisplayName, interfaceName, mm.Method, diagnostics);
+            var methodScope = memberScope.CreateChild();
+            if (usesDependencies is { Count: > 0 } && !mm.Method.IsMutable)
+                ProjectNonInnerUsesToReadOnly(usesDependencies, methodScope, diagnostics);
+            AnalyzeFunction(mm.Method, methodScope, diagnostics);
+        }
 
         VerifyMethodCompleteness(implDisplayName, interfaceName, implementedMethods, delegatedInterfaces, diagnostics);
     }
@@ -80,9 +101,29 @@ public sealed class ImplementationAnalyzer(
                     diagnostics))
                 continue;
 
-            scope.Capabilities.TryUse(symbols, capName, diagnostics.Error, diagnostics.Warning);
+            scope.Capabilities.TryUse(symbols, capName, cap.Type.IsMutable, diagnostics.Error, diagnostics.Warning);
             if (cap.Alias is not null)
-                scope.SetLocal(cap.Alias, ShardType.Named(capName));
+                scope.SetLocal(cap.Alias, ShardType.Named(capName, isMutable: cap.Type.IsMutable));
+        }
+    }
+
+    private void ProjectNonInnerUsesToReadOnly(
+        IReadOnlyList<CapabilityRequirement> usesDependencies,
+        SemanticScope methodScope,
+        IDiagnosticSink diagnostics)
+    {
+        foreach (var cap in usesDependencies)
+        {
+            if (cap.IsInner || !cap.Type.IsMutable)
+                continue;
+
+            string capName = cap.Type.Name;
+            if (!symbols.Interfaces.ContainsKey(capName) || symbols.IsLibrary(capName))
+                continue;
+
+            methodScope.Capabilities.TryUse(symbols, capName, isMutable: false, diagnostics.Error, diagnostics.Warning);
+            if (cap.Alias is not null)
+                methodScope.SetLocal(cap.Alias, ShardType.Named(capName, isMutable: false));
         }
     }
 
@@ -144,7 +185,12 @@ public sealed class ImplementationAnalyzer(
     private void SeedInterfaceFields(string interfaceName, SemanticScope memberScope)
     {
         foreach (var ifaceField in symbols.GetAllInterfaceFields(interfaceName))
-            memberScope.SetLocal(ifaceField.Name, ShardType.FromTypeRef(ifaceField.Type, symbols));
+            memberScope.SetLocal(
+                ifaceField.Name,
+                ShardType.FromTypeRef(ifaceField.Type, symbols),
+                isVar: ifaceField.IsVar,
+                isInner: ifaceField.IsInner,
+                isMemberField: true);
     }
 
     private void AnalyzeMemberDeclaration(
@@ -162,7 +208,7 @@ public sealed class ImplementationAnalyzer(
                 AnalyzeMemberField(mf, memberScope, diagnostics);
                 break;
             case MemberVarDecl mv:
-                statements.AnalyzeStatement(mv.VarDecl, memberScope, diagnostics);
+                AnalyzeMemberVar(mv.VarDecl, memberScope, diagnostics);
                 break;
             case MemberAssignDecl ma:
                 AnalyzeMemberAssign(ma, interfaceName, memberScope, diagnostics);
@@ -184,7 +230,7 @@ public sealed class ImplementationAnalyzer(
     {
         TypeCompatibility.ValidateTypeRef(mf.Field.Type, symbols, diagnostics);
         var fieldType = ShardType.FromTypeRef(mf.Field.Type, symbols);
-        memberScope.SetLocal(mf.Field.Name, fieldType);
+        memberScope.SetLocal(mf.Field.Name, fieldType, isVar: mf.Field.IsVar, isInner: mf.Field.IsInner, isMemberField: true);
 
         if (mf.Field.Initializer is not null)
         {
@@ -192,6 +238,37 @@ public sealed class ImplementationAnalyzer(
             if (!TypeCompatibility.IsAssignable(initType, fieldType, symbols))
                 diagnostics.Error($"Cannot initialize field '{mf.Field.Name}' of type '{fieldType.DisplayName}' with '{initType.DisplayName}'.");
         }
+    }
+
+    private void AnalyzeMemberVar(VarDeclStmt varDecl, SemanticScope memberScope, IDiagnosticSink diagnostics)
+    {
+        TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics);
+        var initType = varDecl.Initializer is not null
+            ? expressions.AnalyzeShardType(varDecl.Initializer, memberScope, diagnostics)
+            : ShardType.Unknown;
+
+        ShardType fieldType;
+        if (varDecl.ExplicitType is null)
+        {
+            if (varDecl.IsMutable)
+            {
+                if (varDecl.Initializer is not null && initType is not ShardType.UnknownType && !initType.IsMutableType)
+                    diagnostics.Error($"Cannot initialize 'mut' field '{varDecl.Name}' with read-only value of type '{initType.DisplayName}'.");
+                fieldType = initType.AsMutable();
+            }
+            else
+            {
+                fieldType = initType.AsReadOnly();
+            }
+        }
+        else
+        {
+            fieldType = ShardType.FromTypeRef(varDecl.ExplicitType, symbols);
+            if (varDecl.Initializer is not null && !TypeCompatibility.IsAssignable(initType, fieldType, symbols))
+                diagnostics.Error($"Cannot assign value of type '{initType.DisplayName}' to field '{varDecl.Name}' of type '{fieldType.DisplayName}'.");
+        }
+
+        memberScope.SetLocal(varDecl.Name, fieldType, isVar: varDecl.IsVar, isInner: varDecl.IsInner, isMemberField: true);
     }
 
     private void AnalyzeMemberAssign(MemberAssignDecl ma, string interfaceName, SemanticScope memberScope, IDiagnosticSink diagnostics)
@@ -246,6 +323,19 @@ public sealed class ImplementationAnalyzer(
 
         foreach (var part in symbols.GetInterfaceClosure(delegatedName))
             delegatedInterfaces.Add(part);
+    }
+
+    private void VerifyMethodSignatureMutability(
+        string implDisplayName,
+        string interfaceName,
+        FunctionDecl method,
+        IDiagnosticSink diagnostics)
+    {
+        var reqMethod = symbols.GetAllInterfaceMethods(interfaceName).FirstOrDefault(m => m.Name == method.Name);
+        if (reqMethod is not null && !reqMethod.IsMutable && method.IsMutable)
+        {
+            diagnostics.Error($"Method '{method.Name}' in '{implDisplayName}' cannot be 'mut fun' because interface '{interfaceName}' declares it as read-only 'fun'.");
+        }
     }
 
     private void VerifyMethodCompleteness(

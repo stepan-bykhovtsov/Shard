@@ -197,7 +197,7 @@ public sealed class CSharpImplementationEmitter(
             if (!explicitMemberFieldNames.Contains(ifaceField.Name))
             {
                 string csType = typeMapper.MapType(ifaceField.Type, symbols);
-                string setter = ifaceField.Type.IsMutable ? "set;" : "private set;";
+                string setter = ifaceField.IsVar ? "set;" : "private set;";
                 sb.AppendLine($"    public {csType} {csName} {{ get; {setter} }} = {typeMapper.DefaultValueFor(ifaceField.Type.Name)};");
             }
         }
@@ -240,11 +240,12 @@ public sealed class CSharpImplementationEmitter(
     {
         string csName = typeMapper.EscapeIdentifier(field.Name);
         classScope.Locals[field.Name] = new LocalBinding(field.Type.Name, csName);
-        bool isInterfaceProp = interfaceFields.Any(x => x.Name == field.Name);
+        var ifaceProp = interfaceFields.FirstOrDefault(x => x.Name == field.Name);
         string csType = typeMapper.MapType(field.Type, symbols);
 
-        sb.AppendLine(isInterfaceProp
-            ? $"    public {csType} {csName} {{ get; private set; }} = {typeMapper.DefaultValueFor(field.Type.Name)};"
+        string setter = (ifaceProp?.IsVar ?? field.IsVar) ? "set;" : "private set;";
+        sb.AppendLine(ifaceProp is not null
+            ? $"    public {csType} {csName} {{ get; {setter} }} = {typeMapper.DefaultValueFor(field.Type.Name)};"
             : $"    private {csType} {csName} = {typeMapper.DefaultValueFor(field.Type.Name)};");
 
         if (field.Initializer is not null)

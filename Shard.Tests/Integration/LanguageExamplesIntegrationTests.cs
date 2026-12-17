@@ -164,7 +164,7 @@ public sealed class LanguageExamplesIntegrationTests
             interface Duplex : Reader, Writer
 
             Impl:Duplex(string base) uses ConsoleOutput out {
-                var int count = 0
+                inner var int count = 0
                 fun read() -> string = base
                 fun write(string event) -> void {
                     count++
@@ -255,7 +255,7 @@ public sealed class LanguageExamplesIntegrationTests
     {
         const string source = """
             interface Config {
-                mut int limit
+                var int limit
                 fun label() -> string
             }
 
@@ -266,7 +266,7 @@ public sealed class LanguageExamplesIntegrationTests
 
             fun main(System sys) -> void {
                 use sys.console
-                val cfg = Custom:Config(5)
+                mut val cfg = Custom:Config(5)
                 ConsoleOutput.writeLine(cfg.label())
                 cfg.limit = 12
                 ConsoleOutput.writeLine(cfg.label())
@@ -351,7 +351,7 @@ public sealed class LanguageExamplesIntegrationTests
                 fun now() -> int = fixedNow
             }
 
-            fun roll() with Random -> int = Random.nextIntBetween(1, 6)
+            fun roll() with mut Random -> int = Random.nextIntBetween(1, 6)
 
             fun main(System sys) -> void {
                 use sys.console
@@ -765,5 +765,56 @@ public sealed class LanguageExamplesIntegrationTests
 
         string output = ShardTestHarness.CompileAndRunMain(voidBlockSideEffectSource);
         Assert.Equal("handled:Boom { }\nafter\n", output);
+    }
+
+    [Fact]
+    public void MutModel_Inner_And_Capabilities_CompileAndRun()
+    {
+        const string source = """
+            interface Counter {
+                fun get() -> int
+                mut fun inc() -> void
+            }
+
+            Simple:Counter(int start) {
+                var int value = start
+                fun get() -> int = value
+                mut fun inc() -> void {
+                    value++
+                }
+            }
+
+            interface Logger {
+                fun log(string msg) -> void
+                fun last() -> string
+            }
+
+            Buffered:Logger inner uses mut Counter c {
+                inner var lastMsg = ""
+                fun log(string msg) -> void {
+                    c.inc()
+                    lastMsg = "{c.get()}:{msg}"
+                }
+                fun last() -> string = lastMsg
+            }
+
+            fun step() with mut Counter c -> void {
+                c.inc()
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                mut val cnt = Simple:Counter(0)
+                use cnt
+                step()
+                use Buffered:Logger()
+                Logger.log("hello")
+                ConsoleOutput.writeLine(Logger.last())
+                ConsoleOutput.writeLine("{cnt.get()}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("2:hello\n2\n", output);
     }
 }

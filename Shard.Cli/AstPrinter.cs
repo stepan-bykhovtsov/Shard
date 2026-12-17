@@ -104,9 +104,10 @@ public sealed class AstPrinter
 
     private static void PrintFunctionDecl(StringBuilder sb, FunctionDecl fn, int indent)
     {
+        var mutPrefix = fn.IsMutable ? "mut " : "";
         var withPart = fn.WithCapabilities.Count > 0 ? " with " + FormatCaps(fn.WithCapabilities) : "";
         var ret = fn.ReturnType is not null ? " -> " + FormatType(fn.ReturnType) : "";
-        Line(sb, indent, $"Fun {fn.Name}({FormatParams(fn.Parameters)}){withPart}{ret}");
+        Line(sb, indent, $"{mutPrefix}Fun {fn.Name}({FormatParams(fn.Parameters)}){withPart}{ret}");
         if (fn.Body is not null)
             PrintNode(sb, fn.Body, indent + 1);
     }
@@ -126,7 +127,9 @@ public sealed class AstPrinter
 
     private static void PrintField(StringBuilder sb, FieldDecl field, int indent)
     {
-        Line(sb, indent, $"Field {FormatType(field.Type)} {field.Name}");
+        var innerPrefix = field.IsInner ? "inner " : "";
+        var varPrefix = field.IsVar ? "var " : "";
+        Line(sb, indent, $"Field {innerPrefix}{varPrefix}{FormatType(field.Type)} {field.Name}");
         if (field.Initializer is not null)
         {
             Line(sb, indent + 1, "=");
@@ -214,8 +217,12 @@ public sealed class AstPrinter
 
     private static void PrintVarDeclStmt(StringBuilder sb, VarDeclStmt varDecl, int indent)
     {
+        var innerPrefix = varDecl.IsInner ? "inner " : "";
         var prefix = varDecl.IsVar ? "var" : "val";
-        var kind = varDecl.ExplicitType is not null ? $"{prefix} {FormatType(varDecl.ExplicitType)}" : prefix;
+        var mutPrefix = varDecl.ExplicitType is null && varDecl.IsMutable ? " mut" : "";
+        var kind = varDecl.ExplicitType is not null
+            ? $"{innerPrefix}{prefix} {FormatType(varDecl.ExplicitType)}"
+            : $"{innerPrefix}{prefix}{mutPrefix}";
         Line(sb, indent, $"VarDecl {kind} {varDecl.Name}");
         if (varDecl.Initializer is not null)
             PrintNode(sb, varDecl.Initializer, indent + 1);
