@@ -24,6 +24,22 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public static string GetCapabilityParamName(CapabilityRequirement capability) =>
         capability.Alias ?? $"__with_{capability.Type.Name}";
 
+    public static string FormatTypeParams(IReadOnlyList<TypeParameter>? typeParams) =>
+        typeParams is { Count: > 0 }
+            ? $"<{string.Join(", ", typeParams.Select(t => t.Name))}>"
+            : "";
+
+    public string FormatTypeConstraints(IReadOnlyList<TypeParameter>? typeParams, ISymbolTable symbols)
+    {
+        if (typeParams is null or { Count: 0 })
+            return "";
+
+        var parts = typeParams
+            .Where(t => t.Constraint is not null)
+            .Select(t => $" where {EscapeIdentifier(t.Name)} : {MapType(t.Constraint!, symbols)}");
+        return string.Concat(parts);
+    }
+
     public static string FormatMethodCallArgs(FunctionDecl fn, ITypeMapper typeMapper)
     {
         var args = fn.Parameters
@@ -59,22 +75,29 @@ public sealed class CSharpTypeMapper : ITypeMapper
             return $"ShardResult<{valCs}, {errCs}>";
         }
 
-        if (typeRef.Name == "List" && typeRef.TypeArgs is [TypeRefArg elemArg])
+        if (typeRef.Name == "RawArray" && typeRef.TypeArgs is [TypeRefArg rawElemArg])
         {
-            string listType = $"global::System.Collections.Generic.List<{MapType(elemArg.Type, symbols)}>";
-            return typeRef.IsNullable ? listType + "?" : listType;
+            string arrayType = $"{MapType(rawElemArg.Type, symbols)}[]";
+            return typeRef.IsNullable ? arrayType + "?" : arrayType;
         }
 
         string baseName = MapTypeName(typeRef.Name, symbols);
+        var refArgs = typeRef.TypeArgs.OfType<TypeRefArg>().ToList();
+        if (refArgs.Count > 0)
+            baseName = $"{baseName}<{string.Join(", ", refArgs.Select(a => MapType(a.Type, symbols)))}>";
         return typeRef.IsNullable && baseName != "void" ? baseName + "?" : baseName;
     }
 
     public string MapShardType(ShardType type, ISymbolTable symbols) => type switch
     {
         ShardType.VoidType => "void",
-        ShardType.NamedType { Name: "List", TypeArgs: [var elemType] } n
-            => $"global::System.Collections.Generic.List<{MapShardType(elemType, symbols)}>{(n.IsNullable ? "?" : "")}",
+        ShardType.NamedType { Name: "RawArray", TypeArgs: [var rawElemType] } n
+            => $"{MapShardType(rawElemType, symbols)}[]{(n.IsNullable ? "?" : "")}",
+        ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
+            => $"{MapTypeName(n.Name, symbols)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(n.IsNullable ? "?" : "")}",
         ShardType.NamedType n => MapTypeName(n.Name, symbols) + (n.IsNullable ? "?" : ""),
+        ShardType.ImplType { TypeArgs: { Count: > 0 } args } i
+            => $"{GetImplClassName(i.ImplName, i.InterfaceName)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(i.IsNullable ? "?" : "")}",
         ShardType.ImplType i => GetImplClassName(i.ImplName, i.InterfaceName) + (i.IsNullable ? "?" : ""),
         ShardType.ErrorFamilyType e => EscapeIdentifier(e.Name),
         ShardType.ErrorVariantType v => $"{EscapeIdentifier(v.ErrorName)}.{EscapeIdentifier(v.VariantName)}",

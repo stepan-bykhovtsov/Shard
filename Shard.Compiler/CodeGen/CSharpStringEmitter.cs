@@ -11,7 +11,7 @@ internal sealed class CSharpStringEmitter
         "empty" => "\"\"",
         "charRepeated" => $"new string({args[0]}, {args[1]})",
         "fromChar" => $"({args[0]}).ToString()",
-        "fromChars" => $"new string(({args[0]}).ToArray())",
+        "fromChars" => $"new string({args[0]})",
         "fromInt" => $"({args[0]}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)",
         "fromDouble" => $"({args[0]}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)",
         "fromBool" => $"({args[0]} ? \"true\" : \"false\")",
@@ -34,7 +34,7 @@ internal sealed class CSharpStringEmitter
         "isBlank" => $"string.IsNullOrWhiteSpace({targetCs})",
         "charAt" => $"({targetCs})[{args[0]}]",
         "charAtOrNull" => EmitCharAtOrNull(targetCs, args[0]),
-        "toChars" => $"new global::System.Collections.Generic.List<char>({targetCs})",
+        "toChars" => $"({targetCs}).ToCharArray()",
         "contains" => $"({targetCs}).Contains({args[0]})",
         "startsWith" => $"({targetCs}).StartsWith({args[0]})",
         "endsWith" => $"({targetCs}).EndsWith({args[0]})",
@@ -53,9 +53,9 @@ internal sealed class CSharpStringEmitter
         "replace" => $"({targetCs}).Replace({args[0]}, {args[1]})",
         "remove" => $"({targetCs}).Remove({args[0]}, {args[1]})",
         "insert" => $"({targetCs}).Insert({args[0]}, {args[1]})",
-        "split" => $"new global::System.Collections.Generic.List<string>(({targetCs}).Split({args[0]}))",
-        "splitChar" => $"new global::System.Collections.Generic.List<string>(({targetCs}).Split({args[0]}))",
-        "splitLines" => $"new global::System.Collections.Generic.List<string>(({targetCs}).Split([\"\\r\\n\", \"\\n\", \"\\r\"], global::System.StringSplitOptions.None))",
+        "split" => $"({targetCs}).Split({args[0]})",
+        "splitChar" => $"({targetCs}).Split({args[0]})",
+        "splitLines" => $"({targetCs}).Split([\"\\r\\n\", \"\\n\", \"\\r\"], global::System.StringSplitOptions.None)",
         _ => throw new NotSupportedException($"Unsupported string.{methodName} method.")
     };
 

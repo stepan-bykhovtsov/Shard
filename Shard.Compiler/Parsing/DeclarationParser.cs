@@ -29,10 +29,33 @@ public sealed class DeclarationParser(
         if (tokens.Check(TokenKind.KwTest))
             return ParseTestDecl(tokens);
 
-        if (tokens.Check(TokenKind.Identifier) && tokens.Peek(1).Kind == TokenKind.Colon)
+        if (IsImplementationDeclStart(tokens))
             return ParseImplementationDecl(tokens);
 
         throw new ParseException("Expected top-level declaration", tokens.Peek());
+    }
+
+    private static bool IsImplementationDeclStart(ITokenStream tokens)
+    {
+        if (!tokens.Check(TokenKind.Identifier))
+            return false;
+
+        int offset = 1;
+        if (tokens.Peek(offset).Kind == TokenKind.Less)
+        {
+            int depth = 1;
+            offset++;
+            while (depth > 0)
+            {
+                var kind = tokens.Peek(offset).Kind;
+                if (kind == TokenKind.EndOfFile) return false;
+                if (kind == TokenKind.Less) depth++;
+                else if (kind == TokenKind.Greater) depth--;
+                offset++;
+            }
+        }
+
+        return tokens.Peek(offset).Kind == TokenKind.Colon;
     }
 
     public List<MemberDecl> ParseMemberBlock(ITokenStream tokens) =>
@@ -42,6 +65,7 @@ public sealed class DeclarationParser(
     {
         tokens.Consume(TokenKind.KwInterface, "Expected 'interface'");
         string name = tokens.Consume(TokenKind.Identifier, "Expected interface name").Lexeme;
+        var typeParams = TryParseTypeParamList(tokens);
 
         var bases = ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.Colon)
             ? ParsingHelpers.ParseSeparatedList(tokens, typeParser.ParseTypeRef)
@@ -51,7 +75,7 @@ public sealed class DeclarationParser(
             ? ParseMemberBlock(tokens)
             : [];
 
-        return new InterfaceDecl(name, isLibrary, bases, members);
+        return new InterfaceDecl(name, isLibrary, bases, members, typeParams);
     }
 
     private LibraryDecl ParseLibraryDecl(ITokenStream tokens)
@@ -65,8 +89,9 @@ public sealed class DeclarationParser(
     {
         tokens.Consume(TokenKind.KwData, "Expected 'data'");
         string name = tokens.Consume(TokenKind.Identifier, "Expected data class name").Lexeme;
+        var typeParams = TryParseTypeParamList(tokens);
         var fields = ParsingHelpers.ParseBraceBlock(tokens, ParseDataField);
-        return new DataDecl(name, fields);
+        return new DataDecl(name, fields, typeParams);
     }
 
     private ErrorDecl ParseErrorDecl(ITokenStream tokens)
@@ -142,6 +167,7 @@ public sealed class DeclarationParser(
     private ImplementationDecl ParseImplementationDecl(ITokenStream tokens)
     {
         string name = tokens.Consume(TokenKind.Identifier, "Expected implementation name").Lexeme;
+        var typeParams = TryParseTypeParamList(tokens);
         tokens.Consume(TokenKind.Colon, "Expected ':'");
         var ifaceType = typeParser.ParseTypeRef(tokens);
 
@@ -157,7 +183,7 @@ public sealed class DeclarationParser(
             ? ParseCapabilityList(tokens, innerUses)
             : [];
 
-        return new ImplementationDecl(name, ifaceType, ctorParams, uses, ParseMemberBlock(tokens));
+        return new ImplementationDecl(name, ifaceType, ctorParams, uses, ParseMemberBlock(tokens), typeParams);
     }
 
     private TestDecl ParseTestDecl(ITokenStream tokens)
@@ -272,6 +298,7 @@ public sealed class DeclarationParser(
     {
         tokens.Consume(TokenKind.KwFun, "Expected 'fun'");
         string name = tokens.Consume(TokenKind.Identifier, "Expected function name").Lexeme;
+        var typeParams = TryParseTypeParamList(tokens);
         tokens.Consume(TokenKind.LParen, "Expected '('");
         var parameters = ParseParameterList(tokens);
 
@@ -284,7 +311,27 @@ public sealed class DeclarationParser(
             withCaps = TryParseWithClause(tokens);
 
         FunctionBody? body = ParseFunctionBody(tokens, requireBody);
-        return new FunctionDecl(returnType, name, parameters, withCaps, body, isMutable);
+        return new FunctionDecl(returnType, name, parameters, withCaps, body, isMutable, typeParams);
+    }
+
+    private List<TypeParameter>? TryParseTypeParamList(ITokenStream tokens)
+    {
+        if (!tokens.Match(TokenKind.Less))
+            return null;
+
+        return ParsingHelpers.ParseDelimitedSeparatedList(
+            tokens,
+            TokenKind.Greater,
+            "Expected '>'",
+            ParseTypeParameter,
+            allowEmpty: false);
+    }
+
+    private TypeParameter ParseTypeParameter(ITokenStream tokens)
+    {
+        string name = tokens.Consume(TokenKind.Identifier, "Expected type parameter name").Lexeme;
+        TypeRef? constraint = tokens.Match(TokenKind.Colon) ? typeParser.ParseTypeRef(tokens) : null;
+        return new TypeParameter(name, constraint);
     }
 
     private List<CapabilityRequirement> TryParseWithClause(ITokenStream tokens) =>

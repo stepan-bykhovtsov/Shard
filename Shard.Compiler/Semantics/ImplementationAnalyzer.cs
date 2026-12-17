@@ -14,6 +14,15 @@ public sealed class ImplementationAnalyzer(
 
         var scope = parentScope.CreateChild();
         scope.IsInsideMutableMethod = function.IsMutable;
+        scope.AddTypeParams(function.TypeParams);
+        if (function.TypeParams is { Count: > 0 } fnTypeParams)
+        {
+            foreach (var tp in fnTypeParams)
+            {
+                if (tp.Constraint is { } c && !symbols.Interfaces.ContainsKey(c.Name))
+                    diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
+            }
+        }
         ValidateSignatureTypes(function, diagnostics);
         scope.CurrentFunctionReturnType = ShardType.FromTypeRef(function.ReturnType, symbols);
 
@@ -32,6 +41,15 @@ public sealed class ImplementationAnalyzer(
         }
 
         var implScope = new SemanticScope(new CapabilityContainer()) { IsInsideImpl = true };
+        implScope.AddTypeParams(implementation.TypeParams);
+        if (implementation.TypeParams is { Count: > 0 } implTypeParams)
+        {
+            foreach (var tp in implTypeParams)
+            {
+                if (tp.Constraint is { } c && !symbols.Interfaces.ContainsKey(c.Name))
+                    diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
+            }
+        }
         foreach (var p in implementation.ConstructorParams)
             TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics);
 

@@ -28,6 +28,7 @@ public interface ISymbolTable
     private static readonly IReadOnlyDictionary<Expr, ShardType> EmptyExprTypes = new Dictionary<Expr, ShardType>();
     private static readonly IReadOnlyDictionary<OrElseExpr, OrElseResolution> EmptyOrElseResolutions = new Dictionary<OrElseExpr, OrElseResolution>();
     private static readonly IReadOnlyDictionary<IdentifierExpr, ShardType> EmptyNarrowedIdentifiers = new Dictionary<IdentifierExpr, ShardType>();
+    private static readonly IReadOnlyDictionary<StaticAccessExpr, IReadOnlyList<ShardType>> EmptyStaticCallTypeArgs = new Dictionary<StaticAccessExpr, IReadOnlyList<ShardType>>();
 
     IReadOnlyDictionary<string, InterfaceDecl> Interfaces { get; }
     IReadOnlyDictionary<string, LibraryDecl> Libraries { get; }
@@ -38,6 +39,7 @@ public interface ISymbolTable
     IReadOnlyDictionary<Expr, ShardType> ExprTypes => EmptyExprTypes;
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> OrElseResolutions => EmptyOrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> NarrowedIdentifiers => EmptyNarrowedIdentifiers;
+    IReadOnlyDictionary<StaticAccessExpr, IReadOnlyList<ShardType>> StaticCallTypeArgs => EmptyStaticCallTypeArgs;
 
     /// <summary>
     /// Registers all top-level declarations from <paramref name="unit"/> into the symbol table.
@@ -107,6 +109,7 @@ public interface ISymbolTable
     ShardType? GetExprType(Expr expr) => ExprTypes.GetValueOrDefault(expr);
     OrElseResolution? GetOrElseResolution(OrElseExpr expr) => OrElseResolutions.GetValueOrDefault(expr);
     ShardType? GetNarrowedType(IdentifierExpr id) => NarrowedIdentifiers.GetValueOrDefault(id);
+    IReadOnlyList<ShardType>? GetStaticCallTypeArgs(StaticAccessExpr sa) => StaticCallTypeArgs.GetValueOrDefault(sa);
 
     Parameter? FindErrorVariantField(string errorName, string variantName, string fieldName) =>
         Errors.TryGetValue(errorName, out var err)

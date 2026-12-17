@@ -120,23 +120,11 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         IdentifierExpr id => ResolveIdentifier(id, scope, symbols, allowNarrowing),
         ErrorVarExpr => scope.LookupLocal("error")?.CsExpression ?? "error",
         MemberAccessExpr ma => EmitMemberAccess(ma, scope, symbols),
+        TypedObjectInitExpr init => EmitTypedObjectInit(init, scope, symbols),
         CallExpr call => EmitCallWithArgs(call, null, [.. call.Arguments.Select(a => Emit(a, scope, symbols))], scope, symbols),
         IndexExpr idx => $"{Emit(idx.Target, scope, symbols)}[{Emit(idx.Index, scope, symbols)}]",
-        ArrayLiteralExpr arr => EmitArrayLiteral(arr, scope, symbols),
         _ => EmitOperatorExpr(expr, scope, symbols)
     };
-
-    private string EmitArrayLiteral(ArrayLiteralExpr arr, EmitterScope scope, ISymbolTable symbols)
-    {
-        string elemType = "object?";
-        if (symbols.GetExprType(arr) is ShardType.NamedType { Name: "List", TypeArgs: [var elemShardType] })
-            elemType = typeMapper.MapShardType(elemShardType, symbols);
-        else if (arr.Elements.Count > 0 && InferType(arr.Elements[0], scope, symbols) is { } inferred)
-            elemType = typeMapper.MapTypeName(inferred, symbols);
-
-        string elements = string.Join(", ", arr.Elements.Select(e => Emit(e, scope, symbols)));
-        return $"new global::System.Collections.Generic.List<{elemType}> {{ {elements} }}";
-    }
 
     private string EmitLiteral(Expr expr) => expr switch
     {
@@ -204,6 +192,18 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             _ => ""
         })) + "\"";
 
+    private string EmitTypedObjectInit(TypedObjectInitExpr init, EmitterScope scope, ISymbolTable symbols)
+    {
+        string typeCs = init.TypeTarget switch
+        {
+            IdentifierExpr id => typeMapper.MapTypeName(id.Name, symbols),
+            GenericRefExpr gen => $"{typeMapper.MapTypeName(gen.Name, symbols)}<{string.Join(", ", gen.TypeArgs.OfType<TypeRefArg>().Select(a => typeMapper.MapType(a.Type, symbols)))}>",
+            _ => "object"
+        };
+        var fields = init.Fields.Select(f => $"{typeMapper.EscapeIdentifier(f.Field)} = {Emit(f.Value, scope, symbols)}");
+        return $"new {typeCs} {{ {string.Join(", ", fields)} }}";
+    }
+
     private string EmitImplConstruction(ImplRefExpr implRef, List<string> args, EmitterScope scope, ISymbolTable symbols)
     {
         string key = SymbolTable.ImplKey(implRef.ImplName, implRef.InterfaceType.Name);
@@ -211,7 +211,11 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             AppendCapabilityArgs(implDecl.UsesDependencies, args, scope);
 
         string className = typeMapper.GetImplClassName(implRef.ImplName, implRef.InterfaceType.Name);
-        return $"new {className}({string.Join(", ", args)})";
+        var rawTypeArgs = (implRef.TypeArgs ?? implRef.InterfaceType.TypeArgs).OfType<TypeRefArg>().ToList();
+        string typeArgsSuffix = rawTypeArgs.Count > 0
+            ? $"<{string.Join(", ", rawTypeArgs.Select(a => typeMapper.MapType(a.Type, symbols)))}>"
+            : "";
+        return $"new {className}{typeArgsSuffix}({string.Join(", ", args)})";
     }
 
     private string EmitFunctionCall(FunctionDecl fnDecl, List<string> args, EmitterScope scope, string? qualifier)
@@ -226,16 +230,30 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         if (targetType == "string")
             return _stringEmitter.EmitInstanceCall(targetCs, ma.MemberName, args);
 
+        if (targetType == "RawArray")
+            return EmitRawArrayCall(targetCs, ma.MemberName, args);
+
         if (targetType is not null && symbols.FindMethod(targetType, ma.MemberName) is { } method)
             AppendCapabilityArgs(method.WithCapabilities, args, scope);
 
         return $"{targetCs}.{typeMapper.EscapeIdentifier(ma.MemberName)}({string.Join(", ", args)})";
     }
 
+    private static string EmitRawArrayCall(string targetCs, string methodName, List<string> args) => methodName switch
+    {
+        "length" => $"({targetCs}).Length",
+        "get" => $"({targetCs})[{args[0]}]",
+        "set" => $"({targetCs})[{args[0]}] = {args[1]}",
+        _ => throw new NotSupportedException($"Unsupported RawArray.{methodName} method.")
+    };
+
     private string EmitStaticCall(StaticAccessExpr sa, List<string> args, EmitterScope scope, ISymbolTable symbols)
     {
         if (sa.Target is IdentifierExpr { Name: "String" })
             return _stringEmitter.EmitStaticCall(sa.MemberName, args);
+
+        if (sa.Target is IdentifierExpr { Name: "RawArrays" })
+            return EmitRawArraysCall(sa, args, symbols);
 
         if (sa.Target is IdentifierExpr libId && symbols.Libraries.TryGetValue(libId.Name, out var lib))
         {
@@ -248,6 +266,29 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         }
 
         return $"{Emit(sa.Target, scope, symbols)}.{typeMapper.EscapeIdentifier(sa.MemberName)}({string.Join(", ", args)})";
+    }
+
+    private string EmitRawArraysCall(StaticAccessExpr sa, List<string> args, ISymbolTable symbols)
+    {
+        var elemType = ResolveStaticTypeArg(sa, symbols);
+        return sa.MemberName switch
+        {
+            "alloc" => $"new {typeMapper.MapShardType(elemType.AsNullable(), symbols)}[{args[0]}]",
+            "filled" => $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FillArray<{typeMapper.MapShardType(elemType, symbols)}>({args[0]}, {args[1]})",
+            "copy" => $"global::System.Array.Copy({args[0]}, {args[1]}, {args[2]}, {args[3]}, {args[4]})",
+            _ => throw new NotSupportedException($"Unsupported RawArrays::{sa.MemberName} method.")
+        };
+    }
+
+    private static ShardType ResolveStaticTypeArg(StaticAccessExpr sa, ISymbolTable symbols)
+    {
+        if (symbols.GetStaticCallTypeArgs(sa) is [var resolved, ..])
+            return resolved;
+
+        if (sa.TypeArgs is [TypeRefArg arg, ..])
+            return ShardType.FromTypeRef(arg.Type, symbols);
+
+        return ShardType.Unknown;
     }
 
     private void AppendCapabilityArgs(IReadOnlyList<CapabilityRequirement> requirements, List<string> args, EmitterScope scope)

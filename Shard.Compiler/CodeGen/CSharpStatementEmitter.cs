@@ -32,11 +32,13 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
     {
         var scope = BuildFunctionScope(fn, parentScope, symbols);
         string ret = _typeMapper.MapType(fn.ReturnType, symbols);
+        string typeParams = CSharpTypeMapper.FormatTypeParams(fn.TypeParams);
+        string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(fn.TypeParams, symbols) : "";
         string ps = _typeMapper.FormatMethodParams(fn, symbols);
         string mods = $"{(isPublic ? "public " : "")}{(isStatic ? "static " : "")}";
 
         AppendIndent(output, indent);
-        output.AppendLine($"{mods}{ret} {_typeMapper.EscapeIdentifier(fn.Name)}({ps})");
+        output.AppendLine($"{mods}{ret} {_typeMapper.EscapeIdentifier(fn.Name)}{typeParams}({ps}){constraints}");
         EmitFunctionBody(output, fn, ret, scope, symbols, implEmitter, context, indent);
         output.AppendLine();
     }

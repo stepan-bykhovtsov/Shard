@@ -38,6 +38,9 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         foreach (var iface in symbols.Interfaces.Values)
             EmitInterface(sb, iface, symbols);
 
+        foreach (var data in symbols.DataTypes.Values)
+            EmitDataDecl(sb, data, symbols);
+
         foreach (var err in symbols.Errors.Values)
             EmitErrorDecl(sb, err, symbols);
 
@@ -56,16 +59,37 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
     private void EmitInterface(StringBuilder sb, InterfaceDecl iface, ISymbolTable symbols)
     {
+        if (iface.Name is "RawArray" or "RawArrays")
+            return;
+
+        string typeParams = CSharpTypeMapper.FormatTypeParams(iface.TypeParams);
+        string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(iface.TypeParams, symbols) : "";
         var bases = iface.BaseInterfaces.Count > 0
             ? " : " + string.Join(", ", iface.BaseInterfaces.Select(b => _typeMapper.MapType(b, symbols)))
             : "";
 
-        sb.AppendLine($"public interface {_typeMapper.EscapeIdentifier(iface.Name)}{bases}");
+        sb.AppendLine($"public interface {_typeMapper.EscapeIdentifier(iface.Name)}{typeParams}{bases}{constraints}");
         sb.AppendLine("{");
 
         foreach (var member in iface.Members)
             EmitInterfaceMember(sb, member, symbols);
 
+        sb.AppendLine("}");
+        sb.AppendLine();
+    }
+
+    private void EmitDataDecl(StringBuilder sb, DataDecl data, ISymbolTable symbols)
+    {
+        string typeParams = CSharpTypeMapper.FormatTypeParams(data.TypeParams);
+        string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(data.TypeParams, symbols) : "";
+        sb.AppendLine($"public sealed class {_typeMapper.EscapeIdentifier(data.Name)}{typeParams}{constraints}");
+        sb.AppendLine("{");
+        foreach (var field in data.Fields)
+        {
+            string csType = _typeMapper.MapType(field.Type, symbols);
+            string csName = _typeMapper.EscapeIdentifier(field.Name);
+            sb.AppendLine($"    public {csType} {csName} {{ get; set; }} = {_typeMapper.DefaultValueFor(field.Type.Name)};");
+        }
         sb.AppendLine("}");
         sb.AppendLine();
     }
@@ -123,7 +147,9 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         {
             case MemberMethodDecl mm:
                 var m = mm.Method;
-                sb.AppendLine($"    {_typeMapper.MapType(m.ReturnType, symbols)} {_typeMapper.EscapeIdentifier(m.Name)}({_typeMapper.FormatMethodParams(m, symbols)});");
+                string mTypeParams = CSharpTypeMapper.FormatTypeParams(m.TypeParams);
+                string mConstraints = _typeMapper is CSharpTypeMapper mTm ? mTm.FormatTypeConstraints(m.TypeParams, symbols) : "";
+                sb.AppendLine($"    {_typeMapper.MapType(m.ReturnType, symbols)} {_typeMapper.EscapeIdentifier(m.Name)}{mTypeParams}({_typeMapper.FormatMethodParams(m, symbols)}){mConstraints};");
                 break;
 
             case MemberFieldDecl mf:

@@ -51,6 +51,13 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                           {
                               public static T __ShardPanic<T>(object? message) =>
                                   throw new ShardPanicException(message?.ToString() ?? "panic");
+
+                              public static T[] __FillArray<T>(int size, T value)
+                              {
+                                  var arr = new T[size];
+                                  global::System.Array.Fill(arr, value);
+                                  return arr;
+                              }
                           }
 
                           """);

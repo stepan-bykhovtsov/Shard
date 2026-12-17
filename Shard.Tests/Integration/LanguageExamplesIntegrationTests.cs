@@ -898,14 +898,16 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void ArrayLiteral_And_UserStringSnippet_CompileAndRun()
+    public void UserStringSnippet_WithRawArray_CompileAndRun()
     {
         const string source = """
             fun main(System sys) {
                 use sys.console
                 val n = String::parseInt("42") ?: 0
                 val text = String::fromInt(n)
-                val joined = String::join(", ", ["a", "b"])
+                mut val parts = RawArrays::filled(2, "a")
+                parts.set(1, "b")
+                val joined = String::join(", ", parts)
                 Console.writeLine(text)
                 Console.writeLine(joined)
             }
@@ -913,6 +915,48 @@ public sealed class LanguageExamplesIntegrationTests
 
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("42\na, b\n", output);
+    }
+
+    [Fact]
+    public void Generics_Interface_Data_Impl_And_Constraints_CompileAndRun()
+    {
+        const string source = """
+            interface Printable {
+                fun format() -> string
+            }
+
+            Tag:Printable(string label) {
+                fun format() -> string = "[{label}]"
+            }
+
+            data Pair<A, B> {
+                A first
+                B second
+            }
+
+            interface Box<T:Printable> {
+                fun read() -> T
+                fun describe() -> string
+            }
+
+            Holder<T:Printable>:Box<T>(T item) {
+                fun read() -> T = item
+                fun describe() -> string = item.format()
+            }
+
+            fun render<T:Printable>(T value) -> string = value.format()
+
+            fun main(System sys) -> void {
+                use sys.console
+                val p = Pair<int, string>::{ first = 7, second = "shard" }
+                val tag = Tag:Printable("ok")
+                val box = Holder<Printable>:Box<Printable>(tag)
+                ConsoleOutput.writeLine("{p.first}:{p.second}:{box.describe()}:{render(tag)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("7:shard:[ok]:[ok]\n", output);
     }
 
     [Fact]
@@ -949,5 +993,33 @@ public sealed class LanguageExamplesIntegrationTests
 
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("sum=7,mul=13\n", output);
+    }
+
+    [Fact]
+    public void Stl_RawArrays_And_RawArray_CompileAndRun()
+    {
+        const string source = """
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut val nums = RawArrays::alloc<int>(3)
+                nums.set(0, 10)
+                nums.set(2, 30)
+                val n0 = nums.get(0) ?: -1
+                val n1IsNull = nums.get(1) is null
+                val n2 = nums.get(2) ?: -1
+
+                mut val src = RawArrays::filled(2, "ok")
+                mut val dst = RawArrays::filled<string>(3, "init")
+                val roSrc = src
+                RawArrays::copy(roSrc, 0, dst, 1, 2)
+
+                ConsoleOutput.writeLine("{nums.length()}:{n0}:{n1IsNull}:{n2}")
+                ConsoleOutput.writeLine("{dst.length()}:{dst.get(0)}:{dst.get(1)}:{dst.get(2)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("3:10:True:30\n3:init:ok:ok\n", output);
     }
 }

@@ -1,0 +1,19 @@
+﻿interface RawArray<T> {
+    fun length() -> int
+    fun get(int index) -> T
+    mut fun set(int index, T value) -> void
+}
+
+library interface RawArrays {
+    fun alloc<T>(int size) -> mut RawArray<T?>
+
+    fun filled<T>(int size, T value) -> mut RawArray<T>
+
+    fun copy<T>(
+        RawArray<T> src,
+        int srcIndex,
+        mut RawArray<T> dst,
+        int dstIndex,
+        int count
+    ) -> void
+}

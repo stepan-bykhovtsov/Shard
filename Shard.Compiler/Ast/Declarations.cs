@@ -6,7 +6,8 @@ public sealed record InterfaceDecl(
     string Name,
     bool IsLibrary,
     List<TypeRef> BaseInterfaces,
-    List<MemberDecl> Members) : TopLevelDecl;
+    List<MemberDecl> Members,
+    List<TypeParameter>? TypeParams = null) : TopLevelDecl;
 
 public sealed record LibraryDecl(
     string Name,
@@ -15,7 +16,8 @@ public sealed record LibraryDecl(
 
 public sealed record DataDecl(
     string Name,
-    List<FieldDecl> Fields) : TopLevelDecl;
+    List<FieldDecl> Fields,
+    List<TypeParameter>? TypeParams = null) : TopLevelDecl;
 
 public sealed record ErrorDecl(
     string Name,
@@ -37,7 +39,8 @@ public sealed record ImplementationDecl(
     TypeRef InterfaceType,
     List<Parameter> ConstructorParams,
     List<CapabilityRequirement> UsesDependencies,
-    List<MemberDecl> Members) : TopLevelDecl;
+    List<MemberDecl> Members,
+    List<TypeParameter>? TypeParams = null) : TopLevelDecl;
 
 public sealed record TestDecl(
     string Name,
@@ -58,7 +61,8 @@ public sealed record FunctionDecl(
     List<Parameter> Parameters,
     List<CapabilityRequirement> WithCapabilities,
     FunctionBody? Body,
-    bool IsMutable = false) : TopLevelDecl;
+    bool IsMutable = false,
+    List<TypeParameter>? TypeParams = null) : TopLevelDecl;
 
 public abstract record FunctionBody : AstNode;
 public sealed record BlockBody(BlockStmt Block) : FunctionBody;

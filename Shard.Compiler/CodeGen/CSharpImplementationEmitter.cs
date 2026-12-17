@@ -16,7 +16,8 @@ public sealed class CSharpImplementationEmitter(
         EmitImplementationClass(
             output,
             className,
-            impl.InterfaceType.Name,
+            impl.InterfaceType,
+            impl.TypeParams,
             impl.ConstructorParams,
             impl.UsesDependencies,
             captured: [],
@@ -38,7 +39,8 @@ public sealed class CSharpImplementationEmitter(
         EmitImplementationClass(
             context.AnonymousClasses,
             className,
-            interfaceName,
+            new TypeRef(interfaceName, []),
+            typeParams: null,
             ctorParams: [],
             usesDeps: [],
             captured: captured,
@@ -53,7 +55,8 @@ public sealed class CSharpImplementationEmitter(
     private void EmitImplementationClass(
         StringBuilder targetSb,
         string className,
-        string interfaceName,
+        TypeRef interfaceType,
+        IReadOnlyList<TypeParameter>? typeParams,
         IReadOnlyList<Parameter> ctorParams,
         IReadOnlyList<CapabilityRequirement> usesDeps,
         IReadOnlyList<CapturedVar> captured,
@@ -63,8 +66,11 @@ public sealed class CSharpImplementationEmitter(
     {
         var sb = new StringBuilder();
         var classScope = new EmitterScope { IsMemberScope = true };
+        string interfaceName = interfaceType.Name;
+        string typeParamList = CSharpTypeMapper.FormatTypeParams(typeParams);
+        string constraints = typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(typeParams, symbols) : "";
 
-        sb.AppendLine($"internal sealed class {className} : {typeMapper.EscapeIdentifier(interfaceName)}");
+        sb.AppendLine($"internal sealed class {className}{typeParamList} : {typeMapper.MapType(interfaceType, symbols)}{constraints}");
         sb.AppendLine("{");
 
         var allCtorParams = EmitConstructorFields(sb, ctorParams, usesDeps, captured, classScope, symbols);

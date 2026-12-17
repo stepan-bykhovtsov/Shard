@@ -205,7 +205,7 @@ public sealed class StatementAnalyzer(
             diagnostics.Error($"Cannot iterate over nullable value '{collType.DisplayName}'.");
 
         var loopScope = scope.CreateChild();
-        var elemType = collType is ShardType.NamedType { Name: "List", TypeArgs: [var innerType] }
+        var elemType = collType is ShardType.NamedType { Name: "RawArray", TypeArgs: [var innerType] }
             ? innerType
             : ShardType.Unknown;
         loopScope.SetLocal(forIn.VarName, elemType);

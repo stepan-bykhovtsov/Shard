@@ -51,7 +51,8 @@ public abstract record ShardType
         string ImplName,
         string InterfaceName,
         bool IsNullable = false,
-        bool IsMutable = false) : ShardType;
+        bool IsMutable = false,
+        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType;
     public sealed record ErrorUnionType(ShardType ValueType, string ErrorTypeName) : ShardType;
     public sealed record ErrorFamilyType(string Name) : ShardType;
     public sealed record ErrorVariantType(string ErrorName, string VariantName) : ShardType;
@@ -68,8 +69,13 @@ public abstract record ShardType
         IReadOnlyList<ShardType>? typeArgs = null) =>
         name == "void" && !isNullable ? Void : new NamedType(name, isNullable, isMutable, typeArgs);
 
-    public static ShardType Impl(string implName, string interfaceName, bool isNullable = false, bool isMutable = false) =>
-        new ImplType(implName, interfaceName, isNullable, isMutable);
+    public static ShardType Impl(
+        string implName,
+        string interfaceName,
+        bool isNullable = false,
+        bool isMutable = false,
+        IReadOnlyList<ShardType>? typeArgs = null) =>
+        new ImplType(implName, interfaceName, isNullable, isMutable, typeArgs);
 
     public static ShardType ErrorUnion(ShardType valueType, string errorTypeName) =>
         new ErrorUnionType(valueType, errorTypeName);

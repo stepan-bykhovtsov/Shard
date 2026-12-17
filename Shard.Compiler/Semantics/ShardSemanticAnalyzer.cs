@@ -154,6 +154,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
 
     private void AnalyzeInterfaceDecl(InterfaceDecl iface, IDiagnosticSink diagnostics)
     {
+        ValidateTypeParameters(iface.TypeParams, diagnostics);
         foreach (var member in iface.Members)
         {
             switch (member)
@@ -174,11 +175,24 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
 
     private void AnalyzeDataDecl(DataDecl data, IDiagnosticSink diagnostics)
     {
+        ValidateTypeParameters(data.TypeParams, diagnostics);
         foreach (var field in data.Fields)
         {
             if (field.IsInner)
                 diagnostics.Error($"Modifier 'inner' is not allowed on field '{field.Name}' in data type '{data.Name}'.");
             TypeCompatibility.ValidateTypeRef(field.Type, _symbols, diagnostics);
+        }
+    }
+
+    private void ValidateTypeParameters(IReadOnlyList<TypeParameter>? typeParams, IDiagnosticSink diagnostics)
+    {
+        if (typeParams is null)
+            return;
+
+        foreach (var tp in typeParams)
+        {
+            if (tp.Constraint is { } constraint && !_symbols.Interfaces.ContainsKey(constraint.Name))
+                diagnostics.Error($"Constraint '{constraint.Name}' on type parameter '{tp.Name}' must be a known interface.");
         }
     }
 

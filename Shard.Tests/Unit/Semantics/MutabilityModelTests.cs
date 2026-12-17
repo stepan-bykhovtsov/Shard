@@ -312,4 +312,62 @@ public sealed class MutabilityModelTests
 
         Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error);
     }
+
+    [Fact]
+    public void RawArray_EnforcesMut_OnSet_And_CopyDst()
+    {
+        var diags = Analyze("""
+            interface RawArray<T> {
+                fun length() -> int
+                fun get(int index) -> T
+                mut fun set(int index, T value) -> void
+            }
+
+            library interface RawArrays {
+                fun alloc<T>(int size) -> mut RawArray<T?>
+                fun filled<T>(int size, T value) -> mut RawArray<T>
+                fun copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void
+            }
+
+            fun run() -> void {
+                val ro = RawArrays::filled<int>(2, 1)
+                ro.set(0, 2)
+                RawArrays::copy(ro, 0, ro, 0, 1)
+            }
+            """);
+
+        Assert.Equal(2, diags.Count(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains(diags, d => d.Message.Contains("Cannot call 'mut fun set' on read-only 'RawArray<int>'"));
+        Assert.Contains(diags, d => d.Message.Contains("expects 'mut RawArray<int>', got 'RawArray<int>'"));
+    }
+
+    [Fact]
+    public void GenericConstraint_RejectsNonConformingTypeArgument()
+    {
+        var diags = Analyze("""
+            interface Printable {
+                fun format() -> string
+            }
+
+            data Pair<T:Printable> {
+                T value
+            }
+
+            interface Box<T:Printable> {
+                fun get() -> T
+            }
+
+            Holder<T:Printable>:Box<T>(T v) {
+                fun get() -> T = v
+            }
+
+            fun run() -> void {
+                val p = Pair<int>::{ value = 1 }
+                val b = Holder<int>:Box<int>(1)
+            }
+            """);
+
+        Assert.Equal(2, diags.Count(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.All(diags, d => Assert.Contains("does not satisfy constraint 'Printable'", d.Message));
+    }
 }

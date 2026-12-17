@@ -68,7 +68,8 @@ internal static class ReturnValidator
         IReadOnlyList<Expr> arguments,
         IReadOnlyList<ShardType> argumentTypes,
         ISymbolTable symbols,
-        IDiagnosticSink diagnostics)
+        IDiagnosticSink diagnostics,
+        IReadOnlyDictionary<string, ShardType>? typeMap = null)
     {
         if (arguments.Count != parameters.Count)
         {
@@ -79,6 +80,8 @@ internal static class ReturnValidator
         for (int i = 0; i < parameters.Count; i++)
         {
             var expectedType = ShardType.FromTypeRef(parameters[i].Type, symbols);
+            if (typeMap is { Count: > 0 })
+                expectedType = GenericTypeSubstitution.Substitute(expectedType, typeMap);
             if (!TypeCompatibility.IsAssignable(argumentTypes[i], expectedType, symbols))
                 diagnostics.Error($"Argument {i + 1} of {targetDisplay} expects '{expectedType.DisplayName}', got '{argumentTypes[i].DisplayName}'.");
         }

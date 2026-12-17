@@ -10,8 +10,8 @@ internal static class StringBuiltins
     private static readonly TypeRef CharType = Type("char");
     private static readonly TypeRef CharNullableType = Type("char", isNullable: true);
     private static readonly TypeRef StringType = Type("string");
-    private static readonly TypeRef ListCharType = ListOf(CharType);
-    private static readonly TypeRef ListStringType = ListOf(StringType);
+    private static readonly TypeRef ListCharType = RawArrayOf(CharType);
+    private static readonly TypeRef ListStringType = RawArrayOf(StringType);
 
     public static readonly IReadOnlyDictionary<string, FunctionDecl> InstanceMethods =
         new Dictionary<string, FunctionDecl>
@@ -53,8 +53,8 @@ internal static class StringBuiltins
     private static TypeRef Type(string name, bool isNullable = false) =>
         new(name, [], IsNullable: isNullable);
 
-    private static TypeRef ListOf(TypeRef elementType) =>
-        new("List", [new TypeRefArg(elementType)]);
+    private static TypeRef RawArrayOf(TypeRef elementType) =>
+        new("RawArray", [new TypeRefArg(elementType)]);
 
     private static Parameter Param(string name, TypeRef type) =>
         new(type, name);

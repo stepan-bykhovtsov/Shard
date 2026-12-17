@@ -15,6 +15,7 @@ public sealed class SymbolTable : ISymbolTable
     public Dictionary<Expr, ShardType> ExprTypes { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<OrElseExpr, OrElseResolution> OrElseResolutions { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<IdentifierExpr, ShardType> NarrowedIdentifiers { get; } = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<StaticAccessExpr, IReadOnlyList<ShardType>> StaticCallTypeArgs { get; } = new(ReferenceEqualityComparer.Instance);
 
     IReadOnlyDictionary<string, InterfaceDecl> ISymbolTable.Interfaces => Interfaces;
     IReadOnlyDictionary<string, LibraryDecl> ISymbolTable.Libraries => Libraries;
@@ -25,6 +26,7 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlyDictionary<Expr, ShardType> ISymbolTable.ExprTypes => ExprTypes;
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> ISymbolTable.OrElseResolutions => OrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> ISymbolTable.NarrowedIdentifiers => NarrowedIdentifiers;
+    IReadOnlyDictionary<StaticAccessExpr, IReadOnlyList<ShardType>> ISymbolTable.StaticCallTypeArgs => StaticCallTypeArgs;
 
     private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
 
@@ -51,6 +53,7 @@ public sealed class SymbolTable : ISymbolTable
         ExprTypes.Clear();
         OrElseResolutions.Clear();
         NarrowedIdentifiers.Clear();
+        StaticCallTypeArgs.Clear();
     }
 
     internal void RecordExprType(Expr expr, ShardType type) => ExprTypes[expr] = type;
@@ -58,6 +61,8 @@ public sealed class SymbolTable : ISymbolTable
     internal void RecordOrElseResolution(OrElseExpr expr, OrElseResolution resolution) => OrElseResolutions[expr] = resolution;
 
     internal void RecordNarrowedIdentifier(IdentifierExpr id, ShardType narrowedType) => NarrowedIdentifiers[id] = narrowedType;
+
+    internal void RecordStaticCallTypeArgs(StaticAccessExpr sa, IReadOnlyList<ShardType> typeArgs) => StaticCallTypeArgs[sa] = typeArgs;
 
     public void Register(CompilationUnit unit)
     {
@@ -90,7 +95,6 @@ public sealed class SymbolTable : ISymbolTable
 
     public bool IsKnownType(string typeName) =>
         Primitives.Contains(typeName)
-        || typeName == "List"
         || Interfaces.ContainsKey(typeName)
         || DataTypes.ContainsKey(typeName)
         || Errors.ContainsKey(typeName)

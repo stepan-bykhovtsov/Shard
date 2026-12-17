@@ -234,7 +234,14 @@ public sealed class ExpressionParser(
             return new TypedObjectInitExpr(target, ParseObjectInitializerFields(tokens, statements));
 
         string member = tokens.Consume(TokenKind.Identifier, "Expected static member name").Lexeme;
-        return new StaticAccessExpr(target, member);
+        List<TypeArg>? typeArgs = null;
+        if (tokens.Check(TokenKind.Less) && LooksLikeGenericArgs(tokens))
+        {
+            tokens.Advance();
+            typeArgs = typeParser.ParseTypeArgs(tokens);
+        }
+
+        return new StaticAccessExpr(target, member, typeArgs);
     }
 
     private CallExpr ParseCallPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
@@ -348,7 +355,10 @@ public sealed class ExpressionParser(
         if (LooksLikeGenericArgs(tokens))
         {
             tokens.Advance();
-            return new GenericRefExpr(name, typeParser.ParseTypeArgs(tokens));
+            var typeArgs = typeParser.ParseTypeArgs(tokens);
+            if (tokens.Match(TokenKind.Colon))
+                return new ImplRefExpr(name, typeParser.ParsePrimaryTypeRef(tokens), typeArgs);
+            return new GenericRefExpr(name, typeArgs);
         }
 
         return new IdentifierExpr(name);
@@ -430,5 +440,5 @@ public sealed class ExpressionParser(
 
     private static bool LooksLikeGenericArgs(ITokenStream tokens) =>
         ParsingHelpers.TryFindClosingGenericBracket(tokens, 0, out int closingOffset)
-        && tokens.Peek(closingOffset + 1).Kind is TokenKind.LParen or TokenKind.DoubleColon;
+        && tokens.Peek(closingOffset + 1).Kind is TokenKind.LParen or TokenKind.DoubleColon or TokenKind.Colon;
 }

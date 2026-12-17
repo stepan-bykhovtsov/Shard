@@ -15,5 +15,7 @@ public sealed record TypeRef(
     bool IsMutable = false,
     TypeRef? ErrorType = null) : AstNode;
 
+public sealed record TypeParameter(string Name, TypeRef? Constraint = null) : AstNode;
+
 public sealed record Parameter(TypeRef Type, string? Name) : AstNode;
 public sealed record CapabilityRequirement(TypeRef Type, string? Alias, bool IsInner = false) : AstNode;

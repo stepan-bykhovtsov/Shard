@@ -1,8 +1,15 @@
-﻿fun main(System sys) {
+﻿fun rawDemo() -> int? {
+    // buf имеет тип mut RawArray<int?>
+    mut val buf = RawArrays::alloc<int>(4)
+    buf.set(0, 42)
+    buf.set(1, 99)
+
+    // Апкаст в read-only: set больше нельзя вызвать
+    val RawArray<int?> view = buf
+    return view.get(1)
+}
+
+fun main(System sys) {
     use sys.console
-    val n = String::parseInt("42") ?: 0
-    val text = String::fromInt(n)
-    val joined = String::join(", ", ["a", "b"])
-    Console.writeLine(text)
-    Console.writeLine(joined)
+    Console.writeLine(String::fromInt(rawDemo() ?: -1))
 }

@@ -14,6 +14,7 @@ public sealed class SemanticScope
     private readonly Dictionary<string, bool> _isVarBindings = new();
     private readonly Dictionary<string, bool> _isInnerBindings = new();
     private readonly Dictionary<string, bool> _isMemberField = new();
+    private readonly Dictionary<string, TypeParameter> _typeParams = new();
 
     public Dictionary<string, string> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; }
@@ -40,7 +41,19 @@ public sealed class SemanticScope
         ErrorVarType = parent.ErrorVarType;
         IsInsideImpl = parent.IsInsideImpl;
         IsInsideMutableMethod = parent.IsInsideMutableMethod;
+        foreach (var kv in parent._typeParams)
+            _typeParams[kv.Key] = kv.Value;
     }
+
+    internal void AddTypeParams(IReadOnlyList<TypeParameter>? typeParams)
+    {
+        if (typeParams is null) return;
+        foreach (var tp in typeParams)
+            _typeParams[tp.Name] = tp;
+    }
+
+    internal TypeParameter? LookupTypeParam(string name) =>
+        _typeParams.GetValueOrDefault(name) ?? _parent?.LookupTypeParam(name);
 
     public SemanticScope CreateChild() => new(this);
 
