@@ -1,0 +1,37 @@
+﻿interface Iterator<T> {
+    fun hasNext() -> bool
+    mut fun next() -> T
+}
+
+interface Iterable<T> {
+    fun iterator() -> mut Iterator<T>
+}
+
+interface Sized {
+    fun size() -> int
+    fun isEmpty() -> bool
+}
+
+interface Eq<T> {
+    fun eq(T a, T b) -> bool
+}
+
+interface Hash<T> {
+    fun hash(T value) -> int
+}
+
+interface Ord<T> {
+    fun compare(T a, T b) -> int
+}
+
+interface Display<T> {
+    fun display(T value) -> string
+}
+
+interface Collection<T> : Iterable<T>, Sized {
+    fun contains(T item) with Eq<T> -> bool
+}
+
+interface Indexed<T> {
+    fun get(int index) -> T?
+}

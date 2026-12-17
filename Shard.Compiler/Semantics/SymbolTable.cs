@@ -16,6 +16,9 @@ public sealed class SymbolTable : ISymbolTable
     public Dictionary<OrElseExpr, OrElseResolution> OrElseResolutions { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<IdentifierExpr, ShardType> NarrowedIdentifiers { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<StaticAccessExpr, IReadOnlyList<ShardType>> StaticCallTypeArgs { get; } = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<CallExpr, IReadOnlyList<ShardType>> CallTypeArgs { get; } = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<BinaryExpr, EqualityResolution> EqualityResolutions { get; } = new(ReferenceEqualityComparer.Instance);
+    public HashSet<string> UsedAmbientKeys { get; } = new();
 
     IReadOnlyDictionary<string, InterfaceDecl> ISymbolTable.Interfaces => Interfaces;
     IReadOnlyDictionary<string, LibraryDecl> ISymbolTable.Libraries => Libraries;
@@ -27,6 +30,9 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> ISymbolTable.OrElseResolutions => OrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> ISymbolTable.NarrowedIdentifiers => NarrowedIdentifiers;
     IReadOnlyDictionary<StaticAccessExpr, IReadOnlyList<ShardType>> ISymbolTable.StaticCallTypeArgs => StaticCallTypeArgs;
+    IReadOnlyDictionary<CallExpr, IReadOnlyList<ShardType>> ISymbolTable.CallTypeArgs => CallTypeArgs;
+    IReadOnlyDictionary<BinaryExpr, EqualityResolution> ISymbolTable.EqualityResolutions => EqualityResolutions;
+    IReadOnlySet<string> ISymbolTable.UsedAmbientKeys => UsedAmbientKeys;
 
     private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
 
@@ -54,6 +60,9 @@ public sealed class SymbolTable : ISymbolTable
         OrElseResolutions.Clear();
         NarrowedIdentifiers.Clear();
         StaticCallTypeArgs.Clear();
+        CallTypeArgs.Clear();
+        EqualityResolutions.Clear();
+        UsedAmbientKeys.Clear();
     }
 
     internal void RecordExprType(Expr expr, ShardType type) => ExprTypes[expr] = type;
@@ -63,6 +72,12 @@ public sealed class SymbolTable : ISymbolTable
     internal void RecordNarrowedIdentifier(IdentifierExpr id, ShardType narrowedType) => NarrowedIdentifiers[id] = narrowedType;
 
     internal void RecordStaticCallTypeArgs(StaticAccessExpr sa, IReadOnlyList<ShardType> typeArgs) => StaticCallTypeArgs[sa] = typeArgs;
+
+    internal void RecordCallTypeArgs(CallExpr call, IReadOnlyList<ShardType> typeArgs) => CallTypeArgs[call] = typeArgs;
+
+    internal void RecordEqualityResolution(BinaryExpr bin, EqualityResolution resolution) => EqualityResolutions[bin] = resolution;
+
+    internal void RecordUsedAmbientKey(string key) => UsedAmbientKeys.Add(key);
 
     public void Register(CompilationUnit unit)
     {
@@ -128,9 +143,43 @@ public sealed class SymbolTable : ISymbolTable
     {
         foreach (var part in GetInterfaceClosure(interfaceName))
         {
-            if (Interfaces.TryGetValue(part, out var decl) && decl.BaseInterfaces.Count == 0)
+            string baseName = StripGenericArgs(part);
+            if (Interfaces.TryGetValue(baseName, out var decl) && decl.BaseInterfaces.Count == 0)
                 yield return part;
         }
+    }
+
+    internal static string StripGenericArgs(string key)
+    {
+        int lt = key.IndexOf('<');
+        return lt > 0 ? key[..lt] : key;
+    }
+
+    internal static (string Name, List<string> Args) ParseGenericKey(string key)
+    {
+        int lt = key.IndexOf('<');
+        if (lt <= 0 || !key.EndsWith('>'))
+            return (key, []);
+
+        string name = key[..lt];
+        string inner = key[(lt + 1)..^1];
+        var args = new List<string>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < inner.Length; i++)
+        {
+            char c = inner[i];
+            if (c is '<' or '(') depth++;
+            else if (c is '>' or ')') depth--;
+            else if (c == ',' && depth == 0)
+            {
+                args.Add(inner[start..i].Trim());
+                start = i + 1;
+            }
+        }
+        if (start < inner.Length)
+            args.Add(inner[start..].Trim());
+        return (name, args);
     }
 
     public bool CanCastUp(string sourceType, string targetType)
@@ -138,11 +187,12 @@ public sealed class SymbolTable : ISymbolTable
         if (sourceType == targetType)
             return true;
 
+        string targetBase = StripGenericArgs(targetType);
         if (TryFindImplementation(sourceType, out var impl) && impl is not null)
-            return GetInterfaceClosure(impl.InterfaceType.Name).Contains(targetType);
+            return GetInterfaceClosure(impl.InterfaceType.Name).Select(StripGenericArgs).Contains(targetBase);
 
-        if (Interfaces.ContainsKey(sourceType) && Interfaces.ContainsKey(targetType))
-            return GetInterfaceClosure(sourceType).Contains(targetType);
+        if (Interfaces.ContainsKey(sourceType) && Interfaces.ContainsKey(targetBase))
+            return GetInterfaceClosure(sourceType).Select(StripGenericArgs).Contains(targetBase);
 
         return false;
     }
@@ -185,13 +235,48 @@ public sealed class SymbolTable : ISymbolTable
         return Implementations.TryGetValue(typeName, out impl);
     }
 
-    private void EnqueueBaseInterfaces(string interfaceName, Queue<string> queue)
+    private void EnqueueBaseInterfaces(string interfaceKey, Queue<string> queue)
     {
-        if (!Interfaces.TryGetValue(interfaceName, out var decl))
+        var (baseName, rawArgs) = ParseGenericKey(interfaceKey);
+        if (!Interfaces.TryGetValue(baseName, out var decl))
             return;
 
+        Dictionary<string, string>? paramMap = null;
+        if (decl.TypeParams is { Count: > 0 } typeParams && rawArgs.Count == typeParams.Count)
+        {
+            paramMap = new Dictionary<string, string>();
+            for (int i = 0; i < typeParams.Count; i++)
+                paramMap[typeParams[i].Name] = rawArgs[i];
+        }
+
         foreach (var baseRef in decl.BaseInterfaces)
-            queue.Enqueue(baseRef.Name);
+            queue.Enqueue(SubstituteBaseInterfaceKey(baseRef, paramMap));
+    }
+
+    private string SubstituteBaseInterfaceKey(TypeRef baseRef, IReadOnlyDictionary<string, string>? paramMap)
+    {
+        if (paramMap is null || baseRef.TypeArgs.Count == 0)
+            return ShardType.CapabilityKey(baseRef, this);
+
+        var formattedArgs = baseRef.TypeArgs
+            .OfType<TypeRefArg>()
+            .Select(a => SubstituteTypeRefText(a.Type, paramMap))
+            .ToList();
+        return formattedArgs.Count > 0
+            ? $"{baseRef.Name}<{string.Join(", ", formattedArgs)}>"
+            : baseRef.Name;
+    }
+
+    private static string SubstituteTypeRefText(TypeRef tr, IReadOnlyDictionary<string, string> paramMap)
+    {
+        if (tr.TypeArgs.Count == 0 && !tr.IsFunctionType && paramMap.TryGetValue(tr.Name, out var bound))
+            return tr.IsNullable && !bound.EndsWith('?') ? bound + "?" : bound;
+
+        if (tr.TypeArgs.Count == 0)
+            return tr.IsNullable ? tr.Name + "?" : tr.Name;
+
+        var args = tr.TypeArgs.OfType<TypeRefArg>().Select(a => SubstituteTypeRefText(a.Type, paramMap));
+        return $"{tr.Name}<{string.Join(", ", args)}>{(tr.IsNullable ? "?" : "")}";
     }
 
     private IEnumerable<T> GetAllInterfaceMembers<T>(
@@ -202,7 +287,7 @@ public sealed class SymbolTable : ISymbolTable
         var seen = new HashSet<string>();
         foreach (var ifaceName in GetInterfaceClosure(interfaceName))
         {
-            if (!Interfaces.TryGetValue(ifaceName, out var iface))
+            if (!Interfaces.TryGetValue(StripGenericArgs(ifaceName), out var iface))
                 continue;
 
             foreach (var item in SelectUniqueMembers(iface.Members, selector, getName, seen))

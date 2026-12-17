@@ -43,12 +43,11 @@ public sealed class StatementAnalyzer(
 
         TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics);
 
-        var initType = varDecl.Initializer is not null
-            ? expressions.AnalyzeShardType(varDecl.Initializer, scope, diagnostics)
-            : ShardType.Unknown;
-
         if (varDecl.ExplicitType is null)
         {
+            var initType = varDecl.Initializer is not null
+                ? expressions.AnalyzeShardType(varDecl.Initializer, scope, diagnostics)
+                : ShardType.Unknown;
             if (varDecl.IsMutable)
             {
                 if (varDecl.Initializer is not null && initType is not ShardType.UnknownType && !initType.IsMutableType)
@@ -63,8 +62,11 @@ public sealed class StatementAnalyzer(
         }
 
         var explicitType = ShardType.FromTypeRef(varDecl.ExplicitType, symbols);
-        if (varDecl.Initializer is not null && !TypeCompatibility.IsAssignable(initType, explicitType, symbols))
-            diagnostics.Error($"Cannot assign value of type '{initType.DisplayName}' to variable '{varDecl.Name}' of type '{explicitType.DisplayName}'.");
+        var explicitInitType = varDecl.Initializer is not null
+            ? expressions.AnalyzeShardTypeWithExpected(varDecl.Initializer, explicitType, scope, diagnostics)
+            : ShardType.Unknown;
+        if (varDecl.Initializer is not null && !TypeCompatibility.IsAssignable(explicitInitType, explicitType, symbols))
+            diagnostics.Error($"Cannot assign value of type '{explicitInitType.DisplayName}' to variable '{varDecl.Name}' of type '{explicitType.DisplayName}'.");
 
         scope.SetLocal(varDecl.Name, explicitType, isVar: varDecl.IsVar);
     }
@@ -72,7 +74,9 @@ public sealed class StatementAnalyzer(
     private void AnalyzeAssign(AssignStmt assign, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         var targetType = expressions.AnalyzeShardType(assign.Target, scope, diagnostics);
-        var valueType = expressions.AnalyzeShardType(assign.Value, scope, diagnostics);
+        var valueType = assign.Operator == "=" && targetType is not ShardType.UnknownType
+            ? expressions.AnalyzeShardTypeWithExpected(assign.Value, targetType, scope, diagnostics)
+            : expressions.AnalyzeShardType(assign.Value, scope, diagnostics);
 
         ValidateAssignTargetMutability(assign.Target, scope, diagnostics);
 
@@ -187,10 +191,22 @@ public sealed class StatementAnalyzer(
 
     private void AnalyzeForRange(ForStmt forRange, SemanticScope scope, IDiagnosticSink diagnostics)
     {
-        if (forRange.Range is not BinaryExpr { Operator: ".." })
+        if (forRange.Range is BinaryExpr { Operator: ".." } range)
+        {
+            var leftType = expressions.AnalyzeShardType(range.Left, scope, diagnostics);
+            var rightType = expressions.AnalyzeShardType(range.Right, scope, diagnostics);
+            var intType = ShardType.Named("int");
+            if (!TypeCompatibility.IsAssignable(leftType, intType, symbols))
+                diagnostics.Error($"Range start must be 'int', got '{leftType.DisplayName}'.");
+            if (!TypeCompatibility.IsAssignable(rightType, intType, symbols))
+                diagnostics.Error($"Range end must be 'int', got '{rightType.DisplayName}'.");
+        }
+        else
+        {
             diagnostics.Error("'for' range expression must use '..'.");
+            expressions.AnalyzeShardType(forRange.Range, scope, diagnostics);
+        }
 
-        expressions.AnalyzeShardType(forRange.Range, scope, diagnostics);
         var loopScope = scope.CreateChild();
         loopScope.SetLocal(forRange.VarName, ShardType.Named("int"));
         AnalyzeScopedStatement(forRange.Body, loopScope, diagnostics);
@@ -205,9 +221,12 @@ public sealed class StatementAnalyzer(
             diagnostics.Error($"Cannot iterate over nullable value '{collType.DisplayName}'.");
 
         var loopScope = scope.CreateChild();
-        var elemType = collType is ShardType.NamedType { Name: "RawArray", TypeArgs: [var innerType] }
-            ? innerType
-            : ShardType.Unknown;
+        var elemType = collType switch
+        {
+            ShardType.NamedType { Name: "RawArray", TypeArgs: [var innerType] } => innerType,
+            ShardType.NamedType { Name: "string" } => ShardType.Named("char"),
+            _ => ShardType.Unknown
+        };
         loopScope.SetLocal(forIn.VarName, elemType);
         AnalyzeScopedStatement(forIn.Body, loopScope, diagnostics);
     }
@@ -271,7 +290,10 @@ public sealed class StatementAnalyzer(
                 diagnostics))
             return;
 
-        scope.Capabilities.TryRevoke(revoke.TargetName, diagnostics.Error);
+        string capKey = revoke.TargetType is not null
+            ? ShardType.CapabilityKey(revoke.TargetType, symbols)
+            : revoke.TargetName;
+        scope.Capabilities.TryRevoke(capKey, diagnostics.Error);
     }
 
     private void AnalyzeUseStmt(UseStmt useStmt, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -288,29 +310,77 @@ public sealed class StatementAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (target is not IdentifierExpr ifaceId)
+        var ifaceType = target switch
+        {
+            IdentifierExpr id => new TypeRef(id.Name, []),
+            GenericRefExpr gen => new TypeRef(gen.Name, gen.TypeArgs),
+            _ => null
+        };
+        if (ifaceType is null)
         {
             diagnostics.Error("'use Interface { ... }' requires a valid interface name.");
             return;
         }
 
-        if (!CapabilityValidation.TryValidateInterface(
-                symbols,
-                ifaceId.Name,
-                $"Cannot 'use' library interface '{ifaceId.Name}'.",
-                "'use Interface { ... }' requires a valid interface name.",
-                diagnostics))
+        string? capKey = AnalyzeAnonymousImpl(
+            ifaceType,
+            members,
+            scope,
+            symbols,
+            implementations.Value,
+            diagnostics,
+            $"Cannot 'use' library interface '{ifaceType.Name}'.",
+            "'use Interface { ... }' requires a valid interface name.");
+        if (capKey is null)
             return;
 
+        scope.Capabilities.TryUse(symbols, capKey, isMutable: true, diagnostics.Error, diagnostics.Warning);
+    }
+
+    internal static string? AnalyzeAnonymousImpl(
+        TypeRef ifaceType,
+        List<MemberDecl> members,
+        SemanticScope scope,
+        ISymbolTable symbols,
+        IImplementationAnalyzer implementations,
+        IDiagnosticSink diagnostics,
+        string? libraryMessage = null,
+        string? unknownMessage = null)
+    {
+        string ifaceName = ifaceType.Name;
+        if (!CapabilityValidation.TryValidateInterface(
+                symbols,
+                ifaceName,
+                libraryMessage ?? $"Cannot instantiate library interface '{ifaceName}'.",
+                unknownMessage ?? $"Unknown interface '{ifaceName}'.",
+                diagnostics))
+        {
+            return null;
+        }
+
+        string capKey = ifaceName;
         var anonScope = scope.CreateChild();
-        implementations.Value.AnalyzeMembers(
-            $"anonymous:{ifaceId.Name}",
-            ifaceId.Name,
+        if (ifaceType.TypeArgs.Count > 0 && symbols.Interfaces.TryGetValue(ifaceName, out var ifaceDecl))
+        {
+            var resolvedArgs = ifaceType.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
+            if (ifaceDecl.TypeParams is { Count: > 0 } tp)
+            {
+                if (resolvedArgs.Count != tp.Count)
+                    diagnostics.Error($"Interface '{ifaceName}' expects {tp.Count} type argument(s), got {resolvedArgs.Count}.");
+                else
+                    GenericTypeSubstitution.ValidateConstraints(tp, resolvedArgs, symbols, diagnostics, $"anonymous '{ifaceName}'");
+            }
+            capKey = ShardType.Named(ifaceName, typeArgs: resolvedArgs).ToCapabilityKey();
+        }
+
+        implementations.AnalyzeMembers(
+            $"anonymous:{capKey}",
+            ifaceName,
             members,
             anonScope,
             diagnostics);
 
-        scope.Capabilities.TryUse(symbols, ifaceId.Name, isMutable: true, diagnostics.Error, diagnostics.Warning);
+        return capKey;
     }
 
     private void AnalyzeExpressionUse(Expr target, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -343,6 +413,30 @@ public sealed class StatementAnalyzer(
                 diagnostics))
             return;
 
-        scope.Capabilities.TryUse(symbols, ifaceType, isMutable: targetType.IsMutableType, diagnostics.Error, diagnostics.Warning);
+        string capKey = ResolveExpressionUseCapabilityKey(targetType, ifaceType, symbols);
+        scope.Capabilities.TryUse(symbols, capKey, isMutable: targetType.IsMutableType, diagnostics.Error, diagnostics.Warning);
+    }
+
+    internal static string ResolveExpressionUseCapabilityKey(ShardType targetType, string ifaceType, ISymbolTable symbols)
+    {
+        if (targetType is ShardType.NamedType n && n.Name == ifaceType)
+            return n.ToCapabilityKey();
+
+        if (targetType is ShardType.ImplType impl
+            && symbols.Implementations.TryGetValue(SymbolTable.ImplKey(impl.ImplName, impl.InterfaceName), out var implDecl))
+        {
+            if (impl.TypeArgs is { Count: > 0 } implArgs && implDecl.TypeParams is { Count: > 0 } implParams)
+            {
+                var typeMap = GenericTypeSubstitution.BuildTypeMap(implParams, implArgs);
+                var ifaceArgs = implDecl.InterfaceType.TypeArgs
+                    .OfType<TypeRefArg>()
+                    .Select(a => GenericTypeSubstitution.Substitute(ShardType.FromTypeRef(a.Type, symbols), typeMap))
+                    .ToList();
+                return ShardType.Named(ifaceType, typeArgs: ifaceArgs).ToCapabilityKey();
+            }
+            return ShardType.CapabilityKey(implDecl.InterfaceType, symbols);
+        }
+
+        return ifaceType;
     }
 }

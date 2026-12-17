@@ -51,6 +51,11 @@ public interface ICapabilityContainer
     void TryUse(ISymbolTable symbols, string keyInterface, bool isMutable, Action<string> error, Action<string> warn);
 
     /// <summary>
+    /// Seeds a built-in ambient capability in the root scope without marking it as declared in the current block.
+    /// </summary>
+    void SeedAmbient(ISymbolTable symbols, string keyInterface) { }
+
+    /// <summary>
     /// Revokes <paramref name="keyInterface"/> from the container and records its closure parts as revoked.
     /// Invokes <paramref name="error"/> if <paramref name="keyInterface"/> is only part of an active composite
     /// or is not present in the container at all.

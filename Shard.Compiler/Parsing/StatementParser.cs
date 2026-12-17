@@ -51,6 +51,9 @@ public sealed class StatementParser : IStatementParser
     public VarDeclStmt ParseValVarDecl(ITokenStream tokens) =>
         ParseValVarDecl(tokens, isInner: false);
 
+    public List<MemberDecl> ParseMemberBlock(ITokenStream tokens) =>
+        _declParser.Value.ParseMemberBlock(tokens);
+
     private VarDeclStmt ParseValVarDecl(ITokenStream tokens, bool isInner)
     {
         bool isMutPrefix = tokens.Match(TokenKind.KwMut);
@@ -88,7 +91,7 @@ public sealed class StatementParser : IStatementParser
         Stmt stmt = tokens.Advance().Kind switch
         {
             TokenKind.Ellipsis => new PlaceholderStmt(),
-            TokenKind.KwRevoke => new RevokeStmt(tokens.Consume(TokenKind.Identifier, "Expected capability name to revoke").Lexeme),
+            TokenKind.KwRevoke => ParseRevokeStmt(tokens),
             TokenKind.KwReturn => new ReturnStmt(tokens.IsStatementTerminator() ? null : _exprParser.ParseExpression(tokens, this)),
             TokenKind.KwBreak => new BreakStmt(),
             TokenKind.KwContinue => new ContinueStmt(),
@@ -145,10 +148,30 @@ public sealed class StatementParser : IStatementParser
         return new ExprStmt(expr);
     }
 
+    private RevokeStmt ParseRevokeStmt(ITokenStream tokens)
+    {
+        var targetType = _typeParser.ParsePrimaryTypeRef(tokens);
+        return new RevokeStmt(targetType.Name, targetType);
+    }
+
     private UseStmt ParseUseStmt(ITokenStream tokens)
     {
         tokens.Advance();
-        var target = _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
+        Expr target;
+        if (tokens.Check(TokenKind.Identifier)
+            && tokens.Peek(1).Kind == TokenKind.Less
+            && ParsingHelpers.TryFindClosingGenericBracket(tokens, 1, out int closingOffset)
+            && tokens.Peek(closingOffset + 1).Kind == TokenKind.LBrace)
+        {
+            string name = tokens.Advance().Lexeme;
+            tokens.Advance(); // '<'
+            var typeArgs = _typeParser.ParseTypeArgs(tokens);
+            target = new GenericRefExpr(name, typeArgs);
+        }
+        else
+        {
+            target = _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
+        }
         List<MemberDecl>? anonMembers = null;
 
         if (tokens.Check(TokenKind.LBrace))
@@ -278,6 +301,30 @@ public sealed class StatementParser : IStatementParser
 
     private static bool TrySkipPrimaryTypeRef(ITokenStream tokens, ref int offset)
     {
+        if (tokens.Peek(offset).Kind == TokenKind.LParen)
+        {
+            int depth = 1;
+            offset++;
+            while (depth > 0)
+            {
+                var k = tokens.Peek(offset).Kind;
+                if (k == TokenKind.EndOfFile) return false;
+                if (k == TokenKind.LParen) depth++;
+                else if (k == TokenKind.RParen) depth--;
+                offset++;
+            }
+
+            if (tokens.Peek(offset).Kind == TokenKind.Arrow)
+            {
+                offset++;
+                return TrySkipPrimaryTypeRef(tokens, ref offset);
+            }
+
+            if (tokens.Peek(offset).Kind == TokenKind.Question)
+                offset++;
+            return true;
+        }
+
         if (tokens.Peek(offset).Kind == TokenKind.KwMut)
             offset++;
 

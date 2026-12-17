@@ -13,7 +13,15 @@ public sealed record TypeRef(
     List<TypeArg> TypeArgs,
     bool IsNullable = false,
     bool IsMutable = false,
-    TypeRef? ErrorType = null) : AstNode;
+    TypeRef? ErrorType = null,
+    List<TypeRef>? FunctionParamTypes = null,
+    TypeRef? FunctionReturnType = null) : AstNode
+{
+    public bool IsFunctionType => FunctionParamTypes is not null && FunctionReturnType is not null;
+
+    public static TypeRef Function(List<TypeRef> paramTypes, TypeRef returnType, bool isNullable = false) =>
+        new("__fn", [], isNullable, IsMutable: false, ErrorType: null, FunctionParamTypes: paramTypes, FunctionReturnType: returnType);
+}
 
 public sealed record TypeParameter(string Name, TypeRef? Constraint = null) : AstNode;
 

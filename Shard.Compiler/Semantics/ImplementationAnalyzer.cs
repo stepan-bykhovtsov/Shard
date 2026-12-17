@@ -34,13 +34,22 @@ public sealed class ImplementationAnalyzer(
     public void AnalyzeImplementation(ImplementationDecl implementation, IDiagnosticSink diagnostics)
     {
         string interfaceName = implementation.InterfaceType.Name;
-        if (!symbols.Interfaces.ContainsKey(interfaceName))
+        if (!symbols.Interfaces.TryGetValue(interfaceName, out var ifaceDecl))
         {
             diagnostics.Error($"Unknown interface '{interfaceName}'.");
             return;
         }
 
-        var implScope = new SemanticScope(new CapabilityContainer()) { IsInsideImpl = true };
+        int expectedIfaceArgs = ifaceDecl.TypeParams?.Count ?? 0;
+        int actualIfaceArgs = implementation.InterfaceType.TypeArgs.OfType<TypeRefArg>().Count();
+        if (expectedIfaceArgs != actualIfaceArgs)
+        {
+            diagnostics.Error($"Interface '{interfaceName}' expects {expectedIfaceArgs} type argument(s), got {actualIfaceArgs}.");
+        }
+
+        var implCaps = new CapabilityContainer();
+        AmbientCapabilities.SeedDefaults(implCaps, symbols);
+        var implScope = new SemanticScope(implCaps) { IsInsideImpl = true };
         implScope.AddTypeParams(implementation.TypeParams);
         if (implementation.TypeParams is { Count: > 0 } implTypeParams)
         {
@@ -119,9 +128,10 @@ public sealed class ImplementationAnalyzer(
                     diagnostics))
                 continue;
 
-            scope.Capabilities.TryUse(symbols, capName, cap.Type.IsMutable, diagnostics.Error, diagnostics.Warning);
+            string capKey = ShardType.CapabilityKey(cap.Type, symbols);
+            scope.Capabilities.TryUse(symbols, capKey, cap.Type.IsMutable, diagnostics.Error, diagnostics.Warning);
             if (cap.Alias is not null)
-                scope.SetLocal(cap.Alias, ShardType.Named(capName, isMutable: cap.Type.IsMutable));
+                scope.SetLocal(cap.Alias, ShardType.FromTypeRef(cap.Type, symbols));
         }
     }
 
@@ -139,9 +149,10 @@ public sealed class ImplementationAnalyzer(
             if (!symbols.Interfaces.ContainsKey(capName) || symbols.IsLibrary(capName))
                 continue;
 
-            methodScope.Capabilities.TryUse(symbols, capName, isMutable: false, diagnostics.Error, diagnostics.Warning);
+            string capKey = ShardType.CapabilityKey(cap.Type, symbols);
+            methodScope.Capabilities.TryUse(symbols, capKey, isMutable: false, diagnostics.Error, diagnostics.Warning);
             if (cap.Alias is not null)
-                methodScope.SetLocal(cap.Alias, ShardType.Named(capName, isMutable: false));
+                methodScope.SetLocal(cap.Alias, ShardType.FromTypeRef(cap.Type with { IsMutable = false }, symbols));
         }
     }
 
@@ -252,7 +263,7 @@ public sealed class ImplementationAnalyzer(
 
         if (mf.Field.Initializer is not null)
         {
-            var initType = expressions.AnalyzeShardType(mf.Field.Initializer, memberScope, diagnostics);
+            var initType = expressions.AnalyzeShardTypeWithExpected(mf.Field.Initializer, fieldType, memberScope, diagnostics);
             if (!TypeCompatibility.IsAssignable(initType, fieldType, symbols))
                 diagnostics.Error($"Cannot initialize field '{mf.Field.Name}' of type '{fieldType.DisplayName}' with '{initType.DisplayName}'.");
         }
@@ -261,13 +272,12 @@ public sealed class ImplementationAnalyzer(
     private void AnalyzeMemberVar(VarDeclStmt varDecl, SemanticScope memberScope, IDiagnosticSink diagnostics)
     {
         TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics);
-        var initType = varDecl.Initializer is not null
-            ? expressions.AnalyzeShardType(varDecl.Initializer, memberScope, diagnostics)
-            : ShardType.Unknown;
-
         ShardType fieldType;
         if (varDecl.ExplicitType is null)
         {
+            var initType = varDecl.Initializer is not null
+                ? expressions.AnalyzeShardType(varDecl.Initializer, memberScope, diagnostics)
+                : ShardType.Unknown;
             if (varDecl.IsMutable)
             {
                 if (varDecl.Initializer is not null && initType is not ShardType.UnknownType && !initType.IsMutableType)
@@ -282,6 +292,9 @@ public sealed class ImplementationAnalyzer(
         else
         {
             fieldType = ShardType.FromTypeRef(varDecl.ExplicitType, symbols);
+            var initType = varDecl.Initializer is not null
+                ? expressions.AnalyzeShardTypeWithExpected(varDecl.Initializer, fieldType, memberScope, diagnostics)
+                : ShardType.Unknown;
             if (varDecl.Initializer is not null && !TypeCompatibility.IsAssignable(initType, fieldType, symbols))
                 diagnostics.Error($"Cannot assign value of type '{initType.DisplayName}' to field '{varDecl.Name}' of type '{fieldType.DisplayName}'.");
         }
@@ -295,12 +308,16 @@ public sealed class ImplementationAnalyzer(
         if (field is null)
             diagnostics.Error($"Interface '{interfaceName}' does not have field '{ma.Name}'.");
 
-        var valueType = expressions.AnalyzeShardType(ma.Value, memberScope, diagnostics);
         if (field is not null)
         {
             var fieldType = ShardType.FromTypeRef(field.Type, symbols);
+            var valueType = expressions.AnalyzeShardTypeWithExpected(ma.Value, fieldType, memberScope, diagnostics);
             if (!TypeCompatibility.IsAssignable(valueType, fieldType, symbols))
                 diagnostics.Error($"Cannot assign value of type '{valueType.DisplayName}' to field '{ma.Name}' of type '{fieldType.DisplayName}'.");
+        }
+        else
+        {
+            expressions.AnalyzeShardType(ma.Value, memberScope, diagnostics);
         }
     }
 
@@ -313,7 +330,7 @@ public sealed class ImplementationAnalyzer(
     {
         expressions.AnalyzeShardType(da.Target, memberScope, diagnostics);
         foreach (var part in symbols.GetInterfaceClosure(interfaceName))
-            delegatedInterfaces.Add(part);
+            delegatedInterfaces.Add(SymbolTable.StripGenericArgs(part));
     }
 
     private void AnalyzeDelegateMember(
@@ -333,14 +350,14 @@ public sealed class ImplementationAnalyzer(
             return;
         }
 
-        if (!symbols.GetInterfaceClosure(interfaceName).Contains(delegatedName))
+        if (!symbols.GetInterfaceClosure(interfaceName).Select(SymbolTable.StripGenericArgs).Contains(delegatedName))
         {
             diagnostics.Error($"Interface '{delegatedName}' is not part of '{interfaceName}'.");
             return;
         }
 
         foreach (var part in symbols.GetInterfaceClosure(delegatedName))
-            delegatedInterfaces.Add(part);
+            delegatedInterfaces.Add(SymbolTable.StripGenericArgs(part));
     }
 
     private void VerifyMethodSignatureMutability(

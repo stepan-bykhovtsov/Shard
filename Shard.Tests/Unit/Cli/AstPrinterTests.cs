@@ -41,8 +41,6 @@ public sealed class AstPrinterTests
                     fun greet(string name) -> string = name
                 }
                 revoke Greeter
-            }
-            test "smoke" {
                 val r = MathLib::sqrt(4.0)
             }
             """;
@@ -70,17 +68,17 @@ public sealed class AstPrinterTests
         Assert.Contains("As Greeter", first);
         Assert.Contains("AnonymousImpl", first);
         Assert.Contains("Revoke Greeter", first);
-        Assert.Contains("Test \"smoke\"", first);
         Assert.Contains("StaticAccess ::sqrt", first);
         Assert.DoesNotContain("[Unknown:", first);
     }
 
     [Fact]
-    public void Print_EscapesSpecialCharactersInStringsAndTests()
+    public void Print_EscapesSpecialCharactersInStrings()
     {
         const string source = """
-            test "line\n\"quote\"\t" {
+            fun demo() -> void {
                 val s = "a\nb\\c\t\"d\""
+                val c = '\n'
             }
             """;
 
@@ -88,8 +86,8 @@ public sealed class AstPrinterTests
         var unit = new ShardParserFactory().Create(tokens).ParseCompilationUnit("esc.shard");
 
         string printed = new AstPrinter().Print(unit);
-        Assert.Contains("Test \"line\\n\\\"quote\\\"\\t\"", printed);
         Assert.Contains("String(\"a\\nb\\\\c\\t\\\"d\\\"\")", printed);
+        Assert.Contains("Char('\\n')", printed);
     }
 
     [Fact]

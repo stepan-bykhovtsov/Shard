@@ -35,12 +35,14 @@ public sealed class CSharpImplementationEmitter(
     {
         string className = context.NextAnonymousClassName();
         var captured = captureAnalyzer.CollectCapturedVars(members, outerScope, symbols);
+        var ifaceTypeRef = ParseAnonymousInterfaceRef(interfaceName, symbols);
+        var enclosingTypeParams = outerScope.TypeParams.Count > 0 ? outerScope.TypeParams : null;
 
         EmitImplementationClass(
             context.AnonymousClasses,
             className,
-            new TypeRef(interfaceName, []),
-            typeParams: null,
+            ifaceTypeRef,
+            typeParams: enclosingTypeParams,
             ctorParams: [],
             usesDeps: [],
             captured: captured,
@@ -48,8 +50,31 @@ public sealed class CSharpImplementationEmitter(
             symbols,
             context);
 
+        string typeArgsSuffix = enclosingTypeParams is { Count: > 0 }
+            ? $"<{string.Join(", ", enclosingTypeParams.Select(t => typeMapper.EscapeIdentifier(t.Name)))}>"
+            : "";
         string args = string.Join(", ", captured.Select(c => c.CsArgExpr));
-        return $"new {className}({args})";
+        return $"new {className}{typeArgsSuffix}({args})";
+    }
+
+    private static TypeRef ParseAnonymousInterfaceRef(string interfaceKey, ISymbolTable symbols)
+    {
+        var (name, args) = SymbolTable.ParseGenericKey(interfaceKey);
+        if (args.Count == 0)
+            return new TypeRef(name, []);
+
+        var argRefs = args.Select(a => (TypeArg)new TypeRefArg(ParseSimpleTypeRef(a))).ToList();
+        return new TypeRef(name, argRefs);
+    }
+
+    private static TypeRef ParseSimpleTypeRef(string text)
+    {
+        text = text.Trim();
+        bool isNullable = text.EndsWith('?');
+        string core = isNullable ? text[..^1] : text;
+        var (name, args) = SymbolTable.ParseGenericKey(core);
+        var argRefs = args.Select(a => (TypeArg)new TypeRefArg(ParseSimpleTypeRef(a))).ToList();
+        return new TypeRef(name, argRefs, IsNullable: isNullable);
     }
 
     private void EmitImplementationClass(
@@ -65,7 +90,9 @@ public sealed class CSharpImplementationEmitter(
         EmissionContext context)
     {
         var sb = new StringBuilder();
-        var classScope = new EmitterScope { IsMemberScope = true };
+        var classScope = new EmitterScope { IsMemberScope = true, TypeParams = typeParams ?? [] };
+        foreach (var key in symbols.UsedAmbientKeys)
+            classScope.SetCapability(symbols, key, $"{AmbientCapabilities.DefaultSingletonClassName(key)}.Instance");
         string interfaceName = interfaceType.Name;
         string typeParamList = CSharpTypeMapper.FormatTypeParams(typeParams);
         string constraints = typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(typeParams, symbols) : "";
@@ -77,8 +104,8 @@ public sealed class CSharpImplementationEmitter(
         var interfaceFields = symbols.GetAllInterfaceFields(interfaceName).ToList();
         EmitInterfaceProperties(sb, interfaceFields, members, classScope, symbols);
 
-        var ctorInitLines = EmitOwnMembers(sb, className, interfaceFields, members, classScope, symbols);
-        var delegateAll = EmitDelegateAllField(sb, interfaceName, members, ctorInitLines, classScope, symbols);
+        var ctorInitLines = EmitOwnMembers(sb, className, interfaceName, interfaceFields, members, classScope, symbols, context);
+        var delegateAll = EmitDelegateAllField(sb, interfaceName, members, ctorInitLines, classScope, symbols, context);
 
         EmitConstructor(sb, className, allCtorParams, ctorInitLines);
         RegisterMemberMethods(members, classScope);
@@ -97,15 +124,34 @@ public sealed class CSharpImplementationEmitter(
         IReadOnlyList<MemberDecl> members,
         List<string> ctorInitLines,
         EmitterScope classScope,
-        ISymbolTable symbols)
+        ISymbolTable symbols,
+        EmissionContext context)
     {
         var delegateAll = members.OfType<DelegateAllDecl>().FirstOrDefault();
         if (delegateAll is not null)
         {
             sb.AppendLine($"    private readonly {typeMapper.EscapeIdentifier(interfaceName)} __delegate;");
-            ctorInitLines.Add($"this.__delegate = {exprEmitter.Emit(delegateAll.Target, classScope, symbols)};");
+            ctorInitLines.Add(EmitCtorInitAssignment("this.__delegate", delegateAll.Target, classScope, symbols, context));
         }
         return delegateAll;
+    }
+
+    private string EmitCtorInitAssignment(
+        string targetCs,
+        Expr valueExpr,
+        EmitterScope classScope,
+        ISymbolTable symbols,
+        EmissionContext context)
+    {
+        if (stmtEmitter is CSharpStatementEmitter concreteStmt)
+        {
+            var preamble = new StringBuilder();
+            var lowered = concreteStmt.LowerExpression(valueExpr, preamble, classScope, symbols, context, indent: 2);
+            return preamble.Length > 0
+                ? $"{preamble}        {targetCs} = {lowered.CsExpr};"
+                : $"{targetCs} = {lowered.CsExpr};";
+        }
+        return $"{targetCs} = {exprEmitter.Emit(valueExpr, classScope, symbols)};";
     }
 
     private static void RegisterMemberMethods(IReadOnlyList<MemberDecl> members, EmitterScope classScope)
@@ -157,14 +203,16 @@ public sealed class CSharpImplementationEmitter(
     {
         foreach (var dep in usesDeps)
         {
-            string depName = dep.Alias ?? $"__uses_{dep.Type.Name}";
+            string capKey = ShardType.CapabilityKey(dep.Type, symbols);
+            string sanitized = capKey.Replace("<", "_").Replace(">", "").Replace(", ", "_").Replace(",", "_").Replace("?", "_null").Replace(" ", "_");
+            string depName = dep.Alias ?? $"__uses_{sanitized}";
             string csType = typeMapper.MapType(dep.Type, symbols);
             string csName = typeMapper.EscapeIdentifier(depName);
             allCtorParams.Add((csType, csName));
             sb.AppendLine($"    private readonly {csType} {csName};");
-            classScope.SetCapability(symbols, dep.Type.Name, csName);
+            classScope.SetCapability(symbols, capKey, csName);
             if (dep.Alias is not null)
-                classScope.Locals[dep.Alias] = new LocalBinding(dep.Type.Name, csName);
+                classScope.Locals[dep.Alias] = new LocalBinding(dep.Type.Name, csName, ShardType.FromTypeRef(dep.Type, symbols));
         }
     }
 
@@ -177,13 +225,15 @@ public sealed class CSharpImplementationEmitter(
     {
         foreach (var cap in captured)
         {
-            string csType = typeMapper.MapTypeName(cap.TypeName, symbols);
+            string csType = cap.FullType is not null
+                ? typeMapper.MapShardType(cap.FullType, symbols)
+                : CSharpAmbientDefaultsEmitter.MapKeyTypeToCSharp(cap.TypeName, symbols, typeMapper);
             allCtorParams.Add((csType, cap.FieldName));
             sb.AppendLine($"    private readonly {csType} {cap.FieldName};");
-            if (symbols.Interfaces.ContainsKey(cap.ShardName))
+            if (symbols.Interfaces.ContainsKey(SymbolTable.StripGenericArgs(cap.ShardName)))
                 classScope.SetCapability(symbols, cap.ShardName, cap.FieldName);
             else
-                classScope.Locals[cap.ShardName] = new LocalBinding(cap.TypeName, cap.FieldName);
+                classScope.Locals[cap.ShardName] = new LocalBinding(cap.TypeName, cap.FieldName, cap.FullType);
         }
     }
 
@@ -199,7 +249,7 @@ public sealed class CSharpImplementationEmitter(
         foreach (var ifaceField in interfaceFields)
         {
             string csName = typeMapper.EscapeIdentifier(ifaceField.Name);
-            classScope.Locals[ifaceField.Name] = new LocalBinding(ifaceField.Type.Name, csName);
+            classScope.Locals[ifaceField.Name] = new LocalBinding(ifaceField.Type.Name, csName, ShardType.FromTypeRef(ifaceField.Type, symbols));
             if (!explicitMemberFieldNames.Contains(ifaceField.Name))
             {
                 string csType = typeMapper.MapType(ifaceField.Type, symbols);
@@ -212,24 +262,30 @@ public sealed class CSharpImplementationEmitter(
     private List<string> EmitOwnMembers(
         StringBuilder sb,
         string className,
+        string interfaceName,
         List<FieldDecl> interfaceFields,
         IReadOnlyList<MemberDecl> members,
         EmitterScope classScope,
-        ISymbolTable symbols)
+        ISymbolTable symbols,
+        EmissionContext context)
     {
+        var methodNames = members.OfType<MemberMethodDecl>()
+            .Select(m => m.Method.Name)
+            .Concat(symbols.GetAllInterfaceMethods(interfaceName).Select(m => m.Name))
+            .ToHashSet();
         var ctorInitLines = new List<string>();
         foreach (var member in members)
         {
             switch (member)
             {
                 case MemberFieldDecl mf:
-                    EmitMemberField(sb, mf.Field, interfaceFields, ctorInitLines, classScope, symbols);
+                    EmitMemberField(sb, mf.Field, interfaceFields, methodNames, ctorInitLines, classScope, symbols, context);
                     break;
                 case MemberVarDecl mv:
-                    EmitMemberVar(sb, className, mv.VarDecl, ctorInitLines, classScope, symbols);
+                    EmitMemberVar(sb, className, mv.VarDecl, methodNames, ctorInitLines, classScope, symbols, context);
                     break;
                 case MemberAssignDecl ma:
-                    ctorInitLines.Add($"this.{typeMapper.EscapeIdentifier(ma.Name)} = {exprEmitter.Emit(ma.Value, classScope, symbols)};");
+                    ctorInitLines.Add(EmitCtorInitAssignment($"this.{typeMapper.EscapeIdentifier(ma.Name)}", ma.Value, classScope, symbols, context));
                     break;
             }
         }
@@ -240,13 +296,17 @@ public sealed class CSharpImplementationEmitter(
         StringBuilder sb,
         FieldDecl field,
         List<FieldDecl> interfaceFields,
+        HashSet<string> methodNames,
         List<string> ctorInitLines,
         EmitterScope classScope,
-        ISymbolTable symbols)
+        ISymbolTable symbols,
+        EmissionContext context)
     {
-        string csName = typeMapper.EscapeIdentifier(field.Name);
-        classScope.Locals[field.Name] = new LocalBinding(field.Type.Name, csName);
         var ifaceProp = interfaceFields.FirstOrDefault(x => x.Name == field.Name);
+        string csName = ifaceProp is null && methodNames.Contains(field.Name)
+            ? $"__field_{field.Name}"
+            : typeMapper.EscapeIdentifier(field.Name);
+        classScope.Locals[field.Name] = new LocalBinding(field.Type.Name, csName, ShardType.FromTypeRef(field.Type, symbols));
         string csType = typeMapper.MapType(field.Type, symbols);
 
         string setter = (ifaceProp?.IsVar ?? field.IsVar) ? "set;" : "private set;";
@@ -255,24 +315,31 @@ public sealed class CSharpImplementationEmitter(
             : $"    private {csType} {csName} = {typeMapper.DefaultValueFor(field.Type.Name)};");
 
         if (field.Initializer is not null)
-            ctorInitLines.Add($"this.{csName} = {exprEmitter.Emit(field.Initializer, classScope, symbols)};");
+            ctorInitLines.Add(EmitCtorInitAssignment($"this.{csName}", field.Initializer, classScope, symbols, context));
     }
 
     private void EmitMemberVar(
         StringBuilder sb,
         string className,
         VarDeclStmt vd,
+        HashSet<string> methodNames,
         List<string> ctorInitLines,
         EmitterScope classScope,
-        ISymbolTable symbols)
+        ISymbolTable symbols,
+        EmissionContext context)
     {
         string? typeName = vd.ExplicitType?.Name
             ?? (vd.Initializer is not null ? exprEmitter.InferType(vd.Initializer, classScope, symbols) : null);
         if (typeName is null)
             throw new InvalidOperationException($"Cannot infer type for member '{vd.Name}' in '{className}'");
 
-        string csName = typeMapper.EscapeIdentifier(vd.Name);
-        classScope.Locals[vd.Name] = new LocalBinding(typeName, csName);
+        string csName = methodNames.Contains(vd.Name)
+            ? $"__field_{vd.Name}"
+            : typeMapper.EscapeIdentifier(vd.Name);
+        var fullType = vd.ExplicitType is not null
+            ? ShardType.FromTypeRef(vd.ExplicitType, symbols)
+            : (vd.Initializer is not null ? symbols.GetExprType(vd.Initializer) : null);
+        classScope.Locals[vd.Name] = new LocalBinding(typeName, csName, fullType);
         string csType = vd.ExplicitType is not null
             ? typeMapper.MapType(vd.ExplicitType, symbols)
             : typeMapper.MapTypeName(typeName, symbols);
@@ -280,7 +347,7 @@ public sealed class CSharpImplementationEmitter(
         sb.AppendLine($"    private {ro}{csType} {csName} = {typeMapper.DefaultValueFor(typeName)};");
 
         if (vd.Initializer is not null)
-            ctorInitLines.Add($"this.{csName} = {exprEmitter.Emit(vd.Initializer, classScope, symbols)};");
+            ctorInitLines.Add(EmitCtorInitAssignment($"this.{csName}", vd.Initializer, classScope, symbols, context));
     }
 
     private static void EmitConstructor(
@@ -298,7 +365,12 @@ public sealed class CSharpImplementationEmitter(
         foreach (var (_, pName) in allCtorParams)
             sb.AppendLine($"        this.{pName} = {pName};");
         foreach (var line in ctorInitLines)
-            sb.AppendLine($"        {line}");
+        {
+            if (line.Contains('\n'))
+                sb.AppendLine(line);
+            else
+                sb.AppendLine($"        {line}");
+        }
         sb.AppendLine("    }");
     }
 

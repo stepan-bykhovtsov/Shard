@@ -84,6 +84,15 @@ public sealed class ExpressionParserTests
         Assert.Equal(2, call.Arguments.Count);
         Assert.IsType<IntLiteralExpr>(call.Arguments[0]);
         Assert.IsType<LambdaExpr>(call.Arguments[1]);
+
+        var standalone = Assert.IsType<LambdaExpr>(ParseExpr("{ int x, string y -> x }"));
+        Assert.Equal(["x", "y"], standalone.Parameters);
+        Assert.NotNull(standalone.ParameterTypes);
+        Assert.Equal("int", standalone.ParameterTypes![0]?.Name);
+        Assert.Equal("string", standalone.ParameterTypes![1]?.Name);
+
+        var zeroParam = Assert.IsType<LambdaExpr>(ParseExpr("{ -> 42 }"));
+        Assert.Empty(zeroParam.Parameters);
     }
 
     [Fact]

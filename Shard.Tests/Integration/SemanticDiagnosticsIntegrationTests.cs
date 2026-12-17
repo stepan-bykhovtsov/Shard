@@ -313,4 +313,64 @@ public sealed class SemanticDiagnosticsIntegrationTests
         var invalidResult = ShardTestHarness.CompileSingle(invalidSource, includeStl: false);
         Assert.Contains(invalidResult.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
+
+    [Fact]
+    public void StandaloneRange_MissingDataField_BadDataInitializer_And_GenericImplArity_ReportErrors()
+    {
+        const string source = """
+            interface Box<T> {
+                fun get() -> T
+            }
+
+            BadImpl:Box {
+                fun get() -> int = 1
+            }
+
+            data Item {
+                string name
+                int count = "bad"
+            }
+
+            library interface MathLib {
+                fun abs(int x) -> int
+            }
+
+            fun run() -> void {
+                val r = 1..5
+                val item = Item::{ count = 1 }
+                val m = MathLib::abs(1)
+            }
+            """;
+
+        var result = ShardTestHarness.CompileSingle(source, includeStl: false);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("expects 1 type argument(s), got 0"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Cannot initialize field 'count' of data type 'Item'"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Range operator '..' can only be used inside 'for"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Required field 'name' of data type 'Item' must be initialized"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Cannot call method 'abs' directly on library interface 'MathLib'"));
+    }
+
+    [Fact]
+    public void Lambdas_And_FunctionTypes_ReportTypeAndNullabilityErrors()
+    {
+        const string source = """
+            fun needFn((int) -> int fn) -> int = fn(1)
+
+            fun bad() -> void {
+                val untyped = { x -> x + 1 }
+                val (int) -> int badArity = { a, b -> a + b }
+                val (int) -> int badRet = { x -> "nope" }
+                val ((int) -> int)? maybeFn = null
+                val r = maybeFn(1)
+                val r2 = needFn(maybeFn)
+            }
+            """;
+
+        var result = ShardTestHarness.CompileSingle(source, includeStl: false);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Cannot infer type for lambda parameter 'x'"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Lambda expects 1 parameter(s), got 2"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Cannot return value of type 'string' from lambda returning 'int'"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Cannot call nullable function 'maybeFn'"));
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("Argument 1 of function 'needFn' expects '(int) -> int', got '((int) -> int)?'"));
+    }
 }

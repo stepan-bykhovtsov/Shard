@@ -215,6 +215,7 @@ public sealed class ExpressionParser(
             TokenKind.DoubleColon => ParseDoubleColonPostfix(tokens, statements, expr),
             TokenKind.LParen => ParseCallPostfix(tokens, statements, expr),
             TokenKind.LBracket => ParseIndexPostfix(tokens, statements, expr),
+            TokenKind.LBrace when IsAnonImplBlockStart(tokens, expr, allowTrailingLambda) => ParseAnonImplPostfix(tokens, statements, expr),
             TokenKind.LBrace when allowTrailingLambda => ParseTrailingLambdaPostfix(tokens, statements, expr),
             TokenKind.PlusPlus or TokenKind.MinusMinus => new PostfixUnaryExpr(expr, tokens.Advance().Lexeme),
             _ => null
@@ -258,7 +259,79 @@ public sealed class ExpressionParser(
         return new IndexExpr(target, index);
     }
 
-    private static CallExpr ParseTrailingLambdaPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
+    private AnonImplExpr ParseAnonImplPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
+    {
+        var ifaceType = target switch
+        {
+            IdentifierExpr id => new TypeRef(id.Name, []),
+            GenericRefExpr gen => new TypeRef(gen.Name, gen.TypeArgs),
+            _ => throw new InvalidOperationException($"Invalid anonymous implementation target '{target}'.")
+        };
+        return new AnonImplExpr(ifaceType, statements.ParseMemberBlock(tokens));
+    }
+
+    private static bool IsAnonImplBlockStart(ITokenStream tokens, Expr target, bool allowTrailingLambda) =>
+        allowTrailingLambda && target is IdentifierExpr or GenericRefExpr && LooksLikeAnonImplMemberBlock(tokens);
+
+    private static bool LooksLikeAnonImplMemberBlock(ITokenStream tokens)
+    {
+        if (tokens.Peek(0).Kind != TokenKind.LBrace)
+            return false;
+
+        int i = 1;
+        int depth = 1;
+        bool atLineStart = true;
+        while (depth > 0)
+        {
+            var kind = tokens.Peek(i).Kind;
+            if (kind == TokenKind.EndOfFile)
+                return false;
+
+            if (kind == TokenKind.LBrace)
+            {
+                depth++;
+                atLineStart = false;
+                i++;
+                continue;
+            }
+
+            if (kind == TokenKind.RBrace)
+            {
+                depth--;
+                atLineStart = false;
+                i++;
+                continue;
+            }
+
+            if (depth == 1)
+            {
+                if (kind is TokenKind.NewLine or TokenKind.Semicolon)
+                {
+                    atLineStart = true;
+                    i++;
+                    continue;
+                }
+
+                if (atLineStart)
+                {
+                    if (kind == TokenKind.KwFun
+                        || (kind == TokenKind.KwMut && tokens.Peek(i + 1).Kind == TokenKind.KwFun)
+                        || kind == TokenKind.KwBy
+                        || (kind == TokenKind.Identifier && tokens.Peek(i + 1).Kind == TokenKind.KwBy))
+                    {
+                        return true;
+                    }
+                    atLineStart = false;
+                }
+            }
+
+            i++;
+        }
+
+        return false;
+    }
+
+    private CallExpr ParseTrailingLambdaPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
     {
         var lambda = ParseLambdaExpr(tokens, statements);
         return target is CallExpr call
@@ -279,6 +352,7 @@ public sealed class ExpressionParser(
             TokenKind.Identifier => ParseIdentifierPrimary(tokens, tokens.Advance().Lexeme),
             TokenKind.LParen => ParseParenthesizedExpr(tokens, statements),
             TokenKind.LBracket => ParseArrayLiteral(tokens, statements),
+            TokenKind.LBrace => ParseLambdaExpr(tokens, statements),
             _ => throw new ParseException("Unexpected token in expression", tokens.Peek())
         };
     }
@@ -288,6 +362,7 @@ public sealed class ExpressionParser(
         {
             TokenKind.IntLiteral => new IntLiteralExpr(ParsingHelpers.ParseIntLiteral(tokens.Advance(), "Integer literal")),
             TokenKind.DoubleLiteral => ParseDoubleLiteral(tokens.Advance()),
+            TokenKind.CharLiteral => ParseCharLiteral(tokens.Advance()),
             TokenKind.KwTrue => ConsumeBoolLiteral(tokens, true),
             TokenKind.KwFalse => ConsumeBoolLiteral(tokens, false),
             TokenKind.KwNull => ConsumeNullLiteral(tokens),
@@ -305,6 +380,9 @@ public sealed class ExpressionParser(
 
         return new DoubleLiteralExpr(value);
     }
+
+    private static CharLiteralExpr ParseCharLiteral(Token token) =>
+        new(token.Lexeme[0]);
 
     private static BoolLiteralExpr ConsumeBoolLiteral(ITokenStream tokens, bool value)
     {
@@ -401,44 +479,143 @@ public sealed class ExpressionParser(
         return (fieldName, val);
     }
 
-    private static LambdaExpr ParseLambdaExpr(ITokenStream tokens, IStatementParser statements)
+    private LambdaExpr ParseLambdaExpr(ITokenStream tokens, IStatementParser statements)
     {
         tokens.Consume(TokenKind.LBrace, "Expected '{'");
         tokens.SkipNewLines();
 
-        var parameters = ParseLambdaParameters(tokens);
+        var (parameters, paramTypes) = ParseLambdaParameters(tokens);
         var body = ParsingHelpers.ParseUntilClosingBrace(tokens, statements.ParseStatement);
-        return new LambdaExpr(parameters, body);
+        return new LambdaExpr(parameters, body, paramTypes);
     }
 
-    private static List<string> ParseLambdaParameters(ITokenStream tokens)
+    private (List<string> Names, List<TypeRef?>? Types) ParseLambdaParameters(ITokenStream tokens)
     {
-        if (!LooksLikeLambdaParameters(tokens))
-            return [];
+        if (tokens.Match(TokenKind.Arrow))
+        {
+            tokens.SkipNewLines();
+            return ([], null);
+        }
 
-        var parameters = ParsingHelpers.ParseSeparatedList(
-            tokens,
-            static t => t.Consume(TokenKind.Identifier, "Expected lambda parameter").Lexeme);
+        if (!LooksLikeLambdaParameters(tokens))
+            return ([], null);
+
+        var names = new List<string>();
+        var types = new List<TypeRef?>();
+        bool hasAnyExplicitType = false;
+
+        do
+        {
+            if (IsTypedLambdaParamStart(tokens))
+            {
+                var paramType = typeParser.ParseTypeRef(tokens);
+                string paramName = tokens.Consume(TokenKind.Identifier, "Expected lambda parameter name").Lexeme;
+                names.Add(paramName);
+                types.Add(paramType);
+                hasAnyExplicitType = true;
+            }
+            else
+            {
+                names.Add(tokens.Consume(TokenKind.Identifier, "Expected lambda parameter").Lexeme);
+                types.Add(null);
+            }
+        } while (tokens.Match(TokenKind.Comma));
+
         tokens.Consume(TokenKind.Arrow, "Expected '->'");
         tokens.SkipNewLines();
-        return parameters;
+        return (names, hasAnyExplicitType ? types : null);
+    }
+
+    private static bool IsTypedLambdaParamStart(ITokenStream tokens)
+    {
+        int offset = 0;
+        if (!TrySkipLambdaTypeRef(tokens, ref offset))
+            return false;
+        return tokens.Peek(offset).Kind == TokenKind.Identifier;
     }
 
     private static bool LooksLikeLambdaParameters(ITokenStream tokens)
     {
-        int i = 0;
-        if (tokens.Peek(i).Kind != TokenKind.Identifier) return false;
-        i++;
-        while (tokens.Peek(i).Kind == TokenKind.Comma)
+        int offset = 0;
+        while (true)
         {
-            i++;
-            if (tokens.Peek(i).Kind != TokenKind.Identifier) return false;
-            i++;
+            int saved = offset;
+            if (TrySkipLambdaTypeRef(tokens, ref offset) && tokens.Peek(offset).Kind == TokenKind.Identifier)
+            {
+                offset++;
+            }
+            else
+            {
+                offset = saved;
+                if (tokens.Peek(offset).Kind == TokenKind.Identifier)
+                    offset++;
+                else
+                    return false;
+            }
+
+            if (tokens.Peek(offset).Kind == TokenKind.Comma)
+            {
+                offset++;
+                continue;
+            }
+            break;
         }
-        return tokens.Peek(i).Kind == TokenKind.Arrow;
+        return tokens.Peek(offset).Kind == TokenKind.Arrow;
+    }
+
+    private static bool TrySkipLambdaTypeRef(ITokenStream tokens, ref int offset)
+    {
+        if (!TrySkipLambdaPrimaryType(tokens, ref offset))
+            return false;
+        if (tokens.Peek(offset).Kind == TokenKind.KwOr)
+        {
+            offset++;
+            return TrySkipLambdaPrimaryType(tokens, ref offset);
+        }
+        return true;
+    }
+
+    private static bool TrySkipLambdaPrimaryType(ITokenStream tokens, ref int offset)
+    {
+        if (tokens.Peek(offset).Kind == TokenKind.LParen)
+        {
+            int depth = 1;
+            offset++;
+            while (depth > 0)
+            {
+                var k = tokens.Peek(offset).Kind;
+                if (k == TokenKind.EndOfFile) return false;
+                if (k == TokenKind.LParen) depth++;
+                else if (k == TokenKind.RParen) depth--;
+                offset++;
+            }
+            if (tokens.Peek(offset).Kind == TokenKind.Arrow)
+            {
+                offset++;
+                return TrySkipLambdaPrimaryType(tokens, ref offset);
+            }
+            if (tokens.Peek(offset).Kind == TokenKind.Question)
+                offset++;
+            return true;
+        }
+
+        if (tokens.Peek(offset).Kind == TokenKind.KwMut)
+            offset++;
+        if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+            return false;
+        offset++;
+        if (tokens.Peek(offset).Kind == TokenKind.Less)
+        {
+            if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))
+                return false;
+            offset = closingOffset + 1;
+        }
+        if (tokens.Peek(offset).Kind == TokenKind.Question)
+            offset++;
+        return true;
     }
 
     private static bool LooksLikeGenericArgs(ITokenStream tokens) =>
         ParsingHelpers.TryFindClosingGenericBracket(tokens, 0, out int closingOffset)
-        && tokens.Peek(closingOffset + 1).Kind is TokenKind.LParen or TokenKind.DoubleColon or TokenKind.Colon;
+        && tokens.Peek(closingOffset + 1).Kind is TokenKind.LParen or TokenKind.DoubleColon or TokenKind.Colon or TokenKind.Dot or TokenKind.LBrace;
 }

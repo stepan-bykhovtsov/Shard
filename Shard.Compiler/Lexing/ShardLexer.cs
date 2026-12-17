@@ -72,7 +72,9 @@ public sealed class ShardLexer : ILexer
         ("-=", TokenKind.MinusEquals),
         ("++", TokenKind.PlusPlus),
         ("+=", TokenKind.PlusEquals),
+        ("===", TokenKind.EqualsEqualsEquals),
         ("==", TokenKind.EqualsEquals),
+        ("!==", TokenKind.BangEqualsEquals),
         ("!=", TokenKind.BangEquals),
         ("<=", TokenKind.LessEquals),
         (">=", TokenKind.GreaterEquals),
@@ -213,10 +215,61 @@ public sealed class ShardLexer : ILexer
     private bool TryConsumeStringOrBrace(char c, List<Token> tokens) => c switch
     {
         '"' => ConsumeStringStart(tokens),
+        '\'' => ConsumeCharLiteral(tokens),
         '{' => ConsumeOpenBrace(tokens),
         '}' => ConsumeCloseBrace(tokens),
         _ => false
     };
+
+    private bool ConsumeCharLiteral(List<Token> tokens)
+    {
+        var (startLine, startCol) = _cursor.CapturePosition();
+        int startPos = _cursor.Position;
+        _cursor.Advance();
+
+        if (_cursor.IsAtEnd() || _cursor.Peek() is '\n' or '\r')
+        {
+            tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+            return true;
+        }
+
+        if (_cursor.Peek() == '\'')
+        {
+            _cursor.Advance();
+            tokens.Add(new Token(TokenKind.Error, "Empty char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+            return true;
+        }
+
+        char value;
+        if (_cursor.Peek() == '\\')
+        {
+            _cursor.Advance();
+            if (_cursor.IsAtEnd() || _cursor.Peek() is '\n' or '\r')
+            {
+                tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+                return true;
+            }
+            value = UnescapeChar(_cursor.Advance());
+        }
+        else
+        {
+            value = _cursor.Advance();
+        }
+
+        if (_cursor.Peek() != '\'')
+        {
+            while (!_cursor.IsAtEnd() && _cursor.Peek() is not ('\'' or '\n' or '\r'))
+                _cursor.Advance();
+            if (_cursor.Peek() == '\'')
+                _cursor.Advance();
+            tokens.Add(new Token(TokenKind.Error, "Invalid char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+            return true;
+        }
+
+        _cursor.Advance();
+        tokens.Add(new Token(TokenKind.CharLiteral, value.ToString(), _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+        return true;
+    }
 
     private bool ConsumeStringStart(List<Token> tokens)
     {
@@ -385,6 +438,18 @@ public sealed class ShardLexer : ILexer
         '"' => '"',
         '\\' => '\\',
         '{' => '{',
+        _ => c
+    };
+
+    private static char UnescapeChar(char c) => c switch
+    {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        '\'' => '\'',
+        '"' => '"',
+        '\\' => '\\',
+        '0' => '\0',
         _ => c
     };
 }

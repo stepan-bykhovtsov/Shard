@@ -15,6 +15,24 @@ object ShardTextAttributes {
     @JvmField val IDENTIFIER: TextAttributesKey =
         createTextAttributesKey("SHARD_IDENTIFIER", DefaultLanguageHighlighterColors.IDENTIFIER)
 
+    @JvmField val FUNCTION_DECLARATION: TextAttributesKey =
+        createTextAttributesKey("SHARD_FUNCTION_DECLARATION", DefaultLanguageHighlighterColors.FUNCTION_DECLARATION)
+
+    @JvmField val FUNCTION_CALL: TextAttributesKey =
+        createTextAttributesKey("SHARD_FUNCTION_CALL", DefaultLanguageHighlighterColors.FUNCTION_CALL)
+
+    @JvmField val LOCAL_VARIABLE: TextAttributesKey =
+        createTextAttributesKey("SHARD_LOCAL_VARIABLE", DefaultLanguageHighlighterColors.LOCAL_VARIABLE)
+
+    @JvmField val MUTABLE_VARIABLE: TextAttributesKey =
+        createTextAttributesKey("SHARD_MUTABLE_VARIABLE", DefaultLanguageHighlighterColors.REASSIGNED_LOCAL_VARIABLE)
+
+    @JvmField val PARAMETER: TextAttributesKey =
+        createTextAttributesKey("SHARD_PARAMETER", DefaultLanguageHighlighterColors.PARAMETER)
+
+    @JvmField val FIELD: TextAttributesKey =
+        createTextAttributesKey("SHARD_FIELD", DefaultLanguageHighlighterColors.INSTANCE_FIELD)
+
     @JvmField val NUMBER: TextAttributesKey =
         createTextAttributesKey("SHARD_NUMBER", DefaultLanguageHighlighterColors.NUMBER)
 

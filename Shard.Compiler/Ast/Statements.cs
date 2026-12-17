@@ -16,7 +16,7 @@ public sealed record UseStmt(
     Expr Target,
     List<MemberDecl>? AnonymousImplMembers = null) : Stmt;
 
-public sealed record RevokeStmt(string TargetName) : Stmt;
+public sealed record RevokeStmt(string TargetName, TypeRef? TargetType = null) : Stmt;
 
 public sealed record AssignStmt(Expr Target, string Operator, Expr Value) : Stmt;
 

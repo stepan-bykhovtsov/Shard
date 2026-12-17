@@ -56,6 +56,27 @@ public abstract record ShardType
     public sealed record ErrorUnionType(ShardType ValueType, string ErrorTypeName) : ShardType;
     public sealed record ErrorFamilyType(string Name) : ShardType;
     public sealed record ErrorVariantType(string ErrorName, string VariantName) : ShardType;
+    public sealed record FunctionType(
+        IReadOnlyList<ShardType> ParamTypes,
+        ShardType ReturnType,
+        bool IsNullable = false) : ShardType
+    {
+        public bool Equals(FunctionType? other) =>
+            other is not null
+            && IsNullable == other.IsNullable
+            && ReturnType.Equals(other.ReturnType)
+            && ParamTypes.SequenceEqual(other.ParamTypes);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(IsNullable);
+            hash.Add(ReturnType);
+            foreach (var p in ParamTypes)
+                hash.Add(p);
+            return hash.ToHashCode();
+        }
+    }
 
     public static readonly ShardType Unknown = new UnknownType();
     public static readonly ShardType Null = new NullType();
@@ -91,6 +112,7 @@ public abstract record ShardType
         NullType => true,
         NamedType n => n.IsNullable,
         ImplType i => i.IsNullable,
+        FunctionType f => f.IsNullable,
         _ => false
     };
 
@@ -105,6 +127,7 @@ public abstract record ShardType
     {
         NamedType n => n with { IsNullable = true },
         ImplType i => i with { IsNullable = true },
+        FunctionType f => f with { IsNullable = true },
         _ => this
     };
 
@@ -112,6 +135,7 @@ public abstract record ShardType
     {
         NamedType n => n with { IsNullable = false },
         ImplType i => i with { IsNullable = false },
+        FunctionType f => f with { IsNullable = false },
         _ => this
     };
 
@@ -136,6 +160,13 @@ public abstract record ShardType
         {
             var valueType = FromTypeRef(typeRef with { ErrorType = null }, symbols);
             return ErrorUnion(valueType, errRef.Name);
+        }
+
+        if (typeRef.IsFunctionType)
+        {
+            var paramTypes = typeRef.FunctionParamTypes!.Select(p => FromTypeRef(p, symbols)).ToList();
+            var retType = FromTypeRef(typeRef.FunctionReturnType, symbols);
+            return new FunctionType(paramTypes, retType, typeRef.IsNullable);
         }
 
         if (SymbolTable.TryParseImplKey(typeRef.Name, out var key))
@@ -188,8 +219,15 @@ public abstract record ShardType
         ErrorUnionType u => $"{u.ValueType.DisplayName} or {u.ErrorTypeName}",
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        FunctionType f => FormatFunctionDisplay(f),
         _ => "<unknown>"
     };
+
+    private static string FormatFunctionDisplay(FunctionType f)
+    {
+        string core = $"({string.Join(", ", f.ParamTypes.Select(p => p.DisplayName))}) -> {f.ReturnType.DisplayName}";
+        return f.IsNullable ? $"({core})?" : core;
+    }
 
     private static string FormatNamedDisplay(NamedType n)
     {
@@ -212,6 +250,42 @@ public abstract record ShardType
         ErrorUnionType u => u.ValueType.ToSymbolName() is { } vName ? $"{vName} or {u.ErrorTypeName}" : null,
         _ => null
     };
+
+    public string ToCapabilityKey() => ToCapabilityKey(includeOuterModifiers: false);
+
+    private string ToCapabilityKey(bool includeOuterModifiers) => this switch
+    {
+        VoidType => "void",
+        NullType => "null",
+        NeverType => "never",
+        NamedType n => FormatNamedCapabilityKey(n, includeOuterModifiers),
+        ImplType i => i.TypeArgs is { Count: > 0 }
+            ? $"{SymbolTable.ImplKey(i.ImplName, i.InterfaceName)}<{string.Join(", ", i.TypeArgs.Select(a => a.ToCapabilityKey(includeOuterModifiers: true)))}>"
+            : SymbolTable.ImplKey(i.ImplName, i.InterfaceName),
+        ErrorFamilyType e => e.Name,
+        ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        ErrorUnionType u => $"{u.ValueType.ToCapabilityKey(includeOuterModifiers: true)} or {u.ErrorTypeName}",
+        FunctionType f => FormatFunctionCapabilityKey(f, includeOuterModifiers),
+        _ => "<unknown>"
+    };
+
+    private static string FormatNamedCapabilityKey(NamedType n, bool includeOuterModifiers)
+    {
+        string args = n.TypeArgs is { Count: > 0 }
+            ? $"<{string.Join(", ", n.TypeArgs.Select(a => a.ToCapabilityKey(includeOuterModifiers: true)))}>"
+            : "";
+        string nullable = includeOuterModifiers && n.IsNullable ? "?" : "";
+        return $"{n.Name}{args}{nullable}";
+    }
+
+    private static string FormatFunctionCapabilityKey(FunctionType f, bool includeOuterModifiers)
+    {
+        string core = $"({string.Join(", ", f.ParamTypes.Select(p => p.ToCapabilityKey(includeOuterModifiers: true)))}) -> {f.ReturnType.ToCapabilityKey(includeOuterModifiers: true)}";
+        return includeOuterModifiers && f.IsNullable ? $"({core})?" : core;
+    }
+
+    public static string CapabilityKey(TypeRef typeRef, ISymbolTable? symbols = null) =>
+        FromTypeRef(typeRef with { IsMutable = false, IsNullable = false }, symbols).ToCapabilityKey();
 
     private static string FormatImplKey(string implName, string interfaceName, bool isNullable)
     {

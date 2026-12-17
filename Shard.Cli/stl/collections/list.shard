@@ -1,0 +1,106 @@
+﻿interface List<T> : Collection<T>, Indexed<T> {
+    fun first() -> T?
+    fun last() -> T?
+    fun slice(int from, int to) -> List<T> // if out of bounds or negative length, output list is empty
+    mut fun add(T item)
+    mut fun set(int index, T item)
+    mut fun removeAt(int index)
+    mut fun clear()
+    mut fun insertBefore(int index, T item)
+}
+
+Array<T>:List<T> {
+    var size = 0
+    mut var RawArray<T?> _data = RawArrays::alloc<T>(4)
+    
+    fun size() -> int = size
+    fun isEmpty() -> bool = size == 0
+    
+    fun get(int index) -> T? {
+        if (index < 0 || index >= size) {
+            return null
+        }
+        return _data.get(index) ?: panic("unreachable state")
+    }
+    
+    fun iterator() -> mut Iterator<T> = Iterator<T> {
+        var int index = 0
+        fun hasNext() -> bool = index < size
+        mut fun next() -> T = _data.get(index++) ?: panic("unreachable state") // If next is called when index >= allocated, panic is thrown. So it should be called.
+    }
+    
+    fun first() -> T? {
+        if (size == 0) return null
+        return _data.get(0)
+    }
+    
+    fun last() -> T? {
+        if (size == 0) return null
+        return _data.get(size - 1)
+    }
+    
+    mut fun extend() {
+        int newAlloc = _data.length() * 2
+        mut var newData = RawArrays::alloc<T>(newAlloc)
+        RawArrays::copy(_data, 0, newData, 0, _data.length())
+        _data = newData
+        // free(_data)
+    }
+    
+    fun slice(int from, int to) -> List<T> = panic("Not implemented") // if out of bounds or negative length, output list is empty
+    mut fun add(T item) {
+        if (size == _data.length()) {
+            extend()
+        }
+        _data.set(size, item)
+        size++
+    }
+    
+    mut fun set(int index, T item) {
+        if (index < 0 || index >= size) {
+            panic("Index out of bounds!")
+        }
+        _data.set(index, item)
+    }
+    
+    mut fun removeAt(int index) {
+        if (index < 0 || index >= size) {
+            panic("Index out of bounds!")
+        }
+        for (var int i = index; i < size - 1; i++) {
+            _data.set(i, _data.get(i+1))
+        }
+        size--
+    }
+    
+    mut fun clear() {
+        size = 0
+    }
+    
+    mut fun insertBefore(int index, T item) {
+        if (index < 0 || index > size) {
+            panic("Index out of bounds!")
+        }
+        if (size == _data.length()) {
+            extend()
+        }
+        for (var int i = size; i > index; i--) {
+            _data.set(i+1, _data.get(i))
+        }
+        _data.set(index, item)
+        size++
+    }
+    
+    fun contains(T item) with Eq<T> -> bool {
+        for (var i = 0; i < size; i++) {
+            if (item == _data[i]) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+library Lists {
+    fun empty<T>() -> mut List<T> = Array<T>:List<T>()
+}

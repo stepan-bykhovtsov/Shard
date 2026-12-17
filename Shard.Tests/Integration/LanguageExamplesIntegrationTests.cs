@@ -1022,4 +1022,128 @@ public sealed class LanguageExamplesIntegrationTests
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("3:10:True:30\n3:init:ok:ok\n", output);
     }
+
+    [Fact]
+    public void CharLiterals_DataInitializers_LibraryFields_ImplGenerics_And_ForInString_CompileAndRun()
+    {
+        const string source = """
+            interface ConsoleInput { fun readLine() -> string }
+            interface ConsoleOutput { fun writeLine(string str) -> void }
+            interface Console : ConsoleInput, ConsoleOutput
+            interface Clock { fun now() -> int }
+            interface System { Console console; Clock clock }
+            library String { fun fromChar(char c) -> string = "DONE BY COMPILER" }
+
+            error CharError {
+                BadChar(char ch)
+            }
+
+            data Config {
+                string name
+                int retries = 3
+            }
+
+            library CounterLib {
+                int baseVal = 10
+                fun addBase(int x) -> int = baseVal + x
+            }
+
+            library interface EmitLib {
+                fun emit(string msg) with ConsoleOutput -> void
+            }
+
+            library ConsoleEmit:EmitLib {
+                fun emit(string msg) with ConsoleOutput out -> void {
+                    out.writeLine(msg)
+                }
+            }
+
+            interface Box<T> {
+                fun read() -> T
+            }
+
+            Holder<T>:Box<T>(T item) {
+                fun read() -> T = item
+            }
+
+            fun identity<T>(T value) -> T = value
+
+            fun parseUpperChar(char c) -> char or CharError {
+                if (c == 'x') return BadChar(c)
+                return c
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                val cfg = Config::{ name = "ok" }
+                val c = parseUpperChar('a') or '?'
+                var letters = ""
+                for (ch in "ab") {
+                    letters += String::fromChar(ch)
+                }
+                val direct = Holder<int>:Box<int>(7).read()
+                val explicitId = identity<int>(42)
+                ConsoleEmit::emit("{cfg.name}:{cfg.retries}:{c}:{letters}:{CounterLib::addBase(5)}:{direct}:{explicitId}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source, includeStl: false);
+        Assert.Equal("ok:3:a:ab:15:7:42\n", output);
+    }
+
+    [Fact]
+    public void Lambdas_And_FunctionTypes_CompileAndRun()
+    {
+        const string source = """
+            interface ConsoleInput { fun readLine() -> string }
+            interface ConsoleOutput { fun writeLine(string str) -> void }
+            interface Console : ConsoleInput, ConsoleOutput
+            interface Clock { fun now() -> int }
+            interface System { Console console; Clock clock }
+
+            data Formatter {
+                (int) -> string format
+            }
+
+            fun apply(int x, (int) -> int fn) -> int = fn(x)
+
+            fun transform<T, R>(T value, (T) -> R fn) -> R = fn(value)
+
+            fun maybeApply(int x, ((int) -> int)? fn) -> int {
+                if (fn is not null) {
+                    return fn(x)
+                }
+                return x
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                val (int) -> int inc = { x -> x + 1 }
+                val mul2 = { int x -> x * 2 }
+                val (int, int) -> int addFn = { a, b -> a + b }
+                val () -> int seven = { -> 7 }
+                val () -> void logHi = {
+                    ConsoleOutput.writeLine("hi-from-lambda")
+                }
+
+                val r1 = apply(10) { x -> x + 5 }
+                val r2 = transform(5) { x -> x * 3 }
+                val fmt = Formatter::{ format = { n -> "n={n}" } }
+                val multi = apply(4) { x ->
+                    var acc = x
+                    if (acc > 2) {
+                        acc = acc + 10
+                    }
+                    return acc
+                }
+
+                logHi()
+                ConsoleOutput.writeLine("{inc(3)}:{mul2(6)}:{addFn(2, 5)}:{seven()}:{r1}:{r2}:{fmt.format(9)}:{multi}:{maybeApply(8, null)}:{maybeApply(8, inc)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source, includeStl: false);
+        Assert.Equal("hi-from-lambda\n4:12:7:7:15:15:n=9:14:8:9\n", output);
+    }
 }

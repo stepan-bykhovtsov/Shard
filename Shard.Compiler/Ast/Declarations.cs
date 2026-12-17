@@ -42,10 +42,6 @@ public sealed record ImplementationDecl(
     List<MemberDecl> Members,
     List<TypeParameter>? TypeParams = null) : TopLevelDecl;
 
-public sealed record TestDecl(
-    string Name,
-    BlockStmt Body) : TopLevelDecl;
-
 public abstract record MemberDecl : AstNode;
 
 public sealed record MemberFieldDecl(FieldDecl Field) : MemberDecl;

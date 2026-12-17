@@ -42,36 +42,54 @@ public sealed class ShardLexerTests
     [Fact]
     public void KeywordsAndIdentifiers_AreDistinguished()
     {
-        var tokens = CreateLexer("interface library data fun test uses with use revoke by val var mut for while in if else return break continue is not null true false custom_id1").Tokenize();
+        var tokens = CreateLexer("interface library data fun uses with use revoke by val var mut for while in if else return break continue is not null true false custom_id1").Tokenize();
 
         Assert.Equal(TokenKind.KwInterface, tokens[0].Kind);
         Assert.Equal(TokenKind.KwLibrary, tokens[1].Kind);
         Assert.Equal(TokenKind.KwData, tokens[2].Kind);
         Assert.Equal(TokenKind.KwFun, tokens[3].Kind);
-        Assert.Equal(TokenKind.KwTest, tokens[4].Kind);
-        Assert.Equal(TokenKind.KwUses, tokens[5].Kind);
-        Assert.Equal(TokenKind.KwWith, tokens[6].Kind);
-        Assert.Equal(TokenKind.KwUse, tokens[7].Kind);
-        Assert.Equal(TokenKind.KwRevoke, tokens[8].Kind);
-        Assert.Equal(TokenKind.KwBy, tokens[9].Kind);
-        Assert.Equal(TokenKind.KwVal, tokens[10].Kind);
-        Assert.Equal(TokenKind.KwVar, tokens[11].Kind);
-        Assert.Equal(TokenKind.KwMut, tokens[12].Kind);
-        Assert.Equal(TokenKind.KwFor, tokens[13].Kind);
-        Assert.Equal(TokenKind.KwWhile, tokens[14].Kind);
-        Assert.Equal(TokenKind.KwIn, tokens[15].Kind);
-        Assert.Equal(TokenKind.KwIf, tokens[16].Kind);
-        Assert.Equal(TokenKind.KwElse, tokens[17].Kind);
-        Assert.Equal(TokenKind.KwReturn, tokens[18].Kind);
-        Assert.Equal(TokenKind.KwBreak, tokens[19].Kind);
-        Assert.Equal(TokenKind.KwContinue, tokens[20].Kind);
-        Assert.Equal(TokenKind.KwIs, tokens[21].Kind);
-        Assert.Equal(TokenKind.KwNot, tokens[22].Kind);
-        Assert.Equal(TokenKind.KwNull, tokens[23].Kind);
-        Assert.Equal(TokenKind.KwTrue, tokens[24].Kind);
-        Assert.Equal(TokenKind.KwFalse, tokens[25].Kind);
-        Assert.Equal(TokenKind.Identifier, tokens[26].Kind);
-        Assert.Equal("custom_id1", tokens[26].Lexeme);
+        Assert.Equal(TokenKind.KwUses, tokens[4].Kind);
+        Assert.Equal(TokenKind.KwWith, tokens[5].Kind);
+        Assert.Equal(TokenKind.KwUse, tokens[6].Kind);
+        Assert.Equal(TokenKind.KwRevoke, tokens[7].Kind);
+        Assert.Equal(TokenKind.KwBy, tokens[8].Kind);
+        Assert.Equal(TokenKind.KwVal, tokens[9].Kind);
+        Assert.Equal(TokenKind.KwVar, tokens[10].Kind);
+        Assert.Equal(TokenKind.KwMut, tokens[11].Kind);
+        Assert.Equal(TokenKind.KwFor, tokens[12].Kind);
+        Assert.Equal(TokenKind.KwWhile, tokens[13].Kind);
+        Assert.Equal(TokenKind.KwIn, tokens[14].Kind);
+        Assert.Equal(TokenKind.KwIf, tokens[15].Kind);
+        Assert.Equal(TokenKind.KwElse, tokens[16].Kind);
+        Assert.Equal(TokenKind.KwReturn, tokens[17].Kind);
+        Assert.Equal(TokenKind.KwBreak, tokens[18].Kind);
+        Assert.Equal(TokenKind.KwContinue, tokens[19].Kind);
+        Assert.Equal(TokenKind.KwIs, tokens[20].Kind);
+        Assert.Equal(TokenKind.KwNot, tokens[21].Kind);
+        Assert.Equal(TokenKind.KwNull, tokens[22].Kind);
+        Assert.Equal(TokenKind.KwTrue, tokens[23].Kind);
+        Assert.Equal(TokenKind.KwFalse, tokens[24].Kind);
+        Assert.Equal(TokenKind.Identifier, tokens[25].Kind);
+        Assert.Equal("custom_id1", tokens[25].Lexeme);
+    }
+
+    [Fact]
+    public void CharLiterals_TokenizeValidAndInvalidForms()
+    {
+        var valid = CreateLexer("'a' '\\n' '\\'' '\\\\' '\\0'").Tokenize();
+        Assert.Equal(TokenKind.CharLiteral, valid[0].Kind);
+        Assert.Equal("a", valid[0].Lexeme);
+        Assert.Equal(TokenKind.CharLiteral, valid[1].Kind);
+        Assert.Equal("\n", valid[1].Lexeme);
+        Assert.Equal(TokenKind.CharLiteral, valid[2].Kind);
+        Assert.Equal("'", valid[2].Lexeme);
+        Assert.Equal(TokenKind.CharLiteral, valid[3].Kind);
+        Assert.Equal("\\", valid[3].Lexeme);
+        Assert.Equal(TokenKind.CharLiteral, valid[4].Kind);
+        Assert.Equal("\0", valid[4].Lexeme);
+
+        var invalid = CreateLexer("'' 'ab' 'x").Tokenize();
+        Assert.Equal(3, invalid.Count(t => t.Kind == TokenKind.Error));
     }
 
     [Fact]

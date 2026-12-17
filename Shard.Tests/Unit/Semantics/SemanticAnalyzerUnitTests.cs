@@ -124,7 +124,6 @@ public sealed class SemanticAnalyzerUnitTests
     {
         var diags = Analyze("""
             fun stub(int x) -> int { ... }
-            test "placeholder" { ... }
             """);
 
         Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error);
@@ -235,13 +234,11 @@ public sealed class SemanticAnalyzerUnitTests
         var diags = Analyze("""
             fun first() -> void { missing1 }
             Bad:Missing { }
-            test "smoke" { missing2 }
             fun second() -> void { missing3 }
             """);
 
         Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> first]"));
         Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> Bad:Missing]"));
-        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> test \"smoke\"]"));
         Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> second]"));
     }
 }

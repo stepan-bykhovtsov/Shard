@@ -1,0 +1,70 @@
+# Стандартные Capabilities языка Shard
+
+Документ разделяет стандартные capabilities на две категории: **эффекты окружения** (контролируются через `System` и явный поток `use`/`with`/`uses`) и **чистые политики значений** (предзагружены по умолчанию как локальные defaults, могут переопределяться или отзываться в блоке).
+
+---
+
+## 1. Эффекты и системные capabilities (полный цикл в компиляторе)
+
+Эти capabilities управляют внешними ресурсами и не существуют в контейнере автоматически — они приходят в `main(System sys)` (или явно создаются пользователем) и контролируются через `use`, `revoke`, `with`, `uses`.
+
+| Capability | Файл STL | Назначение и члены |
+|---|---|---|
+| `System` | [system.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/system.shard) | Точка доступа к системным ресурсам (`Console console`, `Clock clock`) |
+| `ConsoleInput` | [console.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/console.shard) | Чтение ввода (`fun readLine() -> string`) |
+| `ConsoleOutput` | [console.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/console.shard) | Вывод (`fun writeLine(string str) -> void`) |
+| `Console` | [console.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/console.shard) | Композит `ConsoleInput, ConsoleOutput` |
+| `Clock` | [clock.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/clock.shard) | Источник времени (`fun now() -> int`) |
+| `Random` | [random.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/util/random.shard) | ГПСЧ (`mut fun nextIntBetween(int from, int to) -> int`); реализации `Seeded:Random(int)`, `Clocked:Random uses Clock` |
+
+---
+
+## 2. Политики значений / Ambient capabilities (спецификация к реализации)
+
+> **Статус:** реализовано в `Shard.Compiler` (ключи `TypeRef` с type-аргументами в `CapabilityContainer`, ambient-инициализация, `revoke Eq<T>`, понижение `==`/`!=` и `===`/`!==`, `ShardOption<T>` для generic `T?`).
+
+### Принцип работы
+1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), а также структурный `Eq<T>` / `Hash<T>` для `data` и `error`.
+2. **Явная зависимость от вызывающего кода:**
+   - Если функция **не пишет** `with Eq<string>`, она не зависит от внешнего контекста и использует локальный default (при этом внутри своих блоков `{ use ... }` или `{ revoke ... }` всё равно может локально подменять/запрещать её).
+   - Если функция **пишет** `with Eq<string>`, она явно объявляет зависимость и получает активную в месте вызова реализацию (в т.ч. подменённую через `use`).
+3. **Откат по выходу из блока:** `use` и `revoke` действуют строго в лексическом блоке `{ ... }`, `for ... { ... }`, теле функции.
+
+### Набор интерфейсов
+```shard
+interface Eq<T> {
+    fun eq(T a, T b) -> bool
+}
+
+interface Hash<T> {
+    fun hash(T value) -> int
+}
+
+interface Ord<T> {
+    fun compare(T a, T b) -> int
+}
+
+interface Display<T> {
+    fun display(T value) -> string
+}
+```
+
+### Операторы `==` / `!=` и `===` / `!==`
+- **`a == b`** (когда ни один из операндов не является литералом `null`):
+  - Ищет в текущем контексте capability `Eq<T>` и транслируется в `Eq<T>.eq(a, b)`.
+  - **`a != b`** транслируется в `!Eq<T>.eq(a, b)`.
+  - Для `T? == T?`: проверяет `null` по правилам nullable, а при двух не-`null` значениях вызывает `Eq<T>.eq(a, b)`.
+  - Для `interface` / `Impl`: встроенного `Eq` нет — `Console == otherConsole` без явного `use Eq<Console>` (или `with Eq<Console>`) запрещён.
+  - Для `data` и `error`: дефолтный `Eq<T>` синтезируется компилятором структурно по полям.
+- **`a === b` и `a !== b`** (ссылочная идентичность):
+  - Сравнивает ссылки объектов (`interface`, `Impl`, `data`, коллекции) без участия `Eq<T>`.
+  - `Console === otherConsole` разрешён без `Eq`.
+
+### Правило применения в коллекциях (STL)
+- **Операции чтения/поиска/сортировки (`with` на методе):**
+  - `Collection<T>.contains(T item) with Eq<T> -> bool`
+  - `List<T>.sort() with Ord<T> -> void`
+  - Позволяет создавать `List<T>` для *любых* типов (включая `interface` и функции без `Eq`) и подменять `Eq<T>`/`Ord<T>` в локальном блоке вызова.
+- **Хеш-структуры (`uses` на реализации):**
+  - `HashSet<T>:Set<T> uses Eq<T>, Hash<T>` и `HashMap<K, V>:Map<K, V> uses Eq<K>, Hash<K>`
+  - Фиксируют `Eq<K>` и `Hash<K>` при создании экземпляра, чтобы инвариант хеширования не нарушился между `put` и `get`. (`Eq<T>`, `Hash<T>`, `Ord<T>` и `Display<T>` объявлены как независимые атомарные интерфейсы, поэтому `Hash<T>` и `Ord<T>` можно использовать одновременно без конфликта в `CapabilityContainer`.)

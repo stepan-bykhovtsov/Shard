@@ -125,12 +125,47 @@ private fun scanOutsideString(
         c == '/' && start + 1 < endOffset && buffer[start + 1] == '*' ->
             scanBlockCommentSegment(buffer, start + 2, endOffset, state.enterBlockComment())
         c == '"' -> ScanResult(ShardTokenTypes.STRING_START, start + 1, state.enterString())
+        c == '\'' -> scanCharLiteral(buffer, start, endOffset, state)
         c == '{' -> state.openBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
         c == '}' -> state.closeBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
         c.isDigit() -> scanNumber(buffer, start, endOffset, state)
         isIdentifierStart(c) -> scanIdentifierOrKeyword(buffer, start, endOffset, state)
         else -> scanOperatorOrBadCharacter(buffer, start, endOffset, state)
     }
+}
+
+private fun scanCharLiteral(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    var pos = start + 1
+    if (pos >= endOffset || isLineBreak(buffer[pos])) {
+        return ScanResult(TokenType.BAD_CHARACTER, pos, state)
+    }
+    if (buffer[pos] == '\'') {
+        return ScanResult(TokenType.BAD_CHARACTER, pos + 1, state)
+    }
+    if (buffer[pos] == '\\') {
+        pos++
+        if (pos >= endOffset || isLineBreak(buffer[pos])) {
+            return ScanResult(TokenType.BAD_CHARACTER, pos, state)
+        }
+        pos++
+    } else {
+        pos++
+    }
+    if (pos < endOffset && buffer[pos] == '\'') {
+        return ScanResult(ShardTokenTypes.CHAR_LITERAL, pos + 1, state)
+    }
+    while (pos < endOffset && buffer[pos] != '\'' && !isLineBreak(buffer[pos])) {
+        pos++
+    }
+    if (pos < endOffset && buffer[pos] == '\'') {
+        pos++
+    }
+    return ScanResult(TokenType.BAD_CHARACTER, pos, state)
 }
 
 private fun scanInsideBlockComment(

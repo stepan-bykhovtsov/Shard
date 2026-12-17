@@ -29,6 +29,12 @@ class ShardColorSettingsPage : ColorSettingsPage {
             AttributesDescriptor("Keyword", ShardTextAttributes.KEYWORD),
             AttributesDescriptor("Primitive type", ShardTextAttributes.PRIMITIVE_TYPE),
             AttributesDescriptor("Identifier", ShardTextAttributes.IDENTIFIER),
+            AttributesDescriptor("Function declaration", ShardTextAttributes.FUNCTION_DECLARATION),
+            AttributesDescriptor("Function call", ShardTextAttributes.FUNCTION_CALL),
+            AttributesDescriptor("Local variable", ShardTextAttributes.LOCAL_VARIABLE),
+            AttributesDescriptor("Mutable variable", ShardTextAttributes.MUTABLE_VARIABLE),
+            AttributesDescriptor("Parameter", ShardTextAttributes.PARAMETER),
+            AttributesDescriptor("Field", ShardTextAttributes.FIELD),
             AttributesDescriptor("Number", ShardTextAttributes.NUMBER),
             AttributesDescriptor("String", ShardTextAttributes.STRING),
             AttributesDescriptor("String//Escape sequence", ShardTextAttributes.VALID_STRING_ESCAPE),
@@ -95,6 +101,7 @@ class ShardColorSettingsPage : ColorSettingsPage {
             fun main(System sys) -> void {
                 use sys.console
                 use Formal:Greeter("Welcome")
+                val char ch = 'S'
                 val items = [1, 2, 3]
                 val port = readPort("port.txt", null) or {
                     sys.console.writeLine("Fallback port")
@@ -105,9 +112,6 @@ class ShardColorSettingsPage : ColorSettingsPage {
                 if (port == 0) {
                     revoke Console
                 }
-            }
-
-            test "error handling and nullable flow" {
                 val g = Formal:Greeter("Hi")
                 val result = g.greet("World")
                 val done = true || false

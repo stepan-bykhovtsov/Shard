@@ -24,6 +24,8 @@ internal sealed class CSharpExpressionLowerer(
         BinaryExpr bin => LowerBinaryExpr(bin, preamble, scope, symbols, context, indent),
         ReturnExpr retExpr => LowerReturnExpr(retExpr, preamble, scope, symbols, context, indent),
         CallExpr call => LowerCallExpr(call, preamble, scope, symbols, context, indent),
+        LambdaExpr lambda => new LoweredExpr(exprEmitter.EmitLambda(lambda, scope, symbols, context)),
+        AnonImplExpr anon => new LoweredExpr(exprEmitter.EmitAnonImpl(anon, scope, symbols, context)),
         _ => LowerCompoundOrLeaf(expr, preamble, scope, symbols, context, indent)
     };
 
@@ -66,6 +68,11 @@ internal sealed class CSharpExpressionLowerer(
         }
 
         var lowered = Lower(value, output, scope, symbols, context, indent);
+        if (CSharpExpressionEmitter.IsTypeParamNullableRef(retType, symbols) && value is NullLiteralExpr)
+        {
+            AppendLine(output, indent, $"return {typeMapper.MapType(retType, symbols)}.None;");
+            return;
+        }
         var line = FormatValueReturn(value, lowered, retType, symbols);
         if (line is not null)
             AppendLine(output, indent, line);
@@ -359,7 +366,7 @@ internal sealed class CSharpExpressionLowerer(
 
         var left = Lower(bin.Left, preamble, scope, symbols, context, indent);
         var right = Lower(bin.Right, preamble, scope, symbols, context, indent);
-        return new LoweredExpr($"({left.CsExpr} {CSharpExpressionEmitter.MapBinaryOperator(bin.Operator)} {right.CsExpr})");
+        return new LoweredExpr(exprEmitter.EmitBinaryWithArgs(bin, left.CsExpr, right.CsExpr, scope, symbols));
     }
 
     private LoweredExpr LowerElvisControlFlow(
@@ -372,10 +379,11 @@ internal sealed class CSharpExpressionLowerer(
     {
         var left = Lower(bin.Left, preamble, scope, symbols, context, indent);
         var leftType = symbols.GetExprType(bin.Left);
+        bool isOption = CSharpExpressionEmitter.IsTypeParamNullableShard(leftType, symbols);
         string elvisVar = context.NextTempVar("elvis");
         string declType = leftType is ShardType.NullType ? "object?" : "var";
         AppendLine(preamble, indent, $"{declType} {elvisVar} = {left.CsExpr};");
-        AppendLine(preamble, indent, $"if ({elvisVar} == null)");
+        AppendLine(preamble, indent, isOption ? $"if (!{elvisVar}.HasValue)" : $"if ({elvisVar} == null)");
         AppendLine(preamble, indent, "{");
         if (bin.Right is ReturnExpr ret)
             EmitReturn(ret.Value, preamble, scope, symbols, context, indent + 1);
@@ -383,7 +391,7 @@ internal sealed class CSharpExpressionLowerer(
             EmitPanicStmt((CallExpr)bin.Right, preamble, scope, symbols, context, indent + 1);
         AppendLine(preamble, indent, "}");
 
-        return new LoweredExpr(FormatUnwrappedNullable(elvisVar, leftType));
+        return new LoweredExpr(FormatUnwrappedNullable(elvisVar, leftType, symbols));
     }
 
     private LoweredExpr LowerElvisFallback(
@@ -395,26 +403,27 @@ internal sealed class CSharpExpressionLowerer(
         int indent)
     {
         var left = Lower(bin.Left, preamble, scope, symbols, context, indent);
+        var leftType = symbols.GetExprType(bin.Left);
+        bool isOption = CSharpExpressionEmitter.IsTypeParamNullableShard(leftType, symbols);
         var rightPreamble = new StringBuilder();
         var right = Lower(bin.Right, rightPreamble, scope, symbols, context, indent + 1);
-        if (rightPreamble.Length == 0)
+        if (rightPreamble.Length == 0 && !isOption)
             return new LoweredExpr($"({left.CsExpr} ?? {right.CsExpr})");
 
-        var leftType = symbols.GetExprType(bin.Left);
         var resultType = symbols.GetExprType(bin) ?? ShardType.Unknown;
         string elvisVar = context.NextTempVar("elvis");
         string valVar = context.NextTempVar("val");
         string declType = leftType is ShardType.NullType ? "object?" : "var";
         AppendLine(preamble, indent, $"{declType} {elvisVar} = {left.CsExpr};");
         AppendLine(preamble, indent, $"{typeMapper.MapShardType(resultType, symbols)} {valVar};");
-        AppendLine(preamble, indent, $"if ({elvisVar} == null)");
+        AppendLine(preamble, indent, isOption ? $"if (!{elvisVar}.HasValue)" : $"if ({elvisVar} == null)");
         AppendLine(preamble, indent, "{");
         preamble.Append(rightPreamble);
         AppendLine(preamble, indent + 1, $"{valVar} = {right.CsExpr};");
         AppendLine(preamble, indent, "}");
         AppendLine(preamble, indent, "else");
         AppendLine(preamble, indent, "{");
-        AppendLine(preamble, indent + 1, $"{valVar} = {FormatUnwrappedNullable(elvisVar, leftType)};");
+        AppendLine(preamble, indent + 1, $"{valVar} = {FormatUnwrappedNullable(elvisVar, leftType, symbols)};");
         AppendLine(preamble, indent, "}");
         return new LoweredExpr(valVar);
     }
@@ -515,7 +524,8 @@ internal sealed class CSharpExpressionLowerer(
         var parts = interp.Parts.Select(p => p switch
         {
             TextPart t => typeMapper.EscapeStringLiteral(t.Text).Replace("{", "{{").Replace("}", "}}"),
-            ExprPart e => $"{{{Lower(e.Expression, preamble, scope, symbols, context, indent).CsExpr}}}",
+            ExprPart e => CSharpExpressionEmitter.FormatInterpolatedExpr(
+                Lower(e.Expression, preamble, scope, symbols, context, indent).CsExpr),
             _ => ""
         });
         return new LoweredExpr($"$\"{string.Concat(parts)}\"");
@@ -556,12 +566,15 @@ internal sealed class CSharpExpressionLowerer(
         string targetCs = isExpr.Target is IdentifierExpr
             ? exprEmitter.EmitUnnarrowed(isExpr.Target, scope, symbols)
             : Lower(isExpr.Target, preamble, scope, symbols, context, indent).CsExpr;
+        if (isExpr.TypeOrNull is NullLiteralExpr && CSharpExpressionEmitter.IsTypeParamNullableShard(symbols.GetExprType(isExpr.Target), symbols))
+            return new LoweredExpr($"{(isExpr.IsNegated ? "" : "!")}({targetCs}).HasValue");
+
         string op = isExpr.IsNegated ? "is not" : "is";
         return new LoweredExpr($"{targetCs} {op} {exprEmitter.EmitIsTypePattern(isExpr.TypeOrNull, symbols)}");
     }
 
-    private static string FormatUnwrappedNullable(string varName, ShardType? nullableType) =>
-        nullableType is ShardType.NamedType n && CSharpTypeMapper.IsValueTypeName(n.Name)
+    private static string FormatUnwrappedNullable(string varName, ShardType? nullableType, ISymbolTable symbols) =>
+        nullableType is ShardType.NamedType n && (CSharpTypeMapper.IsValueTypeName(n.Name) || !symbols.IsKnownType(n.Name))
             ? $"({varName}).Value"
             : $"{varName}!";
 

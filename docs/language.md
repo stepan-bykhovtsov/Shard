@@ -1,14 +1,14 @@
 # Язык Shard — справочник возможностей и синтаксиса
 
-Документ описывает актуальные конструкции языка Shard, поддерживаемые компилятором: **формат синтаксиса** и **1–2 практических примера** для каждой возможности.
+Документ описывает актуальные конструкции языка Shard, поддерживаемые компилятором: **формат синтаксиса** и практические примеры для каждой возможности.
 
 > Примечание о статусе компиляции:
 > - **Полный цикл** — конструкция проходит лексинг, парсинг, семантический анализ и генерацию исполняемого C#-кода.
-> - **AST / Семантика** — конструкция разбирается парсером (и при наличии правил проверяется семантическим анализатором), но генерация C# для неё ещё не реализована.
+> - **AST / Семантика** — конструкция разбирается парсером (и при наличии правил проверяется семантическим анализатором), но генерация C# для неё ещё не реализована (раздел 10).
 
 ---
 
-## 1. Базовые типы, комментарии, переменные и строки
+## 1. Базовые типы, комментарии, переменные, символы и строки
 
 ### Комментарии
 ```shard
@@ -24,22 +24,25 @@
 [mut] var [<Тип>] <имя> = <выражение> // Изменяемая ссылка (mut — право мутации объекта)
 [mut] <Тип> <имя> [= <выражение>]     // Неизменяемая ссылка (val по умолчанию)
 ```
-Примитивные типы: `int`, `double`, `string`, `bool`, `void`. Модификаторы: `T?` (nullable), `mut T` (право изменения состояния объекта).
+Примитивные типы: `int`, `double`, `string`, `bool`, `char`, `void`. Модификаторы: `T?` (nullable), `mut T` (право изменения состояния объекта).
 
 - `val` / `var` управляют только переприсваиванием самой переменной или поля (`x = ...`). Без указания `val`/`var` используется `val`.
 - `mut` разрешает вызов `mut fun` и изменение `var`-полей объекта (для примитивов `mut` запрещён; для изменяемой переменной примитивного типа используется `var int x`).
 - **Совместимость типов:** `mut T` неявно расширяется до read-only `T` (`mut T -> T`, `mut T? -> T?`). Обратное сужение `T -> mut T` запрещено (включая `as`). При выводе типа без `mut` (`val x = expr`, `var x = expr`) тип расширяется до read-only `T`; `mut val x = expr` / `mut var x = expr` сохраняют `mut`.
 - **Ортогональность в дженериках:** `List<mut User>` — read-only список изменяемых элементов; `mut List<User>` — изменяемый список read-only элементов.
+- **Символьные литералы (`char`):** `'a'`, `'\n'`, `'\t'`, `'\r'`, `'\''`, `'\"'`, `'\\'`, `'\0'`.
+- **Строковая интерполяция:** `"Result: {acc}, next: {acc + 1}"` (поддерживает escape-последовательности `\n`, `\t`, `\r`, `\"`, `\\`, `\{`).
 
 ### Примеры
 ```shard
-/* Вычисление и интерполяция строк */
+/* Вычисление, символы и интерполяция строк */
 fun calcDemo() -> int {
     val base = 10
     var int acc = 0
     acc += base * 2
     val double ratio = 0.5
-    val string msg = "Result: {acc}, half: {acc * ratio}"
+    val char mark = 'S'
+    val string msg = "[{mark}] Result: {acc}, half: {acc * ratio}"
     return acc
 }
 ```
@@ -63,9 +66,9 @@ fun nullableDemo(string? maybeText) -> string {
 <выражениеNullable> ?: panic(<сообщение>)
 if (<имя> is [not] null) { ... }  // Smart-cast: внутри ветки <имя> имеет тип T
 ```
-- Неявное преобразование `T -> T?` разрешено; присваивание `null` или `T?` в не-nullable `T` запрещено семантикой.
+- Неявное преобразование `T -> T?` разрешено; присваивание `null` или `T?` в не-nullable `T` запрещено семантикой (`void?` запрещён).
 - Прямой доступ к членам, вызов методов или арифметика над `T?` запрещены до сужения типа (`is [not] null`) или распаковки (`?:`).
-- Поддерживается flow-narrowing через `&&` / `||` и ранний выход (`if (x is null) return ...` сужает `x` до `T` в оставшейся части блока). При переприсваивании nullable-значения smart-cast сбрасывается.
+- Поддерживается flow-narrowing для локальных идентификаторов через `&&` / `||` и ранний выход (`if (x is null) return ...` сужает `x` до `T` в оставшейся части блока). При переприсваивании nullable-значения smart-cast сбрасывается.
 
 ### Примеры
 ```shard
@@ -85,14 +88,14 @@ fun requirePort(int? port) -> int = port ?: panic("port is required")
 
 ### Синтаксис
 ```shard
-fun <имя>(<Тип1> [<имя1>], ...) [with <Капабилити> [<псевдоним>], ...] [-> <ТипВозврата>] {
+fun <имя>[<T[: Ограничение], ...>](<Тип1> [<имя1>], ...) [with [mut] <Капабилити> [<псевдоним>], ...] [-> <ТипВозврата>] {
     <инструкции>
 }
 
-fun <имя>(<параметры>) [with ...] [-> <ТипВозврата>] = <выражение>
-fun <имя>(<параметры>) [with ...] [-> <ТипВозврата>] by <объект>
+fun <имя>[<...>](<параметры>) [with ...] [-> <ТипВозврата>] = <выражение>
+fun <имя>[<...>](<параметры>) [with ...] [-> <ТипВозврата>] by <объект>
 ```
-Точка входа программы: `fun main(System sys)` (или `fun main(System sys) -> void`).
+Точка входа программы: `fun main(System sys)` (или `fun main(System sys) -> void` / `-> int`; также допустимы `main()` или `main` с параметрами/capabilities `Console`, `ConsoleInput`, `ConsoleOutput`, `Clock`).
 
 ### Примеры
 ```shard
@@ -101,12 +104,55 @@ fun add(int a, int b) -> int = a + b
 fun greet(string name) with ConsoleOutput out -> void {
     out.writeLine("Hello, {name}!")
 }
+
+fun identity<T>(T value) -> T = value
 ```
 
 ```shard
 fun main(System sys) -> void {
     use sys.console
     greet("Shard")
+    val n = identity<int>(42)
+}
+```
+
+---
+
+## 2a. Функциональные типы и лямбда-выражения
+
+### Синтаксис
+```shard
+// Функциональный тип
+(<Тип1>, <Тип2>, ...) -> <ТипВозврата>
+() -> <ТипВозврата>
+((<Параметры>) -> <ТипВозврата>)? // Nullable функциональный тип
+
+// Лямбда-выражения
+{ <парам1>, <парам2> -> <тело> }               // Типы параметров выводятся из целевого типа
+{ <Тип1> <парам1>, <Тип2> <парам2> -> <тело> } // Явные типы параметров
+{ -> <тело> }                                  // Явный пустой список параметров
+{ <тело> }                                     // 0-параметрическая лямбда
+
+// Trailing-лямбда в вызове функции
+apply(10) { x -> x + 5 }
+```
+- Последнее выражение в теле не-`void` лямбды возвращается автоматически (также поддерживается явный `return`).
+- Лямбды захватывают локальные переменные и активные capabilities из внешней области видимости.
+
+### Примеры
+```shard
+fun apply(int x, (int) -> int fn) -> int = fn(x)
+fun transform<T, R>(T value, (T) -> R fn) -> R = fn(value)
+
+fun lambdaDemo(System sys) -> void {
+    use sys.console
+    val (int) -> int inc = { x -> x + 1 }
+    val mul2 = { int x -> x * 2 }
+    val () -> void logHi = { ConsoleOutput.writeLine("Hi from lambda!") }
+
+    logHi()
+    val a = apply(10) { x -> x + 5 }
+    val b = transform(5) { x -> x * 3 }
 }
 ```
 
@@ -116,12 +162,12 @@ fun main(System sys) -> void {
 
 ### Синтаксис
 ```shard
-interface <Имя> [: <Базовый1>, <Базовый2>, ...] [{
+interface <Имя>[<T[: Ограничение], ...>] [: <Базовый1>, <Базовый2>, ...] [{
     [mut] [val|var] <Тип> <поле>
-    [mut] fun <метод>(<параметры>) [with ...] [-> <ТипВозврата>]
+    [mut] fun <метод>[<...>](<параметры>) [with ...] [-> <ТипВозврата>]
 }]
 ```
-Если у интерфейса нет тела, фигурные скобки можно опустить. Вызывать `mut fun` и изменять `var`-поля можно только на выражении типа `mut`.
+Если у интерфейса нет тела, фигурные скобки можно опустить. Вызывать `mut fun` и изменять `var`-поля можно только на выражении типа `mut`. Поля интерфейсов обязаны иметь явный тип и не могут иметь инициализатор.
 
 ### Примеры
 ```shard
@@ -150,7 +196,7 @@ interface CounterConfig {
 
 ### Синтаксис
 ```shard
-<ИмяРеализации>:<Интерфейс>[(<параметрыКонструктора>)] [[inner] uses [mut] <Капабилити> [<псевдоним>], ...] {
+<ИмяРеализации>[<T[: Ограничение], ...>]:<Интерфейс>[<АргументыТипа>] [(<параметрыКонструктора>)] [[inner] uses [inner] [mut] <Капабилити> [<псевдоним>], ...] {
     [inner] [mut] [val|var] [<Тип>] <поле> [= <выражение>]
     <полеИнтерфейса> = <выражение>
     [mut] fun <метод>(...) ...
@@ -158,7 +204,7 @@ interface CounterConfig {
     <Подинтерфейс> by <выражение>
 }
 ```
-Создание экземпляра: `<ИмяРеализации>:<Интерфейс>(<аргументыКонструктора>)`. Требуемые зависимости из `uses` подставляются компилятором из активного контекста автоматически.
+Создание экземпляра: `<ИмяРеализации>[<АргументыТипа>]:<Интерфейс>[<АргументыТипа>](<аргументыКонструктора>)`. Требуемые зависимости из `uses` подставляются компилятором из активного контекста автоматически.
 - Внутри обычной `fun` ссылка `this` является read-only: запрещено менять `var`-поля `this`, вызывать `mut fun` на `this` и обычных полях (а также мутировать зависимости из `uses mut Cap`).
 - В `mut fun` ссылка `this` имеет тип `mut`. При реализации `fun` интерфейса реализуется только как `fun`, а `mut fun` — как `mut fun` или более строгая `fun`.
 - Модификатор `inner` разрешён **только** у полей и `uses`-зависимостей внутри `Impl:Interface` и анонимных `use { ... }`: такие поля (`inner var`, `inner mut`) и зависимости (`inner uses mut Cap`) можно мутировать и из обычных не-`mut` методов своей реализации.
@@ -191,12 +237,13 @@ Mixed:Console(ConsoleInput input, ConsoleOutput output) {
 
 ### Синтаксис
 ```shard
+<Интерфейс> { <членыАнонимнойРеализации> }
 use <выражениеРеализации>
 use <Интерфейс> { <членыАнонимнойРеализации> }
 revoke <Интерфейс>
 ```
-- `use` регистрирует реализацию по ключу её интерфейса (или заменяет существующую с тем же ключом). Если передан `mut`-экземпляр (включая свежий конструктор или `use Interface { ... }`), capability регистрируется как `mut` и удовлетворяет как `with mut Cap`, так и `with Cap`; read-only экземпляр удовлетворяет только `with Cap`.
-- `use Interface { ... }` создаёт анонимную реализацию с захватом внешних локальных переменных и активных capabilities.
+- Анонимная реализация `<Интерфейс> { ... }` (в т.ч. generic `<Интерфейс><T> { ... }`) является полноценным выражением, возвращающим свежий `mut`-экземпляр интерфейса с захватом внешних локальных переменных, полей, типовых параметров и активных capabilities (например `fun iterator() -> mut Iterator<T> = Iterator<T> { ... }`).
+- `use` регистрирует переданный экземпляр реализации по ключу её интерфейса (или заменяет существующую с тем же ключом). Если передан `mut`-экземпляр (включая свежий конструктор или `Interface { ... }` / `use Interface { ... }`), capability регистрируется как `mut` и удовлетворяет как `with mut Cap`, так и `with Cap`; read-only экземпляр удовлетворяет только `with Cap`.
 - `revoke` удаляет capability из контейнера в текущем блоке (нельзя отозвать часть композитного интерфейса отдельно — нужно отзывать сам композит).
 - Любые изменения `use` / `revoke` ограничены лексическим блоком `{ ... }`.
 
@@ -223,28 +270,79 @@ fun main(System sys) -> void {
 }
 ```
 
+---
+
+## 6. Типы данных (`data`), библиотеки (`library`) и дженерики (`<T>`)
+
+### Data-классы и инициализация `Type::{ ... }`
 ```shard
-interface Flag {
-    fun isEnabled() -> bool
+data <Имя>[<T[: Ограничение], ...>] {
+    [mut] [val|var] <Тип> <поле> [= <значениеПоУмолчанию>]
 }
 
-fun check() with Flag f -> bool = f.isEnabled()
+// Создание экземпляра (возвращает mut Type)
+val p = <Имя>[<АргументыТипа>]::{ <поле1> = <знач1>, ... }
+```
+- Поля без инициализатора по умолчанию (кроме nullable `T?`) обязательны к заполнению в `::{ ... }`.
+- Правила доступа к полям подчиняются `mut`: изменять `var`-поля экземпляра `data` можно только через `mut`-ссылку.
 
-fun run(System sys, bool expected) -> bool {
-    use sys.console
-    use Flag {
-        fun isEnabled() -> bool {
-            ConsoleOutput.writeLine("checking: {expected}")
-            return expected
-        }
-    }
-    return check()
+```shard
+data Pair<A, B> {
+    A first
+    B second
+}
+
+data Config {
+    string name
+    int retries = 3
+}
+
+val pair = Pair<int, string>::{ first = 7, second = "shard" }
+val cfg = Config::{ name = "prod" } // retries = 3
+```
+
+### Библиотеки (`library interface`, `library`) и статический доступ `::`
+```shard
+library interface <ИмяИф>[<...>] {
+    fun <метод>[<...>](...) [with ...] [-> <ТипВозврата>]
+}
+
+library <Имя>[: <ИмяИф>] {
+    [val|var] [<Тип>] <поле> [= <значение>]
+    [by <ДругаяБиблиотека>]
+    fun <метод>[<...>](...) [with ...] [-> <ТипВозврата>] ...
+}
+
+// Вызов статического метода библиотеки:
+<ИмяБиблиотеки>::<метод>[<АргументыТипа>](...)
+```
+- Обычные методы библиотек вызываются через конкретную `library` (`FastMath::mul(3, 4)`), делегирование `by BaseMath` проксирует нереализованные методы интерфейса.
+- Встроенные компиляторные `library interface` (такие как `RawArrays`) вызываются напрямую по имени (`RawArrays::alloc<int>(4)`).
+
+```shard
+library interface MathOps {
+    fun add(int a, int b) -> int
+    fun mul(int a, int b) -> int
+}
+
+library BaseMath:MathOps {
+    fun add(int a, int b) -> int = a + b
+    fun mul(int a, int b) -> int = a * b
+}
+
+library FastMath:MathOps {
+    by BaseMath
+    fun mul(int a, int b) -> int = a * b + 1
 }
 ```
 
+### Дженерики и ограничения (`<T: Interface>`)
+- Параметры типа поддерживаются в `interface`, `data`, `Impl:Interface`, функциях и методах (`fun render<T:Printable>(T value)`).
+- При вызове обычных и статических функций аргументы типа могут выводиться по аргументам вызова или указываться явно (`identity<int>(42)`, `RawArrays::alloc<int>(3)`).
+
 ---
 
-## 6. Приведение и проверка типов (`as`, `is`, `is not`)
+## 7. Приведение и проверка типов (`as`, `is`, `is not`)
 
 ### Синтаксис
 ```shard
@@ -266,22 +364,23 @@ fun upcastExample(System sys) -> void {
 }
 ```
 
-```shard
-fun nullCheckExample(string? text) -> bool {
-    if (text is not null) {
-        return true
-    }
-    return false
-}
-```
-
 ---
 
-## 6a. Обработка ошибок (`error`, `T or E`, `or`, `panic`, `is Error.Variant`)
+## 7a. Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)
 
-Shard разделяет три уровня сбоев: отсутствие значения (`T?`), ожидаемые типизированные ошибки как значения (`T or E`) и фатальные сбои (`panic(...)`).
+Shard разделяет сбои строго на три категории:
 
-### Синтаксис
+1. **Мгновенные, ожидаемые, однозначные → `null` (`T?`)**
+   - Когда сам факт отсутствия результата/неудачи полностью исчерпывает причину: например, `String::parseInt(s) -> int?`, `s.indexOf(sub) -> int?`, `s.charAtOrNull(i) -> char?`.
+   - Работает через `?:` и `is [not] null`.
+2. **Мгновенные, ожидаемые, неоднозначные → `error` (`T or E`)**
+   - Когда вызывающий код должен различать *причины* отказа (I/O, протокол, доменная валидация и т.п.).
+   - Ошибка возвращается как значение (`ShardResult<T, E>`), а не выбрасывается.
+3. **Необрабатываемые, непредвиденные, неоднозначные → `panic` (thrown exception)**
+   - Критические и системные сбои (`StackOverflowException`, `OutOfMemoryException`, выход за границы массива, нарушение инвариантов через `panic(...)`).
+   - Не заворачиваются в `T?` или `T or E`.
+
+### Синтаксис `error`, `T or E` и `or`
 ```shard
 // Одиночная ошибка без полей
 error NotFound
@@ -332,50 +431,30 @@ fun readRaw(string path) -> string or IoError {
     return "8080"
 }
 
-fun parseInt(string raw) -> int or ParseError {
-    if (raw == "8080") return 8080
-    return InvalidNumber(raw)
+fun parseIntOrErr(string raw) -> int or ParseError {
+    return String::parseInt(raw) ?: return InvalidNumber(raw)
 }
 
 fun readPort(string path) -> int or ReadPortError {
     val text = readRaw(path) or IoError(error)
-    val port = parseInt(text) or ParseError(error)
+    val port = parseIntOrErr(text) or ParseError(error)
     return port
-}
-```
-
-```shard
-fun describePort(string path) -> string {
-    val port = readPort(path) or {
-        val err = error
-        if (err is ReadPortError.IoError) {
-            val inner = err.inner
-            if (inner is IoError.Missing) return "missing:{inner.path}"
-            if (inner is IoError.UnexpectedEnd) return "eof"
-        }
-        return "other"
-    }
-    return "port:{port}"
-}
-
-fun readPortOrDefault(string path) -> int {
-    val maybePort = readPort(path) or null
-    return maybePort ?: 8080
 }
 ```
 
 ---
 
-## 7. Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)
+## 8. Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)
 
 ### Синтаксис
 ```shard
 if (<условие>) <инструкция> [else <инструкция>]
 while (<условие>) <инструкция>
 for (<переменная> = <начало>..<конец>) <инструкция>
-for (<переменная> in <коллекция>) <инструкция>
+for (<переменная> in <коллекция>) <инструкция>   // работает для RawArray<T> и string (char)
 for (<инициализация>; <условие>; <шаг>) <инструкция>
 ```
+*(Оператор диапазона `..` допустим только внутри `for (i = a..b)`.)*
 
 ### Примеры
 ```shard
@@ -387,26 +466,21 @@ fun sumRange(int n) -> int {
     }
     return total
 }
-```
 
-```shard
-fun countDown(int start) -> int {
-    var x = start
-    var steps = 0
-    while (x > 0) {
-        x--
-        steps++
-        if (steps == 10) break
+fun countChars(string s) -> int {
+    var count = 0
+    for (ch in s) {
+        if (ch != ' ') count++
     }
-    return steps
+    return count
 }
 ```
 
 ---
 
-## 8. Стандартная библиотека (`stl/*.shard`)
+## 9. Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)
 
-В `Shard.Cli/stl/` поставляются базовые определения:
+### Система и утилиты (`stl/system/`, `stl/util/`)
 - `Clock` (`fun now() -> int`)
 - `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
 - `System` (`Console console`, `Clock clock`)
@@ -414,38 +488,38 @@ fun countDown(int start) -> int {
 
 В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
 
+### Сырые массивы (`stl/collections/array.shard`)
+- `interface RawArray<T>`:
+  - `fun length() -> int`
+  - `fun get(int index) -> T`
+  - `mut fun set(int index, T value) -> void`
+- `library interface RawArrays`:
+  - `fun alloc<T>(int size) -> mut RawArray<T?>`
+  - `fun filled<T>(int size, T value) -> mut RawArray<T>`
+  - `fun copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
+
+*(Высокоуровневые коллекции, такие как `List<T>`, находятся в процессе проектирования в `stl/collections/list.shard`.)*
+
+### Строки (`stl/string/string.shard`)
+- **`library String`** (статические методы):
+  - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(RawArray<char> chars) -> string`
+  - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
+  - Парсинг (однозначная неудача → `T?`): `parseInt(string s) -> int?`, `parseDouble(string s) -> double?`, `parseBool(string s) -> bool?`
+  - Объединение: `join(string separator, RawArray<string> parts) -> string`, `concat(RawArray<string> parts) -> string`
+  - Проверки и сравнение: `isNullOrEmpty(string? s) -> bool`, `isNullOrBlank(string? s) -> bool`, `compare(string a, string b) -> int`, `equalsIgnoreCase(string a, string b) -> bool`
+- **Методы экземпляра `string`**:
+  - Размер и пустота: `length() -> int`, `isEmpty() -> bool`, `isBlank() -> bool`
+  - Символы: `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> RawArray<char>`
+  - Поиск: `contains(string value) -> bool`, `startsWith(string prefix) -> bool`, `endsWith(string suffix) -> bool`, `indexOf(string value) -> int?`, `indexOfFrom(string value, int startIndex) -> int?`, `lastIndexOf(string value) -> int?`
+  - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
+  - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
+  - Разбиение: `split(string separator) -> RawArray<string>`, `splitChar(char separator) -> RawArray<string>`, `splitLines() -> RawArray<string>`
+
 ---
 
-## 9. Конструкции на этапе парсинга / семантики (AST / Семантика)
+## 10. Конструкции на этапе парсинга / семантики (AST / Семантика)
 
-Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них пока не реализован:
+Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
 
-### `data`-классы и инициализация `Type::{ ... }`
-```shard
-data Person {
-    string name
-    int age = 0
-}
-// val p = Person::{ name = "Alice", age = 25 }
-```
-
-### Библиотеки (`library interface`, `library`) и статический доступ `::`
-```shard
-library interface Math {
-    fun sqrt(double x) -> double
-}
-
-library Fast:Math {
-    fun sqrt(double x) -> double = x
-}
-// val r = Math::sqrt(4.0)
-```
-
-### Встроенные `test`-блоки, массивы, generic-типы, лямбды
-```shard
-test "scoring check" {
-    val arr = [1, 2, 3]
-    val items = ArrayOf<5, int>()
-    val filtered = items.filter { v -> v > 1 }
-}
-```
+- **Литералы массивов (`[1, 2, 3]`) и целочисленные generic-аргументы (`ArrayOf<5, int>`)**
+- **Инструкция-заглушка `...` (`PlaceholderStmt`)**

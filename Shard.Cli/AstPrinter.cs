@@ -67,10 +67,6 @@ public sealed class AstPrinter
             case ImplementationDecl impl:
                 PrintImplementationDecl(sb, impl, indent);
                 break;
-            case TestDecl test:
-                Line(sb, indent, $"Test \"{Escape(test.Name)}\"");
-                PrintNode(sb, test.Body, indent + 1);
-                break;
             case FunctionDecl fn:
                 PrintFunctionDecl(sb, fn, indent);
                 break;
@@ -198,7 +194,7 @@ public sealed class AstPrinter
                 PrintUseStmt(sb, useStmt, indent);
                 break;
             case RevokeStmt revoke:
-                Line(sb, indent, $"Revoke {revoke.TargetName}");
+                Line(sb, indent, $"Revoke {(revoke.TargetType is not null ? FormatType(revoke.TargetType) : revoke.TargetName)}");
                 break;
             case AssignStmt assign:
                 Line(sb, indent, $"Assign '{assign.Operator}'");
@@ -314,10 +310,10 @@ public sealed class AstPrinter
     {
         switch (expr)
         {
-            case IdentifierExpr or ErrorVarExpr or IntLiteralExpr or DoubleLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
+            case IdentifierExpr or ErrorVarExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
                 PrintSimpleLiteralOrId(sb, expr, indent);
                 break;
-            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or BlockExpr:
+            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr:
                 PrintAggregateOrRefExpr(sb, expr, indent);
                 break;
             case MemberAccessExpr or StaticAccessExpr or TypedObjectInitExpr or IndexExpr or CallExpr or LambdaExpr:
@@ -337,6 +333,7 @@ public sealed class AstPrinter
             case ErrorVarExpr: Line(sb, indent, "ErrorVar"); break;
             case IntLiteralExpr num: Line(sb, indent, $"Int({num.Value})"); break;
             case DoubleLiteralExpr dbl: Line(sb, indent, $"Double({dbl.Value.ToString(CultureInfo.InvariantCulture)})"); break;
+            case CharLiteralExpr ch: Line(sb, indent, $"Char('{Escape(ch.Value.ToString())}')"); break;
             case BoolLiteralExpr b: Line(sb, indent, $"Bool({b.Value})"); break;
             case NullLiteralExpr: Line(sb, indent, "Null"); break;
             case StringLiteralExpr str: Line(sb, indent, $"String(\"{Escape(str.Value)}\")"); break;
@@ -359,6 +356,9 @@ public sealed class AstPrinter
                 break;
             case ImplRefExpr implRef:
                 Line(sb, indent, $"ImplRef {implRef.ImplName}:{FormatType(implRef.InterfaceType)}");
+                break;
+            case AnonImplExpr anonImpl:
+                Line(sb, indent, $"AnonImpl {FormatType(anonImpl.InterfaceType)}");
                 break;
             case BlockExpr blockExpr:
                 PrintBlockExpr(sb, blockExpr, indent);
@@ -499,6 +499,14 @@ public sealed class AstPrinter
 
     private static string FormatType(TypeRef t)
     {
+        if (t.IsFunctionType)
+        {
+            var fnParams = string.Join(", ", t.FunctionParamTypes!.Select(FormatType));
+            var fnRet = FormatType(t.FunctionReturnType!);
+            var fnCore = $"({fnParams}) -> {fnRet}";
+            if (t.IsNullable) fnCore = $"({fnCore})?";
+            return t.ErrorType is not null ? $"{fnCore} or {FormatType(t.ErrorType)}" : fnCore;
+        }
         var mut = t.IsMutable ? "mut " : "";
         var args = t.TypeArgs.Count > 0 ? $"<{string.Join(", ", t.TypeArgs.Select(FormatTypeArg))}>" : "";
         var nul = t.IsNullable ? "?" : "";

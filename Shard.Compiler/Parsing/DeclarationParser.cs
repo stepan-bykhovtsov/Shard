@@ -26,9 +26,6 @@ public sealed class DeclarationParser(
         if (tokens.Check(TokenKind.KwFun))
             return ParseFunctionDecl(tokens, requireBody: true);
 
-        if (tokens.Check(TokenKind.KwTest))
-            return ParseTestDecl(tokens);
-
         if (IsImplementationDeclStart(tokens))
             return ParseImplementationDecl(tokens);
 
@@ -184,15 +181,6 @@ public sealed class DeclarationParser(
             : [];
 
         return new ImplementationDecl(name, ifaceType, ctorParams, uses, ParseMemberBlock(tokens), typeParams);
-    }
-
-    private TestDecl ParseTestDecl(ITokenStream tokens)
-    {
-        tokens.Consume(TokenKind.KwTest, "Expected 'test'");
-        tokens.Consume(TokenKind.StringStart, "Expected test name string");
-        var nameExpr = exprParser.ParseStringLiteralOrInterpolated(tokens, statementParser);
-        string testName = nameExpr is StringLiteralExpr s ? s.Value : "<interpolated>";
-        return new TestDecl(testName, statementParser.ParseBlock(tokens));
     }
 
     private MemberDecl ParseMemberDecl(ITokenStream tokens)

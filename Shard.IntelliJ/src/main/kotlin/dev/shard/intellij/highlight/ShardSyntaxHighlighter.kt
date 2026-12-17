@@ -33,6 +33,7 @@ class ShardSyntaxHighlighter : SyntaxHighlighterBase() {
                 ShardTokenTypes.STRING_START,
                 ShardTokenTypes.STRING_TEXT,
                 ShardTokenTypes.STRING_END,
+                ShardTokenTypes.CHAR_LITERAL,
             )
             assign(ShardTextAttributes.VALID_STRING_ESCAPE, ShardTokenTypes.VALID_STRING_ESCAPE)
             assign(

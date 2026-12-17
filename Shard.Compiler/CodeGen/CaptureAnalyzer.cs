@@ -13,7 +13,7 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
         ISymbolTable symbols)
     {
         var ownMembers = CollectOwnMemberNames(members);
-        var usedIds = CollectAllUsedIds(members);
+        var usedIds = CollectAllUsedIds(members, symbols);
         return BuildCapturedList(usedIds, ownMembers, outerScope);
     }
 
@@ -35,12 +35,12 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
         return ownMembers;
     }
 
-    private static HashSet<string> CollectAllUsedIds(IReadOnlyList<MemberDecl> members)
+    private static HashSet<string> CollectAllUsedIds(IReadOnlyList<MemberDecl> members, ISymbolTable symbols)
     {
         var usedIds = new HashSet<string>();
         var emptyExcluded = new HashSet<string>();
         foreach (var member in members)
-            CollectMemberIds(member, usedIds, emptyExcluded);
+            CollectMemberIds(member, usedIds, emptyExcluded, symbols);
         return usedIds;
     }
 
@@ -59,40 +59,43 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
                 continue;
 
             if (outerLocals.TryGetValue(id, out var binding))
-                captured.Add(new CapturedVar(id, binding.TypeName, binding.CsExpression, $"__cap_local_{typeMapper.EscapeIdentifier(id)}"));
-            else if (outerScope.FindProvider(id) is { } cap)
-                captured.Add(new CapturedVar(id, id, cap.CsVar, $"__cap_ctx_{id}"));
+                captured.Add(new CapturedVar(id, binding.TypeName, binding.CsExpression, $"__cap_local_{typeMapper.EscapeIdentifier(id)}", binding.FullType));
+            else if (outerScope.FindProvider(id) is { } cap && !cap.CsVar.StartsWith("__Default_", StringComparison.Ordinal))
+            {
+                string sanitized = id.Replace("<", "_").Replace(">", "").Replace(", ", "_").Replace(",", "_").Replace("?", "_null").Replace(" ", "_");
+                captured.Add(new CapturedVar(id, id, cap.CsVar, $"__cap_ctx_{sanitized}"));
+            }
         }
 
         return captured;
     }
 
-    private static void CollectMemberIds(MemberDecl member, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectMemberIds(MemberDecl member, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         switch (member)
         {
             case MemberFieldDecl mf when mf.Field.Initializer is not null:
-                CollectExprIds(mf.Field.Initializer, ids, excluded);
+                CollectExprIds(mf.Field.Initializer, ids, excluded, symbols);
                 break;
             case MemberVarDecl mv when mv.VarDecl.Initializer is not null:
-                CollectExprIds(mv.VarDecl.Initializer, ids, excluded);
+                CollectExprIds(mv.VarDecl.Initializer, ids, excluded, symbols);
                 break;
             case MemberAssignDecl ma:
-                CollectExprIds(ma.Value, ids, excluded);
+                CollectExprIds(ma.Value, ids, excluded, symbols);
                 break;
             case DelegateAllDecl da:
-                CollectExprIds(da.Target, ids, excluded);
+                CollectExprIds(da.Target, ids, excluded, symbols);
                 break;
             case DelegateMemberDecl dm:
-                CollectExprIds(dm.Target, ids, excluded);
+                CollectExprIds(dm.Target, ids, excluded, symbols);
                 break;
             case MemberMethodDecl mm:
-                CollectMethodIds(mm.Method, ids, excluded);
+                CollectMethodIds(mm.Method, ids, excluded, symbols);
                 break;
         }
     }
 
-    private static void CollectMethodIds(FunctionDecl method, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectMethodIds(FunctionDecl method, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         var localExclude = new HashSet<string>(excluded);
         foreach (var param in method.Parameters)
@@ -104,95 +107,95 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
         switch (method.Body)
         {
             case BlockBody bb:
-                CollectBlockIds(bb.Block, ids, localExclude);
+                CollectBlockIds(bb.Block, ids, localExclude, symbols);
                 break;
             case ExpressionBody eb:
-                CollectExprIds(eb.Expression, ids, localExclude);
+                CollectExprIds(eb.Expression, ids, localExclude, symbols);
                 break;
             case DelegatedBody db:
-                CollectExprIds(db.Target, ids, localExclude);
+                CollectExprIds(db.Target, ids, localExclude, symbols);
                 break;
         }
     }
 
-    private static void CollectBlockIds(BlockStmt block, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectBlockIds(BlockStmt block, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         var innerExcluded = new HashSet<string>(excluded);
         foreach (var stmt in block.Statements)
-            CollectStmtInBlock(stmt, ids, innerExcluded);
+            CollectStmtInBlock(stmt, ids, innerExcluded, symbols);
     }
 
-    private static void CollectScopedChildIds(Stmt stmt, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectScopedChildIds(Stmt stmt, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         if (stmt is BlockStmt block)
-            CollectBlockIds(block, ids, excluded);
+            CollectBlockIds(block, ids, excluded, symbols);
         else
-            CollectStmtInBlock(stmt, ids, new HashSet<string>(excluded));
+            CollectStmtInBlock(stmt, ids, new HashSet<string>(excluded), symbols);
     }
 
-    private static void CollectStmtInBlock(Stmt stmt, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectStmtInBlock(Stmt stmt, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         switch (stmt)
         {
             case VarDeclStmt vd:
                 if (vd.Initializer is not null)
-                    CollectExprIds(vd.Initializer, ids, excluded);
+                    CollectExprIds(vd.Initializer, ids, excluded, symbols);
                 excluded.Add(vd.Name);
                 break;
             case AssignStmt a:
-                CollectExprIds(a.Target, ids, excluded);
-                CollectExprIds(a.Value, ids, excluded);
+                CollectExprIds(a.Target, ids, excluded, symbols);
+                CollectExprIds(a.Value, ids, excluded, symbols);
                 break;
             case ExprStmt e:
-                CollectExprIds(e.Expression, ids, excluded);
+                CollectExprIds(e.Expression, ids, excluded, symbols);
                 break;
             case ReturnStmt r when r.Value is not null:
-                CollectExprIds(r.Value, ids, excluded);
+                CollectExprIds(r.Value, ids, excluded, symbols);
                 break;
             case UseStmt u:
-                CollectUseIds(u, ids, excluded);
+                CollectUseIds(u, ids, excluded, symbols);
                 break;
             case BlockStmt b:
-                CollectBlockIds(b, ids, excluded);
+                CollectBlockIds(b, ids, excluded, symbols);
                 break;
             default:
-                CollectControlFlowStmtIds(stmt, ids, excluded);
+                CollectControlFlowStmtIds(stmt, ids, excluded, symbols);
                 break;
         }
     }
 
-    private static void CollectUseIds(UseStmt useStmt, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectUseIds(UseStmt useStmt, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
-        CollectExprIds(useStmt.Target, ids, excluded);
+        CollectExprIds(useStmt.Target, ids, excluded, symbols);
         if (useStmt.AnonymousImplMembers is null)
             return;
 
         foreach (var member in useStmt.AnonymousImplMembers)
-            CollectMemberIds(member, ids, excluded);
+            CollectMemberIds(member, ids, excluded, symbols);
     }
 
-    private static void CollectControlFlowStmtIds(Stmt stmt, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectControlFlowStmtIds(Stmt stmt, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         switch (stmt)
         {
             case IfStmt i:
-                CollectExprIds(i.Condition, ids, excluded);
-                CollectScopedChildIds(i.ThenBranch, ids, excluded);
+                CollectExprIds(i.Condition, ids, excluded, symbols);
+                CollectScopedChildIds(i.ThenBranch, ids, excluded, symbols);
                 if (i.ElseBranch is not null)
-                    CollectScopedChildIds(i.ElseBranch, ids, excluded);
+                    CollectScopedChildIds(i.ElseBranch, ids, excluded, symbols);
                 break;
             case WhileStmt w:
-                CollectExprIds(w.Condition, ids, excluded);
-                CollectScopedChildIds(w.Body, ids, excluded);
+                CollectExprIds(w.Condition, ids, excluded, symbols);
+                CollectScopedChildIds(w.Body, ids, excluded, symbols);
                 break;
             case ForStmt f:
-                CollectLoopWithVarIds(f.VarName, f.Range, f.Body, ids, excluded);
+                CollectLoopWithVarIds(f.VarName, f.Range, f.Body, ids, excluded, symbols);
                 break;
             case ForInStmt fi:
-                CollectLoopWithVarIds(fi.VarName, fi.Collection, fi.Body, ids, excluded);
+                CollectLoopWithVarIds(fi.VarName, fi.Collection, fi.Body, ids, excluded, symbols);
                 break;
             case ForLoopStmt fl:
-                CollectForLoopIds(fl, ids, excluded);
+                CollectForLoopIds(fl, ids, excluded, symbols);
                 break;
         }
     }
@@ -202,26 +205,27 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
         Expr headerExpr,
         Stmt body,
         HashSet<string> ids,
-        HashSet<string> excluded)
+        HashSet<string> excluded,
+        ISymbolTable symbols)
     {
-        CollectExprIds(headerExpr, ids, excluded);
+        CollectExprIds(headerExpr, ids, excluded, symbols);
         var loopExcluded = new HashSet<string>(excluded) { loopVar };
-        CollectScopedChildIds(body, ids, loopExcluded);
+        CollectScopedChildIds(body, ids, loopExcluded, symbols);
     }
 
-    private static void CollectForLoopIds(ForLoopStmt forLoop, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectForLoopIds(ForLoopStmt forLoop, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         var loopExcluded = new HashSet<string>(excluded);
         if (forLoop.Init is not null)
-            CollectStmtInBlock(forLoop.Init, ids, loopExcluded);
+            CollectStmtInBlock(forLoop.Init, ids, loopExcluded, symbols);
         if (forLoop.Condition is not null)
-            CollectExprIds(forLoop.Condition, ids, loopExcluded);
+            CollectExprIds(forLoop.Condition, ids, loopExcluded, symbols);
         if (forLoop.Step is not null)
-            CollectStmtInBlock(forLoop.Step, ids, loopExcluded);
-        CollectScopedChildIds(forLoop.Body, ids, loopExcluded);
+            CollectStmtInBlock(forLoop.Step, ids, loopExcluded, symbols);
+        CollectScopedChildIds(forLoop.Body, ids, loopExcluded, symbols);
     }
 
-    private static void CollectExprIds(Expr expr, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectExprIds(Expr expr, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         switch (expr)
         {
@@ -229,91 +233,101 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
                 if (!excluded.Contains(id.Name))
                     ids.Add(id.Name);
                 break;
+            case GenericRefExpr gen:
+                var resolved = gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
+                ids.Add(ShardType.Named(gen.Name, typeArgs: resolved).ToCapabilityKey());
+                break;
             case MemberAccessExpr ma:
-                CollectExprIds(ma.Target, ids, excluded);
+                CollectExprIds(ma.Target, ids, excluded, symbols);
                 break;
             case StaticAccessExpr sa:
-                CollectExprIds(sa.Target, ids, excluded);
+                CollectExprIds(sa.Target, ids, excluded, symbols);
                 break;
             case IndexExpr idx:
-                CollectExprIds(idx.Target, ids, excluded);
-                CollectExprIds(idx.Index, ids, excluded);
+                CollectExprIds(idx.Target, ids, excluded, symbols);
+                CollectExprIds(idx.Index, ids, excluded, symbols);
                 break;
             case UnaryExpr or PostfixUnaryExpr or BinaryExpr or AsExpr or IsExpr or ReturnExpr or OrElseExpr:
-                CollectOperatorOrConversionIds(expr, ids, excluded);
+                CollectOperatorOrConversionIds(expr, ids, excluded, symbols);
                 break;
             default:
-                CollectAggregateExprIds(expr, ids, excluded);
+                CollectAggregateExprIds(expr, ids, excluded, symbols);
                 break;
         }
     }
 
-    private static void CollectOperatorOrConversionIds(Expr expr, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectOperatorOrConversionIds(Expr expr, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         switch (expr)
         {
             case UnaryExpr un:
-                CollectExprIds(un.Operand, ids, excluded);
+                CollectExprIds(un.Operand, ids, excluded, symbols);
                 break;
             case PostfixUnaryExpr post:
-                CollectExprIds(post.Operand, ids, excluded);
+                CollectExprIds(post.Operand, ids, excluded, symbols);
                 break;
             case BinaryExpr bin:
-                CollectExprIds(bin.Left, ids, excluded);
-                CollectExprIds(bin.Right, ids, excluded);
+                if (symbols.GetEqualityResolution(bin) is { } eqRes)
+                    ids.Add(eqRes.CapabilityKey);
+                CollectExprIds(bin.Left, ids, excluded, symbols);
+                CollectExprIds(bin.Right, ids, excluded, symbols);
                 break;
             case AsExpr asExpr:
-                CollectExprIds(asExpr.Target, ids, excluded);
+                CollectExprIds(asExpr.Target, ids, excluded, symbols);
                 break;
             case IsExpr isExpr:
-                CollectExprIds(isExpr.Target, ids, excluded);
+                CollectExprIds(isExpr.Target, ids, excluded, symbols);
                 break;
             case ReturnExpr retExpr when retExpr.Value is not null:
-                CollectExprIds(retExpr.Value, ids, excluded);
+                CollectExprIds(retExpr.Value, ids, excluded, symbols);
                 break;
             case OrElseExpr orElse:
-                CollectExprIds(orElse.Target, ids, excluded);
+                CollectExprIds(orElse.Target, ids, excluded, symbols);
                 var handlerExcluded = new HashSet<string>(excluded) { "error" };
-                CollectExprIds(orElse.Handler, ids, handlerExcluded);
+                CollectExprIds(orElse.Handler, ids, handlerExcluded, symbols);
                 break;
         }
     }
 
-    private static void CollectAggregateExprIds(Expr expr, HashSet<string> ids, HashSet<string> excluded)
+    private static void CollectAggregateExprIds(Expr expr, HashSet<string> ids, HashSet<string> excluded, ISymbolTable symbols)
     {
         switch (expr)
         {
             case BlockExpr blockExpr:
                 var blockExcluded = new HashSet<string>(excluded);
                 foreach (var s in blockExpr.Statements)
-                    CollectStmtInBlock(s, ids, blockExcluded);
+                    CollectStmtInBlock(s, ids, blockExcluded, symbols);
                 if (blockExpr.ResultExpr is not null)
-                    CollectExprIds(blockExpr.ResultExpr, ids, blockExcluded);
+                    CollectExprIds(blockExpr.ResultExpr, ids, blockExcluded, symbols);
                 break;
             case CallExpr call:
-                CollectExprIds(call.Callee, ids, excluded);
+                CollectExprIds(call.Callee, ids, excluded, symbols);
                 foreach (var arg in call.Arguments)
-                    CollectExprIds(arg, ids, excluded);
+                    CollectExprIds(arg, ids, excluded, symbols);
                 break;
             case InterpolatedStringExpr interp:
                 foreach (var part in interp.Parts.OfType<ExprPart>())
-                    CollectExprIds(part.Expression, ids, excluded);
+                    CollectExprIds(part.Expression, ids, excluded, symbols);
                 break;
             case ArrayLiteralExpr array:
                 foreach (var element in array.Elements)
-                    CollectExprIds(element, ids, excluded);
+                    CollectExprIds(element, ids, excluded, symbols);
                 break;
             case TypedObjectInitExpr init:
-                CollectExprIds(init.TypeTarget, ids, excluded);
+                CollectExprIds(init.TypeTarget, ids, excluded, symbols);
                 foreach (var (_, value) in init.Fields)
-                    CollectExprIds(value, ids, excluded);
+                    CollectExprIds(value, ids, excluded, symbols);
                 break;
             case LambdaExpr lambda:
                 var lambdaExcluded = new HashSet<string>(excluded);
                 foreach (var param in lambda.Parameters)
                     lambdaExcluded.Add(param);
                 foreach (var stmt in lambda.Body)
-                    CollectStmtInBlock(stmt, ids, lambdaExcluded);
+                    CollectStmtInBlock(stmt, ids, lambdaExcluded, symbols);
+                break;
+            case AnonImplExpr anon:
+                foreach (var member in anon.Members)
+                    CollectMemberIds(member, ids, excluded, symbols);
                 break;
         }
     }

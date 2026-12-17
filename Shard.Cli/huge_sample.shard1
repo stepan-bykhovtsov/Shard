@@ -224,43 +224,4 @@ Mixed:Console(ConsoleInput input, ConsoleOutput output) {
     ConsoleOutput by output
 }
 
-test "scoring" {
-    assert(Scoring::throwPoints([6, 6, 6, 6, 6]) == 7)
-    assert(Scoring::throwPoints([3, 3, 3, 5, 5]) == 5)
-    assert(Scoring::throwPoints([1, 2, 3, 4, 6]) == 1)
-
-    assert(Scoring::averageOfRepeated([2, 2, 2, 2, 5]) == 2.0)
-    assert(Scoring::averageOfRepeated([1, 2, 3, 4, 6]) == 0.0)
-
-    assert(Scoring::throwScore(6, 2.0) == 320)
-}
-
-test "player with five of a kind wins" {
-    val real = Console          // текущая консоль из контекста
-    revoke Console              // убирает Console и все его части
-    use Mixed:Console(
-        Scripted:ConsoleInput(["2", "Alice", "Bob", "", ""]),
-        real                    // ввод из сценария, вывод в настоящую консоль
-    )
-
-    use GameConfig {
-        turnsCount = 1
-        minPlayers = 2
-    }
-    use Fixed:ThrowGenerator([
-        [6, 6, 6, 6, 6],        // Alice: 7 очков -> 410 + 100 бонус
-        [1, 2, 3, 4, 6]         // Bob:   1 очко  -> 50
-    ])
-
-    assert(Interactive:Game().run() is not null)
-    // В выводе: "Winners: Alice"
-}
-
-test "not enough players" {
-    revoke Console
-    use Mixed:Console(Scripted:ConsoleInput(["1"]), Silent:ConsoleOutput())
-    use Hard:GameConfig(5)
-    use Fixed:ThrowGenerator([])
-
-    assert(Interactive:Game().run() is null)
-}
+// Сценарии тестирования будут перенесены на будущий фреймворк тестирования Shard.

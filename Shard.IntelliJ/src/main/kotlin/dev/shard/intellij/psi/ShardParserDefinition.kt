@@ -1,6 +1,5 @@
 package dev.shard.intellij.psi
 
-import com.intellij.extapi.psi.ASTWrapperPsiElement
 import com.intellij.lang.ASTNode
 import com.intellij.lang.ParserDefinition
 import com.intellij.lang.PsiParser
@@ -19,14 +18,7 @@ class ShardParserDefinition : ParserDefinition {
 
     override fun createLexer(project: Project?): Lexer = ShardLexer()
 
-    override fun createParser(project: Project?): PsiParser = PsiParser { root, builder ->
-        val rootMarker = builder.mark()
-        while (!builder.eof()) {
-            builder.advanceLexer()
-        }
-        rootMarker.done(root)
-        builder.treeBuilt
-    }
+    override fun createParser(project: Project?): PsiParser = ShardParser()
 
     override fun getFileNodeType(): IFileElementType = FILE
 
@@ -34,7 +26,7 @@ class ShardParserDefinition : ParserDefinition {
 
     override fun getStringLiteralElements(): TokenSet = ShardTokenTypes.STRINGS
 
-    override fun createElement(node: ASTNode): PsiElement = ASTWrapperPsiElement(node)
+    override fun createElement(node: ASTNode): PsiElement = createShardPsiElement(node)
 
     override fun createFile(viewProvider: FileViewProvider): PsiFile = ShardFile(viewProvider)
 

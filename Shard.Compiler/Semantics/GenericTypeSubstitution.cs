@@ -47,6 +47,12 @@ internal static class GenericTypeSubstitution
                 => n with { TypeArgs = args.Select(a => Substitute(a, typeMap)).ToList() },
             ShardType.ErrorUnionType u
                 => u with { ValueType = Substitute(u.ValueType, typeMap) },
+            ShardType.FunctionType f
+                => f with
+                {
+                    ParamTypes = f.ParamTypes.Select(p => Substitute(p, typeMap)).ToList(),
+                    ReturnType = Substitute(f.ReturnType, typeMap)
+                },
             _ => type
         };
     }
@@ -83,6 +89,16 @@ internal static class GenericTypeSubstitution
         {
             var baseArg = paramType.IsNullable ? argType.AsNonNullable() : argType;
             map.TryAdd(paramType.Name, baseArg.AsReadOnly());
+            return;
+        }
+
+        if (argType is ShardType.FunctionType fnArg
+            && paramType.IsFunctionType
+            && paramType.FunctionParamTypes!.Count == fnArg.ParamTypes.Count)
+        {
+            for (int i = 0; i < paramType.FunctionParamTypes.Count; i++)
+                MatchTypeRef(paramType.FunctionParamTypes[i], fnArg.ParamTypes[i], typeParams, map);
+            MatchTypeRef(paramType.FunctionReturnType!, fnArg.ReturnType, typeParams, map);
             return;
         }
 

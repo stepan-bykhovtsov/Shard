@@ -15,6 +15,7 @@ internal sealed record CompilationResult(
 internal static class ShardTestHarness
 {
     private static readonly IShardCompiler Compiler = new ShardCompiler();
+    private static readonly Lock ConsoleSync = new();
 
     public static string StlDirectory
     {
@@ -78,25 +79,28 @@ internal static class ShardTestHarness
             var mainMethod = programType.GetMethod("Main", BindingFlags.Public | BindingFlags.Static)
                 ?? throw new InvalidOperationException("ShardApp.Program.Main not found.");
 
-            var originalOut = Console.Out;
-            var originalIn = Console.In;
-            using var sw = new StringWriter();
-            using var sr = standardInput is not null ? new StringReader(standardInput) : null;
-            Console.SetOut(sw);
-            if (sr is not null)
-                Console.SetIn(sr);
-            try
+            lock (ConsoleSync)
             {
-                mainMethod.Invoke(null, [Array.Empty<string>()]);
-            }
-            finally
-            {
-                Console.SetOut(originalOut);
+                var originalOut = Console.Out;
+                var originalIn = Console.In;
+                using var sw = new StringWriter();
+                using var sr = standardInput is not null ? new StringReader(standardInput) : null;
+                Console.SetOut(sw);
                 if (sr is not null)
-                    Console.SetIn(originalIn);
-            }
+                    Console.SetIn(sr);
+                try
+                {
+                    mainMethod.Invoke(null, [Array.Empty<string>()]);
+                }
+                finally
+                {
+                    Console.SetOut(originalOut);
+                    if (sr is not null)
+                        Console.SetIn(originalIn);
+                }
 
-            return sw.ToString().Replace("\r\n", "\n");
+                return sw.ToString().Replace("\r\n", "\n");
+            }
         }
         finally
         {

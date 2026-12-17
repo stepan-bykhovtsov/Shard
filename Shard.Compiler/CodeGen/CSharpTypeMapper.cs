@@ -21,8 +21,21 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public static string GetParameterName(Parameter parameter, int index) =>
         parameter.Name ?? $"arg{index}";
 
-    public static string GetCapabilityParamName(CapabilityRequirement capability) =>
-        capability.Alias ?? $"__with_{capability.Type.Name}";
+    public static string GetCapabilityParamName(CapabilityRequirement capability)
+    {
+        string raw = ShardType.CapabilityKey(capability.Type);
+        string sanitized = raw
+            .Replace("<", "_")
+            .Replace(">", "")
+            .Replace(", ", "_")
+            .Replace(",", "_")
+            .Replace("?", "_null")
+            .Replace("(", "_")
+            .Replace(")", "_")
+            .Replace(" -> ", "_to_")
+            .Replace(" ", "_");
+        return capability.Alias ?? $"__with_{sanitized}";
+    }
 
     public static string FormatTypeParams(IReadOnlyList<TypeParameter>? typeParams) =>
         typeParams is { Count: > 0 }
@@ -75,11 +88,23 @@ public sealed class CSharpTypeMapper : ITypeMapper
             return $"ShardResult<{valCs}, {errCs}>";
         }
 
+        if (typeRef.IsFunctionType)
+        {
+            string fnType = MapFunctionType(
+                typeRef.FunctionParamTypes!.Select(p => MapType(p, symbols)).ToList(),
+                MapType(typeRef.FunctionReturnType, symbols),
+                typeRef.FunctionReturnType is null || (typeRef.FunctionReturnType.Name == "void" && !typeRef.FunctionReturnType.IsNullable && typeRef.FunctionReturnType.ErrorType is null));
+            return typeRef.IsNullable ? fnType + "?" : fnType;
+        }
+
         if (typeRef.Name == "RawArray" && typeRef.TypeArgs is [TypeRefArg rawElemArg])
         {
             string arrayType = $"{MapType(rawElemArg.Type, symbols)}[]";
             return typeRef.IsNullable ? arrayType + "?" : arrayType;
         }
+
+        if (typeRef.IsNullable && typeRef.TypeArgs.Count == 0 && !symbols.IsKnownType(typeRef.Name))
+            return $"ShardOption<{EscapeIdentifier(typeRef.Name)}>";
 
         string baseName = MapTypeName(typeRef.Name, symbols);
         var refArgs = typeRef.TypeArgs.OfType<TypeRefArg>().ToList();
@@ -95,6 +120,8 @@ public sealed class CSharpTypeMapper : ITypeMapper
             => $"{MapShardType(rawElemType, symbols)}[]{(n.IsNullable ? "?" : "")}",
         ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
             => $"{MapTypeName(n.Name, symbols)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(n.IsNullable ? "?" : "")}",
+        ShardType.NamedType n when n.IsNullable && !symbols.IsKnownType(n.Name)
+            => $"ShardOption<{EscapeIdentifier(n.Name)}>",
         ShardType.NamedType n => MapTypeName(n.Name, symbols) + (n.IsNullable ? "?" : ""),
         ShardType.ImplType { TypeArgs: { Count: > 0 } args } i
             => $"{GetImplClassName(i.ImplName, i.InterfaceName)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(i.IsNullable ? "?" : "")}",
@@ -102,8 +129,22 @@ public sealed class CSharpTypeMapper : ITypeMapper
         ShardType.ErrorFamilyType e => EscapeIdentifier(e.Name),
         ShardType.ErrorVariantType v => $"{EscapeIdentifier(v.ErrorName)}.{EscapeIdentifier(v.VariantName)}",
         ShardType.ErrorUnionType u => $"ShardResult<{(u.ValueType is ShardType.VoidType ? "ShardUnit" : MapShardType(u.ValueType, symbols))}, {EscapeIdentifier(u.ErrorTypeName)}>",
+        ShardType.FunctionType f => MapFunctionType(
+            f.ParamTypes.Select(p => MapShardType(p, symbols)).ToList(),
+            MapShardType(f.ReturnType, symbols),
+            f.ReturnType is ShardType.VoidType) + (f.IsNullable ? "?" : ""),
         _ => "object?"
     };
+
+    private static string MapFunctionType(IReadOnlyList<string> paramTypes, string returnType, bool isVoidReturn)
+    {
+        if (isVoidReturn)
+            return paramTypes.Count == 0
+                ? "global::System.Action"
+                : $"global::System.Action<{string.Join(", ", paramTypes)}>";
+
+        return $"global::System.Func<{string.Join(", ", paramTypes.Concat([returnType]))}>";
+    }
 
     public static bool IsValueTypeName(string typeName) =>
         typeName is "int" or "double" or "bool" or "char";

@@ -80,4 +80,26 @@ public sealed class TypeRefParserTests
         Assert.Single(genericMutOrErr.TypeArgs);
         Assert.Equal("IoError", genericMutOrErr.ErrorType?.Name);
     }
+
+    [Fact]
+    public void ParsesFunctionTypesAndNullableFunctionTypes()
+    {
+        var zero = Parse("() -> void");
+        Assert.True(zero.IsFunctionType);
+        Assert.Empty(zero.FunctionParamTypes!);
+        Assert.Equal("void", zero.FunctionReturnType!.Name);
+
+        var two = Parse("(int, string) -> bool");
+        Assert.True(two.IsFunctionType);
+        Assert.Equal(2, two.FunctionParamTypes!.Count);
+        Assert.Equal("int", two.FunctionParamTypes[0].Name);
+        Assert.Equal("string", two.FunctionParamTypes[1].Name);
+        Assert.Equal("bool", two.FunctionReturnType!.Name);
+
+        var nullableFn = Parse("((int) -> int)?");
+        Assert.True(nullableFn.IsFunctionType);
+        Assert.True(nullableFn.IsNullable);
+        Assert.Single(nullableFn.FunctionParamTypes!);
+        Assert.Equal("int", nullableFn.FunctionReturnType!.Name);
+    }
 }

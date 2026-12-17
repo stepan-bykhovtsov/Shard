@@ -29,6 +29,9 @@ public interface ISymbolTable
     private static readonly IReadOnlyDictionary<OrElseExpr, OrElseResolution> EmptyOrElseResolutions = new Dictionary<OrElseExpr, OrElseResolution>();
     private static readonly IReadOnlyDictionary<IdentifierExpr, ShardType> EmptyNarrowedIdentifiers = new Dictionary<IdentifierExpr, ShardType>();
     private static readonly IReadOnlyDictionary<StaticAccessExpr, IReadOnlyList<ShardType>> EmptyStaticCallTypeArgs = new Dictionary<StaticAccessExpr, IReadOnlyList<ShardType>>();
+    private static readonly IReadOnlyDictionary<CallExpr, IReadOnlyList<ShardType>> EmptyCallTypeArgs = new Dictionary<CallExpr, IReadOnlyList<ShardType>>();
+    private static readonly IReadOnlyDictionary<BinaryExpr, EqualityResolution> EmptyEqualityResolutions = new Dictionary<BinaryExpr, EqualityResolution>();
+    private static readonly IReadOnlySet<string> EmptyUsedAmbientKeys = new HashSet<string>();
 
     IReadOnlyDictionary<string, InterfaceDecl> Interfaces { get; }
     IReadOnlyDictionary<string, LibraryDecl> Libraries { get; }
@@ -40,6 +43,9 @@ public interface ISymbolTable
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> OrElseResolutions => EmptyOrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> NarrowedIdentifiers => EmptyNarrowedIdentifiers;
     IReadOnlyDictionary<StaticAccessExpr, IReadOnlyList<ShardType>> StaticCallTypeArgs => EmptyStaticCallTypeArgs;
+    IReadOnlyDictionary<CallExpr, IReadOnlyList<ShardType>> CallTypeArgs => EmptyCallTypeArgs;
+    IReadOnlyDictionary<BinaryExpr, EqualityResolution> EqualityResolutions => EmptyEqualityResolutions;
+    IReadOnlySet<string> UsedAmbientKeys => EmptyUsedAmbientKeys;
 
     /// <summary>
     /// Registers all top-level declarations from <paramref name="unit"/> into the symbol table.
@@ -110,6 +116,8 @@ public interface ISymbolTable
     OrElseResolution? GetOrElseResolution(OrElseExpr expr) => OrElseResolutions.GetValueOrDefault(expr);
     ShardType? GetNarrowedType(IdentifierExpr id) => NarrowedIdentifiers.GetValueOrDefault(id);
     IReadOnlyList<ShardType>? GetStaticCallTypeArgs(StaticAccessExpr sa) => StaticCallTypeArgs.GetValueOrDefault(sa);
+    IReadOnlyList<ShardType>? GetCallTypeArgs(CallExpr call) => CallTypeArgs.GetValueOrDefault(call);
+    EqualityResolution? GetEqualityResolution(BinaryExpr bin) => EqualityResolutions.GetValueOrDefault(bin);
 
     Parameter? FindErrorVariantField(string errorName, string variantName, string fieldName) =>
         Errors.TryGetValue(errorName, out var err)

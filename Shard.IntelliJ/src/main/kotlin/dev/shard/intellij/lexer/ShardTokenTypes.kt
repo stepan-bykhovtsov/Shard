@@ -15,6 +15,7 @@ object ShardTokenTypes {
     @JvmField val PRIMITIVE_TYPE = ShardTokenType("PRIMITIVE_TYPE")
     @JvmField val INT_LITERAL = ShardTokenType("INT_LITERAL")
     @JvmField val DOUBLE_LITERAL = ShardTokenType("DOUBLE_LITERAL")
+    @JvmField val CHAR_LITERAL = ShardTokenType("CHAR_LITERAL")
 
     @JvmField val STRING_START = ShardTokenType("STRING_START")
     @JvmField val STRING_TEXT = ShardTokenType("STRING_TEXT")
@@ -28,7 +29,6 @@ object ShardTokenTypes {
     @JvmField val KW_LIBRARY = ShardTokenType("KW_LIBRARY")
     @JvmField val KW_DATA = ShardTokenType("KW_DATA")
     @JvmField val KW_FUN = ShardTokenType("KW_FUN")
-    @JvmField val KW_TEST = ShardTokenType("KW_TEST")
     @JvmField val KW_USES = ShardTokenType("KW_USES")
     @JvmField val KW_WITH = ShardTokenType("KW_WITH")
     @JvmField val KW_USE = ShardTokenType("KW_USE")
@@ -76,6 +76,8 @@ object ShardTokenTypes {
     @JvmField val MINUS_EQUALS = ShardTokenType("MINUS_EQUALS")
     @JvmField val EQUALS_EQUALS = ShardTokenType("EQUALS_EQUALS")
     @JvmField val BANG_EQUALS = ShardTokenType("BANG_EQUALS")
+    @JvmField val EQUALS_EQUALS_EQUALS = ShardTokenType("EQUALS_EQUALS_EQUALS")
+    @JvmField val BANG_EQUALS_EQUALS = ShardTokenType("BANG_EQUALS_EQUALS")
     @JvmField val LESS = ShardTokenType("LESS")
     @JvmField val LESS_EQUALS = ShardTokenType("LESS_EQUALS")
     @JvmField val GREATER = ShardTokenType("GREATER")
@@ -97,7 +99,6 @@ object ShardTokenTypes {
         "library" to KW_LIBRARY,
         "data" to KW_DATA,
         "fun" to KW_FUN,
-        "test" to KW_TEST,
         "uses" to KW_USES,
         "with" to KW_WITH,
         "use" to KW_USE,
@@ -123,7 +124,7 @@ object ShardTokenTypes {
         "or" to KW_OR,
     )
 
-    val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "void")
+    val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "char", "void")
 
     val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', '"', '\\', '{')
 
@@ -141,6 +142,8 @@ object ShardTokenTypes {
         "-=" to MINUS_EQUALS,
         "++" to PLUS_PLUS,
         "+=" to PLUS_EQUALS,
+        "===" to EQUALS_EQUALS_EQUALS,
+        "!==" to BANG_EQUALS_EQUALS,
         "==" to EQUALS_EQUALS,
         "!=" to BANG_EQUALS,
         "<=" to LESS_EQUALS,

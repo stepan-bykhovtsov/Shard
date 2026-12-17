@@ -49,6 +49,8 @@ private val BINARY_SPACED_OPERATORS = TokenSet.create(
     ShardTokenTypes.EQUALS,
     ShardTokenTypes.PLUS_EQUALS,
     ShardTokenTypes.MINUS_EQUALS,
+    ShardTokenTypes.EQUALS_EQUALS_EQUALS,
+    ShardTokenTypes.BANG_EQUALS_EQUALS,
     ShardTokenTypes.EQUALS_EQUALS,
     ShardTokenTypes.BANG_EQUALS,
     ShardTokenTypes.LESS_EQUALS,
@@ -72,7 +74,6 @@ private val DECLARATION_KEYWORDS = TokenSet.create(
     ShardTokenTypes.KW_INTERFACE,
     ShardTokenTypes.KW_LIBRARY,
     ShardTokenTypes.KW_DATA,
-    ShardTokenTypes.KW_TEST,
     ShardTokenTypes.KW_USE,
     ShardTokenTypes.KW_REVOKE,
     ShardTokenTypes.KW_BY,
@@ -119,20 +120,29 @@ private class TokenCursor(private val nodes: List<ASTNode>) {
     fun next(): ASTNode = nodes[index++]
 }
 
-private fun collectNonWhitespaceTokens(fileNode: ASTNode): List<ASTNode> = buildList {
-    var child = fileNode.firstChildNode
-    while (child != null) {
-        if (child.elementType != TokenType.WHITE_SPACE && child.textLength > 0) {
-            add(child)
+private fun collectNonWhitespaceTokens(rootNode: ASTNode): List<ASTNode> = buildList {
+    fun visit(node: ASTNode) {
+        val firstChild = node.firstChildNode
+        if (firstChild == null) {
+            if (node.elementType != TokenType.WHITE_SPACE && node.textLength > 0) {
+                add(node)
+            }
+            return
         }
-        child = child.treeNext
+        var child: ASTNode? = firstChild
+        while (child != null) {
+            visit(child)
+            child = child.treeNext
+        }
     }
+    visit(rootNode)
 }
 
 private fun buildBlocks(
     cursor: TokenCursor,
     childIndent: Indent,
     stopTokens: Set<IElementType>,
+    fileEndOffset: Int,
     spacingBuilder: SpacingBuilder,
 ): List<Block> = buildList {
     while (cursor.hasNext()) {
@@ -142,7 +152,7 @@ private fun buildBlocks(
         val token = cursor.next()
         val closingType = DELIMITER_PAIRS[token.elementType]
         if (closingType != null) {
-            add(buildGroupBlock(token, closingType, cursor, childIndent, stopTokens, spacingBuilder))
+            add(buildGroupBlock(token, closingType, cursor, childIndent, stopTokens, fileEndOffset, spacingBuilder))
         } else {
             add(ShardLeafBlock(token, childIndent))
         }
@@ -155,6 +165,7 @@ private fun buildGroupBlock(
     cursor: TokenCursor,
     outerIndent: Indent,
     outerStops: Set<IElementType>,
+    fileEndOffset: Int,
     spacingBuilder: SpacingBuilder,
 ): ShardGroupBlock {
     val innerIndent = if (openNode.elementType == ShardTokenTypes.INTERPOLATION_START) {
@@ -162,7 +173,7 @@ private fun buildGroupBlock(
     } else {
         Indent.getNormalIndent()
     }
-    val innerBlocks = buildBlocks(cursor, innerIndent, outerStops + closingType, spacingBuilder)
+    val innerBlocks = buildBlocks(cursor, innerIndent, outerStops + closingType, fileEndOffset, spacingBuilder)
     val closeNode = if (cursor.hasNext() && cursor.peek().elementType == closingType) {
         cursor.next()
     } else {
@@ -176,7 +187,7 @@ private fun buildGroupBlock(
         }
     }
     val rangeEnd = if (closeNode == null && !cursor.hasNext()) {
-        openNode.treeParent?.textRange?.endOffset ?: children.last().textRange.endOffset
+        maxOf(fileEndOffset, children.last().textRange.endOffset)
     } else {
         children.last().textRange.endOffset
     }
@@ -222,7 +233,7 @@ private class ShardRootBlock(
 
     private val children: List<Block> by lazy {
         val tokens = collectNonWhitespaceTokens(myNode)
-        buildBlocks(TokenCursor(tokens), Indent.getNoneIndent(), emptySet(), spacingBuilder)
+        buildBlocks(TokenCursor(tokens), Indent.getNoneIndent(), emptySet(), myNode.textRange.endOffset, spacingBuilder)
     }
 
     override fun buildChildren(): List<Block> = children

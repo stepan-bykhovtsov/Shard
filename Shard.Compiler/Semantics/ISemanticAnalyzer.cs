@@ -33,7 +33,8 @@ public interface IExpressionTypeAnalyzer
         IReadOnlyList<CapabilityRequirement> requirements,
         SemanticScope scope,
         string ownerDisplay,
-        IDiagnosticSink diagnostics);
+        IDiagnosticSink diagnostics,
+        IReadOnlyDictionary<string, ShardType>? typeMap = null);
 }
 
 /// <summary>

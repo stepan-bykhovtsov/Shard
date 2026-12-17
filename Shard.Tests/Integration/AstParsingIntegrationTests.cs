@@ -83,7 +83,7 @@ public sealed class AstParsingIntegrationTests
     }
 
     [Fact]
-    public void Parses_And_Analyzes_TestDecl_And_Parses_ArrayLiteral_Generics_Lambdas()
+    public void Parses_ArrayLiteral_Generics_And_Lambdas()
     {
         const string source = """
             interface Box {
@@ -91,10 +91,6 @@ public sealed class AstParsingIntegrationTests
             }
 
             fun helper(int x) -> int = x
-
-            test "scoring check" {
-                val x = helper(42)
-            }
 
             fun astOnlySyntax() -> void {
                 val arr = [1, 2, 3]
@@ -106,24 +102,11 @@ public sealed class AstParsingIntegrationTests
             }
             """;
 
-        var unit = Compiler.Parse([new SourceFile("tests.shard", source)])[0];
+        var unit = Compiler.Parse([new SourceFile("ast.shard", source)])[0];
 
-        var test = Assert.IsType<TestDecl>(unit.Declarations[2]);
-        Assert.Equal("scoring check", test.Name);
-
-        var fn = Assert.IsType<FunctionDecl>(unit.Declarations[3]);
+        var fn = Assert.IsType<FunctionDecl>(unit.Declarations[2]);
         var block = Assert.IsType<BlockBody>(fn.Body).Block;
         Assert.Equal(4, block.Statements.Count);
-
-        const string testOnlySource = """
-            fun helper(int x) -> int = x
-
-            test "scoring check" {
-                val x = helper(42)
-            }
-            """;
-        var result = Compiler.Compile([new SourceFile("test_only.shard", testOnlySource)], skipCodeGen: true);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
 
     [Fact]

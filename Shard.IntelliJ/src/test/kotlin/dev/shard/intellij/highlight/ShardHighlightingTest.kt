@@ -48,7 +48,7 @@ class ShardHighlightingTest {
 
     @Test
     fun `highlighting lexer promotes primitive type names except after member access`() {
-        val tokens = highlightLex("fun f(int a, double b, string? c, bool d) -> void { obj.string }")
+        val tokens = highlightLex("fun f(int a, double b, string? c, bool d, char e) -> void { obj.string }")
             .filter { it.first != TokenType.WHITE_SPACE }
 
         assertEquals(
@@ -68,6 +68,9 @@ class ShardHighlightingTest {
                 ShardTokenTypes.COMMA to ",",
                 ShardTokenTypes.PRIMITIVE_TYPE to "bool",
                 ShardTokenTypes.IDENTIFIER to "d",
+                ShardTokenTypes.COMMA to ",",
+                ShardTokenTypes.PRIMITIVE_TYPE to "char",
+                ShardTokenTypes.IDENTIFIER to "e",
                 ShardTokenTypes.RPAREN to ")",
                 ShardTokenTypes.ARROW to "->",
                 ShardTokenTypes.PRIMITIVE_TYPE to "void",
@@ -95,6 +98,7 @@ class ShardHighlightingTest {
             add(ShardTokenTypes.PRIMITIVE_TYPE)
             add(ShardTokenTypes.INT_LITERAL)
             add(ShardTokenTypes.DOUBLE_LITERAL)
+            add(ShardTokenTypes.CHAR_LITERAL)
             add(ShardTokenTypes.STRING_START)
             add(ShardTokenTypes.STRING_TEXT)
             add(ShardTokenTypes.VALID_STRING_ESCAPE)

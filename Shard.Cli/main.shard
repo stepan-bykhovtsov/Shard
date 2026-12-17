@@ -1,15 +1,10 @@
-﻿fun rawDemo() -> int? {
-    // buf имеет тип mut RawArray<int?>
-    mut val buf = RawArrays::alloc<int>(4)
-    buf.set(0, 42)
-    buf.set(1, 99)
-
-    // Апкаст в read-only: set больше нельзя вызвать
-    val RawArray<int?> view = buf
-    return view.get(1)
-}
-
-fun main(System sys) {
+﻿fun main(System sys) {
     use sys.console
-    Console.writeLine(String::fromInt(rawDemo() ?: -1))
+    mut var list = Lists::empty<int>()
+    list.add(1)
+    list.add(2)
+    list.add(3)
+    for (var i = 0; i < list.size(); i++) {
+        Console.writeLine(String::fromInt(list.get(i) ?: panic("index out of bounds")))
+    }
 }

@@ -16,6 +16,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         _typeMapper = typeMapper;
         _exprEmitter = exprEmitter;
         _concreteExprEmitter = exprEmitter as CSharpExpressionEmitter ?? new CSharpExpressionEmitter(typeMapper);
+        _concreteExprEmitter.StatementEmitter = this;
         _lowerer = new CSharpExpressionLowerer(typeMapper, _concreteExprEmitter, this);
     }
 
@@ -91,8 +92,13 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
                 EmitUseStmt(output, useStmt, scope, symbols, implEmitter, context, indent);
                 break;
             case RevokeStmt revoke:
-                scope.RevokeCapability(revoke.TargetName);
+            {
+                string capKey = revoke.TargetType is not null
+                    ? ShardType.CapabilityKey(revoke.TargetType, symbols)
+                    : revoke.TargetName;
+                scope.RevokeCapability(capKey);
                 break;
+            }
             case VarDeclStmt varDecl:
                 EmitVarDeclStmt(output, varDecl, scope, symbols, context, indent);
                 break;
@@ -116,20 +122,31 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
 
     private EmitterScope BuildFunctionScope(FunctionDecl fn, EmitterScope parentScope, ISymbolTable symbols)
     {
-        var scope = new EmitterScope(parentScope) { CurrentReturnType = fn.ReturnType };
+        var mergedTypeParams = parentScope.TypeParams.ToList();
+        if (fn.TypeParams is { Count: > 0 } ownParams)
+        {
+            foreach (var tp in ownParams)
+            {
+                if (mergedTypeParams.All(existing => existing.Name != tp.Name))
+                    mergedTypeParams.Add(tp);
+            }
+        }
+
+        var scope = new EmitterScope(parentScope) { CurrentReturnType = fn.ReturnType, TypeParams = mergedTypeParams };
+        scope.SeedAmbient(symbols);
         for (int i = 0; i < fn.Parameters.Count; i++)
         {
             var p = fn.Parameters[i];
             if (p.Name is not null)
-                scope.Locals[p.Name] = new LocalBinding(p.Type.Name, _typeMapper.EscapeIdentifier(p.Name));
+                scope.Locals[p.Name] = new LocalBinding(p.Type.Name, _typeMapper.EscapeIdentifier(p.Name), ShardType.FromTypeRef(p.Type, symbols));
         }
 
         foreach (var cap in fn.WithCapabilities)
         {
             string csParamName = _typeMapper.EscapeIdentifier(CSharpTypeMapper.GetCapabilityParamName(cap));
-            scope.SetCapability(symbols, cap.Type.Name, csParamName);
+            scope.SetCapability(symbols, ShardType.CapabilityKey(cap.Type, symbols), csParamName);
             if (cap.Alias is not null)
-                scope.Locals[cap.Alias] = new LocalBinding(cap.Type.Name, csParamName);
+                scope.Locals[cap.Alias] = new LocalBinding(cap.Type.Name, csParamName, ShardType.FromTypeRef(cap.Type, symbols));
         }
 
         return scope;
@@ -231,12 +248,24 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
 
         string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
         if (inferred is not null)
-            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName);
+        {
+            var fullType = varDecl.ExplicitType is not null
+                ? ShardType.FromTypeRef(varDecl.ExplicitType, symbols)
+                : (varDecl.Initializer is not null ? symbols.GetExprType(varDecl.Initializer) : null);
+            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName, fullType);
+        }
 
         if (varDecl.Initializer is null)
         {
             AppendIndent(output, indent);
             output.AppendLine($"{typeStr} {csName};");
+            return;
+        }
+
+        if (CSharpExpressionEmitter.IsTypeParamNullableRef(varDecl.ExplicitType, symbols) && varDecl.Initializer is NullLiteralExpr)
+        {
+            AppendIndent(output, indent);
+            output.AppendLine($"{typeStr} {csName} = {typeStr}.None;");
             return;
         }
 
@@ -256,9 +285,12 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         string targetCs = assign.Target is IdentifierExpr
             ? _concreteExprEmitter.EmitUnnarrowed(assign.Target, scope, symbols)
             : _lowerer.Lower(assign.Target, output, scope, symbols, context, indent).CsExpr;
-        var value = _lowerer.Lower(assign.Value, output, scope, symbols, context, indent);
+        string valueCs = assign.Value is NullLiteralExpr
+            && CSharpExpressionEmitter.IsTypeParamNullableShard(symbols.GetExprType(assign.Target), symbols)
+                ? $"{_typeMapper.MapShardType(symbols.GetExprType(assign.Target)!, symbols)}.None"
+                : _lowerer.Lower(assign.Value, output, scope, symbols, context, indent).CsExpr;
         AppendIndent(output, indent);
-        output.AppendLine($"{targetCs} {assign.Operator} {value.CsExpr};");
+        output.AppendLine($"{targetCs} {assign.Operator} {valueCs};");
     }
 
     private void EmitExprStmt(
@@ -441,11 +473,58 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         var col = _lowerer.Lower(forIn.Collection, output, scope, symbols, context, indent);
         var loopScope = new EmitterScope(scope);
         string csVar = _typeMapper.EscapeIdentifier(forIn.VarName);
-        loopScope.Locals[forIn.VarName] = new LocalBinding("unknown", csVar);
+        string elemTypeName = symbols.GetExprType(forIn.Collection) switch
+        {
+            ShardType.NamedType { Name: "string" } => "char",
+            ShardType.NamedType { Name: "RawArray", TypeArgs: [var inner] } => inner.ToSymbolName() ?? "unknown",
+            _ => "unknown"
+        };
+        loopScope.Locals[forIn.VarName] = new LocalBinding(elemTypeName, csVar);
         AppendIndent(output, indent);
         output.AppendLine($"foreach (var {csVar} in {col.CsExpr})");
         EmitScopedChildStmt(output, forIn.Body, loopScope, symbols, implEmitter, context, indent);
     }
+
+    internal void EmitLambdaBody(
+        StringBuilder output,
+        LambdaExpr lambda,
+        ShardType? returnType,
+        EmitterScope lambdaScope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        for (int i = 0; i < lambda.Body.Count; i++)
+        {
+            var stmt = lambda.Body[i];
+            bool isLast = i == lambda.Body.Count - 1;
+            if (isLast && stmt is ExprStmt lastExpr && returnType is not null and not ShardType.VoidType)
+            {
+                _lowerer.EmitReturn(lastExpr.Expression, output, lambdaScope, symbols, context, indent);
+            }
+            else
+            {
+                EmitStatement(output, stmt, lambdaScope, symbols, NullImplementationEmitter.Instance, context, indent);
+            }
+        }
+
+        if (returnType is ShardType.ErrorUnionType { ValueType: ShardType.VoidType }
+            && (lambda.Body.Count == 0 || !FlowNarrowing.AlwaysExits(lambda.Body[^1], symbols)))
+        {
+            string retCs = _typeMapper.MapShardType(returnType, symbols);
+            AppendIndent(output, indent);
+            output.AppendLine($"return {retCs}.Ok(ShardUnit.Value);");
+        }
+    }
+
+    internal LoweredExpr LowerExpression(
+        Expr expr,
+        StringBuilder preamble,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent) =>
+        _lowerer.Lower(expr, preamble, scope, symbols, context, indent);
 
     private void EmitForLoopStmt(
         StringBuilder output,
@@ -492,16 +571,35 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
     {
         if (useStmt.AnonymousImplMembers is not null)
         {
-            string iface = ((IdentifierExpr)useStmt.Target).Name;
+            string iface = useStmt.Target switch
+            {
+                IdentifierExpr id => id.Name,
+                GenericRefExpr gen => ShardType.Named(
+                    gen.Name,
+                    typeArgs: gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList())
+                    .ToCapabilityKey(),
+                _ => throw new InvalidOperationException($"Unsupported anonymous capability target '{useStmt.Target}'.")
+            };
             string init = implEmitter.EmitAnonymous(iface, useStmt.AnonymousImplMembers, scope, symbols, context);
             return (iface, init);
         }
 
-        string? exprType = _exprEmitter.InferType(useStmt.Target, scope, symbols);
-        if (exprType is null)
-            throw new InvalidOperationException($"Cannot infer capability type for 'use {useStmt.Target}'");
+        string keyInterface;
+        if (symbols.GetExprType(useStmt.Target) is { } exprShardType && exprShardType.ToSymbolName() is { } targetSym)
+        {
+            string ifaceType = exprShardType is ShardType.ImplType impl
+                ? impl.InterfaceName
+                : symbols.GetImplementationInterface(targetSym) ?? targetSym;
+            keyInterface = StatementAnalyzer.ResolveExpressionUseCapabilityKey(exprShardType, ifaceType, symbols);
+        }
+        else
+        {
+            string? exprType = _exprEmitter.InferType(useStmt.Target, scope, symbols);
+            if (exprType is null)
+                throw new InvalidOperationException($"Cannot infer capability type for 'use {useStmt.Target}'");
+            keyInterface = symbols.GetImplementationInterface(exprType) ?? exprType;
+        }
 
-        string keyInterface = symbols.GetImplementationInterface(exprType) ?? exprType;
         var lowered = _lowerer.Lower(useStmt.Target, output, scope, symbols, context, indent);
         return (keyInterface, lowered.CsExpr);
     }
@@ -545,7 +643,12 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
 
         string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
         if (inferred is not null)
-            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName);
+        {
+            var fullType = varDecl.ExplicitType is not null
+                ? ShardType.FromTypeRef(varDecl.ExplicitType, symbols)
+                : (varDecl.Initializer is not null ? symbols.GetExprType(varDecl.Initializer) : null);
+            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName, fullType);
+        }
 
         return varDecl.Initializer is not null
             ? $"{typeStr} {csName} = {_exprEmitter.Emit(varDecl.Initializer, scope, symbols)}"

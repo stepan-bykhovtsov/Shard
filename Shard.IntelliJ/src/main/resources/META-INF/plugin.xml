@@ -21,6 +21,10 @@
             language="Shard"
             implementationClass="dev.shard.intellij.highlight.ShardSyntaxHighlighterFactory"/>
 
+        <annotator
+            language="Shard"
+            implementationClass="dev.shard.intellij.highlight.ShardAnnotator"/>
+
         <colorSettingsPage
             implementation="dev.shard.intellij.highlight.ShardColorSettingsPage"/>
 

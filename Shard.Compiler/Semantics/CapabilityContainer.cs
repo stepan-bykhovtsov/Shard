@@ -36,6 +36,19 @@ public sealed class CapabilityContainer : ICapabilityContainer
 
     public bool WasRevoked(string interfaceName) => _revokedParts.Contains(interfaceName);
 
+    public void SeedAmbient(ISymbolTable symbols, string keyInterface)
+    {
+        var newParts = symbols.GetInterfaceClosure(keyInterface).ToHashSet();
+        if (FindProvider(keyInterface) is not null)
+            return;
+        foreach (var (existing, _) in _entries)
+        {
+            if (existing.Parts.Overlaps(newParts))
+                return;
+        }
+        _entries.Add((new CapabilityEntry(keyInterface, newParts, isMutable: false), false));
+    }
+
     public void TryUse(ISymbolTable symbols, string keyInterface, Action<string> error, Action<string> warn) =>
         TryUse(symbols, keyInterface, isMutable: false, error, warn);
 

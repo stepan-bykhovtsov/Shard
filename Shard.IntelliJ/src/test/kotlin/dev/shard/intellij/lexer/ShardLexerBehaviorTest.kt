@@ -67,7 +67,7 @@ class ShardLexerBehaviorTest {
 
     @Test
     fun `all shard keywords and identifiers are distinguished`() {
-        val input = "as interface library data fun test uses with use revoke by val var mut " +
+        val input = "as interface library data fun uses with use revoke by val var mut " +
             "for while in if else return break continue is not null true false error or custom_id1 _priv fun2 panic error2"
 
         val expected = listOf(
@@ -76,7 +76,6 @@ class ShardLexerBehaviorTest {
             ShardTokenTypes.KW_LIBRARY,
             ShardTokenTypes.KW_DATA,
             ShardTokenTypes.KW_FUN,
-            ShardTokenTypes.KW_TEST,
             ShardTokenTypes.KW_USES,
             ShardTokenTypes.KW_WITH,
             ShardTokenTypes.KW_USE,
@@ -108,6 +107,29 @@ class ShardLexerBehaviorTest {
         )
 
         assertEquals(expected, nonWhitespaceTypes(input))
+    }
+
+    @Test
+    fun `char literals are tokenized and malformed char literals become bad characters`() {
+        val valid = nonWhitespaceTypes("'a' '\\n' '\\''")
+        assertEquals(
+            listOf(
+                ShardTokenTypes.CHAR_LITERAL,
+                ShardTokenTypes.CHAR_LITERAL,
+                ShardTokenTypes.CHAR_LITERAL,
+            ),
+            valid,
+        )
+
+        val invalid = nonWhitespaceTypes("'' 'ab' 'x")
+        assertEquals(
+            listOf(
+                TokenType.BAD_CHARACTER,
+                TokenType.BAD_CHARACTER,
+                TokenType.BAD_CHARACTER,
+            ),
+            invalid,
+        )
     }
 
     @Test
@@ -380,7 +402,7 @@ class ShardLexerBehaviorTest {
             unterminatedInterp.map { it.type to it.text },
         )
 
-        val badChars = nonWhitespaceTypes("@ $ ' & |")
+        val badChars = nonWhitespaceTypes("@ $ ~ & |")
         assertEquals(List(5) { TokenType.BAD_CHARACTER }, badChars)
     }
 
@@ -431,5 +453,21 @@ class ShardLexerBehaviorTest {
                 "Incremental lexing diverged starting at token #$i (${fullTokens[i]}) with state=$savedState",
             )
         }
+    }
+
+    @Test
+    fun `identity operators === and !== take precedence over == and !=`() {
+        assertEquals(
+            listOf(
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.EQUALS_EQUALS_EQUALS,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.AND_AND,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.BANG_EQUALS_EQUALS,
+                ShardTokenTypes.IDENTIFIER,
+            ),
+            nonWhitespaceTypes("a === b && a !== b"),
+        )
     }
 }

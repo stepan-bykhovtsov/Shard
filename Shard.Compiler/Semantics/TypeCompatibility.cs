@@ -29,6 +29,7 @@ internal static class TypeCompatibility
             (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && (!s.IsNullable || t.IsNullable) && (s.IsMutable || !t.IsMutable),
             (ShardType.ErrorVariantType s, ShardType.ErrorFamilyType t) => s.ErrorName == t.Name,
             (ShardType.ErrorUnionType s, ShardType.ErrorUnionType t) => s.ErrorTypeName == t.ErrorTypeName && IsAssignable(s.ValueType, t.ValueType, symbols),
+            (ShardType.FunctionType s, ShardType.FunctionType t) => IsFunctionAssignable(s, t, symbols),
             _ => false
         };
 
@@ -53,6 +54,13 @@ internal static class TypeCompatibility
 
         if (typeRef.IsNullable && typeRef.Name == "void")
             diagnostics.Error("Type 'void' cannot be nullable.");
+
+        if (typeRef.IsFunctionType)
+        {
+            foreach (var p in typeRef.FunctionParamTypes!)
+                ValidateTypeRef(p, symbols, diagnostics);
+            ValidateTypeRef(typeRef.FunctionReturnType, symbols, diagnostics);
+        }
 
         foreach (var arg in typeRef.TypeArgs.OfType<TypeRefArg>())
             ValidateTypeRef(arg.Type, symbols, diagnostics);
@@ -136,6 +144,20 @@ internal static class TypeCompatibility
         }
 
         return true;
+    }
+
+    private static bool IsFunctionAssignable(ShardType.FunctionType source, ShardType.FunctionType target, ISymbolTable symbols)
+    {
+        if (source.IsNullable && !target.IsNullable)
+            return false;
+        if (source.ParamTypes.Count != target.ParamTypes.Count)
+            return false;
+        for (int i = 0; i < source.ParamTypes.Count; i++)
+        {
+            if (!IsAssignable(target.ParamTypes[i], source.ParamTypes[i], symbols))
+                return false;
+        }
+        return IsAssignable(source.ReturnType, target.ReturnType, symbols);
     }
 
     private static bool IsImplToNamedAssignable(ShardType.ImplType source, ShardType.NamedType target, ISymbolTable symbols)

@@ -71,15 +71,12 @@ public sealed class StatementAndDeclarationParserTests
             }
             Impl:B(int start) uses A a {
                 count = start
-                fun ping() -> void { }
-            }
-            test "smoke" {
-                ...
+                fun ping() -> void { ... }
             }
             """;
 
         var unit = ParseUnit(source);
-        Assert.Equal(7, unit.Declarations.Count);
+        Assert.Equal(6, unit.Declarations.Count);
         Assert.IsType<InterfaceDecl>(unit.Declarations[0]);
         Assert.IsType<InterfaceDecl>(unit.Declarations[1]);
         Assert.True(Assert.IsType<InterfaceDecl>(unit.Declarations[2]).IsLibrary);
@@ -88,7 +85,6 @@ public sealed class StatementAndDeclarationParserTests
         var impl = Assert.IsType<ImplementationDecl>(unit.Declarations[5]);
         Assert.Single(impl.ConstructorParams);
         Assert.Single(impl.UsesDependencies);
-        Assert.IsType<TestDecl>(unit.Declarations[6]);
     }
 
     [Fact]
@@ -285,5 +281,72 @@ public sealed class StatementAndDeclarationParserTests
         Assert.Equal("User", findFn.ReturnType?.Name);
         Assert.True(findFn.ReturnType?.IsNullable);
         Assert.Equal("DbError", findFn.ReturnType?.ErrorType?.Name);
+    }
+
+    [Fact]
+    public void Parses_IdentityOperators_GenericUse_And_GenericRevoke()
+    {
+        const string source = """
+            fun demo(Console a, Console b) -> bool {
+                use Eq<string> {
+                    fun eq(string x, string y) -> bool = x.length() == y.length()
+                }
+                revoke Eq<int>
+                val same = a === b
+                val diff = a !== b
+                return same && !diff
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        var useStmt = Assert.IsType<UseStmt>(stmts[0]);
+        var genTarget = Assert.IsType<GenericRefExpr>(useStmt.Target);
+        Assert.Equal("Eq", genTarget.Name);
+        Assert.Single(genTarget.TypeArgs);
+        Assert.NotNull(useStmt.AnonymousImplMembers);
+
+        var revokeStmt = Assert.IsType<RevokeStmt>(stmts[1]);
+        Assert.Equal("Eq", revokeStmt.TargetName);
+        Assert.NotNull(revokeStmt.TargetType);
+        Assert.Equal("int", Assert.IsType<TypeRefArg>(Assert.Single(revokeStmt.TargetType!.TypeArgs)).Type.Name);
+
+        var sameDecl = Assert.IsType<VarDeclStmt>(stmts[2]);
+        Assert.Equal("===", Assert.IsType<BinaryExpr>(sameDecl.Initializer).Operator);
+
+        var diffDecl = Assert.IsType<VarDeclStmt>(stmts[3]);
+        Assert.Equal("!==", Assert.IsType<BinaryExpr>(diffDecl.Initializer).Operator);
+    }
+
+    [Fact]
+    public void Parses_AnonImplExpr_DistinctFrom_TrailingLambda()
+    {
+        const string source = """
+            fun makeIter() -> mut Iterator<int> = Iterator<int> {
+                var int index = 0
+                fun hasNext() -> bool = index < 1
+                mut fun next() -> int = index++
+            }
+
+            fun runLambda() -> void {
+                items { var x = 1; log(x) }
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        Assert.Equal(2, unit.Declarations.Count);
+
+        var iterFn = Assert.IsType<FunctionDecl>(unit.Declarations[0]);
+        var exprBody = Assert.IsType<ExpressionBody>(iterFn.Body);
+        var anon = Assert.IsType<AnonImplExpr>(exprBody.Expression);
+        Assert.Equal("Iterator", anon.InterfaceType.Name);
+        Assert.Equal(3, anon.Members.Count);
+
+        var lambdaFn = Assert.IsType<FunctionDecl>(unit.Declarations[1]);
+        var lambdaStmts = Assert.IsType<BlockBody>(lambdaFn.Body).Block.Statements;
+        var call = Assert.IsType<CallExpr>(Assert.IsType<ExprStmt>(lambdaStmts[0]).Expression);
+        Assert.IsType<LambdaExpr>(Assert.Single(call.Arguments));
     }
 }

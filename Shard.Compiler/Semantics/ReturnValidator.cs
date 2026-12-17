@@ -28,7 +28,10 @@ internal static class ReturnValidator
             return ShardType.Never;
         }
 
-        var valueType = expressions.AnalyzeExpr(value, scope, diagnostics);
+        var expectedForExpr = expectedReturn is ShardType.ErrorUnionType errUnion
+            ? errUnion.ValueType
+            : expectedReturn;
+        var valueType = expressions.AnalyzeExprWithExpected(value, expectedForExpr, scope, diagnostics);
         if (expectedReturn is not null
             && expectedReturn is not ShardType.VoidType
             && !TypeCompatibility.IsReturnCompatible(valueType, expectedReturn, symbols))

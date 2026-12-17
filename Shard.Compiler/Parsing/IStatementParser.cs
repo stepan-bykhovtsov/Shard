@@ -24,4 +24,10 @@ public interface IStatementParser
     /// allowing reuse inside both regular statements and class/implementation member lists.
     /// </summary>
     VarDeclStmt ParseValVarDecl(ITokenStream tokens);
+
+    /// <summary>
+    /// Parses a brace-delimited member declaration block for anonymous interface implementations.
+    /// </summary>
+    List<MemberDecl> ParseMemberBlock(ITokenStream tokens) =>
+        throw new InvalidOperationException("Declaration parser is required to parse anonymous implementation blocks.");
 }

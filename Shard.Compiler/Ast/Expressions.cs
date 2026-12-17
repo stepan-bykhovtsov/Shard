@@ -6,6 +6,7 @@ public sealed record IdentifierExpr(string Name) : Expr;
 public sealed record ErrorVarExpr() : Expr;
 public sealed record IntLiteralExpr(int Value) : Expr;
 public sealed record DoubleLiteralExpr(double Value) : Expr;
+public sealed record CharLiteralExpr(char Value) : Expr;
 public sealed record BoolLiteralExpr(bool Value) : Expr;
 public sealed record NullLiteralExpr() : Expr;
 public sealed record StringLiteralExpr(string Value) : Expr;
@@ -18,6 +19,7 @@ public sealed record InterpolatedStringExpr(List<InterpolatedPart> Parts) : Expr
 public sealed record ArrayLiteralExpr(List<Expr> Elements) : Expr;
 public sealed record GenericRefExpr(string Name, List<TypeArg> TypeArgs) : Expr;
 public sealed record ImplRefExpr(string ImplName, TypeRef InterfaceType, List<TypeArg>? TypeArgs = null) : Expr;
+public sealed record AnonImplExpr(TypeRef InterfaceType, List<MemberDecl> Members) : Expr;
 
 public sealed record MemberAccessExpr(Expr Target, string MemberName) : Expr;
 public sealed record StaticAccessExpr(Expr Target, string MemberName, List<TypeArg>? TypeArgs = null) : Expr;
@@ -25,7 +27,10 @@ public sealed record TypedObjectInitExpr(Expr TypeTarget, List<(string Field, Ex
 public sealed record IndexExpr(Expr Target, Expr Index) : Expr;
 public sealed record CallExpr(Expr Callee, List<Expr> Arguments) : Expr;
 
-public sealed record LambdaExpr(List<string> Parameters, List<Stmt> Body) : Expr;
+public sealed record LambdaExpr(
+    List<string> Parameters,
+    List<Stmt> Body,
+    List<TypeRef?>? ParameterTypes = null) : Expr;
 
 public sealed record UnaryExpr(string Operator, Expr Operand) : Expr;
 public sealed record PostfixUnaryExpr(Expr Operand, string Operator) : Expr;

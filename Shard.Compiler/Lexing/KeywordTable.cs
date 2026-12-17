@@ -11,7 +11,6 @@ internal static class KeywordTable
         ["library"] = TokenKind.KwLibrary,
         ["data"] = TokenKind.KwData,
         ["fun"] = TokenKind.KwFun,
-        ["test"] = TokenKind.KwTest,
         ["uses"] = TokenKind.KwUses,
         ["with"] = TokenKind.KwWith,
         ["use"] = TokenKind.KwUse,

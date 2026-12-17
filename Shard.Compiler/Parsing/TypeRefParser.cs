@@ -19,11 +19,50 @@ public sealed class TypeRefParser : ITypeRefParser
 
     public TypeRef ParsePrimaryTypeRef(ITokenStream tokens)
     {
+        if (tokens.Check(TokenKind.LParen))
+            return ParseParenthesizedOrFunctionTypeRef(tokens);
+
         bool isMut = tokens.Match(TokenKind.KwMut);
         string name = tokens.Consume(TokenKind.Identifier, "Expected type name").Lexeme;
         var typeArgs = tokens.Match(TokenKind.Less) ? ParseTypeArgs(tokens) : [];
         bool isNullable = tokens.Match(TokenKind.Question);
         return new TypeRef(name, typeArgs, isNullable, isMut);
+    }
+
+    private TypeRef ParseParenthesizedOrFunctionTypeRef(ITokenStream tokens)
+    {
+        tokens.Advance(); // '('
+        if (tokens.Match(TokenKind.RParen))
+        {
+            tokens.Consume(TokenKind.Arrow, "Expected '->' after '()' in function type");
+            var retType = ParsePrimaryTypeRef(tokens);
+            return TypeRef.Function([], retType);
+        }
+
+        var first = ParseTypeRef(tokens);
+        if (tokens.Match(TokenKind.Comma))
+        {
+            var paramTypes = new List<TypeRef> { first };
+            do
+            {
+                paramTypes.Add(ParseTypeRef(tokens));
+            } while (tokens.Match(TokenKind.Comma));
+
+            tokens.Consume(TokenKind.RParen, "Expected ')' in function type");
+            tokens.Consume(TokenKind.Arrow, "Expected '->' in function type");
+            var retType = ParsePrimaryTypeRef(tokens);
+            return TypeRef.Function(paramTypes, retType);
+        }
+
+        tokens.Consume(TokenKind.RParen, "Expected ')'");
+        if (tokens.Match(TokenKind.Arrow))
+        {
+            var retType = ParsePrimaryTypeRef(tokens);
+            return TypeRef.Function([first], retType);
+        }
+
+        bool isNullable = tokens.Match(TokenKind.Question);
+        return isNullable ? first with { IsNullable = true } : first;
     }
 
     public List<TypeArg> ParseTypeArgs(ITokenStream tokens) =>

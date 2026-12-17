@@ -19,6 +19,8 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
         if (symbols.Interfaces.ContainsKey("System"))
             EmitSystemShim(output, symbols);
+
+        CSharpAmbientDefaultsEmitter.Emit(output, symbols, typeMapper);
     }
 
     private static void EmitErrorAndPanicSupport(StringBuilder output) =>
@@ -26,6 +28,22 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                           public readonly struct ShardUnit
                           {
                               public static readonly ShardUnit Value = default;
+                          }
+
+                          public readonly struct ShardOption<T>
+                          {
+                              public bool HasValue { get; }
+                              public T Value { get; }
+
+                              private ShardOption(bool hasValue, T value)
+                              {
+                                  HasValue = hasValue;
+                                  Value = value;
+                              }
+
+                              public static ShardOption<T> None => default;
+                              public static ShardOption<T> Some(T value) => value is null ? default : new(true, value);
+                              public static implicit operator ShardOption<T>(T value) => Some(value);
                           }
 
                           public readonly struct ShardResult<T, E>
@@ -58,6 +76,33 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   global::System.Array.Fill(arr, value);
                                   return arr;
                               }
+
+                              public static T? __UnwrapOptionVal<T>(ShardOption<T> opt) where T : struct =>
+                                  opt.HasValue ? opt.Value : null;
+
+                              public static T? __UnwrapOptionRef<T>(ShardOption<T> opt) where T : class =>
+                                  opt.HasValue ? opt.Value : null;
+
+                              public static T __UnwrapOptionIdentity<T>(ShardOption<T> opt) =>
+                                  opt.HasValue ? opt.Value : default!;
+
+                              public static ShardOption<T> __ToOptionVal<T>(T? value) where T : struct =>
+                                  value.HasValue ? ShardOption<T>.Some(value.Value) : ShardOption<T>.None;
+
+                              public static ShardOption<T> __ToOptionRef<T>(T? value) where T : class =>
+                                  value is not null ? ShardOption<T>.Some(value) : ShardOption<T>.None;
+
+                              public static ShardOption<T> __ToOptionIdentity<T>(T value) =>
+                                  ShardOption<T>.Some(value);
+
+                              public static bool __EqNullableVal<T>(T? a, T? b, global::System.Func<T, T, bool> eq) where T : struct =>
+                                  !a.HasValue && !b.HasValue || (a.HasValue && b.HasValue && eq(a.Value, b.Value));
+
+                              public static bool __EqNullableRef<T>(T? a, T? b, global::System.Func<T, T, bool> eq) where T : class =>
+                                  global::System.Object.ReferenceEquals(a, b) || (a is not null && b is not null && eq(a, b));
+
+                              public static bool __EqNullableOption<T>(ShardOption<T> a, ShardOption<T> b, global::System.Func<T, T, bool> eq) =>
+                                  (!a.HasValue && !b.HasValue) || (a.HasValue && b.HasValue && eq(a.Value, b.Value));
                           }
 
                           """);

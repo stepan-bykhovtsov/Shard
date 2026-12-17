@@ -7,7 +7,7 @@ namespace Shard.Compiler.CodeGen;
 /// Maps a Shard local symbol to its Shard type name and the C# expression that evaluates it
 /// (e.g., escaped local identifier or captured backing field).
 /// </summary>
-public sealed record LocalBinding(string TypeName, string CsExpression);
+public sealed record LocalBinding(string TypeName, string CsExpression, ShardType? FullType = null);
 
 /// <summary>
 /// Active capability binding inside an <see cref="EmitterScope"/>.
@@ -17,7 +17,7 @@ public sealed record EmittedCapabilityEntry(string Key, IReadOnlySet<string> Par
 /// <summary>
 /// Variable or capability captured from an outer scope into an anonymous implementation class.
 /// </summary>
-public sealed record CapturedVar(string ShardName, string TypeName, string CsArgExpr, string FieldName);
+public sealed record CapturedVar(string ShardName, string TypeName, string CsArgExpr, string FieldName, ShardType? FullType = null);
 
 /// <summary>
 /// Lexical code-generation scope tracking local variable bindings, visible methods, and active capabilities.
@@ -26,6 +26,7 @@ public sealed class EmitterScope(EmitterScope? parent = null)
 {
     public TypeRef? CurrentReturnType { get; set; } = parent?.CurrentReturnType;
     public bool IsMemberScope { get; set; } = parent?.IsMemberScope ?? false;
+    public IReadOnlyList<TypeParameter> TypeParams { get; set; } = parent?.TypeParams ?? [];
     public Dictionary<string, LocalBinding> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; } =
         parent is not null ? new(parent.Methods) : new();
@@ -47,6 +48,15 @@ public sealed class EmitterScope(EmitterScope? parent = null)
 
     public void RevokeCapability(string key) =>
         Capabilities.RemoveAll(e => e.Key == key);
+
+    public void SeedAmbient(ISymbolTable symbols)
+    {
+        foreach (var key in symbols.UsedAmbientKeys)
+        {
+            if (Capabilities.All(c => c.Key != key))
+                SetCapability(symbols, key, $"{AmbientCapabilities.DefaultSingletonClassName(key)}.Instance");
+        }
+    }
 
     public Dictionary<string, LocalBinding> GetAllLocals()
     {
