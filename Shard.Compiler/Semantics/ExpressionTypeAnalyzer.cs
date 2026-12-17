@@ -518,6 +518,9 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             (_symbols as SymbolTable)?.RecordExprType(libId, ShardType.Named(libId.Name));
             var method = lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).FirstOrDefault(m => m.Name == sa.MemberName);
+            if (method is null && lib.InterfaceType is not null && lib.Members.OfType<DelegateAllDecl>().Any())
+                method = _symbols.FindMethod(lib.InterfaceType.Name, sa.MemberName);
+
             if (method is null)
             {
                 diagnostics.Error($"Library '{libId.Name}' does not have method '{sa.MemberName}'.");
@@ -617,9 +620,17 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
     private ShardType AnalyzeArrayLiteral(ArrayLiteralExpr arr, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        ShardType? elementType = null;
         foreach (var el in arr.Elements)
-            AnalyzeExpr(el, scope, diagnostics);
-        return ShardType.Named("List", isMutable: true);
+        {
+            var elType = AnalyzeExpr(el, scope, diagnostics);
+            elementType ??= elType;
+        }
+
+        IReadOnlyList<ShardType>? typeArgs = elementType is not null && elementType is not ShardType.UnknownType
+            ? [elementType]
+            : null;
+        return ShardType.Named("List", isMutable: true, typeArgs: typeArgs);
     }
 
     private ShardType AnalyzeLambda(LambdaExpr lambda, SemanticScope scope, IDiagnosticSink diagnostics)

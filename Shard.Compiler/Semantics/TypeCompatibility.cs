@@ -48,7 +48,7 @@ internal static class TypeCompatibility
         if (typeRef is null)
             return;
 
-        if (typeRef.IsMutable && typeRef.Name is "int" or "double" or "bool" or "string" or "void")
+        if (typeRef.IsMutable && typeRef.Name is "int" or "double" or "bool" or "string" or "char" or "void")
             diagnostics.Error($"Primitive type '{typeRef.Name}' cannot be 'mut'; use 'var {typeRef.Name}' for a mutable variable.");
 
         if (typeRef.IsNullable && typeRef.Name == "void")

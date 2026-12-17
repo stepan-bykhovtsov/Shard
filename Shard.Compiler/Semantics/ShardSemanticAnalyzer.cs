@@ -52,6 +52,10 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                 AnalyzeInterfaceDecl(iface, diagnostics.ForContext($"{fileName} -> interface {iface.Name}"));
                 break;
 
+            case LibraryDecl lib:
+                AnalyzeLibraryDecl(lib, diagnostics.ForContext($"{fileName} -> library {lib.Name}"));
+                break;
+
             case DataDecl data:
                 AnalyzeDataDecl(data, diagnostics.ForContext($"{fileName} -> data {data.Name}"));
                 break;
@@ -80,6 +84,71 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     testScope,
                     diagnostics.ForContext($"{fileName} -> test \"{test.Name}\""));
                 break;
+        }
+    }
+
+    private void AnalyzeLibraryDecl(LibraryDecl lib, IDiagnosticSink diagnostics)
+    {
+        if (lib.InterfaceType is { } ifaceType)
+        {
+            if (!_symbols.Interfaces.TryGetValue(ifaceType.Name, out var ifaceDecl))
+                diagnostics.Error($"Unknown library interface '{ifaceType.Name}'.");
+            else if (!ifaceDecl.IsLibrary)
+                diagnostics.Error($"Library '{lib.Name}' cannot implement non-library interface '{ifaceType.Name}'.");
+        }
+
+        var libScope = new SemanticScope(new CapabilityContainer());
+        var implementedMethods = new HashSet<string>();
+        bool delegatesAll = false;
+
+        foreach (var member in lib.Members)
+        {
+            switch (member)
+            {
+                case MemberFieldDecl mf:
+                    if (mf.Field.IsInner)
+                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mf.Field.Name}' in library '{lib.Name}'.");
+                    TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics);
+                    libScope.SetLocal(mf.Field.Name, ShardType.FromTypeRef(mf.Field.Type, _symbols), isVar: mf.Field.IsVar);
+                    break;
+
+                case MemberVarDecl mv:
+                    if (mv.VarDecl.IsInner)
+                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mv.VarDecl.Name}' in library '{lib.Name}'.");
+                    _statements.AnalyzeStatement(mv.VarDecl, libScope, diagnostics);
+                    break;
+
+                case MemberMethodDecl mm:
+                    implementedMethods.Add(mm.Method.Name);
+                    libScope.Methods[mm.Method.Name] = mm.Method;
+                    break;
+
+                case DelegateAllDecl da:
+                    if (lib.InterfaceType is null)
+                        diagnostics.Error($"Library '{lib.Name}' cannot use 'by' delegation without implementing a 'library interface'.");
+                    else if (da.Target is not IdentifierExpr targetId || !_symbols.Libraries.ContainsKey(targetId.Name))
+                        diagnostics.Error($"Library delegation 'by' in '{lib.Name}' requires a valid library name.");
+                    else
+                        delegatesAll = true;
+                    break;
+            }
+        }
+
+        foreach (var mm in lib.Members.OfType<MemberMethodDecl>())
+        {
+            if (mm.Method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } })
+                continue;
+
+            _implementations.AnalyzeFunction(mm.Method, libScope, diagnostics);
+        }
+
+        if (lib.InterfaceType is { } reqIface && _symbols.Interfaces.ContainsKey(reqIface.Name) && !delegatesAll)
+        {
+            foreach (var reqMethod in _symbols.GetAllInterfaceMethods(reqIface.Name))
+            {
+                if (!implementedMethods.Contains(reqMethod.Name))
+                    diagnostics.Error($"Library '{lib.Name}' does not implement method '{reqMethod.Name}' of library interface '{reqIface.Name}'.");
+            }
         }
     }
 

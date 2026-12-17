@@ -43,7 +43,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
         if (symbols.Implementations.TryGetValue(typeName, out var impl))
             return GetImplClassName(impl.Name, impl.InterfaceType.Name);
 
-        return typeName is "int" or "double" or "string" or "bool" or "void"
+        return typeName is "int" or "double" or "string" or "bool" or "char" or "void"
             ? typeName
             : EscapeIdentifier(typeName);
     }
@@ -59,6 +59,12 @@ public sealed class CSharpTypeMapper : ITypeMapper
             return $"ShardResult<{valCs}, {errCs}>";
         }
 
+        if (typeRef.Name == "List" && typeRef.TypeArgs is [TypeRefArg elemArg])
+        {
+            string listType = $"global::System.Collections.Generic.List<{MapType(elemArg.Type, symbols)}>";
+            return typeRef.IsNullable ? listType + "?" : listType;
+        }
+
         string baseName = MapTypeName(typeRef.Name, symbols);
         return typeRef.IsNullable && baseName != "void" ? baseName + "?" : baseName;
     }
@@ -66,6 +72,8 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public string MapShardType(ShardType type, ISymbolTable symbols) => type switch
     {
         ShardType.VoidType => "void",
+        ShardType.NamedType { Name: "List", TypeArgs: [var elemType] } n
+            => $"global::System.Collections.Generic.List<{MapShardType(elemType, symbols)}>{(n.IsNullable ? "?" : "")}",
         ShardType.NamedType n => MapTypeName(n.Name, symbols) + (n.IsNullable ? "?" : ""),
         ShardType.ImplType i => GetImplClassName(i.ImplName, i.InterfaceName) + (i.IsNullable ? "?" : ""),
         ShardType.ErrorFamilyType e => EscapeIdentifier(e.Name),
@@ -75,7 +83,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
     };
 
     public static bool IsValueTypeName(string typeName) =>
-        typeName is "int" or "double" or "bool";
+        typeName is "int" or "double" or "bool" or "char";
 
     public string FormatMethodParams(FunctionDecl fn, ISymbolTable symbols)
     {
@@ -94,6 +102,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
         "int" => "0",
         "double" => "0.0",
         "bool" => "false",
+        "char" => "'\\0'",
         _ => "default!"
     };
 

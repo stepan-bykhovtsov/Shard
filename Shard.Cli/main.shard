@@ -1,19 +1,8 @@
-﻿interface Test {
-    mut fun increment()
-    fun print()
-}
-
-Console:Test uses ConsoleOutput cout {
-    var a = 0
-    mut fun increment() {
-        a = a + 1
-    }
-    fun print() {
-    }
-}
-
-fun main(System sys) {
+﻿fun main(System sys) {
     use sys.console
-    mut val a = Console:Test()
-    a.increment()
+    val n = String::parseInt("42") ?: 0
+    val text = String::fromInt(n)
+    val joined = String::join(", ", ["a", "b"])
+    Console.writeLine(text)
+    Console.writeLine(joined)
 }

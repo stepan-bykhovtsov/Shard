@@ -9,6 +9,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     private static readonly HashSet<string> ComparisonOperators =
         ["==", "!=", "<", "<=", ">", ">=", "&&", "||"];
 
+    private readonly CSharpStringEmitter _stringEmitter = new();
+
     public string Emit(Expr expr, EmitterScope scope, ISymbolTable symbols) =>
         EmitCore(expr, scope, symbols, allowNarrowing: true);
 
@@ -102,6 +104,9 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         if (call.Callee is MemberAccessExpr ma)
             return EmitMemberCall(ma, loweredMemberTarget ?? Emit(ma.Target, scope, symbols), args, scope, symbols);
 
+        if (call.Callee is StaticAccessExpr sa)
+            return EmitStaticCall(sa, args, scope, symbols);
+
         return $"{Emit(call.Callee, scope, symbols)}({string.Join(", ", args)})";
     }
 
@@ -117,8 +122,21 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         MemberAccessExpr ma => EmitMemberAccess(ma, scope, symbols),
         CallExpr call => EmitCallWithArgs(call, null, [.. call.Arguments.Select(a => Emit(a, scope, symbols))], scope, symbols),
         IndexExpr idx => $"{Emit(idx.Target, scope, symbols)}[{Emit(idx.Index, scope, symbols)}]",
+        ArrayLiteralExpr arr => EmitArrayLiteral(arr, scope, symbols),
         _ => EmitOperatorExpr(expr, scope, symbols)
     };
+
+    private string EmitArrayLiteral(ArrayLiteralExpr arr, EmitterScope scope, ISymbolTable symbols)
+    {
+        string elemType = "object?";
+        if (symbols.GetExprType(arr) is ShardType.NamedType { Name: "List", TypeArgs: [var elemShardType] })
+            elemType = typeMapper.MapShardType(elemShardType, symbols);
+        else if (arr.Elements.Count > 0 && InferType(arr.Elements[0], scope, symbols) is { } inferred)
+            elemType = typeMapper.MapTypeName(inferred, symbols);
+
+        string elements = string.Join(", ", arr.Elements.Select(e => Emit(e, scope, symbols)));
+        return $"new global::System.Collections.Generic.List<{elemType}> {{ {elements} }}";
+    }
 
     private string EmitLiteral(Expr expr) => expr switch
     {
@@ -205,10 +223,31 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     private string EmitMemberCall(MemberAccessExpr ma, string targetCs, List<string> args, EmitterScope scope, ISymbolTable symbols)
     {
         string? targetType = InferType(ma.Target, scope, symbols);
+        if (targetType == "string")
+            return _stringEmitter.EmitInstanceCall(targetCs, ma.MemberName, args);
+
         if (targetType is not null && symbols.FindMethod(targetType, ma.MemberName) is { } method)
             AppendCapabilityArgs(method.WithCapabilities, args, scope);
 
         return $"{targetCs}.{typeMapper.EscapeIdentifier(ma.MemberName)}({string.Join(", ", args)})";
+    }
+
+    private string EmitStaticCall(StaticAccessExpr sa, List<string> args, EmitterScope scope, ISymbolTable symbols)
+    {
+        if (sa.Target is IdentifierExpr { Name: "String" })
+            return _stringEmitter.EmitStaticCall(sa.MemberName, args);
+
+        if (sa.Target is IdentifierExpr libId && symbols.Libraries.TryGetValue(libId.Name, out var lib))
+        {
+            var method = lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).FirstOrDefault(m => m.Name == sa.MemberName);
+            if (method is null && lib.InterfaceType is not null && lib.Members.OfType<DelegateAllDecl>().Any())
+                method = symbols.FindMethod(lib.InterfaceType.Name, sa.MemberName);
+            if (method is not null)
+                AppendCapabilityArgs(method.WithCapabilities, args, scope);
+            return $"{typeMapper.EscapeIdentifier(libId.Name)}.{typeMapper.EscapeIdentifier(sa.MemberName)}({string.Join(", ", args)})";
+        }
+
+        return $"{Emit(sa.Target, scope, symbols)}.{typeMapper.EscapeIdentifier(sa.MemberName)}({string.Join(", ", args)})";
     }
 
     private void AppendCapabilityArgs(IReadOnlyList<CapabilityRequirement> requirements, List<string> args, EmitterScope scope)
@@ -256,6 +295,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
                 ? method.ReturnType?.Name ?? "void"
                 : null
             : null,
+        StaticAccessExpr sa when sa.Target is IdentifierExpr libId && symbols.Libraries.TryGetValue(libId.Name, out var lib)
+            => lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).FirstOrDefault(m => m.Name == sa.MemberName)?.ReturnType?.Name ?? "void",
         _ => InferType(call.Callee, scope, symbols)
     };
 

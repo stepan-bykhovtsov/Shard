@@ -26,7 +26,7 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> ISymbolTable.OrElseResolutions => OrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> ISymbolTable.NarrowedIdentifiers => NarrowedIdentifiers;
 
-    private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "void"];
+    private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
 
     public static string ImplKey(string implName, string interfaceName) => $"{implName}:{interfaceName}";
 
@@ -90,6 +90,7 @@ public sealed class SymbolTable : ISymbolTable
 
     public bool IsKnownType(string typeName) =>
         Primitives.Contains(typeName)
+        || typeName == "List"
         || Interfaces.ContainsKey(typeName)
         || DataTypes.ContainsKey(typeName)
         || Errors.ContainsKey(typeName)
@@ -153,7 +154,9 @@ public sealed class SymbolTable : ISymbolTable
         ?? FindDataField(typeName, fieldName);
 
     public FunctionDecl? FindMethod(string typeName, string methodName) =>
-        FindImplementationOrInterfaceMember(typeName, methodName, static m => (m as MemberMethodDecl)?.Method, static f => f.Name);
+        typeName == "string"
+            ? StringBuiltins.InstanceMethods.GetValueOrDefault(methodName)
+            : FindImplementationOrInterfaceMember(typeName, methodName, static m => (m as MemberMethodDecl)?.Method, static f => f.Name);
 
     public string? ResolveMemberType(string typeName, string memberName)
     {

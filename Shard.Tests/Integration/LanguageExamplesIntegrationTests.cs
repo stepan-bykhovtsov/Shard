@@ -817,4 +817,137 @@ public sealed class LanguageExamplesIntegrationTests
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("2:hello\n2\n", output);
     }
+
+    [Fact]
+    public void Stl_StringLibrary_And_StringInstanceMethods_CompileAndRun()
+    {
+        const string source = """
+            fun main(System sys) -> void {
+                use sys.console
+
+                val empty = String::empty()
+                val s = "  Hello, Shard!  "
+                val trimmed = s.trim()
+                val ch = trimmed.charAt(0)
+                val rep = String::charRepeated(ch, 3)
+                val fromCh = String::fromChar(ch)
+                val chars = "ab".toChars()
+                val fromChars = String::fromChars(chars)
+
+                val n = String::parseInt("42") ?: 0
+                val d = String::parseDouble("3.5") ?: 0.0
+                val b = String::parseBool("true") ?: false
+                val badN = String::parseInt("nope") ?: -1
+
+                val parts = "a,b,c".split(",")
+                val joined = String::join("-", parts)
+                val concated = String::concat(parts)
+
+                val idx = trimmed.indexOf("Shard") ?: -1
+                val idxFrom = "ababa".indexOfFrom("ba", 2) ?: -1
+                val lastIdx = "ababa".lastIndexOf("ba") ?: -1
+                val sub = trimmed.substring(7, 5)
+                val subFrom = trimmed.substringFrom(7)
+                val chOrNull = "hi".charAtOrNull(10)
+                val hasNoCh = chOrNull is null
+
+                val paddedL = "7".padLeft(3, ch)
+                val paddedR = "7".padRight(3, ch)
+                val replaced = "foo bar".replace("bar", "baz")
+                val removed = "abcdef".remove(2, 2)
+                val inserted = "ad".insert(1, "bc")
+                val lines = "x\ny\r\nz".splitLines()
+                val splitCh = "p:q".splitChar(trimmed.charAt(6))
+
+                val hasShard = trimmed.contains("Shard")
+                val startsHello = trimmed.startsWith("Hello")
+                val endsBang = trimmed.endsWith("!")
+                val joinedLines = String::join("|", lines)
+                val joinedSplitCh = String::join(";", splitCh)
+                val isNullEmp = String::isNullOrEmpty(null)
+                val isNullBlk = String::isNullOrBlank("  ")
+                val cmpOk = String::compare("a", "b") < 0
+                val eqIgn = String::equalsIgnoreCase("Abc", "aBC")
+
+                ConsoleOutput.writeLine("{empty.isEmpty()},{s.isBlank()},{empty.length()}")
+                ConsoleOutput.writeLine("{rep},{fromCh},{fromChars}")
+                ConsoleOutput.writeLine("{String::fromInt(n)},{String::fromDouble(d)},{String::fromBool(b)},{badN}")
+                ConsoleOutput.writeLine("{joined},{concated}")
+                ConsoleOutput.writeLine("{trimmed.toLower()},{trimmed.toUpper()},{s.trimStart().length()},{s.trimEnd().length()}")
+                ConsoleOutput.writeLine("{hasShard},{startsHello},{endsBang}")
+                ConsoleOutput.writeLine("{idx},{idxFrom},{lastIdx},{sub},{subFrom},{hasNoCh}")
+                ConsoleOutput.writeLine("{paddedL},{paddedR},{replaced},{removed},{inserted}")
+                ConsoleOutput.writeLine("{joinedLines},{joinedSplitCh}")
+                ConsoleOutput.writeLine("{isNullEmp},{isNullBlk},{cmpOk},{eqIgn}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal(
+            "True,False,0\n" +
+            "HHH,H,ab\n" +
+            "42,3.5,true,-1\n" +
+            "a-b-c,abc\n" +
+            "hello, shard!,HELLO, SHARD!,15,15\n" +
+            "True,True,True\n" +
+            "7,3,3,Shard,Shard!,True\n" +
+            "HH7,7HH,foo baz,abef,abcd\n" +
+            "x|y|z,p:q\n" +
+            "True,True,True,True\n",
+            output);
+    }
+
+    [Fact]
+    public void ArrayLiteral_And_UserStringSnippet_CompileAndRun()
+    {
+        const string source = """
+            fun main(System sys) {
+                use sys.console
+                val n = String::parseInt("42") ?: 0
+                val text = String::fromInt(n)
+                val joined = String::join(", ", ["a", "b"])
+                Console.writeLine(text)
+                Console.writeLine(joined)
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("42\na, b\n", output);
+    }
+
+    [Fact]
+    public void CustomLibrary_LibraryInterface_Delegation_And_WithCapabilities_CompileAndRun()
+    {
+        const string source = """
+            library interface MathOps {
+                fun add(int a, int b) -> int
+                fun mul(int a, int b) -> int
+            }
+
+            library BaseMath:MathOps {
+                fun add(int a, int b) -> int = a + b
+                fun mul(int a, int b) -> int = a * b
+            }
+
+            library FastMath:MathOps {
+                by BaseMath
+                fun mul(int a, int b) -> int = a * b + 1
+            }
+
+            library Reporter {
+                fun logSum(int a, int b) with ConsoleOutput -> void {
+                    val s = FastMath::add(a, b)
+                    ConsoleOutput.writeLine("sum={s},mul={FastMath::mul(a, b)}")
+                }
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                Reporter::logSum(3, 4)
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("sum=7,mul=13\n", output);
+    }
 }

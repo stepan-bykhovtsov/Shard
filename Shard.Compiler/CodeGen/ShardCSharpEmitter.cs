@@ -44,6 +44,9 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         foreach (var impl in symbols.Implementations.Values)
             _implementationEmitter.EmitNamed(sb, impl, symbols, context);
 
+        foreach (var lib in symbols.Libraries.Values)
+            EmitLibrary(sb, lib, symbols, context);
+
         _runtimeSupportEmitter.Emit(sb, symbols);
         EmitProgramClass(sb, symbols, context);
         sb.Append(context.AnonymousClasses);
@@ -129,6 +132,44 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 sb.AppendLine($"    {_typeMapper.MapType(f.Type, symbols)} {_typeMapper.EscapeIdentifier(f.Name)} {accessor}");
                 break;
         }
+    }
+
+    private void EmitLibrary(StringBuilder sb, LibraryDecl lib, ISymbolTable symbols, EmissionContext context)
+    {
+        var methods = lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).ToList();
+        if (methods.Count > 0 && methods.All(m => m.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } }))
+            return;
+
+        string libName = _typeMapper.EscapeIdentifier(lib.Name);
+        sb.AppendLine($"public static class {libName}");
+        sb.AppendLine("{");
+
+        var libScope = new EmitterScope();
+        foreach (var m in methods)
+            libScope.Methods[m.Name] = m;
+
+        foreach (var m in methods)
+            _statementEmitter.EmitFunction(sb, m, libScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true);
+
+        if (lib.InterfaceType is { } ifaceType
+            && lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is { Target: IdentifierExpr targetLib })
+        {
+            foreach (var ifaceMethod in symbols.GetAllInterfaceMethods(ifaceType.Name))
+            {
+                if (libScope.Methods.ContainsKey(ifaceMethod.Name))
+                    continue;
+
+                string retType = _typeMapper.MapType(ifaceMethod.ReturnType, symbols);
+                string methodParams = _typeMapper.FormatMethodParams(ifaceMethod, symbols);
+                string callArgs = CSharpTypeMapper.FormatMethodCallArgs(ifaceMethod, _typeMapper);
+                string targetCall = $"{_typeMapper.EscapeIdentifier(targetLib.Name)}.{_typeMapper.EscapeIdentifier(ifaceMethod.Name)}({callArgs})";
+                string body = retType == "void" ? $"{targetCall};" : $"return {targetCall};";
+                sb.AppendLine($"    public static {retType} {_typeMapper.EscapeIdentifier(ifaceMethod.Name)}({methodParams}) {{ {body} }}");
+            }
+        }
+
+        sb.AppendLine("}");
+        sb.AppendLine();
     }
 
     private void EmitProgramClass(StringBuilder sb, ISymbolTable symbols, EmissionContext context)
