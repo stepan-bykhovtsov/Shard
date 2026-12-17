@@ -1,0 +1,131 @@
+using System.Globalization;
+using Shard.Compiler.Ast;
+
+namespace Shard.Compiler.Parsing;
+
+internal static class ParsingHelpers
+{
+    public static List<T> ParseSeparatedList<T>(
+        ITokenStream tokens,
+        Func<ITokenStream, T> parseItem,
+        bool skipTrailingNewLines = false)
+    {
+        var items = new List<T>();
+        do
+        {
+            tokens.SkipNewLines();
+            items.Add(parseItem(tokens));
+            if (skipTrailingNewLines)
+                tokens.SkipNewLines();
+        } while (tokens.Match(TokenKind.Comma));
+
+        return items;
+    }
+
+    public static List<T> ParseDelimitedSeparatedList<T>(
+        ITokenStream tokens,
+        TokenKind closingKind,
+        string closingMessage,
+        Func<ITokenStream, T> parseItem,
+        bool allowEmpty = true)
+    {
+        tokens.SkipNewLines();
+        var items = !allowEmpty || !tokens.Check(closingKind)
+            ? ParseSeparatedList(tokens, parseItem, skipTrailingNewLines: true)
+            : [];
+
+        tokens.Consume(closingKind, closingMessage);
+        return items;
+    }
+
+    public static List<T> ParseBraceBlock<T>(ITokenStream tokens, Func<ITokenStream, T> parseItem)
+    {
+        tokens.SkipNewLines();
+        tokens.Consume(TokenKind.LBrace, "Expected '{'");
+        tokens.SkipNewLines();
+        return ParseUntilClosingBrace(tokens, parseItem);
+    }
+
+    public static List<T> ParseUntilClosingBrace<T>(ITokenStream tokens, Func<ITokenStream, T> parseItem)
+    {
+        var items = new List<T>();
+        while (!tokens.Check(TokenKind.RBrace) && !tokens.Check(TokenKind.EndOfFile))
+        {
+            items.Add(parseItem(tokens));
+            tokens.SkipNewLines();
+        }
+
+        tokens.Consume(TokenKind.RBrace, "Expected '}'");
+        return items;
+    }
+
+    public static bool TryConsumeClauseKeyword(ITokenStream tokens, TokenKind keyword)
+    {
+        if (tokens.PeekSkippingNewLines().Kind != keyword)
+            return false;
+
+        tokens.SkipNewLines();
+        tokens.Advance();
+        return true;
+    }
+
+    public static bool TryFindClosingGenericBracket(ITokenStream tokens, int startOffset, out int closingOffset)
+    {
+        closingOffset = -1;
+        if (tokens.Peek(startOffset).Kind != TokenKind.Less)
+            return false;
+
+        int i = startOffset + 1;
+        int depth = 1;
+        while (depth > 0)
+        {
+            if (!TryStepGenericDepth(tokens.Peek(i).Kind, ref depth))
+                return false;
+
+            if (depth == 0)
+            {
+                closingOffset = i;
+                return true;
+            }
+
+            i++;
+        }
+
+        return false;
+    }
+
+    public static int ParseIntLiteral(Token token, string kindLabel)
+    {
+        if (!int.TryParse(token.Lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out int value))
+            throw new ParseException($"{kindLabel} '{token.Lexeme}' is out of range", token);
+
+        return value;
+    }
+
+    public static Expr? ParseOptionalInitializer(ITokenStream tokens, Func<ITokenStream, Expr> parseExpr)
+    {
+        if (!tokens.Match(TokenKind.Equals))
+            return null;
+
+        tokens.SkipNewLines();
+        return parseExpr(tokens);
+    }
+
+    private static bool TryStepGenericDepth(TokenKind kind, ref int depth)
+    {
+        if (kind == TokenKind.Less)
+        {
+            depth++;
+            return true;
+        }
+
+        if (kind == TokenKind.Greater)
+        {
+            depth--;
+            return true;
+        }
+
+        return kind is TokenKind.Identifier or TokenKind.IntLiteral
+            or TokenKind.Comma or TokenKind.Question or TokenKind.KwMut or TokenKind.KwOr;
+    }
+}

@@ -1,0 +1,115 @@
+using Shard.Compiler.Ast;
+
+namespace Shard.Compiler.Semantics;
+
+public enum OrElseResolutionKind
+{
+    PropagateError,
+    WrapVariant,
+    EarlyReturn,
+    Fallback,
+    ToNull,
+    Panic
+}
+
+public sealed record OrElseResolution(
+    OrElseResolutionKind Kind,
+    ShardType ValueType,
+    string SourceErrorTypeName,
+    string? TargetErrorTypeName = null,
+    string? VariantName = null);
+
+/// <summary>
+/// Global symbol registry and type-hierarchy query contract across all compilation units.
+/// </summary>
+public interface ISymbolTable
+{
+    private static readonly IReadOnlyDictionary<string, ErrorDecl> EmptyErrors = new Dictionary<string, ErrorDecl>();
+    private static readonly IReadOnlyDictionary<Expr, ShardType> EmptyExprTypes = new Dictionary<Expr, ShardType>();
+    private static readonly IReadOnlyDictionary<OrElseExpr, OrElseResolution> EmptyOrElseResolutions = new Dictionary<OrElseExpr, OrElseResolution>();
+    private static readonly IReadOnlyDictionary<IdentifierExpr, ShardType> EmptyNarrowedIdentifiers = new Dictionary<IdentifierExpr, ShardType>();
+
+    IReadOnlyDictionary<string, InterfaceDecl> Interfaces { get; }
+    IReadOnlyDictionary<string, LibraryDecl> Libraries { get; }
+    IReadOnlyDictionary<string, DataDecl> DataTypes { get; }
+    IReadOnlyDictionary<string, FunctionDecl> Functions { get; }
+    IReadOnlyDictionary<string, ImplementationDecl> Implementations { get; }
+    IReadOnlyDictionary<string, ErrorDecl> Errors => EmptyErrors;
+    IReadOnlyDictionary<Expr, ShardType> ExprTypes => EmptyExprTypes;
+    IReadOnlyDictionary<OrElseExpr, OrElseResolution> OrElseResolutions => EmptyOrElseResolutions;
+    IReadOnlyDictionary<IdentifierExpr, ShardType> NarrowedIdentifiers => EmptyNarrowedIdentifiers;
+
+    /// <summary>
+    /// Registers all top-level declarations from <paramref name="unit"/> into the symbol table.
+    /// Implementations are keyed by <c>ImplName:InterfaceName</c>.
+    /// </summary>
+    void Register(CompilationUnit unit);
+
+    /// <summary>
+    /// Returns <see langword="true"/> if <paramref name="typeName"/> names a primitive, interface, data type, error type, or implementation key.
+    /// </summary>
+    bool IsKnownType(string typeName);
+
+    /// <summary>
+    /// Returns <see langword="true"/> if <paramref name="name"/> refers to a <c>library</c> or <c>library interface</c>.
+    /// </summary>
+    bool IsLibrary(string name);
+
+    /// <summary>
+    /// If <paramref name="typeName"/> is a concrete implementation key (<c>Impl:Interface</c>),
+    /// returns the implemented interface name; otherwise <see langword="null"/>.
+    /// </summary>
+    string? GetImplementationInterface(string typeName);
+
+    /// <summary>
+    /// Enumerates <paramref name="interfaceName"/> and all its transitive base interfaces in breadth-first order without duplicates.
+    /// </summary>
+    IEnumerable<string> GetInterfaceClosure(string interfaceName);
+
+    /// <summary>
+    /// Enumerates leaf interfaces in the closure of <paramref name="interfaceName"/> that have no base interfaces of their own.
+    /// </summary>
+    IEnumerable<string> GetAtomicParts(string interfaceName);
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="sourceType"/> can be safely upcast to <paramref name="targetType"/>:
+    /// identity cast, concrete implementation to its interface or base interface, or interface to its base interface.
+    /// Interface downcasts and unrelated casts return <see langword="false"/>.
+    /// </summary>
+    bool CanCastUp(string sourceType, string targetType);
+
+    /// <summary>
+    /// Enumerates all methods declared on <paramref name="interfaceName"/> and its base interfaces, deduplicated by name.
+    /// </summary>
+    IEnumerable<FunctionDecl> GetAllInterfaceMethods(string interfaceName);
+
+    /// <summary>
+    /// Enumerates all fields declared on <paramref name="interfaceName"/> and its base interfaces, deduplicated by name.
+    /// </summary>
+    IEnumerable<FieldDecl> GetAllInterfaceFields(string interfaceName);
+
+    /// <summary>
+    /// Resolves a field named <paramref name="fieldName"/> on implementation, interface hierarchy, or data type <paramref name="typeName"/>.
+    /// </summary>
+    FieldDecl? FindField(string typeName, string fieldName);
+
+    /// <summary>
+    /// Resolves a method named <paramref name="methodName"/> on implementation or interface hierarchy <paramref name="typeName"/>.
+    /// </summary>
+    FunctionDecl? FindMethod(string typeName, string methodName);
+
+    /// <summary>
+    /// Resolves the Shard type name of member <paramref name="memberName"/> (field type or method return type, defaulting to <c>"void"</c>)
+    /// on <paramref name="typeName"/>, or <see langword="null"/> if not found.
+    /// </summary>
+    string? ResolveMemberType(string typeName, string memberName);
+
+    ShardType? GetExprType(Expr expr) => ExprTypes.GetValueOrDefault(expr);
+    OrElseResolution? GetOrElseResolution(OrElseExpr expr) => OrElseResolutions.GetValueOrDefault(expr);
+    ShardType? GetNarrowedType(IdentifierExpr id) => NarrowedIdentifiers.GetValueOrDefault(id);
+
+    Parameter? FindErrorVariantField(string errorName, string variantName, string fieldName) =>
+        Errors.TryGetValue(errorName, out var err)
+            ? err.Variants.FirstOrDefault(v => v.Name == variantName)?.Fields.FirstOrDefault(f => f.Name == fieldName)
+            : null;
+}

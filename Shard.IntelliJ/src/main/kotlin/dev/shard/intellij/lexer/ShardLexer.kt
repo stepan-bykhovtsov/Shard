@@ -1,0 +1,252 @@
+package dev.shard.intellij.lexer
+
+import com.intellij.lexer.LexerBase
+import com.intellij.psi.TokenType
+import com.intellij.psi.tree.IElementType
+
+private data class ScanResult(
+    val tokenType: IElementType,
+    val tokenEnd: Int,
+    val nextState: LexerState,
+)
+
+class ShardLexer(
+    private val splitStringEscapes: Boolean = false,
+) : LexerBase() {
+
+    private var buffer: CharSequence = ""
+    private var endOffset: Int = 0
+    private var tokenStart: Int = 0
+    private var tokenEnd: Int = 0
+    private var tokenType: IElementType? = null
+    private var currentState: LexerState = LexerState.Normal
+    private var nextState: LexerState = LexerState.Normal
+
+    override fun start(buffer: CharSequence, startOffset: Int, endOffset: Int, initialState: Int) {
+        this.buffer = buffer
+        this.endOffset = endOffset
+        this.tokenStart = startOffset
+        this.tokenEnd = startOffset
+        this.currentState = LexerState.decode(initialState)
+        this.nextState = this.currentState
+        locateToken()
+    }
+
+    override fun getState(): Int = currentState.encode()
+
+    override fun getTokenType(): IElementType? = tokenType
+
+    override fun getTokenStart(): Int = tokenStart
+
+    override fun getTokenEnd(): Int = tokenEnd
+
+    override fun advance() {
+        tokenStart = tokenEnd
+        currentState = nextState
+        locateToken()
+    }
+
+    override fun getBufferSequence(): CharSequence = buffer
+
+    override fun getBufferEnd(): Int = endOffset
+
+    private fun locateToken() {
+        if (tokenStart >= endOffset) {
+            tokenType = null
+            tokenEnd = tokenStart
+            nextState = currentState
+            return
+        }
+
+        val result = when {
+            currentState.inBlockComment -> scanInsideBlockComment(buffer, tokenStart, endOffset, currentState)
+            currentState.inStringText -> scanInsideString(buffer, tokenStart, endOffset, currentState, splitStringEscapes)
+            else -> scanOutsideString(buffer, tokenStart, endOffset, currentState)
+        }
+
+        tokenType = result.tokenType
+        tokenEnd = result.tokenEnd
+        nextState = result.nextState
+    }
+}
+
+private fun scanInsideString(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+    splitEscapes: Boolean,
+): ScanResult {
+    val first = buffer[start]
+    if (first == '"') {
+        return ScanResult(ShardTokenTypes.STRING_END, start + 1, state.exitString())
+    }
+    if (first == '{') {
+        return ScanResult(ShardTokenTypes.INTERPOLATION_START, start + 1, state.enterInterpolation())
+    }
+    if (splitEscapes && isRecognizedEscape(buffer, start, endOffset)) {
+        return ScanResult(ShardTokenTypes.VALID_STRING_ESCAPE, start + 2, state)
+    }
+    val textEnd = findStringTextEnd(buffer, start, endOffset, splitEscapes)
+    return ScanResult(ShardTokenTypes.STRING_TEXT, textEnd, state)
+}
+
+private fun findStringTextEnd(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    splitEscapes: Boolean,
+): Int {
+    var pos = start
+    while (pos < endOffset) {
+        val c = buffer[pos]
+        if (c == '"' || c == '{') break
+        if (splitEscapes && isRecognizedEscape(buffer, pos, endOffset)) break
+        pos += if (c == '\\' && pos + 1 < endOffset) 2 else 1
+    }
+    return pos
+}
+
+private fun isRecognizedEscape(buffer: CharSequence, pos: Int, endOffset: Int): Boolean =
+    buffer[pos] == '\\' &&
+        pos + 1 < endOffset &&
+        buffer[pos + 1] in ShardTokenTypes.RECOGNIZED_STRING_ESCAPES
+
+private fun scanOutsideString(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    val c = buffer[start]
+    return when {
+        isShardWhitespace(c) -> ScanResult(TokenType.WHITE_SPACE, scanWhile(buffer, start, endOffset, ::isShardWhitespace), state)
+        c == '/' && start + 1 < endOffset && buffer[start + 1] == '/' -> scanLineComment(buffer, start, endOffset, state)
+        c == '/' && start + 1 < endOffset && buffer[start + 1] == '*' ->
+            scanBlockCommentSegment(buffer, start + 2, endOffset, state.enterBlockComment())
+        c == '"' -> ScanResult(ShardTokenTypes.STRING_START, start + 1, state.enterString())
+        c == '{' -> state.openBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
+        c == '}' -> state.closeBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
+        c.isDigit() -> scanNumber(buffer, start, endOffset, state)
+        isIdentifierStart(c) -> scanIdentifierOrKeyword(buffer, start, endOffset, state)
+        else -> scanOperatorOrBadCharacter(buffer, start, endOffset, state)
+    }
+}
+
+private fun scanInsideBlockComment(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    if (isLineBreak(buffer[start])) {
+        return ScanResult(TokenType.WHITE_SPACE, scanWhile(buffer, start, endOffset, ::isLineBreak), state)
+    }
+    return scanBlockCommentSegment(buffer, start, endOffset, state)
+}
+
+private fun scanBlockCommentSegment(
+    buffer: CharSequence,
+    scanFrom: Int,
+    endOffset: Int,
+    blockCommentState: LexerState,
+): ScanResult {
+    var pos = scanFrom
+    while (pos < endOffset) {
+        val ch = buffer[pos]
+        if (ch == '*' && pos + 1 < endOffset && buffer[pos + 1] == '/') {
+            return ScanResult(ShardTokenTypes.BLOCK_COMMENT, pos + 2, blockCommentState.exitBlockComment())
+        }
+        if (isLineBreak(ch)) {
+            return ScanResult(ShardTokenTypes.BLOCK_COMMENT, pos, blockCommentState)
+        }
+        pos++
+    }
+    return ScanResult(ShardTokenTypes.BLOCK_COMMENT, endOffset, blockCommentState)
+}
+
+private fun scanLineComment(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    val commentEnd = scanWhile(buffer, start + 2, endOffset) { it != '\n' }
+    return ScanResult(ShardTokenTypes.LINE_COMMENT, commentEnd, state)
+}
+
+private fun scanNumber(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    val intEnd = scanWhile(buffer, start, endOffset, Char::isDigit)
+    if (intEnd + 1 < endOffset && buffer[intEnd] == '.' && buffer[intEnd + 1].isDigit()) {
+        val doubleEnd = scanWhile(buffer, intEnd + 1, endOffset, Char::isDigit)
+        return ScanResult(ShardTokenTypes.DOUBLE_LITERAL, doubleEnd, state)
+    }
+    return ScanResult(ShardTokenTypes.INT_LITERAL, intEnd, state)
+}
+
+private fun scanIdentifierOrKeyword(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    val identEnd = scanWhile(buffer, start + 1, endOffset, ::isIdentifierPart)
+    val lexeme = buffer.subSequence(start, identEnd).toString()
+    val tokenType = ShardTokenTypes.KEYWORD_MAP[lexeme] ?: ShardTokenTypes.IDENTIFIER
+    return ScanResult(tokenType, identEnd, state)
+}
+
+private fun scanOperatorOrBadCharacter(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    val matched = ShardTokenTypes.OPERATORS.firstOrNull { (lexeme, _) ->
+        matchesAt(buffer, start, endOffset, lexeme)
+    }
+    return if (matched != null) {
+        ScanResult(matched.second, start + matched.first.length, state)
+    } else {
+        ScanResult(TokenType.BAD_CHARACTER, start + 1, state)
+    }
+}
+
+private fun matchesAt(
+    buffer: CharSequence,
+    offset: Int,
+    endOffset: Int,
+    target: String,
+): Boolean {
+    if (offset + target.length > endOffset) return false
+    for (i in target.indices) {
+        if (buffer[offset + i] != target[i]) return false
+    }
+    return true
+}
+
+private inline fun scanWhile(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    predicate: (Char) -> Boolean,
+): Int {
+    var pos = start
+    while (pos < endOffset && predicate(buffer[pos])) {
+        pos++
+    }
+    return pos
+}
+
+private fun isLineBreak(c: Char): Boolean = c == '\r' || c == '\n'
+
+private fun isShardWhitespace(c: Char): Boolean = c == ' ' || c == '\t' || isLineBreak(c)
+
+private fun isIdentifierStart(c: Char): Boolean = c.isLetter() || c == '_'
+
+private fun isIdentifierPart(c: Char): Boolean = c.isLetterOrDigit() || c == '_'

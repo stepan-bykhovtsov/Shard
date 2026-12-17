@@ -1,0 +1,4 @@
+﻿interface System {
+    Console console
+    Clock clock
+}

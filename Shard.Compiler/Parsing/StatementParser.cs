@@ -1,0 +1,267 @@
+using Shard.Compiler.Ast;
+
+namespace Shard.Compiler.Parsing;
+
+public sealed class StatementParser : IStatementParser
+{
+    private readonly ITypeRefParser _typeParser;
+    private readonly IExpressionParser _exprParser;
+    private readonly Lazy<IDeclarationParser> _declParser;
+
+    public StatementParser(ITypeRefParser typeParser, IExpressionParser exprParser)
+        : this(
+            typeParser,
+            exprParser,
+            static () => throw new InvalidOperationException("Declaration parser is required to parse anonymous 'use' implementation blocks."))
+    {
+    }
+
+    public StatementParser(ITypeRefParser typeParser, IExpressionParser exprParser, IDeclarationParser declParser)
+        : this(typeParser, exprParser, () => declParser ?? throw new ArgumentNullException(nameof(declParser)))
+    {
+    }
+
+    public StatementParser(ITypeRefParser typeParser, IExpressionParser exprParser, Func<IDeclarationParser> declParserProvider)
+    {
+        ArgumentNullException.ThrowIfNull(typeParser);
+        ArgumentNullException.ThrowIfNull(exprParser);
+        ArgumentNullException.ThrowIfNull(declParserProvider);
+
+        _typeParser = typeParser;
+        _exprParser = exprParser;
+        _declParser = new Lazy<IDeclarationParser>(declParserProvider);
+    }
+
+    public BlockStmt ParseBlock(ITokenStream tokens) =>
+        new(ParsingHelpers.ParseBraceBlock(tokens, ParseStatement));
+
+    public Stmt ParseStatement(ITokenStream tokens) =>
+        tokens.Peek().Kind switch
+        {
+            TokenKind.LBrace => ParseBlock(tokens),
+            TokenKind.KwIf => ParseIfStmt(tokens),
+            TokenKind.KwWhile => ParseWhileStmt(tokens),
+            TokenKind.KwFor => ParseForStmt(tokens),
+            TokenKind.KwUse => ParseUseStmt(tokens),
+            TokenKind.Ellipsis or TokenKind.KwRevoke or TokenKind.KwReturn or TokenKind.KwBreak or TokenKind.KwContinue
+                => ParseTerminatedDirectiveOrJump(tokens),
+            _ => ParseTerminatedSimpleStatement(tokens)
+        };
+
+    public VarDeclStmt ParseValVarDecl(ITokenStream tokens)
+    {
+        bool isVar = tokens.Advance().Kind == TokenKind.KwVar;
+        TypeRef? explicitType = null;
+        string name;
+
+        if (tokens.Peek(0).Kind == TokenKind.Identifier && tokens.Peek(1).Kind == TokenKind.Equals)
+        {
+            name = tokens.Advance().Lexeme;
+        }
+        else
+        {
+            explicitType = _typeParser.ParseTypeRef(tokens);
+            name = tokens.Consume(TokenKind.Identifier, "Expected variable name").Lexeme;
+        }
+
+        return new VarDeclStmt(isVar, explicitType, name, ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)));
+    }
+
+    private Stmt ParseTerminatedDirectiveOrJump(ITokenStream tokens)
+    {
+        Stmt stmt = tokens.Advance().Kind switch
+        {
+            TokenKind.Ellipsis => new PlaceholderStmt(),
+            TokenKind.KwRevoke => new RevokeStmt(tokens.Consume(TokenKind.Identifier, "Expected capability name to revoke").Lexeme),
+            TokenKind.KwReturn => new ReturnStmt(tokens.IsStatementTerminator() ? null : _exprParser.ParseExpression(tokens, this)),
+            TokenKind.KwBreak => new BreakStmt(),
+            TokenKind.KwContinue => new ContinueStmt(),
+            var kind => throw new InvalidOperationException($"Unexpected statement token: {kind}")
+        };
+        tokens.ExpectEndOfStatement();
+        return stmt;
+    }
+
+    private Stmt ParseTerminatedSimpleStatement(ITokenStream tokens)
+    {
+        var simple = ParseSimpleStatement(tokens);
+        tokens.ExpectEndOfStatement();
+        return simple;
+    }
+
+    private Stmt ParseSimpleStatement(ITokenStream tokens)
+    {
+        if (tokens.Check(TokenKind.KwVal) || tokens.Check(TokenKind.KwVar))
+            return ParseValVarDecl(tokens);
+
+        if (IsTypedVarDeclStart(tokens))
+        {
+            var type = _typeParser.ParseTypeRef(tokens);
+            string name = tokens.Consume(TokenKind.Identifier, "Expected variable name").Lexeme;
+            return new VarDeclStmt(false, type, name, ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)));
+        }
+
+        var expr = _exprParser.ParseExpression(tokens, this);
+        if (tokens.Match(TokenKind.Equals) || tokens.Match(TokenKind.PlusEquals) || tokens.Match(TokenKind.MinusEquals))
+        {
+            string op = tokens.Previous().Lexeme;
+            tokens.SkipNewLines();
+            return new AssignStmt(expr, op, _exprParser.ParseExpression(tokens, this));
+        }
+
+        return new ExprStmt(expr);
+    }
+
+    private UseStmt ParseUseStmt(ITokenStream tokens)
+    {
+        tokens.Advance();
+        var target = _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
+        List<MemberDecl>? anonMembers = null;
+
+        if (tokens.Check(TokenKind.LBrace))
+            anonMembers = _declParser.Value.ParseMemberBlock(tokens);
+        else
+            tokens.ExpectEndOfStatement();
+
+        return new UseStmt(target, anonMembers);
+    }
+
+    private Expr ParseParenthesizedCondition(ITokenStream tokens, string keyword)
+    {
+        tokens.Advance();
+        tokens.Consume(TokenKind.LParen, $"Expected '(' after '{keyword}'");
+        tokens.SkipNewLines();
+        var cond = _exprParser.ParseExpression(tokens, this);
+        ConsumeClosingParenAndSkipNewLines(tokens);
+        return cond;
+    }
+
+    private IfStmt ParseIfStmt(ITokenStream tokens)
+    {
+        var cond = ParseParenthesizedCondition(tokens, "if");
+        var thenBranch = ParseStatement(tokens);
+        Stmt? elseBranch = ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.KwElse)
+            ? ParseElseBranch(tokens)
+            : null;
+        return new IfStmt(cond, thenBranch, elseBranch);
+    }
+
+    private Stmt ParseElseBranch(ITokenStream tokens)
+    {
+        tokens.SkipNewLines();
+        return ParseStatement(tokens);
+    }
+
+    private WhileStmt ParseWhileStmt(ITokenStream tokens) =>
+        new(ParseParenthesizedCondition(tokens, "while"), ParseStatement(tokens));
+
+    private Stmt ParseForStmt(ITokenStream tokens)
+    {
+        tokens.Advance();
+        tokens.Consume(TokenKind.LParen, "Expected '(' after 'for'");
+        tokens.SkipNewLines();
+
+        return HasSemicolonInsideParens(tokens)
+            ? ParseCStyleForStmt(tokens)
+            : ParseForInOrRangeStmt(tokens);
+    }
+
+    private ForLoopStmt ParseCStyleForStmt(ITokenStream tokens)
+    {
+        Stmt? init = tokens.Check(TokenKind.Semicolon) ? null : ParseSimpleStatement(tokens);
+        tokens.Consume(TokenKind.Semicolon, "Expected ';'");
+        tokens.SkipNewLines();
+
+        Expr? cond = tokens.Check(TokenKind.Semicolon) ? null : _exprParser.ParseExpression(tokens, this);
+        tokens.Consume(TokenKind.Semicolon, "Expected ';'");
+        tokens.SkipNewLines();
+
+        Stmt? step = tokens.Check(TokenKind.RParen) ? null : ParseSimpleStatement(tokens);
+        ConsumeClosingParenAndSkipNewLines(tokens);
+        return new ForLoopStmt(init, cond, step, ParseStatement(tokens));
+    }
+
+    private Stmt ParseForInOrRangeStmt(ITokenStream tokens)
+    {
+        string varName = tokens.Consume(TokenKind.Identifier, "Expected loop variable name").Lexeme;
+        if (tokens.Match(TokenKind.KwIn))
+        {
+            var collection = _exprParser.ParseExpression(tokens, this);
+            ConsumeClosingParenAndSkipNewLines(tokens);
+            return new ForInStmt(varName, collection, ParseStatement(tokens));
+        }
+
+        tokens.Consume(TokenKind.Equals, "Expected '=' or 'in'");
+        tokens.SkipNewLines();
+        var range = _exprParser.ParseExpression(tokens, this);
+        ConsumeClosingParenAndSkipNewLines(tokens);
+        return new ForStmt(varName, range, ParseStatement(tokens));
+    }
+
+    private static void ConsumeClosingParenAndSkipNewLines(ITokenStream tokens)
+    {
+        tokens.SkipNewLines();
+        tokens.Consume(TokenKind.RParen, "Expected ')'");
+        tokens.SkipNewLines();
+    }
+
+    private static bool HasSemicolonInsideParens(ITokenStream tokens)
+    {
+        int i = 0;
+        int depth = 0;
+        while (true)
+        {
+            var k = tokens.Peek(i).Kind;
+            if (k == TokenKind.EndOfFile) return false;
+            if (k == TokenKind.LParen) depth++;
+            else if (k == TokenKind.RParen)
+            {
+                if (depth == 0) return false;
+                depth--;
+            }
+            else if (k == TokenKind.Semicolon && depth == 0)
+            {
+                return true;
+            }
+            i++;
+        }
+    }
+
+    private static bool IsTypedVarDeclStart(ITokenStream tokens)
+    {
+        int offset = 0;
+        if (!TrySkipPrimaryTypeRef(tokens, ref offset))
+            return false;
+
+        if (tokens.Peek(offset).Kind == TokenKind.KwOr)
+        {
+            offset++;
+            if (!TrySkipPrimaryTypeRef(tokens, ref offset))
+                return false;
+        }
+
+        return tokens.Peek(offset).Kind == TokenKind.Identifier;
+    }
+
+    private static bool TrySkipPrimaryTypeRef(ITokenStream tokens, ref int offset)
+    {
+        if (tokens.Peek(offset).Kind == TokenKind.KwMut)
+            offset++;
+
+        if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+            return false;
+
+        offset++;
+        if (tokens.Peek(offset).Kind == TokenKind.Less)
+        {
+            if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))
+                return false;
+            offset = closingOffset + 1;
+        }
+
+        if (tokens.Peek(offset).Kind == TokenKind.Question)
+            offset++;
+
+        return true;
+    }
+}

@@ -1,0 +1,266 @@
+﻿
+// ==================== system definitions ====================
+
+interface ConsoleInput {
+    fun readLine() -> string
+}
+
+interface ConsoleOutput {
+    fun writeLine(string) -> void
+}
+
+interface Console : ConsoleInput, ConsoleOutput
+
+interface Clock {
+    fun now() -> int
+}
+
+interface Random {
+    fun nextIntBetween(int from, int to) -> int
+}
+
+interface System {
+    Console console
+    Clock clock
+}
+
+// ==================== libraries ====================
+
+library interface Math {
+    fun floor(double) -> int
+    fun sqrt(double) -> double
+}
+
+library Stable:Math {
+    fun floor(double x) -> int { ... }
+    fun sqrt(double x) -> double { ... }
+}
+
+library Fast:Math {
+    by Stable:Math                          // всё берём из Stable...
+    fun sqrt(double x) -> double { ... }    // ...кроме быстрого приближения sqrt
+}
+
+// Совмещённый синтаксис: неявно создаёт library interface Scoring и Default:Scoring
+library Scoring {
+    fun throwPoints(ArrayOf<5, int> throw) -> int {
+        var countOf = ArrayOf<6, int>()
+        for (i = 1..5) {
+            countOf[throw[i]]++
+        }
+        val sorted = countOf.sortedDescending()
+        val top1 = sorted[1]
+        val top2 = sorted[2]
+
+        if (top1 == 5) return 7
+        if (top1 == 4) return 6
+        if (top1 == 3 && top2 == 2) return 5
+        if (top1 == 3) return 4
+        if (top1 == 2 && top2 == 2) return 3
+        if (top1 == 2) return 2
+        return 1
+    }
+
+    // Среднее значений, которые встречаются больше одного раза; 0.0, если повторов нет.
+    // average() на пустом массиве возвращает double? — ошибку в виде null
+    fun averageOfRepeated(ArrayOf<5, int> throw) -> double {
+        return throw.filter { v -> throw.count(v) > 1 }.average() ?: 0.0
+    }
+
+    fun throwScore(int points, double avg) -> int {
+        return points * 50 + Math::floor(avg * 10)
+    }
+}
+
+library Report {
+    fun winners(ArrayOf<player> players) -> ArrayOf<player> {
+        val maxScore = players.maxOf { it.totalScore }
+        return players.filter { it.totalScore == maxScore }
+    }
+
+    // Эффект указан в сигнатуре функции, сама библиотека ничего не требует.
+    // ConsoleOutput берётся из контекста вызывающего
+    fun printWinners(ArrayOf<player> players) with ConsoleOutput {
+        val names = winners(players).map { it.name }.joinWith(", ")
+        ConsoleOutput.writeLine("Winners: {names}")
+    }
+}
+
+// ==================== domain ====================
+
+data player {
+    string name
+    int totalScore
+    int sevenPointThrows
+}
+
+interface Game {
+    fun run() -> void?
+}
+
+interface GameConfig {
+    int turnsCount
+    int minPlayers
+}
+
+interface ThrowGenerator {
+    fun generateThrow() -> ArrayOf<5, int>
+}
+
+// ==================== implementations ====================
+
+// Random создаётся один раз при конструировании, а не на каждый бросок
+Clocked:ThrowGenerator uses Clock {
+    val rand = Seeded:Random(Clock.now())
+
+    fun generateThrow() -> ArrayOf<5, int> {
+        var throw = ArrayOf<5, int>()
+        for (i = 1..5) {
+            throw[i] = rand.nextIntBetween(1, 6)
+        }
+        return throw
+    }
+}
+
+// Для тестов: заранее заданная последовательность бросков
+Fixed:ThrowGenerator(ArrayOf<ArrayOf<5, int>> throws) {
+    var next = 1
+
+    fun generateThrow() -> ArrayOf<5, int> {
+        val t = throws[next]
+        next++
+        return t
+    }
+}
+
+Hard:GameConfig(int turns) {
+    turnsCount = turns
+    minPlayers = 3
+}
+
+// Game не знает про Clock: генератор приходит уже готовым из контекста
+Interactive:Game uses Console, GameConfig, ThrowGenerator {
+    fun run() -> void? {
+        Console.writeLine("How many players?")
+        val playersCount = int::parse(Console.readLine())
+            ?: return null("Players count must be a number")
+
+        if (playersCount < GameConfig.minPlayers) {
+            return null("Not enough players: need at least {GameConfig.minPlayers}")
+        }
+
+        var players = ArrayOf<player>(playersCount)
+        for (i = 1..playersCount) {
+            Console.writeLine("Player {i} name: ")
+            players[i] = player::{
+                name = Console.readLine(),
+                totalScore = 0,
+                sevenPointThrows = 0
+            }
+        }
+
+        for (turn = 1..GameConfig.turnsCount) {
+            for (i = 1..playersCount) {
+                Console.writeLine("Turn {turn}. {players[i].name}, press Enter to throw.")
+                Console.readLine()
+
+                val throw = ThrowGenerator.generateThrow()
+                val points = Scoring::throwPoints(throw)
+                val avg = Scoring::averageOfRepeated(throw)
+                Console.writeLine("  {throw.joinWith(" ")} -> {points} points")
+
+                // data — значения, поэтому меняем через индекс, а не через переменную цикла
+                players[i].totalScore += Scoring::throwScore(points, avg)
+                if (points == 7) {
+                    players[i].sevenPointThrows++
+                }
+            }
+        }
+
+        for (i = 1..playersCount) {
+            if (players[i].sevenPointThrows > 0) {
+                players[i].totalScore += 100
+            }
+        }
+
+        Report::printWinners(players)   // ConsoleOutput берётся из Console в контексте
+    }
+}
+
+// ==================== entry point ====================
+
+fun main(System sys) -> void {
+    use sys.console     // кладёт Console, а с ним ConsoleInput и ConsoleOutput
+    use sys.clock
+
+    use GameConfig {
+        turnsCount = 10
+        minPlayers = 2
+    }
+    // или: use Hard:GameConfig(15)
+
+    use Clocked:ThrowGenerator()    // захватывает Clock при конструировании
+
+    val result = Interactive:Game().run()
+    if (result is null) {
+        Console.writeLine("Game aborted: {result.message}")   // заглушка модели ошибок
+    }
+}
+
+// ==================== tests ====================
+
+Scripted:ConsoleInput(ArrayOf<string> lines) {
+    var next = 1
+
+    fun readLine() -> string {
+        val line = lines[next]
+        next++
+        return line
+    }
+}
+
+Mixed:Console(ConsoleInput input, ConsoleOutput output) {
+    ConsoleInput by input
+    ConsoleOutput by output
+}
+
+test "scoring" {
+    assert(Scoring::throwPoints([6, 6, 6, 6, 6]) == 7)
+    assert(Scoring::throwPoints([3, 3, 3, 5, 5]) == 5)
+    assert(Scoring::throwPoints([1, 2, 3, 4, 6]) == 1)
+
+    assert(Scoring::averageOfRepeated([2, 2, 2, 2, 5]) == 2.0)
+    assert(Scoring::averageOfRepeated([1, 2, 3, 4, 6]) == 0.0)
+
+    assert(Scoring::throwScore(6, 2.0) == 320)
+}
+
+test "player with five of a kind wins" {
+    val real = Console          // текущая консоль из контекста
+    revoke Console              // убирает Console и все его части
+    use Mixed:Console(
+        Scripted:ConsoleInput(["2", "Alice", "Bob", "", ""]),
+        real                    // ввод из сценария, вывод в настоящую консоль
+    )
+
+    use GameConfig {
+        turnsCount = 1
+        minPlayers = 2
+    }
+    use Fixed:ThrowGenerator([
+        [6, 6, 6, 6, 6],        // Alice: 7 очков -> 410 + 100 бонус
+        [1, 2, 3, 4, 6]         // Bob:   1 очко  -> 50
+    ])
+
+    assert(Interactive:Game().run() is not null)
+    // В выводе: "Winners: Alice"
+}
+
+test "not enough players" {
+    revoke Console
+    use Mixed:Console(Scripted:ConsoleInput(["1"]), Silent:ConsoleOutput())
+    use Hard:GameConfig(5)
+    use Fixed:ThrowGenerator([])
+
+    assert(Interactive:Game().run() is null)
+}

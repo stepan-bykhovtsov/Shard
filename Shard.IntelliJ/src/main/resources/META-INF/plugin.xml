@@ -1,0 +1,45 @@
+<idea-plugin>
+    <id>dev.shard.lang</id>
+    <name>Shard Language</name>
+    <vendor>Shard</vendor>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType
+            name="Shard"
+            implementationClass="dev.shard.intellij.ShardFileType"
+            fieldName="INSTANCE"
+            language="Shard"
+            extensions="shard"/>
+
+        <lang.parserDefinition
+            language="Shard"
+            implementationClass="dev.shard.intellij.psi.ShardParserDefinition"/>
+
+        <lang.syntaxHighlighterFactory
+            language="Shard"
+            implementationClass="dev.shard.intellij.highlight.ShardSyntaxHighlighterFactory"/>
+
+        <colorSettingsPage
+            implementation="dev.shard.intellij.highlight.ShardColorSettingsPage"/>
+
+        <lang.braceMatcher
+            language="Shard"
+            implementationClass="dev.shard.intellij.editor.ShardBraceMatcher"/>
+
+        <lang.commenter
+            language="Shard"
+            implementationClass="dev.shard.intellij.editor.ShardCommenter"/>
+
+        <codeStyleSettingsProvider
+            implementation="dev.shard.intellij.formatter.ShardCodeStyleSettingsProvider"/>
+
+        <langCodeStyleSettingsProvider
+            implementation="dev.shard.intellij.formatter.ShardLanguageCodeStyleSettingsProvider"/>
+
+        <lang.formatter
+            language="Shard"
+            implementationClass="dev.shard.intellij.formatter.ShardFormattingModelBuilder"/>
+    </extensions>
+</idea-plugin>

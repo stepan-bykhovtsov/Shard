@@ -1,0 +1,434 @@
+using System.Globalization;
+using Shard.Compiler.Ast;
+
+namespace Shard.Compiler.Parsing;
+
+public sealed class ExpressionParser(
+    IOperatorPrecedenceTable precedence,
+    ITypeRefParser typeParser) : IExpressionParser
+{
+    private const int AsPrecedence = 85;
+    private const int IsPrecedence = 40;
+    private const int OrElsePrecedence = 5;
+
+    public Expr ParseExpression(
+        ITokenStream tokens,
+        IStatementParser statements,
+        int minPrecedence = 0,
+        bool allowTrailingLambda = true)
+    {
+        Expr left = ParseUnary(tokens, statements, allowTrailingLambda);
+        while (TryParseInfixStep(tokens, statements, left, minPrecedence, allowTrailingLambda, out var next))
+            left = next;
+
+        return left;
+    }
+
+    public Expr ParseStringLiteralOrInterpolated(ITokenStream tokens, IStatementParser statements)
+    {
+        var parts = new List<InterpolatedPart>();
+        while (!tokens.Check(TokenKind.StringEnd) && !tokens.Check(TokenKind.EndOfFile))
+            parts.Add(ParseStringPart(tokens, statements));
+
+        tokens.Consume(TokenKind.StringEnd, "Expected closing '\"'");
+        return BuildStringExpr(parts);
+    }
+
+    private bool TryParseInfixStep(
+        ITokenStream tokens,
+        IStatementParser statements,
+        Expr left,
+        int minPrecedence,
+        bool allowTrailingLambda,
+        out Expr next)
+    {
+        SkipNewLinesBeforeLogicalContinuation(tokens);
+
+        return tokens.Peek().Kind switch
+        {
+            TokenKind.KwAs => TryParseAsExpr(tokens, left, minPrecedence, out next),
+            TokenKind.KwIs => TryParseIsExpr(tokens, statements, left, minPrecedence, allowTrailingLambda, out next),
+            TokenKind.KwOr => TryParseOrElseExpr(tokens, statements, left, minPrecedence, allowTrailingLambda, out next),
+            _ => TryParseBinaryOperator(tokens, statements, left, minPrecedence, allowTrailingLambda, out next)
+        };
+    }
+
+    private static void SkipNewLinesBeforeLogicalContinuation(ITokenStream tokens)
+    {
+        if (tokens.Check(TokenKind.NewLine) && tokens.PeekSkippingNewLines().Kind is
+            TokenKind.Elvis or TokenKind.AndAnd or TokenKind.OrOr or TokenKind.KwOr)
+        {
+            tokens.SkipNewLines();
+        }
+    }
+
+    private bool TryParseAsExpr(ITokenStream tokens, Expr left, int minPrecedence, out Expr next)
+    {
+        if (AsPrecedence <= minPrecedence)
+        {
+            next = left;
+            return false;
+        }
+
+        tokens.Advance();
+        next = new AsExpr(left, typeParser.ParsePrimaryTypeRef(tokens));
+        return true;
+    }
+
+    private bool TryParseOrElseExpr(
+        ITokenStream tokens,
+        IStatementParser statements,
+        Expr left,
+        int minPrecedence,
+        bool allowTrailingLambda,
+        out Expr next)
+    {
+        if (OrElsePrecedence <= minPrecedence)
+        {
+            next = left;
+            return false;
+        }
+
+        tokens.Advance();
+        tokens.SkipNewLines();
+        var handler = tokens.Check(TokenKind.LBrace)
+            ? ParseBlockExpr(tokens, statements)
+            : ParseExpression(tokens, statements, OrElsePrecedence, allowTrailingLambda);
+        next = new OrElseExpr(left, handler);
+        return true;
+    }
+
+    private static BlockExpr ParseBlockExpr(ITokenStream tokens, IStatementParser statements)
+    {
+        var parsed = ParsingHelpers.ParseBraceBlock(tokens, statements.ParseStatement);
+        if (parsed.Count > 0 && parsed[^1] is ExprStmt lastExpr)
+        {
+            parsed.RemoveAt(parsed.Count - 1);
+            return new BlockExpr(parsed, lastExpr.Expression);
+        }
+
+        return new BlockExpr(parsed, null);
+    }
+
+    private bool TryParseIsExpr(
+        ITokenStream tokens,
+        IStatementParser statements,
+        Expr left,
+        int minPrecedence,
+        bool allowTrailingLambda,
+        out Expr next)
+    {
+        if (IsPrecedence <= minPrecedence)
+        {
+            next = left;
+            return false;
+        }
+
+        tokens.Advance();
+        bool negated = tokens.Match(TokenKind.KwNot);
+        var right = ParseUnary(tokens, statements, allowTrailingLambda);
+        next = new IsExpr(left, negated, right);
+        return true;
+    }
+
+    private bool TryParseBinaryOperator(
+        ITokenStream tokens,
+        IStatementParser statements,
+        Expr left,
+        int minPrecedence,
+        bool allowTrailingLambda,
+        out Expr next)
+    {
+        int prec = precedence.GetBinaryPrecedence(tokens.Peek().Kind);
+        if (prec <= minPrecedence)
+        {
+            next = left;
+            return false;
+        }
+
+        var opToken = tokens.Advance();
+        tokens.SkipNewLines();
+
+        int nextMinPrec = precedence.IsRightAssociative(opToken.Kind) ? prec - 1 : prec;
+        var rightExpr = ParseExpression(tokens, statements, nextMinPrec, allowTrailingLambda);
+        next = new BinaryExpr(left, opToken.Lexeme, rightExpr);
+        return true;
+    }
+
+    private InterpolatedPart ParseStringPart(ITokenStream tokens, IStatementParser statements)
+    {
+        if (tokens.Match(TokenKind.StringText))
+            return new TextPart(tokens.Previous().Lexeme);
+
+        if (tokens.Match(TokenKind.InterpolationStart))
+        {
+            var expr = ParseExpression(tokens, statements);
+            tokens.Consume(TokenKind.InterpolationEnd, "Expected '}' after interpolation expression");
+            return new ExprPart(expr);
+        }
+
+        throw new ParseException("Unexpected token inside string", tokens.Peek());
+    }
+
+    private static Expr BuildStringExpr(List<InterpolatedPart> parts)
+    {
+        if (parts.Count == 0)
+            return new StringLiteralExpr("");
+        if (parts.Count == 1 && parts[0] is TextPart text)
+            return new StringLiteralExpr(text.Text);
+
+        return new InterpolatedStringExpr(parts);
+    }
+
+    private Expr ParseUnary(ITokenStream tokens, IStatementParser statements, bool allowTrailingLambda)
+    {
+        if (tokens.Match(TokenKind.Bang) || tokens.Match(TokenKind.Minus))
+        {
+            string op = tokens.Previous().Lexeme;
+            return new UnaryExpr(op, ParseUnary(tokens, statements, allowTrailingLambda));
+        }
+
+        return ParsePostfix(tokens, statements, allowTrailingLambda);
+    }
+
+    private Expr ParsePostfix(ITokenStream tokens, IStatementParser statements, bool allowTrailingLambda)
+    {
+        Expr expr = ParsePrimary(tokens, statements);
+
+        while (true)
+        {
+            if (tokens.Check(TokenKind.NewLine) && tokens.PeekSkippingNewLines().Kind == TokenKind.Dot)
+                tokens.SkipNewLines();
+
+            var next = TryParsePostfixStep(tokens, statements, expr, allowTrailingLambda);
+            if (next is null)
+                return expr;
+
+            expr = next;
+        }
+    }
+
+    private Expr? TryParsePostfixStep(ITokenStream tokens, IStatementParser statements, Expr expr, bool allowTrailingLambda) =>
+        tokens.Peek().Kind switch
+        {
+            TokenKind.Dot => ParseMemberAccess(tokens, expr),
+            TokenKind.DoubleColon => ParseDoubleColonPostfix(tokens, statements, expr),
+            TokenKind.LParen => ParseCallPostfix(tokens, statements, expr),
+            TokenKind.LBracket => ParseIndexPostfix(tokens, statements, expr),
+            TokenKind.LBrace when allowTrailingLambda => ParseTrailingLambdaPostfix(tokens, statements, expr),
+            TokenKind.PlusPlus or TokenKind.MinusMinus => new PostfixUnaryExpr(expr, tokens.Advance().Lexeme),
+            _ => null
+        };
+
+    private static MemberAccessExpr ParseMemberAccess(ITokenStream tokens, Expr target)
+    {
+        tokens.Advance();
+        string member = tokens.Consume(TokenKind.Identifier, "Expected member name").Lexeme;
+        return new MemberAccessExpr(target, member);
+    }
+
+    private Expr ParseDoubleColonPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
+    {
+        tokens.Advance();
+        if (tokens.Check(TokenKind.LBrace))
+            return new TypedObjectInitExpr(target, ParseObjectInitializerFields(tokens, statements));
+
+        string member = tokens.Consume(TokenKind.Identifier, "Expected static member name").Lexeme;
+        return new StaticAccessExpr(target, member);
+    }
+
+    private CallExpr ParseCallPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
+    {
+        tokens.Advance();
+        return new CallExpr(target, ParseCallArguments(tokens, statements));
+    }
+
+    private IndexExpr ParseIndexPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
+    {
+        tokens.Advance();
+        var index = ParseExpression(tokens, statements);
+        tokens.Consume(TokenKind.RBracket, "Expected ']'");
+        return new IndexExpr(target, index);
+    }
+
+    private static CallExpr ParseTrailingLambdaPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
+    {
+        var lambda = ParseLambdaExpr(tokens, statements);
+        return target is CallExpr call
+            ? new CallExpr(call.Callee, [.. call.Arguments, lambda])
+            : new CallExpr(target, [lambda]);
+    }
+
+    private Expr ParsePrimary(ITokenStream tokens, IStatementParser statements)
+    {
+        var literal = TryParseLiteralPrimary(tokens, statements);
+        if (literal is not null)
+            return literal;
+
+        return tokens.Peek().Kind switch
+        {
+            TokenKind.KwReturn => ParseReturnExpr(tokens, statements),
+            TokenKind.KwError => ConsumeErrorVar(tokens),
+            TokenKind.Identifier => ParseIdentifierPrimary(tokens, tokens.Advance().Lexeme),
+            TokenKind.LParen => ParseParenthesizedExpr(tokens, statements),
+            TokenKind.LBracket => ParseArrayLiteral(tokens, statements),
+            _ => throw new ParseException("Unexpected token in expression", tokens.Peek())
+        };
+    }
+
+    private Expr? TryParseLiteralPrimary(ITokenStream tokens, IStatementParser statements) =>
+        tokens.Peek().Kind switch
+        {
+            TokenKind.IntLiteral => new IntLiteralExpr(ParsingHelpers.ParseIntLiteral(tokens.Advance(), "Integer literal")),
+            TokenKind.DoubleLiteral => ParseDoubleLiteral(tokens.Advance()),
+            TokenKind.KwTrue => ConsumeBoolLiteral(tokens, true),
+            TokenKind.KwFalse => ConsumeBoolLiteral(tokens, false),
+            TokenKind.KwNull => ConsumeNullLiteral(tokens),
+            TokenKind.StringStart => ConsumeAndParseString(tokens, statements),
+            _ => null
+        };
+
+    private static DoubleLiteralExpr ParseDoubleLiteral(Token token)
+    {
+        if (!double.TryParse(token.Lexeme, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double value)
+            || !double.IsFinite(value))
+        {
+            throw new ParseException($"Double literal '{token.Lexeme}' is out of range", token);
+        }
+
+        return new DoubleLiteralExpr(value);
+    }
+
+    private static BoolLiteralExpr ConsumeBoolLiteral(ITokenStream tokens, bool value)
+    {
+        tokens.Advance();
+        return new BoolLiteralExpr(value);
+    }
+
+    private static NullLiteralExpr ConsumeNullLiteral(ITokenStream tokens)
+    {
+        tokens.Advance();
+        return new NullLiteralExpr();
+    }
+
+    private Expr ConsumeAndParseString(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Advance();
+        return ParseStringLiteralOrInterpolated(tokens, statements);
+    }
+
+    private static ErrorVarExpr ConsumeErrorVar(ITokenStream tokens)
+    {
+        tokens.Advance();
+        return new ErrorVarExpr();
+    }
+
+    private ReturnExpr ParseReturnExpr(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Advance();
+        Expr? val = tokens.IsExprTerminator() ? null : ParseExpression(tokens, statements);
+        return new ReturnExpr(val);
+    }
+
+    private Expr ParseParenthesizedExpr(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Advance();
+        tokens.SkipNewLines();
+        var inner = ParseExpression(tokens, statements);
+        tokens.SkipNewLines();
+        tokens.Consume(TokenKind.RParen, "Expected ')'");
+        return inner;
+    }
+
+    private Expr ParseIdentifierPrimary(ITokenStream tokens, string name)
+    {
+        if (tokens.Match(TokenKind.Colon))
+            return new ImplRefExpr(name, typeParser.ParsePrimaryTypeRef(tokens));
+
+        if (LooksLikeGenericArgs(tokens))
+        {
+            tokens.Advance();
+            return new GenericRefExpr(name, typeParser.ParseTypeArgs(tokens));
+        }
+
+        return new IdentifierExpr(name);
+    }
+
+    private ArrayLiteralExpr ParseArrayLiteral(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Advance();
+        var elements = ParsingHelpers.ParseDelimitedSeparatedList(
+            tokens,
+            TokenKind.RBracket,
+            "Expected ']'",
+            t => ParseExpression(t, statements));
+        return new ArrayLiteralExpr(elements);
+    }
+
+    private List<Expr> ParseCallArguments(ITokenStream tokens, IStatementParser statements) =>
+        ParsingHelpers.ParseDelimitedSeparatedList(
+            tokens,
+            TokenKind.RParen,
+            "Expected ')'",
+            t => ParseExpression(t, statements));
+
+    private List<(string Field, Expr Value)> ParseObjectInitializerFields(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Consume(TokenKind.LBrace, "Expected '{'");
+        return ParsingHelpers.ParseDelimitedSeparatedList(
+            tokens,
+            TokenKind.RBrace,
+            "Expected '}'",
+            t => ParseObjectInitializerField(t, statements));
+    }
+
+    private (string Field, Expr Value) ParseObjectInitializerField(ITokenStream tokens, IStatementParser statements)
+    {
+        string fieldName = tokens.Consume(TokenKind.Identifier, "Expected field name").Lexeme;
+        tokens.Consume(TokenKind.Equals, "Expected '='");
+        tokens.SkipNewLines();
+        var val = ParseExpression(tokens, statements);
+        return (fieldName, val);
+    }
+
+    private static LambdaExpr ParseLambdaExpr(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Consume(TokenKind.LBrace, "Expected '{'");
+        tokens.SkipNewLines();
+
+        var parameters = ParseLambdaParameters(tokens);
+        var body = ParsingHelpers.ParseUntilClosingBrace(tokens, statements.ParseStatement);
+        return new LambdaExpr(parameters, body);
+    }
+
+    private static List<string> ParseLambdaParameters(ITokenStream tokens)
+    {
+        if (!LooksLikeLambdaParameters(tokens))
+            return [];
+
+        var parameters = ParsingHelpers.ParseSeparatedList(
+            tokens,
+            static t => t.Consume(TokenKind.Identifier, "Expected lambda parameter").Lexeme);
+        tokens.Consume(TokenKind.Arrow, "Expected '->'");
+        tokens.SkipNewLines();
+        return parameters;
+    }
+
+    private static bool LooksLikeLambdaParameters(ITokenStream tokens)
+    {
+        int i = 0;
+        if (tokens.Peek(i).Kind != TokenKind.Identifier) return false;
+        i++;
+        while (tokens.Peek(i).Kind == TokenKind.Comma)
+        {
+            i++;
+            if (tokens.Peek(i).Kind != TokenKind.Identifier) return false;
+            i++;
+        }
+        return tokens.Peek(i).Kind == TokenKind.Arrow;
+    }
+
+    private static bool LooksLikeGenericArgs(ITokenStream tokens) =>
+        ParsingHelpers.TryFindClosingGenericBracket(tokens, 0, out int closingOffset)
+        && tokens.Peek(closingOffset + 1).Kind is TokenKind.LParen or TokenKind.DoubleColon;
+}

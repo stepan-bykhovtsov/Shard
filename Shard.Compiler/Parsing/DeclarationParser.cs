@@ -1,0 +1,292 @@
+using Shard.Compiler.Ast;
+
+namespace Shard.Compiler.Parsing;
+
+public sealed class DeclarationParser(
+    ITypeRefParser typeParser,
+    IExpressionParser exprParser,
+    IStatementParser statementParser) : IDeclarationParser
+{
+    public TopLevelDecl ParseTopLevelDecl(ITokenStream tokens)
+    {
+        if (tokens.Check(TokenKind.KwInterface))
+            return ParseInterfaceDecl(tokens, isLibrary: false);
+
+        if (tokens.Match(TokenKind.KwLibrary))
+            return tokens.Check(TokenKind.KwInterface)
+                ? ParseInterfaceDecl(tokens, isLibrary: true)
+                : ParseLibraryDecl(tokens);
+
+        if (tokens.Check(TokenKind.KwData))
+            return ParseDataDecl(tokens);
+
+        if (tokens.Check(TokenKind.KwError))
+            return ParseErrorDecl(tokens);
+
+        if (tokens.Check(TokenKind.KwFun))
+            return ParseFunctionDecl(tokens, requireBody: true);
+
+        if (tokens.Check(TokenKind.KwTest))
+            return ParseTestDecl(tokens);
+
+        if (tokens.Check(TokenKind.Identifier) && tokens.Peek(1).Kind == TokenKind.Colon)
+            return ParseImplementationDecl(tokens);
+
+        throw new ParseException("Expected top-level declaration", tokens.Peek());
+    }
+
+    public List<MemberDecl> ParseMemberBlock(ITokenStream tokens) =>
+        ParsingHelpers.ParseBraceBlock(tokens, ParseMemberDecl);
+
+    private InterfaceDecl ParseInterfaceDecl(ITokenStream tokens, bool isLibrary)
+    {
+        tokens.Consume(TokenKind.KwInterface, "Expected 'interface'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected interface name").Lexeme;
+
+        var bases = ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.Colon)
+            ? ParsingHelpers.ParseSeparatedList(tokens, typeParser.ParseTypeRef)
+            : [];
+
+        var members = tokens.PeekSkippingNewLines().Kind == TokenKind.LBrace
+            ? ParseMemberBlock(tokens)
+            : [];
+
+        return new InterfaceDecl(name, isLibrary, bases, members);
+    }
+
+    private LibraryDecl ParseLibraryDecl(ITokenStream tokens)
+    {
+        string name = tokens.Consume(TokenKind.Identifier, "Expected library name").Lexeme;
+        TypeRef? ifaceType = tokens.Match(TokenKind.Colon) ? typeParser.ParseTypeRef(tokens) : null;
+        return new LibraryDecl(name, ifaceType, ParseMemberBlock(tokens));
+    }
+
+    private DataDecl ParseDataDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwData, "Expected 'data'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected data class name").Lexeme;
+        var fields = ParsingHelpers.ParseBraceBlock(tokens, ParseDataField);
+        return new DataDecl(name, fields);
+    }
+
+    private ErrorDecl ParseErrorDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwError, "Expected 'error'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected error type name").Lexeme;
+
+        if (tokens.PeekSkippingNewLines().Kind != TokenKind.LBrace)
+            return new ErrorDecl(name, []);
+
+        var variants = ParsingHelpers.ParseBraceBlock(tokens, ParseErrorVariantDecl);
+        if (variants.Count == 0)
+            throw new ParseException($"Error family '{name}' must declare at least one variant", tokens.Previous());
+
+        return new ErrorDecl(name, variants);
+    }
+
+    private ErrorVariantDecl ParseErrorVariantDecl(ITokenStream tokens)
+    {
+        string name = tokens.Consume(TokenKind.Identifier, "Expected error variant name").Lexeme;
+        var fields = tokens.Match(TokenKind.LParen)
+            ? ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RParen, "Expected ')'", ParseErrorVariantField)
+            : [];
+        ExpectErrorVariantSeparator(tokens);
+        return new ErrorVariantDecl(name, fields);
+    }
+
+    private Parameter ParseErrorVariantField(ITokenStream tokens)
+    {
+        var type = typeParser.ParseTypeRef(tokens);
+        string name = tokens.Consume(TokenKind.Identifier, "Expected field name").Lexeme;
+        return new Parameter(type, name);
+    }
+
+    private static void ExpectErrorVariantSeparator(ITokenStream tokens)
+    {
+        if (tokens.Match(TokenKind.Comma) || tokens.Match(TokenKind.Semicolon))
+            return;
+
+        if (tokens.Peek().Kind is not (TokenKind.NewLine or TokenKind.RBrace or TokenKind.EndOfFile))
+            throw new ParseException("Expected newline, ',', ';', or '}' after error variant", tokens.Peek());
+    }
+
+    private FieldDecl ParseDataField(ITokenStream tokens)
+    {
+        var field = ParseFieldDecl(tokens);
+        tokens.ExpectEndOfStatement();
+        return field;
+    }
+
+    private ImplementationDecl ParseImplementationDecl(ITokenStream tokens)
+    {
+        string name = tokens.Consume(TokenKind.Identifier, "Expected implementation name").Lexeme;
+        tokens.Consume(TokenKind.Colon, "Expected ':'");
+        var ifaceType = typeParser.ParseTypeRef(tokens);
+
+        var ctorParams = tokens.Match(TokenKind.LParen) ? ParseParameterList(tokens) : [];
+        var uses = ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.KwUses)
+            ? ParseCapabilityList(tokens)
+            : [];
+
+        return new ImplementationDecl(name, ifaceType, ctorParams, uses, ParseMemberBlock(tokens));
+    }
+
+    private TestDecl ParseTestDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwTest, "Expected 'test'");
+        tokens.Consume(TokenKind.StringStart, "Expected test name string");
+        var nameExpr = exprParser.ParseStringLiteralOrInterpolated(tokens, statementParser);
+        string testName = nameExpr is StringLiteralExpr s ? s.Value : "<interpolated>";
+        return new TestDecl(testName, statementParser.ParseBlock(tokens));
+    }
+
+    private MemberDecl ParseMemberDecl(ITokenStream tokens)
+    {
+        if (tokens.Match(TokenKind.KwBy))
+            return ParseDelegateAll(tokens);
+
+        if (tokens.Check(TokenKind.KwFun))
+            return new MemberMethodDecl(ParseFunctionDecl(tokens, requireBody: false));
+
+        if (tokens.Check(TokenKind.KwVal) || tokens.Check(TokenKind.KwVar))
+            return ParseMemberVar(tokens);
+
+        if (IsDelegateMemberStart(tokens))
+            return ParseDelegateMember(tokens);
+
+        if (tokens.Check(TokenKind.Identifier) && tokens.Peek(1).Kind == TokenKind.Equals)
+            return ParseMemberAssign(tokens);
+
+        var field = ParseFieldDecl(tokens);
+        tokens.ExpectEndOfStatement();
+        return new MemberFieldDecl(field);
+    }
+
+    private static bool IsDelegateMemberStart(ITokenStream tokens)
+    {
+        if (!tokens.Check(TokenKind.Identifier))
+            return false;
+
+        int offset = 1;
+        if (tokens.Peek(offset).Kind == TokenKind.Less)
+        {
+            if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))
+                return false;
+            offset = closingOffset + 1;
+        }
+
+        return tokens.Peek(offset).Kind == TokenKind.KwBy;
+    }
+
+    private DelegateAllDecl ParseDelegateAll(ITokenStream tokens)
+    {
+        var target = exprParser.ParseExpression(tokens, statementParser);
+        tokens.ExpectEndOfStatement();
+        return new DelegateAllDecl(target);
+    }
+
+    private MemberVarDecl ParseMemberVar(ITokenStream tokens)
+    {
+        var varDecl = statementParser.ParseValVarDecl(tokens);
+        tokens.ExpectEndOfStatement();
+        return new MemberVarDecl(varDecl);
+    }
+
+    private DelegateMemberDecl ParseDelegateMember(ITokenStream tokens)
+    {
+        var ifaceType = typeParser.ParseTypeRef(tokens);
+        tokens.Consume(TokenKind.KwBy, "Expected 'by'");
+        var target = exprParser.ParseExpression(tokens, statementParser);
+        tokens.ExpectEndOfStatement();
+        return new DelegateMemberDecl(ifaceType, target);
+    }
+
+    private MemberAssignDecl ParseMemberAssign(ITokenStream tokens)
+    {
+        string name = tokens.Advance().Lexeme;
+        tokens.Advance();
+        tokens.SkipNewLines();
+        var val = exprParser.ParseExpression(tokens, statementParser);
+        tokens.ExpectEndOfStatement();
+        return new MemberAssignDecl(name, val);
+    }
+
+    private FieldDecl ParseFieldDecl(ITokenStream tokens)
+    {
+        var type = typeParser.ParseTypeRef(tokens);
+        string fieldName = tokens.Consume(TokenKind.Identifier, "Expected field name").Lexeme;
+        var init = ParsingHelpers.ParseOptionalInitializer(tokens, t => exprParser.ParseExpression(t, statementParser));
+        return new FieldDecl(type, fieldName, init);
+    }
+
+    private FunctionDecl ParseFunctionDecl(ITokenStream tokens, bool requireBody)
+    {
+        tokens.Consume(TokenKind.KwFun, "Expected 'fun'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected function name").Lexeme;
+        tokens.Consume(TokenKind.LParen, "Expected '('");
+        var parameters = ParseParameterList(tokens);
+
+        var withCaps = TryParseWithClause(tokens);
+        TypeRef? returnType = ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.Arrow)
+            ? typeParser.ParseTypeRef(tokens)
+            : null;
+
+        if (withCaps.Count == 0)
+            withCaps = TryParseWithClause(tokens);
+
+        FunctionBody? body = ParseFunctionBody(tokens, requireBody);
+        return new FunctionDecl(returnType, name, parameters, withCaps, body);
+    }
+
+    private List<CapabilityRequirement> TryParseWithClause(ITokenStream tokens) =>
+        ParsingHelpers.TryConsumeClauseKeyword(tokens, TokenKind.KwWith)
+            ? ParseCapabilityList(tokens)
+            : [];
+
+    private FunctionBody? ParseFunctionBody(ITokenStream tokens, bool requireBody)
+    {
+        var nextNonNl = tokens.PeekSkippingNewLines().Kind;
+
+        if (nextNonNl == TokenKind.LBrace)
+            return new BlockBody(statementParser.ParseBlock(tokens));
+
+        if (nextNonNl is TokenKind.Equals or TokenKind.KwBy)
+            return ParseInlineFunctionBody(tokens, nextNonNl == TokenKind.KwBy);
+
+        if (requireBody)
+            throw new ParseException("Expected function body ('{', '=' or 'by')", tokens.Peek());
+
+        tokens.ExpectEndOfStatement();
+        return null;
+    }
+
+    private FunctionBody ParseInlineFunctionBody(ITokenStream tokens, bool isDelegated)
+    {
+        tokens.SkipNewLines();
+        tokens.Advance();
+        tokens.SkipNewLines();
+        var expr = exprParser.ParseExpression(tokens, statementParser);
+        tokens.ExpectEndOfStatement();
+        return isDelegated ? new DelegatedBody(expr) : new ExpressionBody(expr);
+    }
+
+    private List<Parameter> ParseParameterList(ITokenStream tokens) =>
+        ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RParen, "Expected ')'", ParseParameter);
+
+    private Parameter ParseParameter(ITokenStream tokens)
+    {
+        var type = typeParser.ParseTypeRef(tokens);
+        string? name = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : null;
+        return new Parameter(type, name);
+    }
+
+    private List<CapabilityRequirement> ParseCapabilityList(ITokenStream tokens) =>
+        ParsingHelpers.ParseSeparatedList(tokens, ParseCapabilityRequirement);
+
+    private CapabilityRequirement ParseCapabilityRequirement(ITokenStream tokens)
+    {
+        var type = typeParser.ParseTypeRef(tokens);
+        string? alias = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : null;
+        return new CapabilityRequirement(type, alias);
+    }
+}

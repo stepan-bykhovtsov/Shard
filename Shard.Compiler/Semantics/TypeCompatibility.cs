@@ -1,0 +1,138 @@
+using Shard.Compiler.Ast;
+
+namespace Shard.Compiler.Semantics;
+
+/// <summary>
+/// Pure type-compatibility, return-compatibility, and <see cref="TypeRef"/> validation rules.
+/// </summary>
+internal static class TypeCompatibility
+{
+    public static bool IsAssignable(ShardType source, ShardType target, ISymbolTable symbols)
+    {
+        if (source is ShardType.UnknownType || target is ShardType.UnknownType || source is ShardType.NeverType)
+            return true;
+
+        if (source == target)
+            return true;
+
+        if (source is ShardType.NullType)
+            return target.IsNullableType;
+
+        return IsStructuredAssignable(source, target, symbols);
+    }
+
+    private static bool IsStructuredAssignable(ShardType source, ShardType target, ISymbolTable symbols) =>
+        (source, target) switch
+        {
+            (ShardType.NamedType s, ShardType.NamedType t) => IsNamedAssignable(s, t, symbols),
+            (ShardType.ImplType s, ShardType.NamedType t) => IsImplToNamedAssignable(s, t, symbols),
+            (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && (!s.IsNullable || t.IsNullable),
+            (ShardType.ErrorVariantType s, ShardType.ErrorFamilyType t) => s.ErrorName == t.Name,
+            (ShardType.ErrorUnionType s, ShardType.ErrorUnionType t) => s.ErrorTypeName == t.ErrorTypeName && IsAssignable(s.ValueType, t.ValueType, symbols),
+            _ => false
+        };
+
+    public static bool IsReturnCompatible(ShardType valueType, ShardType expectedReturn, ISymbolTable symbols)
+    {
+        if (valueType is ShardType.UnknownType or ShardType.NeverType)
+            return true;
+
+        if (expectedReturn is ShardType.ErrorUnionType union)
+            return IsErrorUnionReturnCompatible(valueType, union, symbols);
+
+        return IsAssignable(valueType, expectedReturn, symbols);
+    }
+
+    public static void ValidateTypeRef(TypeRef? typeRef, ISymbolTable symbols, IDiagnosticSink diagnostics)
+    {
+        if (typeRef is null)
+            return;
+
+        if (typeRef.IsNullable && typeRef.Name == "void")
+            diagnostics.Error("Type 'void' cannot be nullable.");
+
+        if (typeRef.ErrorType is not { } errRef)
+            return;
+
+        if (errRef.ErrorType is not null)
+            diagnostics.Error($"Chained 'or' error types are not allowed in '{typeRef.Name} or {errRef.Name}'.");
+
+        if (errRef.IsNullable)
+            diagnostics.Error($"Error type '{errRef.Name}?' in 'or' cannot be nullable.");
+
+        if (!symbols.Errors.ContainsKey(errRef.Name))
+            diagnostics.Error($"Unknown error type '{errRef.Name}' in '{typeRef.Name} or {errRef.Name}'.");
+    }
+
+    public static ShardType ResolveElvisType(
+        ShardType leftType,
+        ShardType rightType,
+        ISymbolTable symbols,
+        IDiagnosticSink diagnostics)
+    {
+        if (leftType is ShardType.ErrorUnionType)
+        {
+            diagnostics.Error($"Cannot use '?:' directly on error union '{leftType.DisplayName}'; handle the error with 'or' first.");
+            return leftType;
+        }
+
+        if (leftType is ShardType.UnknownType || rightType is ShardType.UnknownType)
+            return ShardType.Unknown;
+
+        if (rightType is ShardType.NeverType)
+            return leftType.AsNonNullable();
+
+        if (rightType is ShardType.NullType)
+            return leftType.AsNullable();
+
+        if (leftType is ShardType.NullType)
+            return rightType;
+
+        var baseLeft = leftType.AsNonNullable();
+        if (IsAssignable(rightType, baseLeft, symbols))
+            return baseLeft;
+
+        if (IsAssignable(rightType.AsNonNullable(), baseLeft, symbols))
+            return baseLeft.AsNullable();
+
+        if (IsAssignable(baseLeft, rightType.AsNonNullable(), symbols))
+            return rightType;
+
+        diagnostics.Error($"Incompatible types in '?:' operator: '{leftType.DisplayName}' and '{rightType.DisplayName}'.");
+        return baseLeft;
+    }
+
+    private static bool IsNamedAssignable(ShardType.NamedType source, ShardType.NamedType target, ISymbolTable symbols)
+    {
+        if (source.IsNullable && !target.IsNullable)
+            return false;
+
+        return source.Name == target.Name || symbols.CanCastUp(source.Name, target.Name);
+    }
+
+    private static bool IsImplToNamedAssignable(ShardType.ImplType source, ShardType.NamedType target, ISymbolTable symbols)
+    {
+        if (source.IsNullable && !target.IsNullable)
+            return false;
+
+        return symbols.CanCastUp(SymbolTable.ImplKey(source.ImplName, source.InterfaceName), target.Name);
+    }
+
+    private static bool IsErrorUnionReturnCompatible(
+        ShardType valueType,
+        ShardType.ErrorUnionType union,
+        ISymbolTable symbols)
+    {
+        if (IsAssignable(valueType, union.ValueType, symbols))
+            return true;
+
+        return valueType switch
+        {
+            ShardType.ErrorFamilyType err => err.Name == union.ErrorTypeName,
+            ShardType.ErrorVariantType variant => variant.ErrorName == union.ErrorTypeName,
+            ShardType.ErrorUnionType returnedUnion => returnedUnion.ErrorTypeName == union.ErrorTypeName
+                && IsAssignable(returnedUnion.ValueType, union.ValueType, symbols),
+            _ => false
+        };
+    }
+}

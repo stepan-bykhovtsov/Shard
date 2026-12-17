@@ -1,0 +1,289 @@
+using Shard.Compiler;
+using Shard.Compiler.Ast;
+using Shard.Compiler.Lexing;
+using Shard.Compiler.Parsing;
+
+namespace Shard.Tests.Unit.Parsing;
+
+public sealed class StatementAndDeclarationParserTests
+{
+    private static CompilationUnit ParseUnit(string source)
+    {
+        var tokens = new ShardLexer(source, "unit.shard").Tokenize();
+        return new ShardParserFactory().Create(tokens).ParseCompilationUnit("unit.shard");
+    }
+
+    [Fact]
+    public void Parses_AllLoopVariants_IfElse_Use_Revoke()
+    {
+        const string source = """
+            fun demo() -> void {
+                use sys.console
+                use Flag {
+                    fun ok() -> bool = true
+                }
+                revoke Flag
+                if (true) {
+                    return
+                } else {
+                    break
+                }
+                while (false) continue
+                for (i = 1..5) { }
+                for (x in items) { }
+                for (var j = 0; j < 3; j++) { }
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        Assert.IsType<UseStmt>(stmts[0]);
+        var anonUse = Assert.IsType<UseStmt>(stmts[1]);
+        Assert.NotNull(anonUse.AnonymousImplMembers);
+        Assert.IsType<RevokeStmt>(stmts[2]);
+        Assert.IsType<IfStmt>(stmts[3]);
+        Assert.IsType<WhileStmt>(stmts[4]);
+        Assert.IsType<ForStmt>(stmts[5]);
+        Assert.IsType<ForInStmt>(stmts[6]);
+        Assert.IsType<ForLoopStmt>(stmts[7]);
+    }
+
+    [Fact]
+    public void Parses_Interfaces_Libraries_Data_Implementations_And_Tests()
+    {
+        const string source = """
+            interface A
+            interface B : A {
+                mut int count
+                fun ping() -> void
+            }
+            library interface Math {
+                fun abs(int x) -> int
+            }
+            library Fast:Math {
+                fun abs(int x) -> int = x
+            }
+            data Point {
+                int x = 0
+                int y = 0
+            }
+            Impl:B(int start) uses A a {
+                count = start
+                fun ping() -> void { }
+            }
+            test "smoke" {
+                ...
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        Assert.Equal(7, unit.Declarations.Count);
+        Assert.IsType<InterfaceDecl>(unit.Declarations[0]);
+        Assert.IsType<InterfaceDecl>(unit.Declarations[1]);
+        Assert.True(Assert.IsType<InterfaceDecl>(unit.Declarations[2]).IsLibrary);
+        Assert.IsType<LibraryDecl>(unit.Declarations[3]);
+        Assert.IsType<DataDecl>(unit.Declarations[4]);
+        var impl = Assert.IsType<ImplementationDecl>(unit.Declarations[5]);
+        Assert.Single(impl.ConstructorParams);
+        Assert.Single(impl.UsesDependencies);
+        Assert.IsType<TestDecl>(unit.Declarations[6]);
+    }
+
+    [Fact]
+    public void Parses_TypedVarDecl_WithGenericAndNullableTypes()
+    {
+        const string source = """
+            fun demo() -> void {
+                ArrayOf<5, int> xs = ArrayOf<5, int>()
+                mut ArrayOf<2, string?>? ys = null
+                string? label = "ok"
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        Assert.Equal(3, stmts.Count);
+
+        var v1 = Assert.IsType<VarDeclStmt>(stmts[0]);
+        Assert.False(v1.IsVar);
+        Assert.Equal("xs", v1.Name);
+        Assert.Equal("ArrayOf", v1.ExplicitType?.Name);
+        Assert.Equal(2, v1.ExplicitType?.TypeArgs.Count);
+
+        var v2 = Assert.IsType<VarDeclStmt>(stmts[1]);
+        Assert.Equal("ys", v2.Name);
+        Assert.True(v2.ExplicitType?.IsMutable);
+        Assert.True(v2.ExplicitType?.IsNullable);
+        Assert.Equal("ArrayOf", v2.ExplicitType?.Name);
+
+        var v3 = Assert.IsType<VarDeclStmt>(stmts[2]);
+        Assert.Equal("label", v3.Name);
+        Assert.True(v3.ExplicitType?.IsNullable);
+        Assert.Equal("string", v3.ExplicitType?.Name);
+    }
+
+    [Fact]
+    public void ComparisonExpressions_AreNotMisclassifiedAsTypedVarDecls()
+    {
+        const string source = """
+            fun demo(int a, int b) -> void {
+                a < b
+                val ok = a < b && b > 0
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        var exprStmt = Assert.IsType<ExprStmt>(stmts[0]);
+        Assert.IsType<BinaryExpr>(exprStmt.Expression);
+        Assert.IsType<VarDeclStmt>(stmts[1]);
+    }
+
+    [Fact]
+    public void Parses_MemberAssign_DelegateMember_DelegateAll_And_WithClauses()
+    {
+        const string source = """
+            interface Logger {
+                fun log(string msg) -> void
+            }
+
+            interface Reader {
+                fun read() -> string
+            }
+
+            Combo:Logger(Logger inner, Reader reader) {
+                val tag = "combo"
+                tag = "updated"
+                Reader by reader
+                by inner
+                fun withBefore(int x) with Logger l, Reader -> int = x
+                fun withAfter(int x) -> int with Logger l by inner
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var impl = Assert.IsType<ImplementationDecl>(unit.Declarations[2]);
+
+        Assert.IsType<MemberVarDecl>(impl.Members[0]);
+        var assign = Assert.IsType<MemberAssignDecl>(impl.Members[1]);
+        Assert.Equal("tag", assign.Name);
+
+        var delegateMember = Assert.IsType<DelegateMemberDecl>(impl.Members[2]);
+        Assert.Equal("Reader", delegateMember.InterfaceType.Name);
+
+        Assert.IsType<DelegateAllDecl>(impl.Members[3]);
+
+        var withBefore = Assert.IsType<MemberMethodDecl>(impl.Members[4]).Method;
+        Assert.Equal(2, withBefore.WithCapabilities.Count);
+        Assert.Equal("l", withBefore.WithCapabilities[0].Alias);
+        Assert.Equal("int", withBefore.ReturnType?.Name);
+        Assert.IsType<ExpressionBody>(withBefore.Body);
+
+        var withAfter = Assert.IsType<MemberMethodDecl>(impl.Members[5]).Method;
+        Assert.Single(withAfter.WithCapabilities);
+        Assert.Equal("int", withAfter.ReturnType?.Name);
+        Assert.IsType<DelegatedBody>(withAfter.Body);
+    }
+
+    [Fact]
+    public void SyntaxErrors_ThrowParseException()
+    {
+        Assert.Throws<ParseException>(() => ParseUnit("123"));
+        Assert.Throws<ParseException>(() => ParseUnit("fun noBody()"));
+        Assert.Throws<ParseException>(() => ParseUnit("fun f() { if (true { } }"));
+    }
+
+    [Fact]
+    public void AnonymousUseWithoutDeclarationParser_ThrowsInvalidOperationException()
+    {
+        var tokens = new TokenStream(new ShardLexer("use Flag { fun ok() -> bool = true }", "use.shard").Tokenize());
+        var typeParser = new TypeRefParser();
+        var exprParser = new ExpressionParser(new OperatorPrecedenceTable(), typeParser);
+        var stmtParser = new StatementParser(typeParser, exprParser);
+
+        Assert.Throws<InvalidOperationException>(() => stmtParser.ParseStatement(tokens));
+    }
+
+    [Fact]
+    public void Parses_ErrorDecls_StandaloneAndVariantFamilies()
+    {
+        const string source = """
+            error NotFound
+
+            error IoError {
+                NotFound(string path)
+                AccessDenied(string path)
+                UnexpectedEnd
+            }
+
+            error CompactError { A(int code, string msg), B; C }
+            """;
+
+        var unit = ParseUnit(source);
+        Assert.Equal(3, unit.Declarations.Count);
+
+        var single = Assert.IsType<ErrorDecl>(unit.Declarations[0]);
+        Assert.Equal("NotFound", single.Name);
+        Assert.Empty(single.Variants);
+
+        var io = Assert.IsType<ErrorDecl>(unit.Declarations[1]);
+        Assert.Equal("IoError", io.Name);
+        Assert.Equal(3, io.Variants.Count);
+        Assert.Equal("NotFound", io.Variants[0].Name);
+        Assert.Equal("path", Assert.Single(io.Variants[0].Fields).Name);
+        Assert.Equal("string", Assert.Single(io.Variants[0].Fields).Type.Name);
+        Assert.Equal("UnexpectedEnd", io.Variants[2].Name);
+        Assert.Empty(io.Variants[2].Fields);
+
+        var compact = Assert.IsType<ErrorDecl>(unit.Declarations[2]);
+        Assert.Equal(3, compact.Variants.Count);
+        Assert.Equal(2, compact.Variants[0].Fields.Count);
+    }
+
+    [Fact]
+    public void MalformedErrorDecls_ThrowParseException()
+    {
+        Assert.Throws<ParseException>(() => ParseUnit("error Empty { }"));
+        Assert.Throws<ParseException>(() => ParseUnit("error Bad { A B }"));
+        Assert.Throws<ParseException>(() => ParseUnit("error Bad { A(string) }"));
+    }
+
+    [Fact]
+    public void Parses_ErrorUnionReturnTypes_And_ErrorUnionTypedVarDecl()
+    {
+        const string source = """
+            fun readFile(string filePath) with FileSystemRead -> File or IoError {
+                File or IoError res = open(filePath)
+                return res
+            }
+            fun writeFile(string filePath, string text) with FileSystemWrite -> void or IoError { }
+            fun findUser(int id) with Db -> User? or DbError { }
+            """;
+
+        var unit = ParseUnit(source);
+        Assert.Equal(3, unit.Declarations.Count);
+
+        var readFn = Assert.IsType<FunctionDecl>(unit.Declarations[0]);
+        Assert.Equal("File", readFn.ReturnType?.Name);
+        Assert.Equal("IoError", readFn.ReturnType?.ErrorType?.Name);
+        var varDecl = Assert.IsType<VarDeclStmt>(Assert.IsType<BlockBody>(readFn.Body).Block.Statements[0]);
+        Assert.Equal("File", varDecl.ExplicitType?.Name);
+        Assert.Equal("IoError", varDecl.ExplicitType?.ErrorType?.Name);
+        Assert.Equal("res", varDecl.Name);
+
+        var writeFn = Assert.IsType<FunctionDecl>(unit.Declarations[1]);
+        Assert.Equal("void", writeFn.ReturnType?.Name);
+        Assert.Equal("IoError", writeFn.ReturnType?.ErrorType?.Name);
+
+        var findFn = Assert.IsType<FunctionDecl>(unit.Declarations[2]);
+        Assert.Equal("User", findFn.ReturnType?.Name);
+        Assert.True(findFn.ReturnType?.IsNullable);
+        Assert.Equal("DbError", findFn.ReturnType?.ErrorType?.Name);
+    }
+}
