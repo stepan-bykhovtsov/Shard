@@ -1,11 +1,11 @@
 ﻿interface Random {
-    fun nextIntBetween(int from, int to) -> int
+    mut fun nextIntBetween(int from, int to) -> int
 }
 
 Seeded:Random(int seed) {
     var int state = seed
 
-    fun nextRaw() -> int {
+    mut fun nextRaw() -> int {
         if (state <= 0) {
             state = (state % 2147483646) + 2147483646
             if (state <= 0) state = 1
@@ -17,7 +17,7 @@ Seeded:Random(int seed) {
         return state
     }
 
-    fun nextIntBetween(int from, int to) -> int {
+    mut fun nextIntBetween(int from, int to) -> int {
         val span = to - from + 1
         if (span <= 0) return from
         return from + (nextRaw() % span)
