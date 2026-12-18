@@ -18,6 +18,11 @@ internal static class CSharpAmbientDefaultsEmitter
     private static void EmitDefaultForKey(StringBuilder sb, string key, ISymbolTable symbols, ITypeMapper typeMapper)
     {
         var (capName, capArgs) = SymbolTable.ParseGenericKey(key);
+        if (capArgs.Count == 0 && symbols.Interfaces.ContainsKey(capName) && ModulePathHelper.ShortName(capName) == "Compiler")
+        {
+            EmitCompilerSingleton(sb, typeMapper.MapTypeName(capName, symbols), AmbientCapabilities.DefaultSingletonClassName(key));
+            return;
+        }
         if (capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
             return;
 
@@ -42,6 +47,19 @@ internal static class CSharpAmbientDefaultsEmitter
                 EmitDisplaySingleton(sb, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper);
                 break;
         }
+    }
+
+    private static void EmitCompilerSingleton(StringBuilder sb, string csCapType, string className)
+    {
+        sb.AppendLine($$"""
+                          internal sealed class {{className}} : {{csCapType}}
+                          {
+                              public static readonly {{className}} Instance = new();
+                              public string getMyArgumentName(int argumentNo) => __ShardRuntime.__GetCompilerArgName(argumentNo);
+                              public string getMyArgumentExpression(int argumentNo) => __ShardRuntime.__GetCompilerArgExpr(argumentNo);
+                          }
+
+                          """);
     }
 
     private static void EmitEqSingleton(

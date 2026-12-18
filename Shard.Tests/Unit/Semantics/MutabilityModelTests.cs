@@ -323,16 +323,16 @@ public sealed class MutabilityModelTests
                 mut fun set(int index, T value) -> void
             }
 
-            library interface RawArrays {
-                fun alloc<T>(int size) -> mut RawArray<T?>
-                fun filled<T>(int size, T value) -> mut RawArray<T>
-                fun copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void
+            library RawArray {
+                fun alloc<T>(int size) -> mut RawArray<T?> = "DONE BY COMPILER"
+                fun filled<T>(int size, T value) -> mut RawArray<T> = "DONE BY COMPILER"
+                fun copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void = "DONE BY COMPILER"
             }
 
             fun run() -> void {
-                val ro = RawArrays::filled<int>(2, 1)
+                val ro = RawArray::filled<int>(2, 1)
                 ro.set(0, 2)
-                RawArrays::copy(ro, 0, ro, 0, 1)
+                RawArray::copy(ro, 0, ro, 0, 1)
             }
             """);
 

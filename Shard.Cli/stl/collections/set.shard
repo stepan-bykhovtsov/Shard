@@ -8,8 +8,8 @@
 Hash<T>:Set<T> uses Hash<T>, Eq<T> {
     var _size = 0
     var _used = 0
-    mut var RawArray<T?> _keys = RawArrays::alloc<T>(8)
-    mut var RawArray<int> _states = RawArrays::filled<int>(8, 0)
+    mut var RawArray<T?> _keys = RawArray::alloc<T>(8)
+    mut var RawArray<int> _states = RawArray::filled<int>(8, 0)
 
     fun size() -> int = _size
     fun isEmpty() -> bool = _size == 0
@@ -40,8 +40,8 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
         val oldKeys = _keys
         val oldStates = _states
 
-        _keys = RawArrays::alloc<T>(newCap)
-        _states = RawArrays::filled<int>(newCap, 0)
+        _keys = RawArray::alloc<T>(newCap)
+        _states = RawArray::filled<int>(newCap, 0)
         _size = 0
         _used = 0
 
@@ -136,6 +136,6 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
     }
 }
 
-library Sets {
+library Set {
     fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = Hash<T>:Set<T>()
 }

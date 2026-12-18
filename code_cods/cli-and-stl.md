@@ -22,13 +22,13 @@
   - Базовые capability-интерфейсы: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b)`), `Display<T>`.
   - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`), `Indexed<T, K>` (`get(K) -> T`, `getOrNull(K) -> T?`).
 - [`array.shard`](../Shard.Cli/stl/collections/array.shard):
-  - `interface RawArray<T>` (`length()`, `get(int)`, `mut fun set(int, T)`) и `library interface RawArrays` (`alloc<T>`, `filled<T>`, `copy<T>` — понижаются интринсиками компилятора).
+  - `interface RawArray<T>` (`length()`, `get(int)`, `mut fun set(int, T)`) и `library RawArray` (`alloc<T>`, `filled<T>`, `copy<T>` — понижаются интринсиками компилятора).
 - [`list.shard`](../Shard.Cli/stl/collections/list.shard):
-  - `interface List<T> : Collection<T>, Indexed<T, int>`, реализация `Array<T>:List<T>` на `RawArray<T?>` с динамическим расширением, анонимным `Iterator<T> { ... }` и фабрикой `library Lists` (`empty<T>() -> mut List<T>`).
+  - `interface List<T> : Collection<T>, Indexed<T, int>`, реализация `Array<T>:List<T>` на `RawArray<T?>` с динамическим расширением, анонимным `Iterator<T> { ... }` и фабрикой `library List` (`empty<T>() -> mut List<T>`, `of<T>(RawArray<T> items) -> mut List<T>`).
 - [`set.shard`](../Shard.Cli/stl/collections/set.shard):
-  - `interface Set<T> : Collection<T>`, open-addressing хэш-таблица `HashSet<T>:Set<T> uses Hash<T>, Eq<T>` (с tombstones, `rehash`, анонимным `Iterator<T> { ... }`) и `library Sets` (`empty<T>() with Hash<T>, Eq<T> -> mut Set<T>`).
+  - `interface Set<T> : Collection<T>`, open-addressing хэш-таблица `HashSet<T>:Set<T> uses Hash<T>, Eq<T>` (с tombstones, `rehash`, анонимным `Iterator<T> { ... }`) и `library Set` (`empty<T>() with Hash<T>, Eq<T> -> mut Set<T>`).
 - [`map.shard`](../Shard.Cli/stl/collections/map.shard):
-  - `data MapEntry<K, V>`, `interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K>`, open-addressing реализация `HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K>` (включая `keys()`, `values()` как анонимные `Iterable`) и `library Maps` (`empty<K, V>()`).
+  - `data MapEntry<K, V>`, `interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K>`, open-addressing реализация `HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K>` (включая `keys()`, `values()` как анонимные `Iterable`) и `library Map` (`empty<K, V>()`).
 - [`list.test.shard`](../Shard.Cli/stl/collections/list.test.shard):
   - Черновик будущего синтаксиса тестов (исключён из автозагрузки STL по маске `*.test.shard`).
 

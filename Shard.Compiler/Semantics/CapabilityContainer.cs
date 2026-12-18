@@ -21,7 +21,12 @@ public sealed class CapabilityContainer : ICapabilityContainer
 
     public ICapabilityContainer Fork() =>
         new CapabilityContainer(
-            _entries.Select(e => (new CapabilityEntry(e.Entry.Key, e.Entry.Parts, e.Entry.IsMutable) { WasRead = e.Entry.WasRead }, false)).ToList(),
+            _entries.Select(e => (new CapabilityEntry(e.Entry.Key, e.Entry.Parts, e.Entry.IsMutable, e.Entry.IsImplicit) { WasRead = e.Entry.WasRead }, false)).ToList(),
+            new HashSet<string>(_revokedParts));
+
+    public ICapabilityContainer ForkReadOnly() =>
+        new CapabilityContainer(
+            _entries.Select(e => (new CapabilityEntry(e.Entry.Key, e.Entry.Parts, isMutable: false, e.Entry.IsImplicit) { WasRead = e.Entry.WasRead }, false)).ToList(),
             new HashSet<string>(_revokedParts));
 
     public CapabilityEntry? FindProvider(string interfaceName)
@@ -46,7 +51,33 @@ public sealed class CapabilityContainer : ICapabilityContainer
             if (existing.Parts.Overlaps(newParts))
                 return;
         }
-        _entries.Add((new CapabilityEntry(keyInterface, newParts, isMutable: false), false));
+        _entries.Add((new CapabilityEntry(keyInterface, newParts, isMutable: false, isImplicit: true), false));
+    }
+
+    public void SeedTestRunner(ISymbolTable symbols)
+    {
+        if (symbols.FindBuiltinInterfaceKey("TestRunner") is not { } testRunnerKey)
+            return;
+        if (WasRevoked(testRunnerKey))
+            return;
+
+        var newParts = symbols.GetInterfaceClosure(testRunnerKey).ToHashSet();
+        int existingIdx = _entries.FindIndex(e => e.Entry.Key == testRunnerKey);
+        if (existingIdx >= 0)
+        {
+            var existing = _entries[existingIdx].Entry;
+            if (existing.IsImplicit && !existing.IsMutable)
+                _entries[existingIdx] = (new CapabilityEntry(testRunnerKey, newParts, isMutable: true, isImplicit: true) { WasRead = existing.WasRead }, false);
+            return;
+        }
+
+        foreach (var (existing, _) in _entries)
+        {
+            if (existing.Parts.Overlaps(newParts))
+                return;
+        }
+
+        _entries.Add((new CapabilityEntry(testRunnerKey, newParts, isMutable: true, isImplicit: true), false));
     }
 
     public void TryUse(ISymbolTable symbols, string keyInterface, Action<string> error, Action<string> warn) =>

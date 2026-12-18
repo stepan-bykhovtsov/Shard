@@ -16,8 +16,10 @@ public sealed class SemanticScope
     private readonly Dictionary<string, bool> _isMemberField = new();
     private readonly Dictionary<string, TypeParameter> _typeParams = new();
     private readonly Dictionary<string, string> _selectedLibraries = new();
-    private readonly Dictionary<string, (FunctionDecl Decl, string CsName)> _localFunctions = new();
+    private readonly Dictionary<string, List<(FunctionDecl Decl, string CsName)>> _localFunctions = new();
+    private readonly Dictionary<string, List<FunctionDecl>> _methodOverloads = new();
     private readonly bool _blockOuterVarNarrowing;
+    private readonly bool _isTestBoundary;
 
     public Dictionary<string, string> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; }
@@ -38,12 +40,19 @@ public sealed class SemanticScope
         Capabilities = capabilities;
     }
 
-    private SemanticScope(SemanticScope parent, bool blockOuterVarNarrowing = false)
+    private SemanticScope(
+        SemanticScope parent,
+        bool blockOuterVarNarrowing = false,
+        bool isTestBoundary = false,
+        ICapabilityContainer? capabilities = null)
     {
         _parent = parent;
         _blockOuterVarNarrowing = blockOuterVarNarrowing;
+        _isTestBoundary = isTestBoundary;
         Methods = new(parent.Methods);
-        Capabilities = parent.Capabilities.Fork();
+        foreach (var (name, list) in parent._methodOverloads)
+            _methodOverloads[name] = new(list);
+        Capabilities = capabilities ?? parent.Capabilities.Fork();
         CurrentFunctionReturnType = parent.CurrentFunctionReturnType;
         ErrorVarType = parent.ErrorVarType;
         IsInsideImpl = parent.IsInsideImpl;
@@ -79,18 +88,57 @@ public sealed class SemanticScope
         IsInsideTest = false
     };
 
-    internal SemanticScope CreateTestBoundaryChild() => new(this)
+    internal SemanticScope CreateTestBoundaryChild() => new(
+        this,
+        blockOuterVarNarrowing: true,
+        isTestBoundary: true,
+        capabilities: Capabilities.ForkReadOnly())
     {
         CurrentFunctionReturnType = ShardType.Void,
         IsInsideLoop = false,
+        IsInsideMutableMethod = false,
         IsInsideTest = true
     };
 
+    internal void AddMethod(FunctionDecl method)
+    {
+        Methods.TryAdd(method.Name, method);
+        if (!_methodOverloads.TryGetValue(method.Name, out var list))
+        {
+            list = [];
+            _methodOverloads[method.Name] = list;
+        }
+        list.Add(method);
+    }
+
+    internal IReadOnlyList<FunctionDecl> GetMethods(string name) =>
+        _methodOverloads.TryGetValue(name, out var list)
+            ? list
+            : Methods.TryGetValue(name, out var single)
+                ? [single]
+                : [];
+
     internal void SetLocalFunction(string name, FunctionDecl decl, string csName) =>
-        _localFunctions[name] = (decl, csName);
+        AddLocalFunction(decl, csName);
+
+    internal void AddLocalFunction(FunctionDecl decl, string csName)
+    {
+        if (!_localFunctions.TryGetValue(decl.Name, out var list))
+        {
+            list = [];
+            _localFunctions[decl.Name] = list;
+        }
+        list.Add((decl, csName));
+    }
 
     internal (FunctionDecl Decl, string CsName)? LookupLocalFunction(string name) =>
-        _localFunctions.TryGetValue(name, out var fn) ? fn : _parent?.LookupLocalFunction(name);
+        LookupLocalFunctions(name) is { Count: > 0 } list ? list[0] : null;
+
+    internal IReadOnlyList<(FunctionDecl Decl, string CsName)>? LookupLocalFunctions(string name) =>
+        _localFunctions.TryGetValue(name, out var fnList) ? fnList : _parent?.LookupLocalFunctions(name);
+
+    internal IReadOnlyList<(FunctionDecl Decl, string CsName)> GetLocalFunctionsInCurrentBlock(string name) =>
+        _localFunctions.TryGetValue(name, out var list) ? list : [];
 
     internal bool HasLocalVarInCurrentBlock(string name) =>
         _declaredTypes.ContainsKey(name);
@@ -126,24 +174,40 @@ public sealed class SemanticScope
         SyncLegacyLocal(name, type);
     }
 
-    internal ShardType? LookupLocalShardType(string name)
+    internal ShardType? LookupLocalShardType(string name) =>
+        LookupLocalShardTypeCore(name, crossedTestBoundary: false, crossedFunctionBoundary: false);
+
+    private ShardType? LookupLocalShardTypeCore(string name, bool crossedTestBoundary, bool crossedFunctionBoundary)
     {
-        if (_narrowedTypes.TryGetValue(name, out var narrowed))
-            return narrowed;
+        ShardType? found = null;
+        if (!crossedFunctionBoundary && _narrowedTypes.TryGetValue(name, out var narrowed))
+            found = narrowed;
+        else if (_declaredTypes.TryGetValue(name, out var declared))
+            found = declared;
+        else if (Locals.TryGetValue(name, out var legacyName))
+            found = ShardType.FromExternalName(legacyName);
 
-        if (_declaredTypes.TryGetValue(name, out var declared))
-            return declared;
-
-        if (Locals.TryGetValue(name, out var legacyName))
-            return ShardType.FromExternalName(legacyName);
+        if (found is not null)
+            return crossedTestBoundary ? found.AsReadOnly() : found;
 
         if (_parent is null)
             return null;
 
-        if (_blockOuterVarNarrowing && _parent.IsVarBinding(name))
-            return _parent.LookupDeclaredShardType(name);
+        return _parent.LookupLocalShardTypeCore(
+            name,
+            crossedTestBoundary || _isTestBoundary,
+            crossedFunctionBoundary || _blockOuterVarNarrowing);
+    }
 
-        return _parent.LookupLocalShardType(name);
+    internal bool IsOuterToTestBoundary(string name)
+    {
+        if (_declaredTypes.ContainsKey(name) || Locals.ContainsKey(name))
+            return false;
+
+        if (_isTestBoundary)
+            return true;
+
+        return _parent?.IsOuterToTestBoundary(name) ?? false;
     }
 
     internal ShardType? LookupDeclaredShardType(string name)

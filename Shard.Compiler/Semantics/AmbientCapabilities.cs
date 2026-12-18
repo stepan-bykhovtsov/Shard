@@ -46,6 +46,9 @@ internal static class AmbientCapabilities
             foreach (var kv in symbols.Errors)
                 yield return $"{displayName}<{kv.Key}>";
         }
+
+        if (symbols.FindBuiltinInterfaceKey("Compiler") is { } compilerName)
+            yield return compilerName;
     }
 
     public static void SeedDefaults(ICapabilityContainer container, ISymbolTable symbols)

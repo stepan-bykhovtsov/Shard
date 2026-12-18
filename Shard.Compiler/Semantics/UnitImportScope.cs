@@ -29,6 +29,7 @@ internal sealed class UnitSymbolEntry
     public string Namespace { get; }
 
     public Dictionary<string, string> Interfaces { get; } = new();
+    public Dictionary<string, string> LibraryInterfaces { get; } = new();
     public Dictionary<string, string> DataTypes { get; } = new();
     public Dictionary<string, string> Errors { get; } = new();
     public Dictionary<string, string> Functions { get; } = new();
@@ -50,6 +51,7 @@ internal sealed class UnitImportScope
     private readonly HashSet<string> _sameNamespaceFiles = new(StringComparer.Ordinal);
     private readonly HashSet<string> _unqualifiedImportedFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ImportTarget> _aliases = new(StringComparer.Ordinal);
+    private readonly List<string> _usedLibraryKeys = [];
 
     public UnitImportScope(ModuleRegistry registry, UnitSymbolEntry self, IDiagnosticSink? diagnostics = null)
     {
@@ -75,6 +77,13 @@ internal sealed class UnitImportScope
 
     public string Namespace => _self.Namespace;
     public string FileModulePath => _self.FileModulePath;
+    public IReadOnlyList<string> UsedLibraryKeys => _usedLibraryKeys;
+
+    public void AddUsedLibrary(string libraryKey)
+    {
+        if (!_usedLibraryKeys.Contains(libraryKey, StringComparer.Ordinal))
+            _usedLibraryKeys.Add(libraryKey);
+    }
 
     private void ProcessImport(ImportDecl imp, IDiagnosticSink? diagnostics)
     {
@@ -164,30 +173,10 @@ internal sealed class UnitImportScope
         if (qualifier is not null)
             return ResolveQualifiedSymbol(qualifier, shortName, filter, diagnostics);
 
-        foreach (var fileKey in _sameNamespaceFiles)
-        {
-            if (_registry.ByFile.TryGetValue(fileKey, out var entry)
-                && TryFindInEntry(entry, shortName, filter, out string? localKey))
-            {
-                return localKey;
-            }
-        }
+        if (FindFirstInFiles(_sameNamespaceFiles, shortName, filter) is { } localKey)
+            return localKey;
 
-        var candidates = new List<(string CanonicalKey, string SourceFile)>();
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var fileKey in _unqualifiedImportedFiles)
-        {
-            if (_sameNamespaceFiles.Contains(fileKey))
-                continue;
-
-            if (_registry.ByFile.TryGetValue(fileKey, out var entry)
-                && TryFindInEntry(entry, shortName, filter, out string? importedKey)
-                && seenKeys.Add(importedKey!))
-            {
-                candidates.Add((importedKey!, entry.FileModulePath));
-            }
-        }
-
+        var candidates = CollectImportedCandidates(shortName, filter);
         if (candidates.Count == 0)
             return null;
 
@@ -198,6 +187,93 @@ internal sealed class UnitImportScope
         }
 
         return candidates[0].CanonicalKey;
+    }
+
+    private string? FindFirstInFiles(IEnumerable<string> fileKeys, string shortName, SymbolKindFilter filter)
+    {
+        if (filter == SymbolKindFilter.Library)
+        {
+            foreach (var fileKey in fileKeys)
+            {
+                if (_registry.ByFile.TryGetValue(fileKey, out var entry)
+                    && entry.StandaloneLibraries.TryGetValue(shortName, out var libKey))
+                    return libKey;
+            }
+            foreach (var fileKey in fileKeys)
+            {
+                if (_registry.ByFile.TryGetValue(fileKey, out var entry)
+                    && entry.LibraryInterfaces.TryGetValue(shortName, out var libIfaceKey))
+                    return libIfaceKey;
+            }
+            return null;
+        }
+
+        if (filter == SymbolKindFilter.Any)
+        {
+            foreach (var fileKey in fileKeys)
+            {
+                if (_registry.ByFile.TryGetValue(fileKey, out var entry)
+                    && TryFindNonLibraryInEntry(entry, shortName, out var nonLibKey))
+                    return nonLibKey;
+            }
+            foreach (var fileKey in fileKeys)
+            {
+                if (_registry.ByFile.TryGetValue(fileKey, out var entry)
+                    && entry.StandaloneLibraries.TryGetValue(shortName, out var libKey))
+                    return libKey;
+            }
+            return null;
+        }
+
+        foreach (var fileKey in fileKeys)
+        {
+            if (_registry.ByFile.TryGetValue(fileKey, out var entry)
+                && TryFindInEntry(entry, shortName, filter, out var localKey))
+                return localKey;
+        }
+        return null;
+    }
+
+    private List<(string CanonicalKey, string SourceFile)> CollectImportedCandidates(string shortName, SymbolKindFilter filter)
+    {
+        if (filter == SymbolKindFilter.Library)
+        {
+            var libMatches = CollectImportedByMatcher(shortName, static (e, n, out k) => e.StandaloneLibraries.TryGetValue(n, out k));
+            return libMatches.Count > 0
+                ? libMatches
+                : CollectImportedByMatcher(shortName, static (e, n, out k) => e.LibraryInterfaces.TryGetValue(n, out k));
+        }
+
+        if (filter == SymbolKindFilter.Any)
+        {
+            var nonLibMatches = CollectImportedByMatcher(shortName, static (e, n, out k) => TryFindNonLibraryInEntry(e, n, out k));
+            return nonLibMatches.Count > 0
+                ? nonLibMatches
+                : CollectImportedByMatcher(shortName, static (e, n, out k) => e.StandaloneLibraries.TryGetValue(n, out k));
+        }
+
+        return CollectImportedByMatcher(shortName, (UnitSymbolEntry e, string n, out string? k) => TryFindInEntry(e, n, filter, out k));
+    }
+
+    private delegate bool EntryMatcher(UnitSymbolEntry entry, string shortName, out string? key);
+
+    private List<(string CanonicalKey, string SourceFile)> CollectImportedByMatcher(string shortName, EntryMatcher matcher)
+    {
+        var candidates = new List<(string CanonicalKey, string SourceFile)>();
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var fileKey in _unqualifiedImportedFiles)
+        {
+            if (_sameNamespaceFiles.Contains(fileKey))
+                continue;
+
+            if (_registry.ByFile.TryGetValue(fileKey, out var entry)
+                && matcher(entry, shortName, out string? importedKey)
+                && seenKeys.Add(importedKey!))
+            {
+                candidates.Add((importedKey!, entry.FileModulePath));
+            }
+        }
+        return candidates;
     }
 
     public string? ResolveTypeRefName(
@@ -314,10 +390,45 @@ internal sealed class UnitImportScope
 
         var matches = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in entries)
+        if (filter == SymbolKindFilter.Library)
         {
-            if (TryFindInEntry(entry, shortName, filter, out string? key) && seen.Add(key!))
-                matches.Add(key!);
+            foreach (var entry in entries)
+            {
+                if (entry.StandaloneLibraries.TryGetValue(shortName, out var key) && seen.Add(key))
+                    matches.Add(key);
+            }
+            if (matches.Count == 0)
+            {
+                foreach (var entry in entries)
+                {
+                    if (entry.LibraryInterfaces.TryGetValue(shortName, out var key) && seen.Add(key))
+                        matches.Add(key);
+                }
+            }
+        }
+        else if (filter == SymbolKindFilter.Any)
+        {
+            foreach (var entry in entries)
+            {
+                if (TryFindNonLibraryInEntry(entry, shortName, out string? key) && seen.Add(key!))
+                    matches.Add(key!);
+            }
+            if (matches.Count == 0)
+            {
+                foreach (var entry in entries)
+                {
+                    if (entry.StandaloneLibraries.TryGetValue(shortName, out var key) && seen.Add(key))
+                        matches.Add(key);
+                }
+            }
+        }
+        else
+        {
+            foreach (var entry in entries)
+            {
+                if (TryFindInEntry(entry, shortName, filter, out string? key) && seen.Add(key!))
+                    matches.Add(key!);
+            }
         }
 
         if (matches.Count == 0)
@@ -388,6 +499,12 @@ internal sealed class UnitImportScope
         }
     }
 
+    private static bool TryFindNonLibraryInEntry(UnitSymbolEntry entry, string shortName, out string? key) =>
+        entry.Interfaces.TryGetValue(shortName, out key)
+        || entry.DataTypes.TryGetValue(shortName, out key)
+        || entry.Errors.TryGetValue(shortName, out key)
+        || entry.Functions.TryGetValue(shortName, out key);
+
     private static bool TryFindInEntry(UnitSymbolEntry entry, string shortName, SymbolKindFilter filter, out string? key)
     {
         if (filter is SymbolKindFilter.Any or SymbolKindFilter.Type or SymbolKindFilter.Interface
@@ -411,7 +528,7 @@ internal sealed class UnitImportScope
             return true;
 
         if (filter == SymbolKindFilter.Library
-            && entry.Interfaces.TryGetValue(shortName, out key))
+            && entry.LibraryInterfaces.TryGetValue(shortName, out key))
             return true;
 
         key = null;

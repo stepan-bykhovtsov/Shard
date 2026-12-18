@@ -10,7 +10,7 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
     public void Emit(StringBuilder output, ISymbolTable symbols, CompileMode mode = CompileMode.Run)
     {
-        EmitErrorAndPanicSupport(output);
+        EmitErrorAndPanicSupport(output, symbols.UsedAmbientKeys.Any(k => ModulePathHelper.ShortName(k) == "Compiler"));
 
         if (symbols.FindBuiltinInterfaceKey("Eq") is { } eqKey)
             EmitNullableEqAdapters(output, typeMapper.MapTypeName(eqKey, symbols));
@@ -27,10 +27,69 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
         CSharpAmbientDefaultsEmitter.Emit(output, symbols, typeMapper);
 
         if (mode == CompileMode.Test)
-            EmitTestRuntime(output);
+            EmitTestRuntime(output, symbols);
     }
 
-    private static void EmitErrorAndPanicSupport(StringBuilder output) =>
+    private static void EmitErrorAndPanicSupport(StringBuilder output, bool includeCompilerSupport)
+    {
+        string compilerHelpers = includeCompilerSupport
+            ? """
+
+                                  [global::System.ThreadStatic]
+                                  private static global::System.Collections.Generic.Stack<(string[] Names, string[] Exprs)>? __callArgStack;
+
+                                  public static T __WithCallArgs<T>(string[] names, string[] exprs, global::System.Func<T> call)
+                                  {
+                                      var stack = __callArgStack ??= new global::System.Collections.Generic.Stack<(string[] Names, string[] Exprs)>();
+                                      stack.Push((names, exprs));
+                                      try
+                                      {
+                                          return call();
+                                      }
+                                      finally
+                                      {
+                                          stack.Pop();
+                                      }
+                                  }
+
+                                  public static void __WithCallArgsVoid(string[] names, string[] exprs, global::System.Action call)
+                                  {
+                                      var stack = __callArgStack ??= new global::System.Collections.Generic.Stack<(string[] Names, string[] Exprs)>();
+                                      stack.Push((names, exprs));
+                                      try
+                                      {
+                                          call();
+                                      }
+                                      finally
+                                      {
+                                          stack.Pop();
+                                      }
+                                  }
+
+                                  public static string __GetCompilerArgName(int index)
+                                  {
+                                      if (__callArgStack is { Count: > 0 } stack)
+                                      {
+                                          var names = stack.Peek().Names;
+                                          if (index >= 0 && index < names.Length)
+                                              return names[index];
+                                      }
+                                      return "";
+                                  }
+
+                                  public static string __GetCompilerArgExpr(int index)
+                                  {
+                                      if (__callArgStack is { Count: > 0 } stack)
+                                      {
+                                          var exprs = stack.Peek().Exprs;
+                                          if (index >= 0 && index < exprs.Length)
+                                              return exprs[index];
+                                      }
+                                      return "";
+                                  }
+              """
+            : "";
+
         output.AppendLine($$"""
                           public readonly struct ShardUnit
                           {
@@ -121,10 +180,11 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   opt.HasValue ? opt.Value : throw new ShardPanicException("unexpected null");
 
                               public static T __UnwrapOk<T, E>(ShardResult<T, E> result) =>
-                                  result.IsOk ? result.Value : throw new ShardPanicException("unexpected error");
+                                  result.IsOk ? result.Value : throw new ShardPanicException("unexpected error");{{compilerHelpers}}
                           }
 
                           """);
+    }
 
     private static void EmitNullableEqAdapters(StringBuilder output, string eqType) =>
         output.AppendLine($$"""
@@ -179,11 +239,42 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
         output.AppendLine();
     }
 
-    private static void EmitTestRuntime(StringBuilder output) =>
-        output.AppendLine("""
+    private void EmitTestRuntime(StringBuilder output, ISymbolTable symbols)
+    {
+        string testRunnerImpl = "";
+        if (symbols.FindBuiltinInterfaceKey("TestRunner") is { } testRunnerKey)
+        {
+            string csTestRunnerType = typeMapper.MapTypeName(testRunnerKey, symbols);
+            testRunnerImpl = $$"""
+                                  private sealed class RuntimeTestRunner : {{csTestRunnerType}}
+                                  {
+                                      public void assert(string statement, string message, bool pass)
+                                      {
+                                          if (pass)
+                                              return;
+
+                                          string error = !string.IsNullOrWhiteSpace(statement) && !string.IsNullOrWhiteSpace(message)
+                                              ? $"assertion failed: {statement} ({message})"
+                                              : !string.IsNullOrWhiteSpace(message)
+                                                  ? $"assertion failed: {message}"
+                                                  : !string.IsNullOrWhiteSpace(statement)
+                                                      ? $"assertion failed: {statement}"
+                                                      : "assertion failed";
+                                          throw new ShardTestAssertionException(error);
+                                      }
+                                  }
+
+                                  public static readonly {{csTestRunnerType}} Runner = new RuntimeTestRunner();
+
+                              """;
+        }
+
+        output.AppendLine($$"""
                           internal static class __ShardTests
                           {
-                              private sealed class Node(string name, string location)
+                              private sealed class ShardTestAssertionException(string message) : global::System.Exception(message);
+
+                          {{testRunnerImpl}}    private sealed class Node(string name, string location)
                               {
                                   public string Name { get; } = name;
                                   public string Location { get; } = location;
@@ -208,6 +299,10 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   try
                                   {
                                       body();
+                                  }
+                                  catch (ShardTestAssertionException ex)
+                                  {
+                                      node.OwnError = ex.Message;
                                   }
                                   catch (ShardPanicException ex)
                                   {
@@ -254,4 +349,5 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                           }
 
                           """);
+    }
 }

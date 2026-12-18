@@ -39,7 +39,8 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(fn.TypeParams, symbols) : "";
         string ps = _typeMapper.FormatMethodParams(fn, symbols);
         string mods = $"{(isPublic ? "public " : "")}{(isStatic ? "static " : "")}";
-        string csFnName = overrideName ?? _typeMapper.EscapeIdentifier(fn.Name);
+        string csFnName = overrideName
+            ?? (_typeMapper is CSharpTypeMapper tmFn ? tmFn.GetEmittedMethodName(fn, symbols) : _typeMapper.EscapeIdentifier(fn.Name));
 
         AppendIndent(output, indent);
         output.AppendLine($"{mods}{ret} {csFnName}{typeParams}({ps}){constraints}");

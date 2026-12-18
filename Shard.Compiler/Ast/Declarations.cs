@@ -72,3 +72,5 @@ public sealed record SourceTestName(string Text) : TestName;
 public sealed record TestNode(TestName Name, Stmt Body, SourceSpan Span) : AstNode;
 
 public sealed record TestDecl(TestNode Test) : TopLevelDecl;
+
+public sealed record TopLevelUseDecl(Expr Target) : TopLevelDecl;

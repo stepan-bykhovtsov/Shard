@@ -15,7 +15,7 @@ fun main(System sys) {
     mut val rand = Clocked:Random()
     Console.writeLine(String::fromInt(rand.nextIntBetween(0, 42)))
     
-    mut var list = Sets::empty<mut user>()
+    mut var list = Set::empty<mut user>()
     list.add(user::{name = "Alice", age = 18})
     list.add(user::{name = "Bob", age = 38})
     

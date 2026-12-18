@@ -11,7 +11,7 @@
 
 Array<T>:List<T> {
     var _size = 0
-    mut var RawArray<T?> _data = RawArrays::alloc<T>(4)
+    mut var RawArray<T?> _data = RawArray::alloc<T>(4)
     
     fun size() -> int = _size
     fun isEmpty() -> bool = _size == 0
@@ -51,13 +51,13 @@ Array<T>:List<T> {
     
     mut fun extend() {
         int newAlloc = _data.length() * 2
-        mut var newData = RawArrays::alloc<T>(newAlloc)
-        RawArrays::copy(_data, 0, newData, 0, _data.length())
+        mut var newData = RawArray::alloc<T>(newAlloc)
+        RawArray::copy(_data, 0, newData, 0, _data.length())
         _data = newData
     }
     
     fun slice(int from, int to) -> List<T> {
-        mut var result = Lists::empty<T>()
+        mut var result = List::empty<T>()
         if (from < 0 || to > _size || from >= to) {
             return result
         }
@@ -125,6 +125,40 @@ Array<T>:List<T> {
     }
 }
 
-library Lists {
+library List {
     fun empty<T>() -> mut List<T> = Array<T>:List<T>()
+
+    fun of<T>(RawArray<T> items) -> mut List<T> {
+        mut val result = List::empty<T>()
+        for (item in items) {
+            result.add(item)
+        }
+        return result
+    }
+    
+    fun orderedEq<T>() with Eq<T> -> Eq<List<T>> = Eq<List<T>> {
+        fun eq(List<T> a, List<T> b) -> bool {
+            if (a.size() != b.size()) return false
+            
+            for (var i = 0; i < a.size(); i++)
+                if (a[i] != b[i])
+                    return false
+            
+            return true
+        }
+    }
+    
+    fun display<T>() with Display<T> -> Display<List<T>> = Display<List<T>> {
+        fun display(List<T> a) -> string {
+            var string s = "[";
+            for (var i = 0; i < a.size(); i++) {
+                if (i > 0) {
+                    s += ", "
+                }
+                s += Display<T>.display(a[i])
+            }
+            s += "]"
+            return s
+        }
+    }
 }

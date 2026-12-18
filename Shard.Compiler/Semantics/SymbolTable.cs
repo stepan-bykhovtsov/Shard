@@ -11,13 +11,18 @@ public sealed class SymbolTable : ISymbolTable
     private readonly Dictionary<CompilationUnit, UnitImportScope> _unitScopes = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TypeRef, string> _resolvedTypeRefs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Expr, string> _resolvedExprSymbols = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Expr, string> _resolvedUsedLibraryKeys = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TopLevelDecl, string> _declCanonicalKeys = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, List<FunctionDecl>> _functionOverloadsMutable = new();
+    private readonly Dictionary<FunctionDecl, FunctionMangleInfo> _functionMangleInfos = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<FunctionDecl, string> _localFunctionCsNames = new(ReferenceEqualityComparer.Instance);
     private int _localFunctionCounter;
 
     public Dictionary<string, InterfaceDecl> Interfaces { get; } = new();
     public Dictionary<string, LibraryDecl> Libraries { get; } = new();
     public Dictionary<string, DataDecl> DataTypes { get; } = new();
     public Dictionary<string, FunctionDecl> Functions { get; } = new();
+    public Dictionary<string, IReadOnlyList<FunctionDecl>> FunctionOverloads { get; } = new();
     public Dictionary<string, ImplementationDecl> Implementations { get; } = new();
     public Dictionary<string, ErrorDecl> Errors { get; } = new();
     public Dictionary<Expr, ShardType> ExprTypes { get; } = new(ReferenceEqualityComparer.Instance);
@@ -29,11 +34,13 @@ public sealed class SymbolTable : ISymbolTable
     public HashSet<string> UsedAmbientKeys { get; } = new();
     public List<RegisteredTest> Tests { get; } = [];
     public Dictionary<LocalFunctionStmt, string> LocalFunctionNames { get; } = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<CallExpr, FunctionDecl> ResolvedCallTargets { get; } = new(ReferenceEqualityComparer.Instance);
 
     IReadOnlyDictionary<string, InterfaceDecl> ISymbolTable.Interfaces => Interfaces;
     IReadOnlyDictionary<string, LibraryDecl> ISymbolTable.Libraries => Libraries;
     IReadOnlyDictionary<string, DataDecl> ISymbolTable.DataTypes => DataTypes;
     IReadOnlyDictionary<string, FunctionDecl> ISymbolTable.Functions => Functions;
+    IReadOnlyDictionary<string, IReadOnlyList<FunctionDecl>> ISymbolTable.FunctionOverloads => FunctionOverloads;
     IReadOnlyDictionary<string, ImplementationDecl> ISymbolTable.Implementations => Implementations;
     IReadOnlyDictionary<string, ErrorDecl> ISymbolTable.Errors => Errors;
     IReadOnlyDictionary<Expr, ShardType> ISymbolTable.ExprTypes => ExprTypes;
@@ -45,6 +52,7 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlySet<string> ISymbolTable.UsedAmbientKeys => UsedAmbientKeys;
     IReadOnlyList<RegisteredTest> ISymbolTable.Tests => Tests;
     IReadOnlyDictionary<LocalFunctionStmt, string> ISymbolTable.LocalFunctionNames => LocalFunctionNames;
+    IReadOnlyDictionary<CallExpr, FunctionDecl> ISymbolTable.ResolvedCallTargets => ResolvedCallTargets;
 
     private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
 
@@ -79,16 +87,27 @@ public sealed class SymbolTable : ISymbolTable
         EqualityResolutions.Clear();
         UsedAmbientKeys.Clear();
         LocalFunctionNames.Clear();
+        _localFunctionCsNames.Clear();
+        ResolvedCallTargets.Clear();
+        _functionMangleInfos.Clear();
         _localFunctionCounter = 0;
         _resolvedExprSymbols.Clear();
+        _resolvedUsedLibraryKeys.Clear();
     }
 
     internal string RegisterLocalFunctionName(LocalFunctionStmt stmt)
     {
         string csName = $"__local_{stmt.Function.Name}_{++_localFunctionCounter}";
         LocalFunctionNames[stmt] = csName;
+        _localFunctionCsNames[stmt.Function] = csName;
         return csName;
     }
+
+    internal void RecordResolvedCallTarget(CallExpr call, FunctionDecl fn) => ResolvedCallTargets[call] = fn;
+
+    public FunctionMangleInfo? GetFunctionMangleInfo(FunctionDecl fn) => _functionMangleInfos.GetValueOrDefault(fn);
+
+    public string? GetLocalFunctionCsName(FunctionDecl fn) => _localFunctionCsNames.GetValueOrDefault(fn);
 
     internal void RecordExprType(Expr expr, ShardType type) => ExprTypes[expr] = type;
 
@@ -108,12 +127,16 @@ public sealed class SymbolTable : ISymbolTable
 
     internal void RecordResolvedExprSymbol(Expr expr, string canonicalSymbol) => _resolvedExprSymbols[expr] = canonicalSymbol;
 
+    internal void RecordResolvedUsedLibraryKey(Expr expr, string libraryKey) => _resolvedUsedLibraryKeys[expr] = libraryKey;
+
     public string ResolveTypeRefName(TypeRef typeRef) =>
         _resolvedTypeRefs.TryGetValue(typeRef, out var resolved)
             ? resolved
             : (typeRef.Namespace is not null ? ModulePathHelper.CanonicalName(typeRef.Namespace, typeRef.Name) : typeRef.Name);
 
     public string? GetResolvedExprSymbol(Expr expr) => _resolvedExprSymbols.GetValueOrDefault(expr);
+
+    public string? GetResolvedUsedLibraryKey(Expr expr) => _resolvedUsedLibraryKeys.GetValueOrDefault(expr);
 
     public string GetCanonicalKey(TopLevelDecl decl)
     {
@@ -151,6 +174,8 @@ public sealed class SymbolTable : ISymbolTable
                     Interfaces[key] = iface;
                     _declCanonicalKeys[iface] = key;
                     entry.Interfaces[iface.Name] = key;
+                    if (iface.IsLibrary)
+                        entry.LibraryInterfaces[iface.Name] = key;
                     break;
                 }
                 case LibraryDecl lib:
@@ -191,7 +216,14 @@ public sealed class SymbolTable : ISymbolTable
                 case FunctionDecl fn:
                 {
                     string key = ModulePathHelper.CanonicalName(ns, fn.Name);
-                    Functions[key] = fn;
+                    Functions.TryAdd(key, fn);
+                    if (!_functionOverloadsMutable.TryGetValue(key, out var list))
+                    {
+                        list = [];
+                        _functionOverloadsMutable[key] = list;
+                        FunctionOverloads[key] = list;
+                    }
+                    list.Add(fn);
                     _declCanonicalKeys[fn] = key;
                     entry.Functions[fn.Name] = key;
                     break;
@@ -287,6 +319,74 @@ public sealed class SymbolTable : ISymbolTable
         }
 
         CheckSameNamespaceImplAndLibDuplicates(activeSet, diagnostics);
+        CheckFunctionOverloadsAndShadowing(activeSet, diagnostics);
+        RebuildFunctionMangleInfos();
+        ResolveTopLevelUses(activeSet, diagnostics);
+    }
+
+    private void ResolveTopLevelUses(HashSet<CompilationUnit> activeSet, DiagnosticSink diagnostics)
+    {
+        foreach (var unit in _registeredUnits)
+        {
+            var scope = _unitScopes[unit];
+            var unitDiag = activeSet.Contains(unit)
+                ? diagnostics.ForContext($"{Path.GetFileName(unit.FilePath)} -> use")
+                : null;
+
+            foreach (var topUse in unit.Declarations.OfType<TopLevelUseDecl>())
+            {
+                switch (topUse.Target)
+                {
+                    case IdentifierExpr id:
+                    {
+                        string? libKey = scope.ResolveSymbol(null, id.Name, SymbolKindFilter.Library, unitDiag);
+                        if (libKey is not null && Libraries.ContainsKey(libKey))
+                            scope.AddUsedLibrary(libKey);
+                        else if (libKey is not null && Interfaces.TryGetValue(libKey, out var libIface) && libIface.IsLibrary)
+                            unitDiag?.Error($"Cannot 'use' library interface '{id.Name}' directly at top level; specify '<Name>:{id.Name}'.");
+                        else
+                            unitDiag?.Error($"Unknown library '{id.Name}' in top-level 'use'.");
+                        break;
+                    }
+                    case QualifiedRefExpr qr:
+                    {
+                        string? libKey = scope.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Library, unitDiag);
+                        if (libKey is not null && Libraries.ContainsKey(libKey))
+                            scope.AddUsedLibrary(libKey);
+                        else if (libKey is not null && Interfaces.TryGetValue(libKey, out var libIface) && libIface.IsLibrary)
+                            unitDiag?.Error($"Cannot 'use' library interface '{qr.Name}' directly at top level; specify '<Name>:{qr.Name}'.");
+                        else if (libKey is not null)
+                            unitDiag?.Error($"Unknown library '{qr.Namespace}#{qr.Name}' in top-level 'use'.");
+                        break;
+                    }
+                    case ImplRefExpr implRef:
+                    {
+                        string? libKey = scope.ResolveImplKey(
+                            implRef.Namespace,
+                            implRef.ImplName,
+                            implRef.InterfaceType,
+                            isLibrary: true,
+                            semanticScope: null,
+                            unitDiag);
+                        if (libKey is not null && Libraries.ContainsKey(libKey))
+                        {
+                            if (implRef.TypeArgs is { Count: > 0 } || implRef.InterfaceType.TypeArgs.Count > 0)
+                                unitDiag?.Error($"Library '{libKey}' cannot take generic type arguments in top-level 'use'.");
+                            else
+                                scope.AddUsedLibrary(libKey);
+                        }
+                        else
+                        {
+                            unitDiag?.Error($"Unknown library '{ImplKey(implRef.ImplName, implRef.InterfaceType.Name)}' in top-level 'use'.");
+                        }
+                        break;
+                    }
+                    default:
+                        unitDiag?.Error("Top-level 'use' expects a library ('<Library>' or '<Impl>:<LibraryInterface>').");
+                        break;
+                }
+            }
+        }
     }
 
     private void CheckSameNamespaceDuplicates(HashSet<CompilationUnit> activeSet, DiagnosticSink diagnostics)
@@ -320,7 +420,10 @@ public sealed class SymbolTable : ISymbolTable
                         break;
                     case FunctionDecl f:
                         if (!seenFnsByNs.TryAdd((entry.Namespace, f.Name), entry.FileModulePath))
-                            unitDiag?.Error($"Duplicate function '{f.Name}' in namespace '{nsLabel}'.");
+                        {
+                            if (seenFnsByNs[(entry.Namespace, f.Name)] != entry.FileModulePath)
+                                unitDiag?.Error($"Duplicate function '{f.Name}' in namespace '{nsLabel}'.");
+                        }
                         break;
                     case LibraryDecl { InterfaceType: null } l:
                         if (!seenLibsByNs.TryAdd((entry.Namespace, l.Name), entry.FileModulePath))
@@ -328,6 +431,145 @@ public sealed class SymbolTable : ISymbolTable
                         break;
                 }
             }
+        }
+    }
+
+    private void CheckFunctionOverloadsAndShadowing(HashSet<CompilationUnit> activeSet, DiagnosticSink diagnostics)
+    {
+        foreach (var unit in _registeredUnits)
+        {
+            var entry = _unitEntries[unit];
+            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath)) : null;
+            var scope = new SemanticScope(new CapabilityContainer()) { UnitScope = _unitScopes[unit] };
+            var seenInUnitByName = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
+
+            foreach (var fn in unit.Declarations.OfType<FunctionDecl>())
+            {
+                if (!seenInUnitByName.TryGetValue(fn.Name, out var earlier))
+                {
+                    seenInUnitByName[fn.Name] = [fn];
+                    continue;
+                }
+
+                string ownerDisplay = string.IsNullOrEmpty(entry.Namespace)
+                    ? $"file '{Path.GetFileName(unit.FilePath)}'"
+                    : $"namespace '{entry.Namespace}'";
+                OverloadResolver.CheckOverloadDuplicateAndShadowing(
+                    earlier,
+                    fn,
+                    ownerDisplay,
+                    this,
+                    scope,
+                    unitDiag,
+                    out _);
+                earlier.Add(fn);
+            }
+        }
+    }
+
+    private void RebuildFunctionMangleInfos()
+    {
+        _functionMangleInfos.Clear();
+
+        foreach (var list in _functionOverloadsMutable.Values)
+        {
+            if (list.Count <= 1)
+                continue;
+            for (int i = 0; i < list.Count; i++)
+                _functionMangleInfos[list[i]] = new FunctionMangleInfo(i);
+        }
+
+        foreach (var (ifaceKey, iface) in Interfaces)
+        {
+            var baseMethodNames = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var baseRef in iface.BaseInterfaces)
+            {
+                foreach (var baseMethod in GetAllInterfaceMethods(ResolveTypeRefName(baseRef)))
+                    baseMethodNames.Add(baseMethod.Name);
+            }
+
+            foreach (var group in iface.Members.OfType<MemberMethodDecl>().Select(m => m.Method).GroupBy(m => m.Name))
+            {
+                var methods = group.ToList();
+                bool hasBaseCollision = baseMethodNames.Contains(group.Key);
+                if (!hasBaseCollision && methods.Count <= 1)
+                    continue;
+
+                string? disambig = hasBaseCollision ? ifaceKey : null;
+                for (int i = 0; i < methods.Count; i++)
+                    _functionMangleInfos[methods[i]] = new FunctionMangleInfo(i, disambig);
+            }
+        }
+
+        foreach (var lib in Libraries.Values)
+        {
+            if (lib.InterfaceType is null)
+            {
+                foreach (var group in lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).GroupBy(m => m.Name))
+                {
+                    var methods = group.ToList();
+                    if (methods.Count <= 1)
+                        continue;
+                    for (int i = 0; i < methods.Count; i++)
+                        _functionMangleInfos[methods[i]] = new FunctionMangleInfo(i);
+                }
+                continue;
+            }
+
+            string ifaceKey = ResolveTypeRefName(lib.InterfaceType);
+            var ifaceMethods = GetAllInterfaceMethods(ifaceKey).ToList();
+            RegisterImplementingClassMangleInfos(
+                lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method),
+                ifaceMethods,
+                ifaceTarget: null);
+        }
+
+        foreach (var impl in Implementations.Values)
+        {
+            string ifaceKey = ResolveTypeRefName(impl.InterfaceType);
+            var ifaceTarget = ShardType.FromTypeRef(impl.InterfaceType, this);
+            var ifaceMethods = GetAllInterfaceMethods(ifaceKey).ToList();
+            RegisterImplementingClassMangleInfos(
+                impl.Members.OfType<MemberMethodDecl>().Select(m => m.Method),
+                ifaceMethods,
+                ifaceTarget);
+        }
+    }
+
+    private void RegisterImplementingClassMangleInfos(
+        IEnumerable<FunctionDecl> ownMethods,
+        List<FunctionDecl> ifaceMethods,
+        ShardType? ifaceTarget)
+    {
+        var ifaceNames = ifaceMethods.Select(m => m.Name).ToHashSet(StringComparer.Ordinal);
+        var extraByName = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
+
+        foreach (var m in ownMethods)
+        {
+            var matchedReq = ifaceMethods.FirstOrDefault(req => ifaceTarget is not null
+                ? OverloadResolver.MatchesInterfaceContractForTarget(m, req, ifaceTarget, this)
+                : OverloadResolver.MatchesInterfaceContract(m, req, null, this));
+            if (matchedReq is not null)
+            {
+                if (_functionMangleInfos.TryGetValue(matchedReq, out var info))
+                    _functionMangleInfos[m] = info;
+                continue;
+            }
+
+            if (!extraByName.TryGetValue(m.Name, out var extraList))
+            {
+                extraList = [];
+                extraByName[m.Name] = extraList;
+            }
+            extraList.Add(m);
+        }
+
+        foreach (var (name, extras) in extraByName)
+        {
+            if (!ifaceNames.Contains(name) && extras.Count <= 1)
+                continue;
+            for (int i = 0; i < extras.Count; i++)
+                _functionMangleInfos[extras[i]] = new FunctionMangleInfo(i, "__extra");
         }
     }
 
@@ -580,8 +822,22 @@ public sealed class SymbolTable : ISymbolTable
         return false;
     }
 
-    public IEnumerable<FunctionDecl> GetAllInterfaceMethods(string interfaceName) =>
-        GetAllInterfaceMembers(interfaceName, static m => (m as MemberMethodDecl)?.Method, static f => f.Name);
+    public IEnumerable<FunctionDecl> GetAllInterfaceMethods(string interfaceName)
+    {
+        var seenSignatures = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ifaceName in GetInterfaceClosure(interfaceName))
+        {
+            if (!Interfaces.TryGetValue(StripGenericArgs(ifaceName), out var iface))
+                continue;
+
+            foreach (var mm in iface.Members.OfType<MemberMethodDecl>())
+            {
+                string sigKey = OverloadResolver.BuildSignatureKey(mm.Method, this);
+                if (seenSignatures.Add(sigKey))
+                    yield return mm.Method;
+            }
+        }
+    }
 
     public IEnumerable<FieldDecl> GetAllInterfaceFields(string interfaceName) =>
         GetAllInterfaceMembers(interfaceName, static m => (m as MemberFieldDecl)?.Field, static f => f.Name);
@@ -591,9 +847,102 @@ public sealed class SymbolTable : ISymbolTable
         ?? FindDataField(typeName, fieldName);
 
     public FunctionDecl? FindMethod(string typeName, string methodName) =>
-        typeName == "string"
-            ? StringBuiltins.InstanceMethods.GetValueOrDefault(methodName)
-            : FindImplementationOrInterfaceMember(typeName, methodName, static m => (m as MemberMethodDecl)?.Method, static f => f.Name);
+        GetMethodOverloads(typeName, methodName).FirstOrDefault();
+
+    public IReadOnlyList<FunctionDecl> GetMethodOverloads(string typeName, string methodName)
+    {
+        if (typeName == "string")
+            return StringBuiltins.InstanceMethods.TryGetValue(methodName, out var sm) ? [sm] : [];
+
+        if (TryFindImplementation(typeName, out var impl) && impl is not null)
+        {
+            string ifaceKey = ResolveTypeRefName(impl.InterfaceType);
+            var ifaceTarget = ShardType.FromTypeRef(impl.InterfaceType, this);
+            var ifaceOverloads = GetAllInterfaceMethods(ifaceKey).Where(m => m.Name == methodName).ToList();
+            var ownMethods = impl.Members.OfType<MemberMethodDecl>().Select(m => m.Method).Where(m => m.Name == methodName).ToList();
+
+            var result = new List<FunctionDecl>();
+            var matchedOwn = new HashSet<FunctionDecl>(ReferenceEqualityComparer.Instance);
+            foreach (var req in ifaceOverloads)
+            {
+                var own = ownMethods.FirstOrDefault(m => OverloadResolver.MatchesInterfaceContractForTarget(m, req, ifaceTarget, this));
+                if (own is not null)
+                {
+                    matchedOwn.Add(own);
+                    result.Add(own);
+                }
+                else
+                {
+                    result.Add(req);
+                }
+            }
+
+            foreach (var extra in ownMethods)
+            {
+                if (!matchedOwn.Contains(extra))
+                    result.Add(extra);
+            }
+            return result;
+        }
+
+        return GetAllInterfaceMethods(typeName).Where(m => m.Name == methodName).ToList();
+    }
+
+    public IReadOnlyList<FunctionDecl> GetLibraryMethodOverloads(LibraryDecl lib, string methodName) =>
+        GetLibraryMethodOverloadsCore(lib, methodName, []);
+
+    private List<FunctionDecl> GetLibraryMethodOverloadsCore(LibraryDecl lib, string methodName, HashSet<string> visited)
+    {
+        if (!visited.Add(GetCanonicalKey(lib)))
+            return [];
+
+        var ownMethods = lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).Where(m => m.Name == methodName).ToList();
+        if (lib.InterfaceType is null)
+            return ownMethods;
+
+        string ifaceKey = ResolveTypeRefName(lib.InterfaceType);
+        var ifaceOverloads = GetAllInterfaceMethods(ifaceKey).Where(m => m.Name == methodName).ToList();
+        LibraryDecl? delegateLib = null;
+        if (lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is { } del)
+        {
+            if (GetResolvedExprSymbol(del.Target) is { } delKey && Libraries.TryGetValue(delKey, out var resolvedDel))
+                delegateLib = resolvedDel;
+            else if (del.Target is ImplRefExpr targetRef)
+                delegateLib = ((ISymbolTable)this).FindLibrary(targetRef.ImplName, ResolveTypeRefName(targetRef.InterfaceType));
+        }
+
+        var delOverloads = delegateLib is not null
+            ? GetLibraryMethodOverloadsCore(delegateLib, methodName, visited)
+            : [];
+
+        var result = new List<FunctionDecl>();
+        var matchedOwn = new HashSet<FunctionDecl>(ReferenceEqualityComparer.Instance);
+        foreach (var req in ifaceOverloads)
+        {
+            var own = ownMethods.FirstOrDefault(m => OverloadResolver.MatchesInterfaceContract(m, req, null, this));
+            if (own is not null)
+            {
+                matchedOwn.Add(own);
+                result.Add(own);
+            }
+            else if (delOverloads.FirstOrDefault(m => OverloadResolver.MatchesInterfaceContract(m, req, null, this)) is { } delMatch)
+            {
+                result.Add(delMatch);
+            }
+            else
+            {
+                result.Add(req);
+            }
+        }
+
+        foreach (var extra in ownMethods)
+        {
+            if (!matchedOwn.Contains(extra))
+                result.Add(extra);
+        }
+
+        return result;
+    }
 
     public string? ResolveMemberType(string typeName, string memberName)
     {

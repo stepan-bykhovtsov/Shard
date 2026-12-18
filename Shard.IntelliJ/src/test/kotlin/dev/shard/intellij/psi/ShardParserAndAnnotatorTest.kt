@@ -454,7 +454,12 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     fun testParsesLocalFunctionsAndTestNodes() {
         val code = """
-            test "Lists::add" {
+            import stl/testing/expectations
+
+            use Expect
+            use Fast:MathOps
+
+            test "List::add" {
                 test "add increases size" {
                     fun on(mut List<int> list) {
                         val oldSize = list.size()
@@ -463,7 +468,7 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                     fun sq(int x) -> int = x * x
 
                     test on([])
-                    test "named expr" on([1])
+                    test val y = 1
                     test "a" + "b"
                 }
             }

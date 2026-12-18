@@ -249,7 +249,8 @@ public sealed class ExpressionParser(
     private CallExpr ParseCallPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
     {
         tokens.Advance();
-        return new CallExpr(target, ParseCallArguments(tokens, statements));
+        var (args, argExprs) = ParseCallArgumentsWithSources(tokens, statements);
+        return new CallExpr(target, args) { ArgumentExpressions = argExprs };
     }
 
     private IndexExpr ParseIndexPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
@@ -335,10 +336,18 @@ public sealed class ExpressionParser(
 
     private CallExpr ParseTrailingLambdaPostfix(ITokenStream tokens, IStatementParser statements, Expr target)
     {
+        var firstToken = tokens.Peek();
         var lambda = ParseLambdaExpr(tokens, statements);
-        return target is CallExpr call
-            ? new CallExpr(call.Callee, [.. call.Arguments, lambda])
-            : new CallExpr(target, [lambda]);
+        var lastToken = tokens.Previous();
+        string lambdaSrc = ParsingHelpers.NormalizeTestSourceName(tokens.SliceSource(firstToken, lastToken));
+        if (target is CallExpr call)
+        {
+            IReadOnlyList<string>? argExprs = call.ArgumentExpressions is not null
+                ? [.. call.ArgumentExpressions, lambdaSrc]
+                : [.. call.Arguments.Select(_ => ""), lambdaSrc];
+            return new CallExpr(call.Callee, [.. call.Arguments, lambda]) { ArgumentExpressions = argExprs };
+        }
+        return new CallExpr(target, [lambda]) { ArgumentExpressions = [lambdaSrc] };
     }
 
     private Expr ParsePrimary(ITokenStream tokens, IStatementParser statements)
@@ -502,12 +511,24 @@ public sealed class ExpressionParser(
         return new ArrayLiteralExpr(elements);
     }
 
-    private List<Expr> ParseCallArguments(ITokenStream tokens, IStatementParser statements) =>
-        ParsingHelpers.ParseDelimitedSeparatedList(
+    private (List<Expr> Args, List<string> ArgExpressions) ParseCallArgumentsWithSources(ITokenStream tokens, IStatementParser statements)
+    {
+        var argExprs = new List<string>();
+        var args = ParsingHelpers.ParseDelimitedSeparatedList(
             tokens,
             TokenKind.RParen,
             "Expected ')'",
-            t => ParseExpression(t, statements));
+            t =>
+            {
+                t.SkipNewLines();
+                var firstToken = t.Peek();
+                var expr = ParseExpression(t, statements);
+                var lastToken = t.Previous();
+                argExprs.Add(ParsingHelpers.NormalizeTestSourceName(t.SliceSource(firstToken, lastToken)));
+                return expr;
+            });
+        return (args, argExprs);
+    }
 
     private List<(string Field, Expr Value)> ParseObjectInitializerFields(ITokenStream tokens, IStatementParser statements)
     {

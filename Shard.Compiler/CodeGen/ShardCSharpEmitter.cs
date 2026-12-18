@@ -165,7 +165,8 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 var m = mm.Method;
                 string mTypeParams = CSharpTypeMapper.FormatTypeParams(m.TypeParams);
                 string mConstraints = _typeMapper is CSharpTypeMapper mTm ? mTm.FormatTypeConstraints(m.TypeParams, symbols) : "";
-                sb.AppendLine($"    {_typeMapper.MapType(m.ReturnType, symbols)} {_typeMapper.EscapeIdentifier(m.Name)}{mTypeParams}({_typeMapper.FormatMethodParams(m, symbols)}){mConstraints};");
+                string csMethodName = _typeMapper is CSharpTypeMapper mTmName ? mTmName.GetEmittedMethodName(m, symbols) : _typeMapper.EscapeIdentifier(m.Name);
+                sb.AppendLine($"    {_typeMapper.MapType(m.ReturnType, symbols)} {csMethodName}{mTypeParams}({_typeMapper.FormatMethodParams(m, symbols)}){mConstraints};");
                 break;
 
             case MemberFieldDecl mf:
@@ -239,7 +240,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
             string resolvedIfaceName = symbols.ResolveTypeRefName(ifaceType);
             foreach (var ifaceMethod in symbols.GetAllInterfaceMethods(resolvedIfaceName))
             {
-                if (libScope.Methods.ContainsKey(ifaceMethod.Name))
+                if (methods.Any(m => OverloadResolver.MatchesInterfaceContract(m, ifaceMethod, null, symbols)))
                     continue;
 
                 string retType = _typeMapper.MapType(ifaceMethod.ReturnType, symbols);
@@ -247,9 +248,12 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(ifaceMethod.TypeParams, symbols) : "";
                 string methodParams = _typeMapper.FormatMethodParams(ifaceMethod, symbols);
                 string callArgs = CSharpTypeMapper.FormatMethodCallArgs(ifaceMethod, _typeMapper, symbols);
-                string targetCall = $"{targetLibCs}.{_typeMapper.EscapeIdentifier(ifaceMethod.Name)}{typeParams}({callArgs})";
+                string csIfaceMethodName = _typeMapper is CSharpTypeMapper tmMethodName
+                    ? tmMethodName.GetEmittedMethodName(ifaceMethod, symbols)
+                    : _typeMapper.EscapeIdentifier(ifaceMethod.Name);
+                string targetCall = $"{targetLibCs}.{csIfaceMethodName}{typeParams}({callArgs})";
                 string body = retType == "void" ? $"{targetCall};" : $"return {targetCall};";
-                sb.AppendLine($"    public static {retType} {_typeMapper.EscapeIdentifier(ifaceMethod.Name)}{typeParams}({methodParams}){constraints} {{ {body} }}");
+                sb.AppendLine($"    public static {retType} {csIfaceMethodName}{typeParams}({methodParams}){constraints} {{ {body} }}");
             }
         }
 
@@ -277,10 +281,26 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 EmitEntryPoint(sb, mainFn, symbols);
         }
 
-        foreach (var (fnKey, fn) in symbols.Functions)
+        if (symbols.FunctionOverloads.Count > 0)
         {
-            string csFnName = _typeMapper.MapFunctionName(fnKey);
-            _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
+            foreach (var (fnKey, overloads) in symbols.FunctionOverloads)
+            {
+                foreach (var fn in overloads)
+                {
+                    string csFnName = _typeMapper is CSharpTypeMapper tmFn
+                        ? tmFn.GetEmittedTopLevelFunctionName(fn, fnKey, symbols)
+                        : _typeMapper.MapFunctionName(fnKey);
+                    _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
+                }
+            }
+        }
+        else
+        {
+            foreach (var (fnKey, fn) in symbols.Functions)
+            {
+                string csFnName = _typeMapper.MapFunctionName(fnKey);
+                _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
+            }
         }
 
         sb.AppendLine("}");
@@ -288,6 +308,9 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
     private void EmitTestEntryPoint(StringBuilder sb, EmitterScope rootScope, ISymbolTable symbols, EmissionContext context)
     {
+        if (symbols.FindBuiltinInterfaceKey("TestRunner") is { } testRunnerKey)
+            rootScope.SetCapability(symbols, testRunnerKey, "__ShardTests.Runner");
+
         sb.AppendLine("    public static int Main(string[] args)");
         sb.AppendLine("    {");
         foreach (var registered in symbols.Tests)
@@ -321,7 +344,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         if (shortName == "Clock") return "new __RuntimeClock()";
 
         string capKey = ShardType.CapabilityKey(type, symbols);
-        if (symbols.UsedAmbientKeys.Contains(capKey))
+        if (symbols.UsedAmbientKeys.Contains(capKey) || shortName == "Compiler")
             return $"{AmbientCapabilities.DefaultSingletonClassName(capKey)}.Instance";
 
         throw new InvalidOperationException($"Unsupported entry-point parameter or capability type '{type.Name}' in main().");

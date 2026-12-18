@@ -20,6 +20,7 @@ public sealed record OrElseResolution(
     string? VariantName = null);
 
 public sealed record RegisteredTest(CompilationUnit Unit, TestDecl Decl);
+public sealed record FunctionMangleInfo(int OverloadIndex, string? DisambiguatingOwner = null);
 
 /// <summary>
 /// Global symbol registry and type-hierarchy query contract across all compilation units.
@@ -36,11 +37,15 @@ public interface ISymbolTable
     private static readonly IReadOnlySet<string> EmptyUsedAmbientKeys = new HashSet<string>();
     private static readonly IReadOnlyList<RegisteredTest> EmptyTests = [];
     private static readonly IReadOnlyDictionary<LocalFunctionStmt, string> EmptyLocalFunctionNames = new Dictionary<LocalFunctionStmt, string>();
+    private static readonly IReadOnlyDictionary<Expr, string> EmptyResolvedUsedLibraryKeys = new Dictionary<Expr, string>();
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<FunctionDecl>> EmptyFunctionOverloads = new Dictionary<string, IReadOnlyList<FunctionDecl>>();
+    private static readonly IReadOnlyDictionary<CallExpr, FunctionDecl> EmptyResolvedCallTargets = new Dictionary<CallExpr, FunctionDecl>();
 
     IReadOnlyDictionary<string, InterfaceDecl> Interfaces { get; }
     IReadOnlyDictionary<string, LibraryDecl> Libraries { get; }
     IReadOnlyDictionary<string, DataDecl> DataTypes { get; }
     IReadOnlyDictionary<string, FunctionDecl> Functions { get; }
+    IReadOnlyDictionary<string, IReadOnlyList<FunctionDecl>> FunctionOverloads => EmptyFunctionOverloads;
     IReadOnlyDictionary<string, ImplementationDecl> Implementations { get; }
     IReadOnlyDictionary<string, ErrorDecl> Errors => EmptyErrors;
     IReadOnlyDictionary<Expr, ShardType> ExprTypes => EmptyExprTypes;
@@ -52,6 +57,7 @@ public interface ISymbolTable
     IReadOnlySet<string> UsedAmbientKeys => EmptyUsedAmbientKeys;
     IReadOnlyList<RegisteredTest> Tests => EmptyTests;
     IReadOnlyDictionary<LocalFunctionStmt, string> LocalFunctionNames => EmptyLocalFunctionNames;
+    IReadOnlyDictionary<CallExpr, FunctionDecl> ResolvedCallTargets => EmptyResolvedCallTargets;
 
     /// <summary>
     /// Registers all top-level declarations from <paramref name="unit"/> into the symbol table.
@@ -111,6 +117,24 @@ public interface ISymbolTable
     /// Resolves a method named <paramref name="methodName"/> on implementation or interface hierarchy <paramref name="typeName"/>.
     /// </summary>
     FunctionDecl? FindMethod(string typeName, string methodName);
+
+    IReadOnlyList<FunctionDecl> GetFunctionOverloads(string canonicalKey) =>
+        FunctionOverloads.TryGetValue(canonicalKey, out var overloads)
+            ? overloads
+            : Functions.TryGetValue(canonicalKey, out var single)
+                ? [single]
+                : [];
+
+    IReadOnlyList<FunctionDecl> GetMethodOverloads(string typeName, string methodName) =>
+        FindMethod(typeName, methodName) is { } single ? [single] : [];
+
+    IReadOnlyList<FunctionDecl> GetLibraryMethodOverloads(LibraryDecl lib, string methodName) =>
+        FindLibraryMethod(lib, methodName) is { } single ? [single] : [];
+
+    FunctionDecl? GetResolvedCallTarget(CallExpr call) => ResolvedCallTargets.GetValueOrDefault(call);
+
+    FunctionMangleInfo? GetFunctionMangleInfo(FunctionDecl fn) => null;
+    string? GetLocalFunctionCsName(FunctionDecl fn) => null;
 
     LibraryDecl? FindLibrary(string name, string? interfaceName = null) =>
         interfaceName is not null
@@ -180,6 +204,7 @@ public interface ISymbolTable
         _ => ""
     };
     string? GetResolvedExprSymbol(Expr expr) => null;
+    string? GetResolvedUsedLibraryKey(Expr expr) => null;
     bool IsRawArrayName(string name) => name is "RawArray" or "stl/collections#RawArray";
     bool IsRawArraysName(string name) => name is "RawArrays" or "stl/collections#RawArrays";
     bool IsStringLibraryName(string name) => name is "String" or "stl/string#String";
@@ -191,6 +216,12 @@ public interface ISymbolTable
         string sysKey = $"stl/system#{shortName}";
         if (Interfaces.ContainsKey(sysKey))
             return sysKey;
+        string reflectionKey = $"stl/reflection#{shortName}";
+        if (Interfaces.ContainsKey(reflectionKey))
+            return reflectionKey;
+        string testKey = $"stl/testing#{shortName}";
+        if (Interfaces.ContainsKey(testKey))
+            return testKey;
         return Interfaces.ContainsKey(shortName) ? shortName : null;
     }
 

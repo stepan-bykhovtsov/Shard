@@ -13,18 +13,23 @@ internal static class CapabilityValidation
         string unknownError,
         IDiagnosticSink diagnostics)
     {
+        if (symbols.Interfaces.TryGetValue(interfaceName, out var iface))
+        {
+            if (iface.IsLibrary)
+            {
+                diagnostics.Error(libraryError);
+                return false;
+            }
+            return true;
+        }
+
         if (symbols.IsLibrary(interfaceName))
         {
             diagnostics.Error(libraryError);
             return false;
         }
 
-        if (!symbols.Interfaces.ContainsKey(interfaceName))
-        {
-            diagnostics.Error(unknownError);
-            return false;
-        }
-
-        return true;
+        diagnostics.Error(unknownError);
+        return false;
     }
 }

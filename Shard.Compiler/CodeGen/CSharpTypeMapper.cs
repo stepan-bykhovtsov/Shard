@@ -21,24 +21,25 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public static string GetParameterName(Parameter parameter, int index) =>
         parameter.Name ?? $"arg{index}";
 
+    public static string SanitizeCapabilityKey(string raw) => raw
+        .Replace("_", "__")
+        .Replace("/", "_s_")
+        .Replace("#", "_h_")
+        .Replace(":", "_c_")
+        .Replace("<", "_")
+        .Replace(">", "")
+        .Replace(", ", "_")
+        .Replace(",", "_")
+        .Replace("?", "_null")
+        .Replace("(", "_")
+        .Replace(")", "_")
+        .Replace(" -> ", "_to_")
+        .Replace(" ", "_");
+
     public static string GetCapabilityParamName(CapabilityRequirement capability, ISymbolTable? symbols = null)
     {
         string raw = ShardType.CapabilityKey(capability.Type, symbols);
-        string sanitized = raw
-            .Replace("_", "__")
-            .Replace("/", "_s_")
-            .Replace("#", "_h_")
-            .Replace(":", "_c_")
-            .Replace("<", "_")
-            .Replace(">", "")
-            .Replace(", ", "_")
-            .Replace(",", "_")
-            .Replace("?", "_null")
-            .Replace("(", "_")
-            .Replace(")", "_")
-            .Replace(" -> ", "_to_")
-            .Replace(" ", "_");
-        return capability.Alias ?? $"__with_{sanitized}";
+        return capability.Alias ?? $"__with_{SanitizeCapabilityKey(raw)}";
     }
 
     public static string FormatTypeParams(IReadOnlyList<TypeParameter>? typeParams) =>
@@ -70,6 +71,26 @@ public sealed class CSharpTypeMapper : ITypeMapper
 
     public string MapFunctionName(string canonicalName) =>
         MapCanonicalIdentifier(canonicalName);
+
+    public string GetEmittedTopLevelFunctionName(FunctionDecl fn, string canonicalFnKey, ISymbolTable symbols) =>
+        ApplyMangleInfo(MapFunctionName(canonicalFnKey), symbols.GetFunctionMangleInfo(fn));
+
+    public string GetEmittedMethodName(FunctionDecl fn, ISymbolTable symbols)
+    {
+        if (symbols.GetLocalFunctionCsName(fn) is { } localCs)
+            return localCs;
+        return ApplyMangleInfo(EscapeIdentifier(fn.Name), symbols.GetFunctionMangleInfo(fn));
+    }
+
+    private static string ApplyMangleInfo(string baseName, FunctionMangleInfo? mangle)
+    {
+        if (mangle is null)
+            return baseName;
+        string raw = baseName.StartsWith('@') ? baseName[1..] : baseName;
+        return mangle.DisambiguatingOwner is { } owner
+            ? $"{raw}__{MangleImplPart(owner)}__ov{mangle.OverloadIndex}"
+            : $"{raw}__ov{mangle.OverloadIndex}";
+    }
 
     private string MapCanonicalIdentifier(string name)
     {
@@ -105,7 +126,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public string GetLibraryClassName(LibraryDecl lib) =>
         lib.InterfaceType is not null
             ? $"__Lib_{MangleImplPart(lib.Name)}_{MangleImplPart(lib.InterfaceType.Name)}"
-            : MapCanonicalIdentifier(lib.Name);
+            : $"__Lib_{MangleImplPart(lib.Name)}";
 
     public string GetLibraryClassName(LibraryDecl lib, ISymbolTable symbols)
     {
@@ -113,7 +134,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
         if (SymbolTable.TryParseImplKey(canonical, out var key))
             return $"__Lib_{MangleImplPart(key.ImplName)}_{MangleImplPart(key.IfaceName)}";
         if (!string.IsNullOrEmpty(canonical))
-            return MapCanonicalIdentifier(canonical);
+            return $"__Lib_{MangleImplPart(canonical)}";
         return GetLibraryClassName(lib);
     }
 

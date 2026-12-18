@@ -29,6 +29,9 @@ public sealed class DeclarationParser(
         if (tokens.Check(TokenKind.KwTest))
             return new TestDecl(statementParser.ParseTestNode(tokens));
 
+        if (tokens.Check(TokenKind.KwUse))
+            return ParseTopLevelUseDecl(tokens);
+
         if (tokens.Check(TokenKind.KwImport))
             throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek());
 
@@ -36,6 +39,16 @@ public sealed class DeclarationParser(
             return ParseImplementationDecl(tokens);
 
         throw new ParseException("Expected top-level declaration", tokens.Peek());
+    }
+
+    private TopLevelUseDecl ParseTopLevelUseDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwUse, "Expected 'use'");
+        var target = exprParser.ParseExpression(tokens, statementParser, allowTrailingLambda: false);
+        if (tokens.Check(TokenKind.LBrace))
+            throw new ParseException("Anonymous implementation blocks are not allowed in top-level 'use'; specify a library name", tokens.Peek());
+        tokens.ExpectEndOfStatement();
+        return new TopLevelUseDecl(target);
     }
 
     private static bool IsImplementationDeclStart(ITokenStream tokens)

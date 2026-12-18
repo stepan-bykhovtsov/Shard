@@ -18,9 +18,9 @@ interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K> {
 HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
     var _size = 0
     var _used = 0
-    mut var RawArray<K?> _keys = RawArrays::alloc<K>(8)
-    mut var RawArray<V?> _values = RawArrays::alloc<V>(8)
-    mut var RawArray<int> _states = RawArrays::filled<int>(8, 0)
+    mut var RawArray<K?> _keys = RawArray::alloc<K>(8)
+    mut var RawArray<V?> _values = RawArray::alloc<V>(8)
+    mut var RawArray<int> _states = RawArray::filled<int>(8, 0)
 
     fun size() -> int = _size
     fun isEmpty() -> bool = _size == 0
@@ -52,9 +52,9 @@ HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
         val oldValues = _values
         val oldStates = _states
 
-        _keys = RawArrays::alloc<K>(newCap)
-        _values = RawArrays::alloc<V>(newCap)
-        _states = RawArrays::filled<int>(newCap, 0)
+        _keys = RawArray::alloc<K>(newCap)
+        _values = RawArray::alloc<V>(newCap)
+        _states = RawArray::filled<int>(newCap, 0)
         _size = 0
         _used = 0
 
@@ -243,6 +243,6 @@ HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
     }
 }
 
-library Maps {
+library Map {
     fun empty<K, V>() with Hash<K>, Eq<K> -> mut Map<K, V> = HashMap<K, V>:Map<K, V>()
 }

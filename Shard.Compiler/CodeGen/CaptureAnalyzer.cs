@@ -60,9 +60,11 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
 
             if (outerLocals.TryGetValue(id, out var binding))
                 captured.Add(new CapturedVar(id, binding.TypeName, binding.CsExpression, $"__cap_local_{typeMapper.EscapeIdentifier(id)}", binding.FullType));
-            else if (outerScope.FindProvider(id) is { } cap && !cap.CsVar.StartsWith("__Default_", StringComparison.Ordinal))
+            else if (outerScope.FindProvider(id) is { } cap
+                && !cap.CsVar.StartsWith("__Default_", StringComparison.Ordinal)
+                && cap.CsVar != "__ShardTests.Runner")
             {
-                string sanitized = id.Replace("<", "_").Replace(">", "").Replace(", ", "_").Replace(",", "_").Replace("?", "_null").Replace(" ", "_");
+                string sanitized = CSharpTypeMapper.SanitizeCapabilityKey(id);
                 captured.Add(new CapturedVar(id, id, cap.CsVar, $"__cap_ctx_{sanitized}"));
             }
         }

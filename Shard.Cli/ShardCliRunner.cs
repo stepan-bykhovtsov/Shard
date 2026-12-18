@@ -114,6 +114,7 @@ public static class ShardCliRunner
         {
             string root = IsUnderDirectory(baseDir, fullTarget) ? baseDir : fullTarget;
             var files = Directory.GetFiles(fullTarget, "*.shard", SearchOption.AllDirectories)
+                .Where(p => !IsInBuildArtifactDirectory(root, p))
                 .Where(p => includeTests || !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase));
             foreach (var p in files)
             {
@@ -122,6 +123,22 @@ public static class ShardCliRunner
             return true;
         }
 
+        return false;
+    }
+
+    private static bool IsInBuildArtifactDirectory(string root, string filePath)
+    {
+        string rel = Path.GetRelativePath(Path.GetFullPath(root), Path.GetFullPath(filePath));
+        var parts = rel.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            if (parts[i].Equals("bin", StringComparison.OrdinalIgnoreCase)
+                || parts[i].Equals("obj", StringComparison.OrdinalIgnoreCase)
+                || parts[i].Equals(".git", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -312,7 +329,9 @@ public static class ShardCliRunner
         {
             UseShellExecute = false,
             RedirectStandardOutput = redirect,
-            RedirectStandardError = redirect
+            RedirectStandardError = redirect,
+            StandardOutputEncoding = redirect ? System.Text.Encoding.UTF8 : null,
+            StandardErrorEncoding = redirect ? System.Text.Encoding.UTF8 : null
         };
 
         using var proc = Process.Start(psi);

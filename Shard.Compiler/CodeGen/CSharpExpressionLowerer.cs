@@ -45,8 +45,21 @@ internal sealed class CSharpExpressionLowerer(
         PostfixUnaryExpr post => LowerPostfixUnary(post, preamble, scope, symbols, context, indent),
         AsExpr asExpr => LowerAsExpr(asExpr, preamble, scope, symbols, context, indent),
         IsExpr isExpr => LowerIsExpr(isExpr, preamble, scope, symbols, context, indent),
+        ArrayLiteralExpr arr => LowerArrayLiteral(arr, preamble, scope, symbols, context, indent),
         _ => new LoweredExpr(exprEmitter.Emit(expr, scope, symbols))
     };
+
+    private LoweredExpr LowerArrayLiteral(
+        ArrayLiteralExpr arr,
+        StringBuilder preamble,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        var elemExprs = arr.Elements.Select(e => Lower(e, preamble, scope, symbols, context, indent).CsExpr).ToList();
+        return new LoweredExpr(exprEmitter.EmitArrayLiteralWithArgs(arr, elemExprs, symbols));
+    }
 
     public void EmitReturn(
         Expr? value,

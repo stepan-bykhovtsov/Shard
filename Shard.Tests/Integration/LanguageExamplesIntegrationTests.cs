@@ -905,7 +905,7 @@ public sealed class LanguageExamplesIntegrationTests
                 use sys.console
                 val n = String::parseInt("42") ?: 0
                 val text = String::fromInt(n)
-                mut val parts = RawArrays::filled(2, "a")
+                mut val parts = RawArray::filled(2, "a")
                 parts.set(1, "b")
                 val joined = String::join(", ", parts)
                 Console.writeLine(text)
@@ -1003,17 +1003,17 @@ public sealed class LanguageExamplesIntegrationTests
             fun main(System sys) -> void {
                 use sys.console
 
-                mut val nums = RawArrays::alloc<int>(3)
+                mut val nums = RawArray::alloc<int>(3)
                 nums.set(0, 10)
                 nums.set(2, 30)
                 val n0 = nums.get(0) ?: -1
                 val n1IsNull = nums.get(1) is null
                 val n2 = nums.get(2) ?: -1
 
-                mut val src = RawArrays::filled(2, "ok")
-                mut val dst = RawArrays::filled<string>(3, "init")
+                mut val src = RawArray::filled(2, "ok")
+                mut val dst = RawArray::filled<string>(3, "init")
                 val roSrc = src
-                RawArrays::copy(roSrc, 0, dst, 1, 2)
+                RawArray::copy(roSrc, 0, dst, 1, 2)
 
                 ConsoleOutput.writeLine("{nums.length()}:{n0}:{n1IsNull}:{n2}")
                 ConsoleOutput.writeLine("{dst.length()}:{dst.get(0)}:{dst.get(1)}:{dst.get(2)}")
@@ -1146,5 +1146,447 @@ public sealed class LanguageExamplesIntegrationTests
 
         string output = ShardTestHarness.CompileAndRunMain(source, includeStl: false);
         Assert.Equal("hi-from-lambda\n4:12:7:7:15:15:n=9:14:8:9\n", output);
+    }
+
+    [Fact]
+    public void SameNamedInterfaceAndLibrary_DisambiguatedByOperator_And_ListOf_WithArrayLiterals_WorkEndToEnd()
+    {
+        const string source = """
+            interface Greeter {
+                fun greet(string target) -> string
+            }
+
+            library Greeter {
+                fun hello(string target) -> string = "lib:{target}"
+            }
+
+            DiGreeter:Greeter(string prefix) {
+                fun greet(string target) -> string = "{prefix}:{target}"
+            }
+
+            fun callDi() with Greeter -> string = Greeter.greet("world")
+
+            fun acceptList(mut List<int> list) -> int {
+                list.add(99)
+                return list.size()
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                use DiGreeter:Greeter("di")
+
+                val fromDi = Greeter.greet("shard")
+                val fromWith = callDi()
+                val fromLib = Greeter::hello("shard")
+
+                mut val emptyFromExpected = List::of<int>([])
+                mut val nums = List::of([10, 20, 30])
+                nums.add(40)
+                val emptyCount = acceptList(List::of([]))
+                val filledCount = acceptList(List::of([1, 2]))
+
+                RawArray<string> roArr = ["a", "b"]
+                RawArray<int> emptyArr = []
+
+                Console.writeLine("{fromDi}|{fromWith}|{fromLib}")
+                Console.writeLine("{emptyFromExpected.size()}:{nums.size()}:{nums[0]}:{nums[3]}:{emptyCount}:{filledCount}")
+                Console.writeLine("{roArr.length()}:{roArr.get(1)}:{emptyArr.length()}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("di:shard|di:world|lib:shard\n0:4:10:40:1:3\n2:b:0\n", output);
+
+        var bad = ShardTestHarness.CompileSingle("""
+            interface OnlyIface { fun ping() -> int }
+            fun bad() -> void {
+                val x = []
+                val y = [1, "str"]
+                val z = OnlyIface::ping()
+            }
+            """);
+        var errors = bad.Diagnostics.Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error).Select(d => d.Message).ToList();
+        Assert.Contains(errors, m => m.Contains("empty array literal"));
+        Assert.Contains(errors, m => m.Contains("Incompatible element types"));
+        Assert.Contains(errors, m => m.Contains("Unknown library 'OnlyIface'"));
+    }
+
+    [Fact]
+    public void AmbientCompilerCapability_ArgumentNamesExpressionsAndLexicalOverrides_WorkEndToEnd()
+    {
+        const string source = """
+            data Box {
+                int value
+            }
+
+            interface Inspector {
+                fun inspect(int a, int b) -> string
+            }
+
+            DefaultInspector:Inspector {
+                fun inspect(int a, int b) -> string {
+                    return "{Compiler.getMyArgumentName(0)}={Compiler.getMyArgumentExpression(0)}|{Compiler.getMyArgumentName(1)}={Compiler.getMyArgumentExpression(1)}|oob={Compiler.getMyArgumentExpression(5)}"
+                }
+            }
+
+            fun inner(int v) -> string = Compiler.getMyArgumentExpression(0)
+
+            fun outer(string s) -> string {
+                val myExpr = Compiler.getMyArgumentExpression(0)
+                val empty = noArgs()
+                return "{myExpr}/{empty}"
+            }
+
+            fun noArgs() -> string = Compiler.getMyArgumentExpression(0)
+
+            fun callWithCompiler(int x) with Compiler -> string = Compiler.getMyArgumentExpression(0)
+
+            fun main(System sys) -> void {
+                use sys.console
+                val count = 7
+                val b = Box::{ value = 10 }
+                val insp = DefaultInspector:Inspector()
+
+                val r1 = insp.inspect(count, b.value + 1)
+                val r2 = insp.inspect(b.value, count)
+                val r3 = outer(inner(1 + 2))
+
+                var string overridden = ""
+                var string ambientKept = ""
+                {
+                    use Compiler {
+                        fun getMyArgumentName(int argumentNo) -> string = "custom-name"
+                        fun getMyArgumentExpression(int argumentNo) -> string = "custom-expr"
+                    }
+                    overridden = callWithCompiler(123)
+                    ambientKept = inner(456)
+                }
+
+                Console.writeLine(r1)
+                Console.writeLine(r2)
+                Console.writeLine(r3)
+                Console.writeLine("{overridden}|{ambientKept}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal(
+            "count=count|=b.value + 1|oob=\n" +
+            "value=b.value|count=count|oob=\n" +
+            "inner(1 + 2)/\n" +
+            "custom-expr|456\n",
+            output);
+
+        var revoked = ShardTestHarness.CompileSingle("""
+            fun bad() -> string {
+                revoke Compiler
+                return Compiler.getMyArgumentExpression(0)
+            }
+            """);
+        Assert.Contains(revoked.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error && d.Message.Contains("Compiler"));
+    }
+
+    [Fact]
+    public void TopLevelUseLibrary_And_ImplLibrary_AllowUnqualifiedCallsScopedToFile()
+    {
+        var files = new Shard.Compiler.Pipeline.SourceFile[]
+        {
+            new("math/ops.shard", """
+                library interface MathOps {
+                    fun add(int a, int b) -> int
+                    fun mul(int a, int b) -> int
+                }
+
+                library Base:MathOps {
+                    fun add(int a, int b) -> int = a + b
+                    fun mul(int a, int b) -> int = a * b
+                }
+
+                library Fast:MathOps {
+                    by Base:MathOps
+                    fun mul(int a, int b) -> int = a * b + 1
+                }
+                """),
+            new("app/helper.shard", """
+                import stl/collections
+                import math/ops
+                use List
+                use Base:MathOps
+
+                fun helperCalc() -> int {
+                    val emptyList = empty<int>()
+                    return mul(3, 4) + emptyList.size()
+                }
+                """),
+            new("app/main.shard", """
+                import stl/system/*
+                import stl/collections
+                import stl/string
+                import math/ops
+                import app/helper
+
+                use List
+                use String
+                use Fast:MathOps
+
+                fun main(System sys) -> void {
+                    use sys.console
+                    mut val xs = of([10, 20])
+                    val ys = List::empty<int>()
+                    val s = fromInt(mul(3, 4) + add(1, 2))
+                    Console.writeLine("{xs.size()}:{ys.size()}:{s}:{helperCalc()}")
+                }
+                """)
+        };
+
+        string output = ShardTestHarness.CompileAndRunProject(files);
+        Assert.Equal("2:0:16:12\n", output);
+
+        var badProject = ShardTestHarness.CompileProject(
+        [
+            new("math/ops.shard", """
+                library interface MathOps { fun add(int a, int b) -> int }
+                library Fast:MathOps { fun add(int a, int b) -> int = a + b }
+                """),
+            new("a.shard", """
+                library A { fun dup() -> int = 1 }
+                library B { fun dup() -> int = 2 }
+                """),
+            new("main.shard", """
+                import stl/collections
+                import math/ops
+                import a
+
+                use List
+                use Set
+                use MathOps
+                use MissingLib
+                use A
+                use B
+
+                fun main() -> void {
+                    val x = empty<int>()
+                    val y = dup()
+                }
+                """)
+        ]);
+        var errors = badProject.Diagnostics
+            .Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error)
+            .Select(d => d.Message)
+            .ToList();
+        Assert.Contains(errors, m => m.Contains("Cannot 'use' library interface 'MathOps' directly at top level"));
+        Assert.Contains(errors, m => m.Contains("Unknown library 'MissingLib'"));
+        Assert.Contains(errors, m => m.Contains("Ambiguous library function 'empty'"));
+        Assert.Contains(errors, m => m.Contains("Ambiguous library function 'dup'"));
+    }
+
+    [Fact]
+    public void OverloadResolution_TopDownOrder_LibraryInterfacePriority_Mangling_And_DeferredArgs()
+    {
+        var files = new Shard.Compiler.Pipeline.SourceFile[]
+        {
+            new("overloads.shard", """
+                import stl/system/*
+                import stl/collections
+                import stl/reflection
+
+                interface TagA { fun tagA() -> string }
+                interface TagB { fun tagB() -> string }
+                OnlyA:TagA { fun tagA() -> string = "A" }
+                OnlyB:TagB { fun tagB() -> string = "B" }
+
+                interface Formatter {
+                    fun fmt(mut List<int> xs) -> string
+                    fun fmt(List<int> xs) -> string
+                    fun fmt(int? x) -> string
+                }
+                interface DerivedFormatter : Formatter {
+                    fun fmt(string s) -> string
+                    fun fmt<T: TagA>(T v) -> string
+                    fun fmt<T: TagB>(T v) -> string
+                }
+                Default:DerivedFormatter {
+                    fun fmt(string s) -> string = "str:{s}"
+                    fun fmt<T: TagA>(T v) -> string = "tagA:{v.tagA()}"
+                    fun fmt<T: TagB>(T v) -> string = "tagB:{v.tagB()}"
+                    fun fmt(int? x) -> string = "nullint"
+                    fun fmt(List<int> xs) -> string = "ro:{xs.size()}"
+                    fun fmt(mut List<int> xs) -> string = "mut:{xs.size()}"
+                }
+
+                // Library interface defines overload priority (even when implementation reverses declaration order or delegates)
+                library interface SmartPrinter {
+                    fun show(int x) -> string
+                    fun show<T>(T x) with Display<T> -> string
+                }
+                library Base:SmartPrinter {
+                    fun show<T>(T x) with Display<T> -> string = "generic:{x}"
+                    fun show(int x) -> string = "int:{x}"
+                }
+                library Custom:SmartPrinter {
+                    by Base:SmartPrinter
+                    fun show(int x) -> string = "custom-int:{x}"
+                }
+
+                library ExpectDsl {
+                    fun check<V, T: Collection<V>>(T col) with Display<V> -> string = "coll:{Compiler.getMyArgumentExpression(0)}:{col.size()}"
+                    fun check<T>(T val_) with Display<T> -> string = "gen:{Compiler.getMyArgumentExpression(0)}:{val_}"
+                }
+
+                library DisjointA { fun pick(int x) -> string = "A:{x}" }
+                library DisjointB { fun pick(string s) -> string = "B:{s}" }
+
+                use ExpectDsl
+                use DisjointA
+                use DisjointB
+
+                // Top-level overloads with same erased C# arity (mut vs readonly, different constraints, T vs T?)
+                fun describe<T: TagA>(T x) -> string = "topA:{x.tagA()}"
+                fun describe<T: TagB>(T x) -> string = "topB:{x.tagB()}"
+                fun describe(mut List<int> xs) -> string = "topMut"
+                fun describe(List<int> xs) -> string = "topRo"
+
+                fun applyDeferred(int x) -> string = "d-int:{x}"
+                fun applyDeferred(RawArray<int> arr) -> string = "d-arr:{arr.length()}"
+                fun applyDeferred((int) -> int f) -> string = "d-fn:{f(10)}"
+
+                fun main(System sys) -> void {
+                    use sys.console
+
+                    mut val mList = List::of([1, 2])
+                    val List<int> roList = List::of([3, 4, 5])
+                    val a = OnlyA:TagA()
+                    val b = OnlyB:TagB()
+
+                    // Local function overloads
+                    fun localFn(int x) -> string = "loc-int:{x}"
+                    fun localFn(string s) -> string = "loc-str:{s}"
+
+                    // Top-down matching on top-level & local overloads
+                    Console.writeLine("{describe(a)}|{describe(b)}|{describe(mList)}|{describe(roList)}")
+                    Console.writeLine("{localFn(7)}|{localFn("ok")}")
+
+                    // Library interface priority & `by` delegation
+                    select Base:SmartPrinter
+                    val baseRes = "{SmartPrinter::show(5)}|{SmartPrinter::show("hi")}"
+                    val customRes = "{Custom:SmartPrinter::show(5)}|{Custom:SmartPrinter::show("hi")}"
+                    Console.writeLine("{baseRes}|{customRes}")
+
+                    // Inherited + overloaded interface & anonymous use override
+                    val DerivedFormatter df = Default:DerivedFormatter()
+                    Console.writeLine("{df.fmt(mList)}|{df.fmt(roList)}|{df.fmt(null)}|{df.fmt("z")}|{df.fmt(a)}|{df.fmt(b)}")
+
+                    use Formatter {
+                        fun fmt(mut List<int> xs) -> string = "anon-mut"
+                        fun fmt(List<int> xs) -> string = "anon-ro"
+                        fun fmt(int? x) -> string = "anon-null"
+                    }
+                    Console.writeLine("{Formatter.fmt(mList)}|{Formatter.fmt(roList)}")
+
+                    // Auto-inferred V from T: Collection<V> in overloaded ExpectDsl.check
+                    Console.writeLine("{check(mList)}|{check(42)}")
+
+                    // Disjoint overloads across multiple top-level `use` libraries
+                    Console.writeLine("{pick(9)}|{pick("hey")}")
+
+                    // Deferred args (`[]` and lambda) picking matching overload
+                    Console.writeLine("{applyDeferred([])}|{applyDeferred({ x -> x + 1 })}")
+                }
+                """)
+        };
+
+        string output = ShardTestHarness.CompileAndRunProject(files);
+        Assert.Equal(
+            "topA:A|topB:B|topMut|topRo\n" +
+            "loc-int:7|loc-str:ok\n" +
+            "int:5|generic:hi|custom-int:5|generic:hi\n" +
+            "mut:2|ro:3|nullint|str:z|tagA:A|tagB:B\n" +
+            "anon-mut|anon-ro\n" +
+            "coll:mList:2|gen:42:42\n" +
+            "A:9|B:hey\n" +
+            "d-arr:0|d-fn:11\n",
+            output);
+    }
+
+    [Fact]
+    public void OverloadResolution_ConstraintInference_Diamond_OuterTypeParam_And_Diagnostics()
+    {
+        // 1. Constraint inference through outer constrained type param & diamond inheritance
+        string okOutput = ShardTestHarness.CompileAndRunMain("""
+            interface Wrapper<V> {
+                fun unwrap() -> V
+            }
+            interface LeftWrap<V> : Wrapper<V> {}
+            interface RightWrap<V> : Wrapper<V> {}
+            interface Diamond<V> : LeftWrap<V>, RightWrap<V> {}
+            Box<V>:Diamond<V>(V item) {
+                fun unwrap() -> V = item
+            }
+
+            fun extract<V, T: Wrapper<V>>(T w) with Display<V> -> string = "v={w.unwrap()}"
+
+            fun forward<L: List<int>>(L xs) -> string {
+                return extractCollectionSize(xs)
+            }
+            fun extractCollectionSize<V, T: Collection<V>>(T col) with Display<V> -> string = "len={col.size()}"
+
+            fun main(System sys) -> void {
+                use sys.console
+                val Diamond<string> d = Box<string>:Diamond<string>("diamond")
+                val xs = List::of([10, 20, 30])
+                Console.writeLine("{extract(d)}|{forward(xs)}")
+            }
+            """);
+        Assert.Equal("v=diamond|len=3\n", okOutput);
+
+        // 2. Duplicate signature error, shadowing warnings, cross-file error, and missing overload error
+        var diagResult = ShardTestHarness.CompileProject(
+        [
+            new("a.shard", """
+                fun crossFile(int x) -> int = x
+
+                fun dup(int x) -> int = x
+                fun dup(int y) -> int = y + 1
+
+                fun shadowed<T>(T x) -> int = 1
+                fun shadowed(int x) -> int = 2
+
+                library Lib {
+                    fun m(int? x) -> int = 1
+                    fun m(int x) -> int = 2
+                }
+
+                interface Iface {
+                    fun f(mut List<int> xs) -> int
+                    fun f(List<int> xs) -> int
+                }
+
+                fun badCall() -> void {
+                    dup(1)
+                    Lib::m(1)
+                    crossFile(1)
+                    val x = dup("bad", true)
+                }
+                """),
+            new("b.shard", """
+                fun crossFile(string s) -> int = 0
+                """)
+        ]);
+
+        var errors = diagResult.Diagnostics
+            .Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error)
+            .Select(d => d.Message)
+            .ToList();
+        var warnings = diagResult.Diagnostics
+            .Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Warning)
+            .Select(d => d.Message)
+            .ToList();
+
+        Assert.Contains(errors, m => m.Contains("Duplicate overload 'dup(int)'"));
+        Assert.Contains(errors, m => m.Contains("Duplicate function 'crossFile'"));
+        Assert.Contains(errors, m => m.Contains("No matching overload for 'dup'"));
+        Assert.Contains(warnings, m => m.Contains("shadowed") && m.Contains("shadowed(int)"));
+        Assert.Contains(warnings, m => m.Contains("shadowed") && m.Contains("m(int)"));
+        Assert.DoesNotContain(warnings, m => m.Contains("f(List<int>)"));
     }
 }

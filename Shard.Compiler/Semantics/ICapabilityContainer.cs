@@ -4,11 +4,12 @@ namespace Shard.Compiler.Semantics;
 /// Represents an active capability binding inside a lexical <see cref="ICapabilityContainer"/>.
 /// Tracks whether the binding was ever read in its defining block so redundant <c>use</c> directives can be warned.
 /// </summary>
-public sealed class CapabilityEntry(string key, IReadOnlySet<string> parts, bool isMutable = false)
+public sealed class CapabilityEntry(string key, IReadOnlySet<string> parts, bool isMutable = false, bool isImplicit = false)
 {
     public string Key { get; } = key;
     public IReadOnlySet<string> Parts { get; } = parts;
     public bool IsMutable { get; } = isMutable;
+    public bool IsImplicit { get; } = isImplicit;
     public bool WasRead { get; set; }
 }
 
@@ -24,6 +25,12 @@ public interface ICapabilityContainer
     /// marking inherited entries as declared in an outer block. Mutations to the child do not affect the parent.
     /// </summary>
     ICapabilityContainer Fork();
+
+    /// <summary>
+    /// Creates a child snapshot across an immutable boundary (such as a <c>test</c> block)
+    /// where all inherited capabilities are projected to read-only.
+    /// </summary>
+    ICapabilityContainer ForkReadOnly() => Fork();
 
     /// <summary>
     /// Searches active entries for one whose interface closure contains <paramref name="interfaceName"/>.
@@ -54,6 +61,12 @@ public interface ICapabilityContainer
     /// Seeds a built-in ambient capability in the root scope without marking it as declared in the current block.
     /// </summary>
     void SeedAmbient(ISymbolTable symbols, string keyInterface) { }
+
+    /// <summary>
+    /// Seeds the built-in mutable <c>TestRunner</c> capability inside a <c>test</c> scope
+    /// unless an explicit user implementation or revocation already covers it.
+    /// </summary>
+    void SeedTestRunner(ISymbolTable symbols) { }
 
     /// <summary>
     /// Revokes <paramref name="keyInterface"/> from the container and records its closure parts as revoked.

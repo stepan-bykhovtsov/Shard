@@ -117,6 +117,11 @@ fun main(System sys) -> void {
 }
 ```
 
+### Перегрузки и вывод типовых параметров из ограничений
+- Функции верхнего уровня (в одном файле), локальные функции, методы `library`, `library interface`, `interface` и `Impl` поддерживают **перегрузку** по сигнатуре (`<T: ...>` и типы параметров с учётом `mut`, `?`, `or`).
+- При вызове перегрузка выбирается **сверху вниз (first-match)**: срабатывает первый кандидат сверху по порядку объявления в исходном коде (а для `library : Interface` и `Impl : Interface` — по порядку объявлений в интерфейсе), прошедший проверку аргументов, мутабельности и ограничений типовых параметров. Одинаковые сигнатуры дают ошибку, полностью затенённая более ранним объявлением перегрузка — предупреждение.
+- Если типовый параметр `V` не указан напрямую в параметрах функции, но присутствует в ограничении другого параметра (`fun expect<V, T: Collection<V>>(T actual)`), компилятор выводит `V` автоматически по иерархии интерфейсов `T`.
+
 ---
 
 ## 2a. Функциональные типы и лямбда-выражения
@@ -323,7 +328,9 @@ select <Имя>:<ИмяИф>              // выбор реализации в 
 - Полное имя библиотеки с интерфейсом — `<Имя>:<ИмяИф>` (аналогично `Impl:Interface`, поэтому не нужно дублировать суффикс вроде `FastMath:MathOps`). Две библиотеки `Fast:MathOps` и `Fast:StringOps` не конфликтуют между собой.
 - Обычные методы таких библиотек вызываются по полному имени (`Fast:MathOps::mul(3, 4)`), а после `select Fast:MathOps` в текущем лексическом блоке можно писать коротко `MathOps::mul(3, 4)`. Вложенный `select` перекрывает выбор только внутри своего блока `{ ... }`.
 - Делегирование `by Base:MathOps` проксирует нереализованные методы интерфейса.
-- Самостоятельные библиотеки без интерфейса (`library Lists`) и встроенные компиляторные `library interface` (`RawArrays`) вызываются напрямую по имени (`Lists::empty<int>()`, `RawArrays::alloc<int>(4)`).
+- Самостоятельные библиотеки без интерфейса (`library List`, `library RawArray`) вызываются напрямую по имени (`List::empty<int>()`, `List::of([1, 2])`, `RawArray::alloc<int>(4)`).
+- Директива верхнего уровня `use <Library>` или `use <Impl>:<LibraryInterface>` (например `use List`, `use Fast:MathOps`) импортирует функции библиотеки в область видимости текущего файла, позволяя вызывать их без префикса библиотеки (`of([1, 2])`, `mul(3, 4)` вместо `List::of([1, 2])` и `Fast:MathOps::mul(3, 4)`).
+- В одном namespace допускаются одноимённые `interface` и `library` (например, `interface List<T>` и `library List`): оператор `::` (`List::of(...)`) выбирает библиотеку, а доступ через `.` (`List.size()`) или тип (`List<int>`) обращается к интерфейсу (через DI-контейнер для выражений).
 - Библиотека и `library interface` не могут иметь изменяемых членов (`var`, `mut var`, `mut val`, `mut <Тип>`, `mut fun`, а также `val` с выведенным `mut`-типом).
 
 ```shard
@@ -351,7 +358,7 @@ fun calc() -> int {
 
 ### Дженерики и ограничения (`<T: Interface>`)
 - Параметры типа поддерживаются в `interface`, `data`, `Impl:Interface`, функциях и методах (`fun render<T:Printable>(T value)`).
-- При вызове обычных и статических функций аргументы типа могут выводиться по аргументам вызова или указываться явно (`identity<int>(42)`, `RawArrays::alloc<int>(3)`).
+- При вызове обычных и статических функций аргументы типа могут выводиться по аргументам вызова или указываться явно (`identity<int>(42)`, `RawArray::alloc<int>(3)`).
 
 ---
 
@@ -512,15 +519,16 @@ fun countChars(string s) -> int {
 ### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
 - **Массивы (`stl/collections/array.shard`):**
   - `interface RawArray<T>`: `length() -> int`, `get(int index) -> T`, `mut fun set(int index, T value) -> void`
-  - `library interface RawArrays`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
+  - `library RawArray`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
+  - Поддерживаются литералы массивов `[1, 2, 3]` (тип `mut RawArray<T>`, а `[]` выводится из ожидаемого типа).
 - **Базовые интерфейсы (`stl/collections/collections.shard`):**
-  - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size() -> int`, `isEmpty() -> bool`)
+  - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size()`, `isEmpty() -> bool`)
   - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`)
   - `Indexed<T, K>` (`get(K index) -> T`, `getOrNull(K index) -> T?`)
-  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>` (см. [standard-capabilities.md](file:///c:/Code/Personal/Shard/docs/standard-capabilities.md))
-- **Списки (`stl/collections/list.shard`):**
-  - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`)
-  - Реализация `Array<T>:List<T>` и `library Lists` (`empty<T>() -> mut List<T>`)
+  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`stl/reflection/compiler.shard`, см. [standard-capabilities.md](file:///c:/Code/Personal/Shard/docs/standard-capabilities.md))
+- **Списки (`stl/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
+  - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`), реализация `Array<T>:List<T>` и `library List` (`empty<T>() -> mut List<T>`, `of<T>(RawArray<T> items) -> mut List<T>`)
+  - `Set<T>` / `library Set` (`empty<T>()`) и `Map<K, V>` / `library Map` (`empty<K, V>()`)
 
 ### Строки (`stl/string/string.shard`)
 - **`library String`** (статические методы):
@@ -559,8 +567,8 @@ import stl/collections/list             // Один файл-модуль
 import stl/collections/list as stdlist  // Алиас: обращение через stdlist#...
 
 // Прямое указание namespace/модуля или алиаса через `#` (в выражениях и типах):
-val list = stl/collections/list#Lists::empty<int>()
-val list2 = stdlist#Lists::empty<int>()
+val list = stl/collections/list#List::empty<int>()
+val list2 = stdlist#List::empty<int>()
 fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 ```
 
@@ -572,7 +580,7 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 
 Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
 
-- **Литералы массивов (`[1, 2, 3]`) и целочисленные generic-аргументы (`ArrayOf<5, int>`)**
+- **Целочисленные generic-аргументы (`ArrayOf<5, int>`)**
 - **Инструкция-заглушка `...` (`PlaceholderStmt`)**
 
 ---
@@ -606,28 +614,28 @@ fun main(System sys) {
 
 ## 12. Встроенная конструкция `test`
 
-Ключевое слово `test` создаёт узел дерева тестов. `test` может находиться как на верхнем уровне файла, так и внутри любой функции, метода, цикла или другого `test`.
+Ключевое слово `test` создаёт узел дерева тестов. `test` разрешён **только** на верхнем уровне файла или внутри другого `test` (объявление `test` внутри `fun`, методов `Impl`/`library` и лямбд запрещено).
 
 ### Формы записи
 
 ```shard
-// 1. Именованный блок (поддерживается строковая интерполяция)
-test "Lists::empty" {
-    val list = Lists::empty<int>()
+// 1. Именованный блок (поддерживается строковая интерполяция и вложенные test)
+test "List::empty" {
+    val list = List::empty<int>()
     if (list.size() != 0) panic("expected empty list")
 }
 
-// 2. Именованное выражение (без фигурных скобок)
-test "non-empty" check(1)
-
-// 3. Безымянное выражение — имя берётся из исходного кода выражения
-test on(Lists::empty<int>())
+// 2. Инструкция: test statement (эквивалентно test "{statementCode}" { statement })
+test on(List::of([1, 2, 3]))
 ```
 
 ### Семантика и режимы запуска
 
-- Тело `test` — отдельная лексическая область (`void`-контекст): `use`/`revoke`/`select` внутри не выходят наружу, `return` без значения завершает текущий узел, `return value` и `break`/`continue` через границу `test` запрещены.
-- У `test` верхнего уровня нет `System` (доступны только ambient-дефолты `Eq`, `Hash`, `Ord`, `Display`).
+- Тело `test` — отдельная лексическая `immut`-область (`void`-контекст):
+  - Нельзя изменять внешние `var`-переменные/поля и вызывать `mut`-методы или изменять `var`-поля на внешних `mut`-объектах/capabilities (внешние `mut`-значения и capabilities проецируются как read-only).
+  - Внутри `test` можно объявлять собственные `var`/`mut`-объекты и изменять их (в т. ч. в локальных функциях внутри этого `test`). Вложенный `test` образует новую `immut`-границу.
+  - `use`/`revoke`/`select` внутри не выходят наружу, `return` без значения завершает текущий узел, `return value` и `break`/`continue` через границу `test` запрещены.
+- У `test` верхнего уровня нет `System` (доступны ambient-дефолты `Eq`, `Hash`, `Ord`, `Display`, `Compiler` и встроенная изменяемая capability `mut TestRunner` для проверок вроде `expect(...).toBe(...)` и `TestRunner.assert(...)`).
 - В обычном режиме запуска (`dotnet run --project Shard.Cli -- main.shard`) `test`-узлы проходят полную проверку типов, но код для них не генерируется и `*.test.shard` не загружаются.
-- В тестовом режиме (`dotnet run --project Shard.Cli -- --test [path]`) загружаются в том числе `*.test.shard`, `Main` запускает все `test` верхнего уровня, строит динамическое дерево результатов (падение одного узла изолировано и не прерывает соседние), печатает отчёт и возвращает код выхода `0` или `1`.
+- В тестовом режиме (`dotnet run --project Shard.Cli -- --test [path]`) загружаются в том числе `*.test.shard`, `Main` запускает все `test` верхнего уровня с активным `TestRunner`, строит динамическое дерево результатов в консоли (падение ассерта или `panic` одного узла изолировано и не прерывает соседние), печатает отчёт и возвращает код выхода `0` или `1`.
 

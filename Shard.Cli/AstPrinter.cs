@@ -97,6 +97,10 @@ public sealed class AstPrinter
             case TestDecl testDecl:
                 PrintTestNode(sb, testDecl.Test, indent);
                 break;
+            case TopLevelUseDecl topUse:
+                Line(sb, indent, "Use");
+                PrintNode(sb, topUse.Target, indent + 1);
+                break;
         }
     }
 

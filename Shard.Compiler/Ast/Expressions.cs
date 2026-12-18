@@ -26,7 +26,10 @@ public sealed record MemberAccessExpr(Expr Target, string MemberName) : Expr;
 public sealed record StaticAccessExpr(Expr Target, string MemberName, List<TypeArg>? TypeArgs = null) : Expr;
 public sealed record TypedObjectInitExpr(Expr TypeTarget, List<(string Field, Expr Value)> Fields) : Expr;
 public sealed record IndexExpr(Expr Target, Expr Index) : Expr;
-public sealed record CallExpr(Expr Callee, List<Expr> Arguments) : Expr;
+public sealed record CallExpr(Expr Callee, List<Expr> Arguments) : Expr
+{
+    public IReadOnlyList<string>? ArgumentExpressions { get; init; }
+}
 
 public sealed record LambdaExpr(
     List<string> Parameters,

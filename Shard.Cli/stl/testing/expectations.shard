@@ -1,40 +1,51 @@
-﻿interface GeneralExpectation<T>  {
-    fun toBe(T value) with TestRunner, Display<T>, Eq<T>
+﻿import stl/collections
+import stl/reflection
+
+interface GeneralExpectation<T>  {
+    fun toBe(T value) with mut TestRunner, Display<T>, Eq<T>
 }
 
 Default<T>:GeneralExpectation<T>(T actual, string actualExpr) {
-    fun toBe(T expected) with TestRunner, Display<T>, Eq<T> {
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T> {
         val expectedExpr = Compiler.getMyArgumentExpression(0)
         TestRunner.assert(
             "{actualExpr} should be {expectedExpr}", 
-            "{actual} should be {expected}", 
+            "{actualExpr} should be {Display<T>.display(expected)} but was {Display<T>.display(actual)}", 
             actual == expected)
     }
 }
 
-interface CollectionExpectation<V, T:Collection<V>> {
-    fun toContain(V value) with TestRunner, Display<V>, Display<T>, Eq<V> 
+interface CollectionExpectation<V, T:Collection<V>>:GeneralExpectation<T> {
+    fun toContain(V value) with mut TestRunner, Display<V>, Display<T>, Eq<V> 
 }
 
 Default<V, T:Collection<V>>:CollectionExpectation<V, T>(T actual, string actualExpr) {
-    fun toContain(V value) with TestRunner, Display<V>, Display<T>, Eq<V> {
+    fun toContain(V expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
 
         val expectedExpr = Compiler.getMyArgumentExpression(0)
         TestRunner.assert(
             "{actualExpr} should contain {expectedExpr}",
-            "{actual} should contain {expected}",
+            "{Display<T>.display(actual)} should contain {Display<V>.display(expected)}",
             actual.contains(expected))
+    }
+    
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should be {expectedExpr}",
+            "{actualExpr} should be {Display<T>.display(expected)} but was {Display<T>.display(actual)}",
+            actual == expected)
     }
 }
 
 library Expect {
-    fun expect<T: Collection>(T actual) {
+    fun expectCollection<V, T: Collection<V>>(T actual) -> CollectionExpectation<V, T> {
         val actualExpr = Compiler.getMyArgumentExpression(0)
-        return Default:CollectionExpectation(actual, actualExpr)
+        return Default<V, T>:CollectionExpectation<V, T>(actual, actualExpr)
     }
     
-    fun expect<T>(T actual) {
+    fun expect<T>(T actual) -> GeneralExpectation<T> {
         val actualExpr = Compiler.getMyArgumentExpression(0)
-        return Default:GeneralExpectation(actual, actualExpr)
+        return Default<T>:GeneralExpectation<T>(actual, actualExpr)
     }
 }

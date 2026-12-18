@@ -16,6 +16,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         [typeof(NullLiteralExpr)] = static (_, _, _, _) => ShardType.Null,
         [typeof(StringLiteralExpr)] = static (_, _, _, _) => ShardType.Named("string"),
         [typeof(InterpolatedStringExpr)] = static (self, e, s, d) => self.AnalyzeInterpolatedString((InterpolatedStringExpr)e, s, d),
+        [typeof(ArrayLiteralExpr)] = static (self, e, s, d) => self.AnalyzeArrayLiteral((ArrayLiteralExpr)e, null, s, d),
         [typeof(IdentifierExpr)] = static (self, e, s, d) => self.AnalyzeIdentifier((IdentifierExpr)e, s, d),
         [typeof(QualifiedRefExpr)] = static (self, e, s, d) => self.AnalyzeQualifiedRef((QualifiedRefExpr)e, s, d),
         [typeof(GenericRefExpr)] = static (self, e, s, d) => self.AnalyzeGenericRefExpr((GenericRefExpr)e, s, d),
@@ -66,6 +67,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         var result = expr switch
         {
             LambdaExpr lambda => AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics),
+            ArrayLiteralExpr arr => AnalyzeArrayLiteral(arr, expectedType, scope, diagnostics),
+            CallExpr call => AnalyzeCallWithExpected(call, expectedType, scope, diagnostics),
             IfExpr ifExpr => AnalyzeIfExpr(ifExpr, expectedType, scope, diagnostics),
             BlockExpr blockExpr => AnalyzeBlockExpr(blockExpr, expectedType, scope, diagnostics),
             _ when ExprAnalyzers.TryGetValue(expr.GetType(), out var handler) => handler(this, expr, scope, diagnostics),
@@ -124,12 +127,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
         if (provider is not null)
         {
-            provider.WasRead = true;
-            if (AmbientCapabilities.EnumerateAmbientKeys(_symbols).Contains(provider.Key)
-                || AmbientCapabilities.TryResolveSynthesizableGenericDataKey(provider.Key, _symbols))
-            {
-                (_symbols as SymbolTable)?.RecordUsedAmbientKey(provider.Key);
-            }
+            MarkCapabilityRead(provider);
             if (req.Type.IsMutable && !provider.IsMutable)
                 diagnostics.Error($"{ownerDisplay} requires mutable capability 'mut {requiredKey}', but '{requiredKey}' in scope is read-only.");
             return;
@@ -186,7 +184,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
         if (scope.Capabilities.FindProvider(id.Name) is { } entry)
         {
-            entry.WasRead = true;
+            MarkCapabilityRead(entry);
             return ShardType.Named(id.Name, isMutable: entry.IsMutable);
         }
 
@@ -232,7 +230,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     {
         if (scope.Capabilities.FindProvider(resolvedKey) is { } capEntry)
         {
-            capEntry.WasRead = true;
+            MarkCapabilityRead(capEntry);
             return ShardType.Named(resolvedKey, isMutable: capEntry.IsMutable);
         }
 
@@ -310,7 +308,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                 diagnostics.Error($"Implementation '{displayKey}' expects {typeParams.Count} type argument(s), got {resolvedArgs.Count}.");
             else
             {
-                GenericTypeSubstitution.ValidateConstraints(typeParams, resolvedArgs, _symbols, diagnostics, $"implementation '{displayKey}'");
+                GenericTypeSubstitution.ValidateConstraints(typeParams, resolvedArgs, _symbols, diagnostics, $"implementation '{displayKey}'", scope);
                 typeMap = GenericTypeSubstitution.BuildTypeMap(typeParams, resolvedArgs);
             }
         }
@@ -368,12 +366,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
         if (entry is not null)
         {
-            entry.WasRead = true;
-            if (AmbientCapabilities.EnumerateAmbientKeys(_symbols).Contains(entry.Key)
-                || AmbientCapabilities.TryResolveSynthesizableGenericDataKey(entry.Key, _symbols))
-            {
-                (_symbols as SymbolTable)?.RecordUsedAmbientKey(entry.Key);
-            }
+            MarkCapabilityRead(entry);
             return ShardType.Named(resolvedName, isMutable: entry.IsMutable, typeArgs: resolvedArgs);
         }
 
@@ -736,13 +729,17 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             }
         }
 
-        if (sa.Target is ImplRefExpr)
+        if (sa.Target is ImplRefExpr or IdentifierExpr || (sa.Target is QualifiedRefExpr && scope.UnitScope is null))
         {
             diagnostics.Error($"Unknown library '{displayName}'.");
             return ShardType.Unknown;
         }
 
-        AnalyzeExpr(sa.Target, scope, diagnostics);
+        if (sa.Target is not QualifiedRefExpr)
+        {
+            AnalyzeExpr(sa.Target, scope, diagnostics);
+            diagnostics.Error($"'{displayName}' is not a library.");
+        }
         return ShardType.Unknown;
     }
 
@@ -790,7 +787,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                     if (resolvedArgs.Count != dataTypeParams.Count)
                         diagnostics.Error($"Data type '{gen.Name}' expects {dataTypeParams.Count} type argument(s), got {resolvedArgs.Count}.");
                     else
-                        GenericTypeSubstitution.ValidateConstraints(dataTypeParams, resolvedArgs, _symbols, diagnostics, $"data type '{gen.Name}'");
+                        GenericTypeSubstitution.ValidateConstraints(dataTypeParams, resolvedArgs, _symbols, diagnostics, $"data type '{gen.Name}'", scope);
                     typeMap = GenericTypeSubstitution.BuildTypeMap(dataTypeParams, resolvedArgs);
                 }
                 ValidateObjectInitFields(genDataDecl, init.Fields, scope, diagnostics, typeMap);
@@ -841,15 +838,22 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         }
     }
 
-    private ShardType AnalyzeCall(CallExpr call, SemanticScope scope, IDiagnosticSink diagnostics)
+    private ShardType AnalyzeCall(CallExpr call, SemanticScope scope, IDiagnosticSink diagnostics) =>
+        AnalyzeCallWithExpected(call, null, scope, diagnostics);
+
+    private ShardType AnalyzeCallWithExpected(
+        CallExpr call,
+        ShardType? expectedType,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics)
     {
-        if (!call.Arguments.Any(a => a is LambdaExpr))
+        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr))
         {
             var eagerArgTypes = call.Arguments.Select(a => AnalyzeExpr(a, scope, diagnostics)).ToList();
             return DispatchCall(call, eagerArgTypes, scope, diagnostics);
         }
 
-        return AnalyzeCallWithLambdas(call, scope, diagnostics);
+        return AnalyzeCallWithInference(call, expectedType, scope, diagnostics);
     }
 
     private ShardType DispatchCall(CallExpr call, List<ShardType> argTypes, SemanticScope scope, IDiagnosticSink diagnostics) =>
@@ -859,118 +863,287 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             IdentifierExpr fnId => AnalyzeIdentifierCall(fnId, call, call.Arguments, argTypes, scope, diagnostics),
             QualifiedRefExpr qr => AnalyzeQualifiedFunctionCall(qr, call, call.Arguments, argTypes, scope, diagnostics),
             GenericRefExpr genRef => AnalyzeGenericFunctionCall(genRef, call, call.Arguments, argTypes, scope, diagnostics),
-            MemberAccessExpr ma => AnalyzeMemberCall(ma, call.Arguments, argTypes, scope, diagnostics),
-            StaticAccessExpr sa => AnalyzeStaticCall(sa, call.Arguments, argTypes, scope, diagnostics),
+            MemberAccessExpr ma => AnalyzeMemberCall(call, ma, call.Arguments, argTypes, scope, diagnostics),
+            StaticAccessExpr sa => AnalyzeStaticCall(call, sa, call.Arguments, argTypes, scope, diagnostics),
             ImplRefExpr implRef => AnalyzeImplCall(implRef, call.Arguments, argTypes, scope, diagnostics),
             _ => AnalyzeFallbackCall(call.Callee, call.Arguments, argTypes, scope, diagnostics)
         };
 
-    private ShardType AnalyzeCallWithLambdas(CallExpr call, SemanticScope scope, IDiagnosticSink diagnostics)
+    private ShardType AnalyzeCallWithInference(
+        CallExpr call,
+        ShardType? expectedType,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics)
     {
-        ResolveCallSignatureForLambdas(call, scope, diagnostics, out var parameters, out var typeParams, out var preTypeMap);
+        ResolveCallCandidates(
+            call,
+            scope,
+            diagnostics,
+            out var allCandidates,
+            out var preTypeMap,
+            out var explicitTypeArgs,
+            out var fallbackFnParams,
+            out var memberTargetType,
+            out bool isMemberCall);
 
-        var argTypes = new ShardType[call.Arguments.Count];
-        for (int i = 0; i < call.Arguments.Count; i++)
+        if (allCandidates.Count == 0 && fallbackFnParams is null)
         {
-            if (call.Arguments[i] is not LambdaExpr)
-                argTypes[i] = AnalyzeExpr(call.Arguments[i], scope, diagnostics);
+            var eagerFallback = call.Arguments.Select(a => AnalyzeExpr(a, scope, diagnostics)).ToList();
+            return DispatchCall(call, eagerFallback, scope, diagnostics);
         }
 
-        Dictionary<string, ShardType>? inferredMap = preTypeMap is not null ? new(preTypeMap) : null;
-        if (typeParams is { Count: > 0 } && parameters is not null)
+        if (allCandidates.Count <= 1)
         {
-            var nonLambdaParams = new List<Parameter>();
-            var nonLambdaArgs = new List<ShardType>();
-            for (int i = 0; i < Math.Min(parameters.Count, call.Arguments.Count); i++)
+            var single = allCandidates.Count == 1 ? allCandidates[0] : null;
+            var parameters = single?.Parameters ?? fallbackFnParams;
+            var typeParams = single?.TypeParams;
+            var returnType = single?.ReturnType;
+            var baseMap = isMemberCall && single is not null
+                ? GenericTypeSubstitution.BuildMemberTypeMap(memberTargetType, _symbols, single.Name, single)
+                : preTypeMap;
+
+            Dictionary<string, ShardType>? inferredMap = baseMap is not null ? new(baseMap) : null;
+            if (typeParams is { Count: > 0 } && expectedType is not null && returnType is not null)
             {
-                if (call.Arguments[i] is not LambdaExpr)
-                {
-                    nonLambdaParams.Add(parameters[i]);
-                    nonLambdaArgs.Add(argTypes[i]);
-                }
+                inferredMap ??= new Dictionary<string, ShardType>();
+                var tpSet = typeParams.Select(t => t.Name).ToHashSet();
+                GenericTypeSubstitution.MatchTypeRef(returnType, expectedType, tpSet, inferredMap);
             }
-            var partial = GenericTypeSubstitution.InferTypeArgs(typeParams, nonLambdaParams, nonLambdaArgs);
-            inferredMap ??= new Dictionary<string, ShardType>();
-            foreach (var (k, v) in partial)
-                inferredMap.TryAdd(k, v);
+
+            var argTypes = new ShardType[call.Arguments.Count];
+            static bool IsDeferredArg(Expr e) => e is LambdaExpr or ArrayLiteralExpr { Elements.Count: 0 };
+
+            var unresolvedBeforePass1 = typeParams?.Select(t => t.Name).Where(n => inferredMap is null || !inferredMap.ContainsKey(n)).ToHashSet();
+            for (int i = 0; i < call.Arguments.Count; i++)
+            {
+                if (IsDeferredArg(call.Arguments[i]))
+                    continue;
+
+                var expectedParam = ResolveExpectedArgType(parameters, i, inferredMap, unresolvedBeforePass1);
+                argTypes[i] = AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            }
+
+            if (typeParams is { Count: > 0 } && parameters is not null)
+            {
+                var pass1Params = new List<Parameter>();
+                var pass1Args = new List<ShardType>();
+                for (int i = 0; i < Math.Min(parameters.Count, call.Arguments.Count); i++)
+                {
+                    if (!IsDeferredArg(call.Arguments[i]))
+                    {
+                        pass1Params.Add(parameters[i]);
+                        pass1Args.Add(argTypes[i]);
+                    }
+                }
+                var partial = GenericTypeSubstitution.InferTypeArgs(typeParams, pass1Params, pass1Args, _symbols, scope);
+                inferredMap ??= new Dictionary<string, ShardType>();
+                foreach (var (k, v) in partial)
+                    inferredMap.TryAdd(k, v);
+                GenericTypeSubstitution.InferTypeArgsFromConstraints(typeParams, typeParams.Select(t => t.Name).ToHashSet(), inferredMap, _symbols, scope);
+            }
+
+            var unresolvedSet = typeParams?.Select(t => t.Name).Where(n => inferredMap is null || !inferredMap.ContainsKey(n)).ToHashSet();
+            for (int i = 0; i < call.Arguments.Count; i++)
+            {
+                if (!IsDeferredArg(call.Arguments[i]))
+                    continue;
+
+                var expectedParam = ResolveExpectedArgType(parameters, i, inferredMap, unresolvedSet);
+                argTypes[i] = AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            }
+
+            return DispatchCall(call, [.. argTypes], scope, diagnostics);
         }
 
-        var unresolvedSet = typeParams?.Select(t => t.Name).Where(n => inferredMap is null || !inferredMap.ContainsKey(n)).ToHashSet();
+        // Multiple overload candidates
+        var viable = allCandidates
+            .Where(c => c.Parameters.Count == call.Arguments.Count
+                && (explicitTypeArgs is null || (c.TypeParams?.Count ?? 0) == explicitTypeArgs.Count))
+            .ToList();
+        if (viable.Count == 0)
+            viable = [.. allCandidates];
+
+        static bool IsDeferredOverloadArg(Expr e) => e is LambdaExpr or ArrayLiteralExpr { Elements.Count: 0 };
+        var argTypesArr = new ShardType?[call.Arguments.Count];
+        bool hasDeferred = call.Arguments.Any(IsDeferredOverloadArg);
+
         for (int i = 0; i < call.Arguments.Count; i++)
         {
-            if (call.Arguments[i] is not LambdaExpr)
+            if (IsDeferredOverloadArg(call.Arguments[i]))
                 continue;
 
-            ShardType? expectedParam = null;
-            if (parameters is not null && i < parameters.Count)
-            {
-                expectedParam = ShardType.FromTypeRef(parameters[i].Type, _symbols);
-                if (inferredMap is { Count: > 0 })
-                    expectedParam = GenericTypeSubstitution.Substitute(expectedParam, inferredMap);
-                if (unresolvedSet is { Count: > 0 })
-                    expectedParam = ReplaceUnresolvedWithUnknown(expectedParam, unresolvedSet);
-            }
-            argTypes[i] = AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            var expectedParam = ResolveCommonExpectedArgType(viable, i, explicitTypeArgs, memberTargetType, isMemberCall);
+            argTypesArr[i] = AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
         }
 
-        return DispatchCall(call, [.. argTypes], scope, diagnostics);
+        if (hasDeferred)
+        {
+            FunctionDecl? chosen = viable.FirstOrDefault(c =>
+            {
+                var baseMap = isMemberCall
+                    ? GenericTypeSubstitution.BuildMemberTypeMap(memberTargetType, _symbols, c.Name, c)
+                    : preTypeMap;
+                return OverloadResolver.CanAcceptDeferredArgs(c, explicitTypeArgs, call.Arguments, argTypesArr, scope, _symbols, baseMap);
+            }) ?? viable[0];
+
+            var chosenBaseMap = isMemberCall
+                ? GenericTypeSubstitution.BuildMemberTypeMap(memberTargetType, _symbols, chosen.Name, chosen)
+                : preTypeMap;
+            var inferredMap = chosenBaseMap is not null
+                ? new Dictionary<string, ShardType>(chosenBaseMap)
+                : new Dictionary<string, ShardType>();
+            if (chosen.TypeParams is { Count: > 0 } tp)
+            {
+                if (explicitTypeArgs is not null)
+                {
+                    for (int k = 0; k < Math.Min(tp.Count, explicitTypeArgs.Count); k++)
+                        inferredMap[tp[k].Name] = explicitTypeArgs[k];
+                }
+                else
+                {
+                    var tpSet = tp.Select(t => t.Name).ToHashSet();
+                    for (int i = 0; i < call.Arguments.Count; i++)
+                    {
+                        if (argTypesArr[i] is { } at)
+                            GenericTypeSubstitution.MatchTypeRef(chosen.Parameters[i].Type, at, tpSet, inferredMap);
+                    }
+                    GenericTypeSubstitution.InferTypeArgsFromConstraints(tp, tpSet, inferredMap, _symbols, scope);
+                }
+            }
+
+            var unresolved = chosen.TypeParams?.Select(t => t.Name).Where(n => !inferredMap.ContainsKey(n)).ToHashSet();
+            for (int i = 0; i < call.Arguments.Count; i++)
+            {
+                if (!IsDeferredOverloadArg(call.Arguments[i]))
+                    continue;
+                var expectedParam = ResolveExpectedArgType(chosen.Parameters, i, inferredMap, unresolved);
+                argTypesArr[i] = AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            }
+        }
+
+        return DispatchCall(call, [.. argTypesArr.Select(t => t ?? ShardType.Unknown)], scope, diagnostics);
     }
 
-    private void ResolveCallSignatureForLambdas(
+    private ShardType? ResolveCommonExpectedArgType(
+        IReadOnlyList<FunctionDecl> candidates,
+        int argIndex,
+        IReadOnlyList<ShardType>? explicitTypeArgs,
+        ShardType? memberTargetType,
+        bool isMemberCall)
+    {
+        if (candidates.Count == 0)
+            return null;
+
+        if (candidates.Count == 1)
+        {
+            var single = candidates[0];
+            if (argIndex >= single.Parameters.Count)
+                return null;
+            var baseMap = isMemberCall
+                ? GenericTypeSubstitution.BuildMemberTypeMap(memberTargetType, _symbols, single.Name, single)
+                : null;
+            var map = baseMap is not null ? new Dictionary<string, ShardType>(baseMap) : new Dictionary<string, ShardType>();
+            if (single.TypeParams is { Count: > 0 } tp && explicitTypeArgs is not null)
+            {
+                for (int k = 0; k < Math.Min(tp.Count, explicitTypeArgs.Count); k++)
+                    map[tp[k].Name] = explicitTypeArgs[k];
+            }
+            var unresolved = single.TypeParams?.Select(t => t.Name).Where(n => !map.ContainsKey(n)).ToHashSet();
+            return ResolveExpectedArgType(single.Parameters, argIndex, map, unresolved);
+        }
+
+        ShardType? common = null;
+        foreach (var c in candidates)
+        {
+            if (argIndex >= c.Parameters.Count)
+                return null;
+            var pTypeRef = c.Parameters[argIndex].Type;
+            var baseMap = isMemberCall
+                ? GenericTypeSubstitution.BuildMemberTypeMap(memberTargetType, _symbols, c.Name, c)
+                : null;
+            var map = baseMap is not null ? new Dictionary<string, ShardType>(baseMap) : new Dictionary<string, ShardType>();
+            if (c.TypeParams is { Count: > 0 } tp && explicitTypeArgs is not null)
+            {
+                for (int k = 0; k < Math.Min(tp.Count, explicitTypeArgs.Count); k++)
+                    map[tp[k].Name] = explicitTypeArgs[k];
+            }
+            var tpNames = c.TypeParams?.Select(t => t.Name).Where(n => !map.ContainsKey(n)).ToHashSet();
+            var resolved = ResolveExpectedArgType(c.Parameters, argIndex, map, tpNames);
+            if (resolved is null or ShardType.UnknownType)
+                return null;
+            if (common is null)
+                common = resolved;
+            else if (!common.Equals(resolved))
+                return null;
+        }
+        return common;
+    }
+
+    private void ResolveCallCandidates(
         CallExpr call,
         SemanticScope scope,
         IDiagnosticSink diagnostics,
-        out IReadOnlyList<Parameter>? parameters,
-        out IReadOnlyList<TypeParameter>? typeParams,
-        out Dictionary<string, ShardType>? preTypeMap)
+        out List<FunctionDecl> candidates,
+        out Dictionary<string, ShardType>? preTypeMap,
+        out IReadOnlyList<ShardType>? explicitTypeArgs,
+        out IReadOnlyList<Parameter>? fallbackFnParams,
+        out ShardType? memberTargetType,
+        out bool isMemberCall)
     {
-        parameters = null;
-        typeParams = null;
+        candidates = [];
         preTypeMap = null;
+        explicitTypeArgs = null;
+        fallbackFnParams = null;
+        memberTargetType = null;
+        isMemberCall = false;
 
         switch (call.Callee)
         {
             case IdentifierExpr fnId:
             {
-                var fnDecl = scope.LookupLocalFunction(fnId.Name)?.Decl
-                    ?? scope.Methods.GetValueOrDefault(fnId.Name)
-                    ?? ResolveTopLevelFunction(null, fnId.Name, scope, null, out _);
-                if (fnDecl is not null)
+                if (scope.LookupLocalFunctions(fnId.Name) is { Count: > 0 } localFns)
                 {
-                    parameters = fnDecl.Parameters;
-                    typeParams = fnDecl.TypeParams;
+                    candidates.AddRange(localFns.Select(l => l.Decl));
                 }
-                else if (scope.LookupLocalShardType(fnId.Name) is ShardType.FunctionType fnType)
+                else if (scope.GetMethods(fnId.Name) is { Count: > 0 } scopeMethods)
                 {
-                    parameters = fnType.ParamTypes.Select((t, idx) => new Parameter(TypeRefFromShardType(t), $"p{idx}")).ToList();
+                    candidates.AddRange(scopeMethods);
+                }
+                else
+                {
+                    var topOverloads = ResolveTopLevelFunctionOverloads(null, fnId.Name, scope, null, out _);
+                    if (topOverloads.Count > 0)
+                        candidates.AddRange(topOverloads);
+                    else if (CollectUsedLibraryMethodOverloads(fnId.Name, scope) is { Count: > 0 } usedOverloads)
+                        candidates.AddRange(usedOverloads);
+                    else if (scope.LookupLocalShardType(fnId.Name) is ShardType.FunctionType fnType)
+                        fallbackFnParams = fnType.ParamTypes.Select((t, idx) => new Parameter(TypeRefFromShardType(t), $"p{idx}")).ToList();
                 }
                 break;
             }
             case QualifiedRefExpr qr:
             {
-                var fnDecl = ResolveTopLevelFunction(qr.Namespace, qr.Name, scope, null, out _);
-                if (fnDecl is not null)
-                {
-                    parameters = fnDecl.Parameters;
-                    typeParams = fnDecl.TypeParams;
-                }
+                candidates.AddRange(ResolveTopLevelFunctionOverloads(qr.Namespace, qr.Name, scope, null, out _));
                 break;
             }
             case GenericRefExpr genRef:
             {
-                var fnDecl = (genRef.Namespace is null ? scope.LookupLocalFunction(genRef.Name)?.Decl : null)
-                    ?? (genRef.Namespace is null ? scope.Methods.GetValueOrDefault(genRef.Name) : null)
-                    ?? ResolveTopLevelFunction(genRef.Namespace, genRef.Name, scope, null, out _);
-                if (fnDecl is not null)
+                explicitTypeArgs = genRef.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, _symbols)).ToList();
+                if (genRef.Namespace is null && scope.LookupLocalFunctions(genRef.Name) is { Count: > 0 } localFns)
+                    candidates.AddRange(localFns.Select(l => l.Decl));
+                else if (genRef.Namespace is null && scope.GetMethods(genRef.Name) is { Count: > 0 } scopeMethods)
+                    candidates.AddRange(scopeMethods);
+                else
                 {
-                    parameters = fnDecl.Parameters;
-                    typeParams = fnDecl.TypeParams;
-                    if (typeParams is { Count: > 0 })
-                    {
-                        var explicitArgs = genRef.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, _symbols)).ToList();
-                        preTypeMap = GenericTypeSubstitution.BuildTypeMap(typeParams, explicitArgs);
-                    }
+                    var topOverloads = ResolveTopLevelFunctionOverloads(genRef.Namespace, genRef.Name, scope, null, out _);
+                    if (topOverloads.Count > 0)
+                        candidates.AddRange(topOverloads);
+                    else if (genRef.Namespace is null)
+                        candidates.AddRange(CollectUsedLibraryMethodOverloads(genRef.Name, scope));
                 }
+
+                if (candidates.Count == 1 && candidates[0].TypeParams is { Count: > 0 } tp)
+                    preTypeMap = GenericTypeSubstitution.BuildTypeMap(tp, explicitTypeArgs);
                 break;
             }
             case MemberAccessExpr ma when !TryResolveErrorQualifier(ma.Target, scope, out _, out _, out _):
@@ -979,12 +1152,12 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                 if (targetType.ToSymbolName() is string rawTypeName)
                 {
                     var (typeName, effectiveTarget) = ResolveEffectiveTarget(targetType, rawTypeName, scope, _symbols);
-                    var method = _symbols.FindMethod(typeName, ma.MemberName);
-                    if (method is not null)
+                    memberTargetType = effectiveTarget;
+                    var methodOverloads = _symbols.GetMethodOverloads(typeName, ma.MemberName);
+                    if (methodOverloads.Count > 0)
                     {
-                        parameters = method.Parameters;
-                        typeParams = method.TypeParams;
-                        preTypeMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, _symbols, method.Name);
+                        isMemberCall = true;
+                        candidates.AddRange(methodOverloads);
                     }
                     else if (_symbols.FindField(typeName, ma.MemberName) is { } field)
                     {
@@ -993,46 +1166,49 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                         if (memberMap is not null)
                             fType = GenericTypeSubstitution.Substitute(fType, memberMap);
                         if (fType is ShardType.FunctionType fnFieldType)
-                            parameters = fnFieldType.ParamTypes.Select((t, idx) => new Parameter(TypeRefFromShardType(t), $"p{idx}")).ToList();
+                            fallbackFnParams = fnFieldType.ParamTypes.Select((t, idx) => new Parameter(TypeRefFromShardType(t), $"p{idx}")).ToList();
                     }
                 }
                 break;
             }
             case StaticAccessExpr sa:
             {
-                FunctionDecl? method = null;
+                if (sa.TypeArgs is { Count: > 0 })
+                    explicitTypeArgs = sa.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, _symbols)).ToList();
                 if (TryResolveStaticLibraryTarget(sa.Target, scope, diagnostics, out var lib, out var libIface, out _))
                 {
                     if (lib is not null)
-                        method = _symbols.FindLibraryMethod(lib, sa.MemberName);
+                        candidates.AddRange(_symbols.GetLibraryMethodOverloads(lib, sa.MemberName));
                     else if (libIface is not null)
-                        method = _symbols.FindMethod(_symbols.GetCanonicalKey(libIface), sa.MemberName);
+                        candidates.AddRange(_symbols.GetMethodOverloads(_symbols.GetCanonicalKey(libIface), sa.MemberName));
                 }
-                if (method is not null)
-                {
-                    parameters = method.Parameters;
-                    typeParams = method.TypeParams;
-                    if (typeParams is { Count: > 0 } && sa.TypeArgs is { Count: > 0 })
-                    {
-                        var explicitArgs = sa.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, _symbols)).ToList();
-                        preTypeMap = GenericTypeSubstitution.BuildTypeMap(typeParams, explicitArgs);
-                    }
-                }
+                if (candidates.Count == 1 && candidates[0].TypeParams is { Count: > 0 } tp && explicitTypeArgs is not null)
+                    preTypeMap = GenericTypeSubstitution.BuildTypeMap(tp, explicitTypeArgs);
                 break;
             }
             case ImplRefExpr implRef when TryResolveImplementationDecl(implRef, scope, out var implDecl) && implDecl is not null:
             {
-                parameters = implDecl.ConstructorParams;
-                typeParams = implDecl.TypeParams;
-                var rawArgs = implRef.TypeArgs ?? implRef.InterfaceType.TypeArgs;
-                if (typeParams is { Count: > 0 } && rawArgs.Count > 0)
-                {
-                    var explicitArgs = rawArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, _symbols)).ToList();
-                    preTypeMap = GenericTypeSubstitution.BuildTypeMap(typeParams, explicitArgs);
-                }
+                fallbackFnParams = implDecl.ConstructorParams;
                 break;
             }
         }
+    }
+
+    private ShardType? ResolveExpectedArgType(
+        IReadOnlyList<Parameter>? parameters,
+        int index,
+        IReadOnlyDictionary<string, ShardType>? inferredMap,
+        HashSet<string>? unresolvedSet)
+    {
+        if (parameters is null || index >= parameters.Count)
+            return null;
+
+        var expectedParam = ShardType.FromTypeRef(parameters[index].Type, _symbols);
+        if (inferredMap is { Count: > 0 })
+            expectedParam = GenericTypeSubstitution.Substitute(expectedParam, inferredMap);
+        if (unresolvedSet is { Count: > 0 })
+            expectedParam = ReplaceUnresolvedWithUnknown(expectedParam, unresolvedSet);
+        return expectedParam;
     }
 
     private static ShardType ReplaceUnresolvedWithUnknown(ShardType type, HashSet<string> unresolvedNames) => type switch
@@ -1077,9 +1253,9 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         scope.LookupLocalShardType(name) is null
         && scope.LookupLocalFunction(name) is null
         && !scope.Methods.ContainsKey(name)
-        && ResolveTopLevelFunction(null, name, scope, null, out _) is null;
+        && ResolveTopLevelFunctionOverloads(null, name, scope, null, out _).Count == 0;
 
-    private FunctionDecl? ResolveTopLevelFunction(
+    private IReadOnlyList<FunctionDecl> ResolveTopLevelFunctionOverloads(
         string? qualifier,
         string shortName,
         SemanticScope scope,
@@ -1089,11 +1265,84 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         if (scope.UnitScope is { } unitScope)
         {
             resolvedKey = unitScope.ResolveSymbol(qualifier, shortName, SymbolKindFilter.Function, diagnostics);
-            return resolvedKey is not null ? _symbols.Functions.GetValueOrDefault(resolvedKey) : null;
+            return resolvedKey is not null ? _symbols.GetFunctionOverloads(resolvedKey) : [];
         }
 
         resolvedKey = qualifier is null ? shortName : ModulePathHelper.CanonicalName(qualifier, shortName);
-        return _symbols.Functions.GetValueOrDefault(resolvedKey);
+        return _symbols.GetFunctionOverloads(resolvedKey);
+    }
+
+    private List<FunctionDecl> CollectUsedLibraryMethodOverloads(string methodName, SemanticScope scope)
+    {
+        var all = new List<FunctionDecl>();
+        if (scope.UnitScope is not { UsedLibraryKeys.Count: > 0 } unitScope)
+            return all;
+
+        foreach (var libKey in unitScope.UsedLibraryKeys)
+        {
+            if (_symbols.Libraries.TryGetValue(libKey, out var lib))
+                all.AddRange(_symbols.GetLibraryMethodOverloads(lib, methodName));
+        }
+        return all;
+    }
+
+    private IReadOnlyList<FunctionDecl> ResolveUsedLibraryMethodCandidates(
+        string methodName,
+        IReadOnlyList<ShardType>? explicitTypeArgs,
+        int argCount,
+        IReadOnlyList<ShardType> argTypes,
+        SemanticScope scope,
+        IDiagnosticSink? diagnostics,
+        out string? libraryKey,
+        out OverloadMatch? matchedOverload)
+    {
+        libraryKey = null;
+        matchedOverload = null;
+        if (scope.UnitScope is not { UsedLibraryKeys.Count: > 0 } unitScope)
+            return [];
+
+        var libsWithName = new List<(string LibKey, IReadOnlyList<FunctionDecl> Overloads, OverloadMatch? Match)>();
+        foreach (var libKey in unitScope.UsedLibraryKeys)
+        {
+            if (_symbols.Libraries.TryGetValue(libKey, out var lib))
+            {
+                var overloads = _symbols.GetLibraryMethodOverloads(lib, methodName);
+                if (overloads.Count > 0)
+                {
+                    var match = OverloadResolver.SelectFirstMatchingOverload(overloads, explicitTypeArgs, argCount, argTypes, scope, _symbols);
+                    libsWithName.Add((libKey, overloads, match));
+                }
+            }
+        }
+
+        if (libsWithName.Count == 0)
+            return [];
+
+        var matchingLibs = libsWithName.Where(l => l.Match is not null).ToList();
+        if (matchingLibs.Count > 1)
+        {
+            string libs = string.Join(", ", matchingLibs.Select(m => $"'{m.LibKey}'"));
+            diagnostics?.Error($"Ambiguous library function '{methodName}': found in {libs}. Qualify with '<Library>::{methodName}'.");
+            libraryKey = matchingLibs[0].LibKey;
+            matchedOverload = matchingLibs[0].Match;
+            return matchingLibs[0].Overloads;
+        }
+
+        if (matchingLibs.Count == 1)
+        {
+            libraryKey = matchingLibs[0].LibKey;
+            matchedOverload = matchingLibs[0].Match;
+            return matchingLibs[0].Overloads;
+        }
+
+        if (libsWithName.Count > 1)
+        {
+            string libs = string.Join(", ", libsWithName.Select(m => $"'{m.LibKey}'"));
+            diagnostics?.Error($"Ambiguous library function '{methodName}': found in {libs}. Qualify with '<Library>::{methodName}'.");
+        }
+
+        libraryKey = libsWithName[0].LibKey;
+        return libsWithName[0].Overloads;
     }
 
     private bool TryResolveImplementationDecl(ImplRefExpr implRef, SemanticScope scope, out ImplementationDecl? impl)
@@ -1132,24 +1381,84 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (scope.LookupLocalFunction(fnId.Name) is { } localFn)
+        if (scope.LookupLocalFunctions(fnId.Name) is { Count: > 0 } localFns)
         {
-            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(fnId, localFn.CsName);
-            return InvokeResolvedFunction(fnId, localFn.Decl, isMethod: false, call, arguments, argTypes, scope, diagnostics);
+            return SelectAndInvokeOverload(
+                fnId,
+                localFns.Select(l => l.Decl).ToList(),
+                isMethod: false,
+                call,
+                explicitTypeArgs: null,
+                arguments,
+                argTypes,
+                scope,
+                diagnostics,
+                fn =>
+                {
+                    string csLocal = (_symbols.GetLocalFunctionCsName(fn)
+                        ?? localFns.First(l => ReferenceEquals(l.Decl, fn)).CsName);
+                    (_symbols as SymbolTable)?.RecordResolvedExprSymbol(fnId, csLocal);
+                });
         }
 
-        var methodDecl = scope.Methods.GetValueOrDefault(fnId.Name);
-        if (methodDecl is not null)
-            return InvokeResolvedFunction(fnId, methodDecl, isMethod: true, call, arguments, argTypes, scope, diagnostics);
+        if (scope.GetMethods(fnId.Name) is { Count: > 0 } scopeMethods)
+        {
+            return SelectAndInvokeOverload(
+                fnId,
+                scopeMethods,
+                isMethod: true,
+                call,
+                explicitTypeArgs: null,
+                arguments,
+                argTypes,
+                scope,
+                diagnostics);
+        }
 
         if (scope.LookupLocalShardType(fnId.Name) is null)
         {
-            var fnDecl = ResolveTopLevelFunction(null, fnId.Name, scope, diagnostics, out string? fnKey);
-            if (fnDecl is not null)
+            var topOverloads = ResolveTopLevelFunctionOverloads(null, fnId.Name, scope, diagnostics, out string? fnKey);
+            if (topOverloads.Count > 0)
             {
-                if (fnKey is not null)
-                    (_symbols as SymbolTable)?.RecordResolvedExprSymbol(fnId, fnKey);
-                return InvokeResolvedFunction(fnId, fnDecl, isMethod: false, call, arguments, argTypes, scope, diagnostics);
+                return SelectAndInvokeOverload(
+                    fnId,
+                    topOverloads,
+                    isMethod: false,
+                    call,
+                    explicitTypeArgs: null,
+                    arguments,
+                    argTypes,
+                    scope,
+                    diagnostics,
+                    _ =>
+                    {
+                        if (fnKey is not null)
+                            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(fnId, fnKey);
+                    });
+            }
+
+            var usedOverloads = ResolveUsedLibraryMethodCandidates(
+                fnId.Name,
+                explicitTypeArgs: null,
+                arguments.Count,
+                argTypes,
+                scope,
+                diagnostics,
+                out string? usedLibKey,
+                out _);
+            if (usedOverloads.Count > 0 && usedLibKey is not null)
+            {
+                (_symbols as SymbolTable)?.RecordResolvedUsedLibraryKey(fnId, usedLibKey);
+                return SelectAndInvokeOverload(
+                    fnId,
+                    usedOverloads,
+                    isMethod: false,
+                    call,
+                    explicitTypeArgs: null,
+                    arguments,
+                    argTypes,
+                    scope,
+                    diagnostics);
             }
         }
 
@@ -1179,17 +1488,78 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        var fnDecl = ResolveTopLevelFunction(qr.Namespace, qr.Name, scope, diagnostics, out string? fnKey);
-        if (fnDecl is not null)
+        var topOverloads = ResolveTopLevelFunctionOverloads(qr.Namespace, qr.Name, scope, diagnostics, out string? fnKey);
+        if (topOverloads.Count > 0)
         {
-            if (fnKey is not null)
-                (_symbols as SymbolTable)?.RecordResolvedExprSymbol(qr, fnKey);
-            return InvokeResolvedFunction(qr, fnDecl, isMethod: false, call, arguments, argTypes, scope, diagnostics);
+            return SelectAndInvokeOverload(
+                qr,
+                topOverloads,
+                isMethod: false,
+                call,
+                explicitTypeArgs: null,
+                arguments,
+                argTypes,
+                scope,
+                diagnostics,
+                _ =>
+                {
+                    if (fnKey is not null)
+                        (_symbols as SymbolTable)?.RecordResolvedExprSymbol(qr, fnKey);
+                });
         }
 
         if (scope.UnitScope is null)
             diagnostics.Error($"Unknown qualified function '{qr.Namespace}#{qr.Name}'.");
         return ShardType.Unknown;
+    }
+
+    private ShardType SelectAndInvokeOverload(
+        Expr callee,
+        IReadOnlyList<FunctionDecl> candidates,
+        bool isMethod,
+        CallExpr call,
+        IReadOnlyList<ShardType>? explicitTypeArgs,
+        IReadOnlyList<Expr> arguments,
+        IReadOnlyList<ShardType> argTypes,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics,
+        Action<FunctionDecl>? onSelected = null)
+    {
+        if (candidates.Count == 1)
+        {
+            var single = candidates[0];
+            onSelected?.Invoke(single);
+            (_symbols as SymbolTable)?.RecordResolvedCallTarget(call, single);
+            return explicitTypeArgs is not null
+                ? InvokeGenericResolvedFunction(single, isMethod, call, explicitTypeArgs, arguments, argTypes, scope, diagnostics)
+                : InvokeResolvedFunction(callee, single, isMethod, call, arguments, argTypes, scope, diagnostics);
+        }
+
+        var match = OverloadResolver.SelectFirstMatchingOverload(candidates, explicitTypeArgs, arguments.Count, argTypes, scope, _symbols);
+        if (match is null)
+        {
+            string argsDisplay = string.Join(", ", argTypes.Select(t => t.DisplayName));
+            string tpDisplay = explicitTypeArgs is { Count: > 0 }
+                ? $"<{string.Join(", ", explicitTypeArgs.Select(t => t.DisplayName))}>"
+                : "";
+            diagnostics.Error($"No matching overload for '{candidates[0].Name}{tpDisplay}' with arguments ({argsDisplay}).");
+            return ShardType.Unknown;
+        }
+
+        onSelected?.Invoke(match.Target);
+        (_symbols as SymbolTable)?.RecordResolvedCallTarget(call, match.Target);
+        if (match.InferredTypeArgs is { Count: > 0 } typeArgsList)
+            (_symbols as SymbolTable)?.RecordCallTypeArgs(call, typeArgsList);
+
+        if (isMethod && scope.IsInsideImpl && !scope.IsInsideMutableMethod && match.Target.IsMutable)
+            diagnostics.Error(scope.IsInsideTest
+                ? $"Cannot call 'mut fun {match.Target.Name}' from 'test' block."
+                : $"Cannot call 'mut fun {match.Target.Name}' from non-mut method.");
+
+        CheckRequiredCapabilities(match.Target.WithCapabilities, scope, $"Function '{match.Target.Name}'", diagnostics, match.TypeMap);
+        ReturnValidator.ValidateArguments($"function '{match.Target.Name}'", match.Target.Parameters, arguments, argTypes, _symbols, diagnostics, match.TypeMap);
+        var retType = ShardType.FromTypeRef(match.Target.ReturnType, _symbols);
+        return match.TypeMap.Count > 0 ? GenericTypeSubstitution.Substitute(retType, match.TypeMap) : retType;
     }
 
     private ShardType InvokeResolvedFunction(
@@ -1203,18 +1573,20 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         IDiagnosticSink diagnostics)
     {
         if (isMethod && scope.IsInsideImpl && !scope.IsInsideMutableMethod && fnDecl.IsMutable)
-            diagnostics.Error($"Cannot call 'mut fun {fnDecl.Name}' from non-mut method.");
+            diagnostics.Error(scope.IsInsideTest
+                ? $"Cannot call 'mut fun {fnDecl.Name}' from 'test' block."
+                : $"Cannot call 'mut fun {fnDecl.Name}' from non-mut method.");
 
         Dictionary<string, ShardType>? typeMap = null;
         if (fnDecl.TypeParams is { Count: > 0 } fnTypeParams)
         {
-            typeMap = GenericTypeSubstitution.InferTypeArgs(fnTypeParams, fnDecl.Parameters, argTypes);
+            typeMap = GenericTypeSubstitution.InferTypeArgs(fnTypeParams, fnDecl.Parameters, argTypes, _symbols, scope);
             if (typeMap.Count < fnTypeParams.Count)
                 diagnostics.Error($"Could not infer type arguments for function '{fnDecl.Name}'.");
             else
             {
                 var inferredList = fnTypeParams.Select(p => typeMap[p.Name]).ToList();
-                GenericTypeSubstitution.ValidateConstraints(fnTypeParams, inferredList, _symbols, diagnostics, $"function '{fnDecl.Name}'");
+                GenericTypeSubstitution.ValidateConstraints(fnTypeParams, inferredList, _symbols, diagnostics, $"function '{fnDecl.Name}'", scope);
                 (_symbols as SymbolTable)?.RecordCallTypeArgs(call, inferredList);
             }
         }
@@ -1253,46 +1625,125 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        var localFn = genRef.Namespace is null ? scope.LookupLocalFunction(genRef.Name) : null;
-        bool isMethod = localFn is null && genRef.Namespace is null && scope.Methods.ContainsKey(genRef.Name);
-        var fnDecl = localFn?.Decl
-            ?? (isMethod
-                ? scope.Methods.GetValueOrDefault(genRef.Name)
-                : ResolveTopLevelFunction(genRef.Namespace, genRef.Name, scope, diagnostics, out string? fnKey));
-        if (fnDecl is null)
+        var resolvedExplicitArgs = genRef.TypeArgs.OfType<TypeRefArg>().Select(a =>
         {
-            if (genRef.Namespace is null || scope.UnitScope is null)
-                diagnostics.Error($"Unknown generic function '{genRef.Name}'.");
-            return ShardType.Unknown;
+            TypeCompatibility.ValidateTypeRef(a.Type, _symbols, diagnostics, scope);
+            return ShardType.FromTypeRef(a.Type, _symbols);
+        }).ToList();
+
+        if (genRef.Namespace is null && scope.LookupLocalFunctions(genRef.Name) is { Count: > 0 } localFns)
+        {
+            return SelectAndInvokeOverload(
+                genRef,
+                localFns.Select(l => l.Decl).ToList(),
+                isMethod: false,
+                call,
+                resolvedExplicitArgs,
+                arguments,
+                argTypes,
+                scope,
+                diagnostics,
+                fn =>
+                {
+                    string csLocal = (_symbols.GetLocalFunctionCsName(fn)
+                        ?? localFns.First(l => ReferenceEquals(l.Decl, fn)).CsName);
+                    (_symbols as SymbolTable)?.RecordResolvedExprSymbol(genRef, csLocal);
+                });
         }
 
-        if (localFn is not null)
+        if (genRef.Namespace is null && scope.GetMethods(genRef.Name) is { Count: > 0 } scopeMethods)
         {
-            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(genRef, localFn.Value.CsName);
-        }
-        else if (!isMethod && scope.UnitScope is not null)
-        {
-            var resolvedKey = _symbols.GetCanonicalKey(fnDecl);
-            if (!string.IsNullOrEmpty(resolvedKey))
-                (_symbols as SymbolTable)?.RecordResolvedExprSymbol(genRef, resolvedKey);
+            return SelectAndInvokeOverload(
+                genRef,
+                scopeMethods,
+                isMethod: true,
+                call,
+                resolvedExplicitArgs,
+                arguments,
+                argTypes,
+                scope,
+                diagnostics);
         }
 
+        var topOverloads = ResolveTopLevelFunctionOverloads(genRef.Namespace, genRef.Name, scope, diagnostics, out _);
+        if (topOverloads.Count > 0)
+        {
+            return SelectAndInvokeOverload(
+                genRef,
+                topOverloads,
+                isMethod: false,
+                call,
+                resolvedExplicitArgs,
+                arguments,
+                argTypes,
+                scope,
+                diagnostics,
+                fn =>
+                {
+                    if (scope.UnitScope is not null)
+                    {
+                        var resolvedKey = _symbols.GetCanonicalKey(fn);
+                        if (!string.IsNullOrEmpty(resolvedKey))
+                            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(genRef, resolvedKey);
+                    }
+                });
+        }
+
+        if (genRef.Namespace is null)
+        {
+            var usedOverloads = ResolveUsedLibraryMethodCandidates(
+                genRef.Name,
+                resolvedExplicitArgs,
+                arguments.Count,
+                argTypes,
+                scope,
+                diagnostics,
+                out string? usedLibKey,
+                out _);
+            if (usedOverloads.Count > 0 && usedLibKey is not null)
+            {
+                (_symbols as SymbolTable)?.RecordResolvedUsedLibraryKey(genRef, usedLibKey);
+                return SelectAndInvokeOverload(
+                    genRef,
+                    usedOverloads,
+                    isMethod: false,
+                    call,
+                    resolvedExplicitArgs,
+                    arguments,
+                    argTypes,
+                    scope,
+                    diagnostics);
+            }
+        }
+
+        if (genRef.Namespace is null || scope.UnitScope is null)
+            diagnostics.Error($"Unknown generic function '{genRef.Name}'.");
+        return ShardType.Unknown;
+    }
+
+    private ShardType InvokeGenericResolvedFunction(
+        FunctionDecl fnDecl,
+        bool isMethod,
+        CallExpr call,
+        IReadOnlyList<ShardType> resolvedArgs,
+        IReadOnlyList<Expr> arguments,
+        IReadOnlyList<ShardType> argTypes,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics)
+    {
         if (isMethod && scope.IsInsideImpl && !scope.IsInsideMutableMethod && fnDecl.IsMutable)
-            diagnostics.Error($"Cannot call 'mut fun {fnDecl.Name}' from non-mut method.");
+            diagnostics.Error(scope.IsInsideTest
+                ? $"Cannot call 'mut fun {fnDecl.Name}' from 'test' block."
+                : $"Cannot call 'mut fun {fnDecl.Name}' from non-mut method.");
 
         Dictionary<string, ShardType>? typeMap = null;
         if (fnDecl.TypeParams is { Count: > 0 } fnTypeParams)
         {
-            var resolvedArgs = genRef.TypeArgs.OfType<TypeRefArg>().Select(a =>
-            {
-                TypeCompatibility.ValidateTypeRef(a.Type, _symbols, diagnostics, scope);
-                return ShardType.FromTypeRef(a.Type, _symbols);
-            }).ToList();
             if (resolvedArgs.Count != fnTypeParams.Count)
                 diagnostics.Error($"Function '{fnDecl.Name}' expects {fnTypeParams.Count} type argument(s), got {resolvedArgs.Count}.");
             else
             {
-                GenericTypeSubstitution.ValidateConstraints(fnTypeParams, resolvedArgs, _symbols, diagnostics, $"function '{fnDecl.Name}'");
+                GenericTypeSubstitution.ValidateConstraints(fnTypeParams, resolvedArgs, _symbols, diagnostics, $"function '{fnDecl.Name}'", scope);
                 (_symbols as SymbolTable)?.RecordCallTypeArgs(call, resolvedArgs);
             }
             typeMap = GenericTypeSubstitution.BuildTypeMap(fnTypeParams, resolvedArgs);
@@ -1309,6 +1760,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     }
 
     private ShardType AnalyzeMemberCall(
+        CallExpr call,
         MemberAccessExpr ma,
         IReadOnlyList<Expr> arguments,
         IReadOnlyList<ShardType> argTypes,
@@ -1323,10 +1775,10 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             return ShardType.Unknown;
 
         var (effectiveTypeName, effectiveTarget) = ResolveEffectiveTarget(targetType, typeName, scope, _symbols);
-        var method = _symbols.FindMethod(effectiveTypeName, ma.MemberName);
-        var typeMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, _symbols, ma.MemberName);
-        if (method is null)
+        var methods = _symbols.GetMethodOverloads(effectiveTypeName, ma.MemberName);
+        if (methods.Count == 0)
         {
+            var typeMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, _symbols, ma.MemberName);
             if (_symbols.FindField(effectiveTypeName, ma.MemberName) is { } field)
             {
                 var fieldType = ShardType.FromTypeRef(field.Type, _symbols);
@@ -1347,13 +1799,66 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             return ShardType.Unknown;
         }
 
-        if (method.IsMutable && !targetType.IsMutableType)
+        if (methods.Count == 1)
+        {
+            var method = methods[0];
+            var typeMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, _symbols, ma.MemberName, method);
+            (_symbols as SymbolTable)?.RecordResolvedCallTarget(call, method);
+
+            if (method.TypeParams is { Count: > 0 } mTp)
+            {
+                var inferred = GenericTypeSubstitution.InferTypeArgs(mTp, method.Parameters, argTypes, _symbols, scope);
+                if (inferred.Count < mTp.Count)
+                    diagnostics.Error($"Could not infer type arguments for method '{ma.MemberName}'.");
+                else
+                {
+                    var inferredList = mTp.Select(p => inferred[p.Name]).ToList();
+                    GenericTypeSubstitution.ValidateConstraints(mTp, inferredList, _symbols, diagnostics, $"method '{ma.MemberName}'", scope);
+                    (_symbols as SymbolTable)?.RecordCallTypeArgs(call, inferredList);
+                    typeMap = typeMap is not null ? new Dictionary<string, ShardType>(typeMap) : new Dictionary<string, ShardType>();
+                    foreach (var (k, v) in inferred)
+                        typeMap[k] = v;
+                }
+            }
+
+            if (method.IsMutable && !targetType.IsMutableType)
+                diagnostics.Error($"Cannot call 'mut fun {ma.MemberName}' on read-only '{targetType.DisplayName}'.");
+
+            CheckRequiredCapabilities(method.WithCapabilities, scope, $"Method '{ma.MemberName}'", diagnostics, typeMap);
+            ReturnValidator.ValidateArguments($"method '{ma.MemberName}'", method.Parameters, arguments, argTypes, _symbols, diagnostics, typeMap);
+            var retType = ShardType.FromTypeRef(method.ReturnType, _symbols);
+            return typeMap is not null ? GenericTypeSubstitution.Substitute(retType, typeMap) : retType;
+        }
+
+        OverloadMatch? matchedMember = null;
+        foreach (var candidate in methods)
+        {
+            var baseMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, _symbols, ma.MemberName, candidate);
+            if (OverloadResolver.TryMatchCandidate(candidate, explicitTypeArgs: null, arguments.Count, argTypes, scope, _symbols, baseMap) is { } m)
+            {
+                matchedMember = m;
+                break;
+            }
+        }
+
+        if (matchedMember is null)
+        {
+            string argsDisplay = string.Join(", ", argTypes.Select(t => t.DisplayName));
+            diagnostics.Error($"No matching overload for method '{ma.MemberName}' on '{effectiveTypeName}' with arguments ({argsDisplay}).");
+            return ShardType.Unknown;
+        }
+
+        (_symbols as SymbolTable)?.RecordResolvedCallTarget(call, matchedMember.Target);
+        if (matchedMember.InferredTypeArgs is { Count: > 0 } inferredMemberArgs)
+            (_symbols as SymbolTable)?.RecordCallTypeArgs(call, inferredMemberArgs);
+
+        if (matchedMember.Target.IsMutable && !targetType.IsMutableType)
             diagnostics.Error($"Cannot call 'mut fun {ma.MemberName}' on read-only '{targetType.DisplayName}'.");
 
-        CheckRequiredCapabilities(method.WithCapabilities, scope, $"Method '{ma.MemberName}'", diagnostics, typeMap);
-        ReturnValidator.ValidateArguments($"method '{ma.MemberName}'", method.Parameters, arguments, argTypes, _symbols, diagnostics, typeMap);
-        var retType = ShardType.FromTypeRef(method.ReturnType, _symbols);
-        return typeMap is not null ? GenericTypeSubstitution.Substitute(retType, typeMap) : retType;
+        CheckRequiredCapabilities(matchedMember.Target.WithCapabilities, scope, $"Method '{ma.MemberName}'", diagnostics, matchedMember.TypeMap);
+        ReturnValidator.ValidateArguments($"method '{ma.MemberName}'", matchedMember.Target.Parameters, arguments, argTypes, _symbols, diagnostics, matchedMember.TypeMap);
+        var matchedRet = ShardType.FromTypeRef(matchedMember.Target.ReturnType, _symbols);
+        return matchedMember.TypeMap.Count > 0 ? GenericTypeSubstitution.Substitute(matchedRet, matchedMember.TypeMap) : matchedRet;
     }
 
     internal static (string TypeName, ShardType EffectiveTarget) ResolveEffectiveTarget(
@@ -1396,6 +1901,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     }
 
     private ShardType AnalyzeStaticCall(
+        CallExpr call,
         StaticAccessExpr sa,
         IReadOnlyList<Expr> arguments,
         IReadOnlyList<ShardType> argTypes,
@@ -1404,10 +1910,10 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     {
         if (TryResolveStaticLibraryTarget(sa.Target, scope, diagnostics, out var lib, out var libIface, out string displayName))
         {
-            FunctionDecl? method = null;
+            IReadOnlyList<FunctionDecl> methods = [];
             if (lib is not null)
             {
-                method = _symbols.FindLibraryMethod(lib, sa.MemberName);
+                methods = _symbols.GetLibraryMethodOverloads(lib, sa.MemberName);
             }
             else if (libIface is not null)
             {
@@ -1417,30 +1923,83 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                     diagnostics.Error($"Cannot call method '{sa.MemberName}' directly on library interface '{libIface.Name}'; call a concrete '<Lib>:{libIface.Name}' or use 'select <Lib>:{libIface.Name}'.");
                     return ShardType.Unknown;
                 }
-                method = _symbols.FindMethod(ifaceKey, sa.MemberName);
+                methods = _symbols.GetMethodOverloads(ifaceKey, sa.MemberName);
             }
 
-            if (method is not null)
-                return ValidateAndResolveStaticMethod(sa, displayName, method, arguments, argTypes, scope, diagnostics);
+            if (methods.Count > 0)
+                return ValidateAndResolveStaticMethods(call, sa, displayName, methods, arguments, argTypes, scope, diagnostics);
 
             diagnostics.Error($"Library '{displayName}' does not have method '{sa.MemberName}'.");
             return ShardType.Unknown;
         }
 
-        if (sa.Target is ImplRefExpr)
+        if (sa.Target is ImplRefExpr or IdentifierExpr || (sa.Target is QualifiedRefExpr && scope.UnitScope is null))
         {
             diagnostics.Error($"Unknown library '{displayName}'.");
             return ShardType.Unknown;
         }
 
-        AnalyzeExpr(sa.Target, scope, diagnostics);
+        if (sa.Target is not QualifiedRefExpr)
+        {
+            AnalyzeExpr(sa.Target, scope, diagnostics);
+            diagnostics.Error($"'{displayName}' is not a library.");
+        }
         return ShardType.Unknown;
     }
 
-    private ShardType ValidateAndResolveStaticMethod(
+    private ShardType ValidateAndResolveStaticMethods(
+        CallExpr call,
+        StaticAccessExpr sa,
+        string libName,
+        IReadOnlyList<FunctionDecl> methods,
+        IReadOnlyList<Expr> arguments,
+        IReadOnlyList<ShardType> argTypes,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics)
+    {
+        IReadOnlyList<ShardType>? explicitArgsList = null;
+        if (sa.TypeArgs is { Count: > 0 } explicitArgs)
+        {
+            explicitArgsList = explicitArgs.OfType<TypeRefArg>().Select(a =>
+            {
+                TypeCompatibility.ValidateTypeRef(a.Type, _symbols, diagnostics, scope);
+                return ShardType.FromTypeRef(a.Type, _symbols);
+            }).ToList();
+        }
+
+        if (methods.Count == 1)
+        {
+            var single = methods[0];
+            (_symbols as SymbolTable)?.RecordResolvedCallTarget(call, single);
+            return ValidateAndResolveSingleStaticMethod(sa, libName, single, explicitArgsList, arguments, argTypes, scope, diagnostics);
+        }
+
+        var match = OverloadResolver.SelectFirstMatchingOverload(methods, explicitArgsList, arguments.Count, argTypes, scope, _symbols);
+        if (match is null)
+        {
+            string argsDisplay = string.Join(", ", argTypes.Select(t => t.DisplayName));
+            string tpDisplay = explicitArgsList is { Count: > 0 }
+                ? $"<{string.Join(", ", explicitArgsList.Select(t => t.DisplayName))}>"
+                : "";
+            diagnostics.Error($"No matching overload for '{libName}::{sa.MemberName}{tpDisplay}' with arguments ({argsDisplay}).");
+            return ShardType.Unknown;
+        }
+
+        (_symbols as SymbolTable)?.RecordResolvedCallTarget(call, match.Target);
+        if (match.InferredTypeArgs is { Count: > 0 } inferredList)
+            (_symbols as SymbolTable)?.RecordStaticCallTypeArgs(sa, inferredList);
+
+        CheckRequiredCapabilities(match.Target.WithCapabilities, scope, $"Method '{libName}::{sa.MemberName}'", diagnostics, match.TypeMap);
+        ReturnValidator.ValidateArguments($"method '{libName}::{sa.MemberName}'", match.Target.Parameters, arguments, argTypes, _symbols, diagnostics, match.TypeMap);
+        var retType = ShardType.FromTypeRef(match.Target.ReturnType, _symbols);
+        return match.TypeMap.Count > 0 ? GenericTypeSubstitution.Substitute(retType, match.TypeMap) : retType;
+    }
+
+    private ShardType ValidateAndResolveSingleStaticMethod(
         StaticAccessExpr sa,
         string libName,
         FunctionDecl method,
+        IReadOnlyList<ShardType>? explicitArgsList,
         IReadOnlyList<Expr> arguments,
         IReadOnlyList<ShardType> argTypes,
         SemanticScope scope,
@@ -1449,32 +2008,31 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         Dictionary<string, ShardType>? typeMap = null;
         if (method.TypeParams is { Count: > 0 } typeParams)
         {
-            if (sa.TypeArgs is { Count: > 0 } explicitArgs)
+            if (explicitArgsList is not null)
             {
-                var resolvedArgs = explicitArgs.OfType<TypeRefArg>().Select(a =>
-                {
-                    TypeCompatibility.ValidateTypeRef(a.Type, _symbols, diagnostics, scope);
-                    return ShardType.FromTypeRef(a.Type, _symbols);
-                }).ToList();
-                if (resolvedArgs.Count != typeParams.Count)
-                    diagnostics.Error($"Method '{libName}::{sa.MemberName}' expects {typeParams.Count} type argument(s), got {resolvedArgs.Count}.");
+                if (explicitArgsList.Count != typeParams.Count)
+                    diagnostics.Error($"Method '{libName}::{sa.MemberName}' expects {typeParams.Count} type argument(s), got {explicitArgsList.Count}.");
                 else
-                    GenericTypeSubstitution.ValidateConstraints(typeParams, resolvedArgs, _symbols, diagnostics, $"method '{libName}::{sa.MemberName}'");
-                typeMap = GenericTypeSubstitution.BuildTypeMap(typeParams, resolvedArgs);
-                (_symbols as SymbolTable)?.RecordStaticCallTypeArgs(sa, resolvedArgs);
+                    GenericTypeSubstitution.ValidateConstraints(typeParams, explicitArgsList, _symbols, diagnostics, $"method '{libName}::{sa.MemberName}'", scope);
+                typeMap = GenericTypeSubstitution.BuildTypeMap(typeParams, explicitArgsList);
+                (_symbols as SymbolTable)?.RecordStaticCallTypeArgs(sa, explicitArgsList);
             }
             else
             {
-                typeMap = GenericTypeSubstitution.InferTypeArgs(typeParams, method.Parameters, argTypes);
+                typeMap = GenericTypeSubstitution.InferTypeArgs(typeParams, method.Parameters, argTypes, _symbols, scope);
                 if (typeMap.Count < typeParams.Count)
                     diagnostics.Error($"Could not infer type arguments for '{libName}::{sa.MemberName}'; specify them explicitly.");
                 else
                 {
                     var inferredList = typeParams.Select(p => typeMap[p.Name]).ToList();
-                    GenericTypeSubstitution.ValidateConstraints(typeParams, inferredList, _symbols, diagnostics, $"method '{libName}::{sa.MemberName}'");
+                    GenericTypeSubstitution.ValidateConstraints(typeParams, inferredList, _symbols, diagnostics, $"method '{libName}::{sa.MemberName}'", scope);
                     (_symbols as SymbolTable)?.RecordStaticCallTypeArgs(sa, inferredList);
                 }
             }
+        }
+        else if (explicitArgsList is not null)
+        {
+            diagnostics.Error($"Method '{libName}::{sa.MemberName}' is not generic and cannot accept type arguments.");
         }
 
         CheckRequiredCapabilities(method.WithCapabilities, scope, $"Method '{libName}::{sa.MemberName}'", diagnostics, typeMap);
@@ -1788,7 +2346,9 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         RejectErrorUnionOrNullable(incType, $"operator '{post.Operator}'", diagnostics);
         if (post.Operand is IdentifierExpr id && scope.LookupDeclaredShardType(id.Name) is not null)
         {
-            if (!scope.IsVarBinding(id.Name))
+            if (scope.IsOuterToTestBoundary(id.Name))
+                diagnostics.Error($"Cannot modify outer variable '{id.Name}' inside 'test'.");
+            else if (!scope.IsVarBinding(id.Name))
                 diagnostics.Error($"Cannot reassign immutable 'val' binding '{id.Name}'.");
             else if (scope.IsInsideImpl && !scope.IsInsideMutableMethod && scope.IsMemberField(id.Name) && !scope.IsInnerBinding(id.Name))
                 diagnostics.Error($"Cannot modify field '{id.Name}' inside non-mut method; mark the method 'mut fun' or the field 'inner'.");
@@ -1927,13 +2487,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
         if (provider is not null)
         {
-            provider.WasRead = true;
+            MarkCapabilityRead(provider);
             (_symbols as SymbolTable)?.RecordEqualityResolution(bin, new EqualityResolution(eqKey, baseOperand));
-            if (AmbientCapabilities.EnumerateAmbientKeys(_symbols).Contains(provider.Key)
-                || AmbientCapabilities.TryResolveSynthesizableGenericDataKey(provider.Key, _symbols))
-            {
-                (_symbols as SymbolTable)?.RecordUsedAmbientKey(provider.Key);
-            }
         }
         else
         {
@@ -2110,6 +2665,106 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             diagnostics.Error($"Cannot use {context} directly on error union '{type.DisplayName}'; handle the error with 'or' first.");
         else if (type.IsNullableType)
             diagnostics.Error($"Cannot use {context} directly on nullable type '{type.DisplayName}'.");
+    }
+
+    private void MarkCapabilityRead(CapabilityEntry entry)
+    {
+        entry.WasRead = true;
+        if (AmbientCapabilities.EnumerateAmbientKeys(_symbols).Contains(entry.Key)
+            || AmbientCapabilities.TryResolveSynthesizableGenericDataKey(entry.Key, _symbols))
+        {
+            (_symbols as SymbolTable)?.RecordUsedAmbientKey(entry.Key);
+        }
+    }
+
+    private ShardType AnalyzeArrayLiteral(
+        ArrayLiteralExpr arr,
+        ShardType? expectedType,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics)
+    {
+        string rawArrayName = _symbols.FindBuiltinInterfaceKey("RawArray") ?? "RawArray";
+        ShardType? expectedElem = null;
+        if (expectedType?.AsNonNullable() is ShardType.NamedType { Name: var expName, TypeArgs: [var expElemType] }
+            && _symbols.IsRawArrayName(expName))
+        {
+            expectedElem = expElemType;
+        }
+
+        if (arr.Elements.Count == 0)
+        {
+            if (expectedElem is not null && expectedElem is not ShardType.UnknownType)
+                return ShardType.Named(rawArrayName, isMutable: true, typeArgs: [expectedElem]);
+
+            diagnostics.Error("Cannot infer element type of empty array literal '[]'; specify an explicit type.");
+            return ShardType.Unknown;
+        }
+
+        if (expectedElem is not null && expectedElem is not ShardType.UnknownType)
+        {
+            foreach (var elem in arr.Elements)
+            {
+                var elemType = AnalyzeExprWithExpected(elem, expectedElem, scope, diagnostics);
+                if (!TypeCompatibility.IsAssignable(elemType, expectedElem, _symbols))
+                    diagnostics.Error($"Array element of type '{elemType.DisplayName}' cannot be assigned to '{expectedElem.DisplayName}'.");
+            }
+            return ShardType.Named(rawArrayName, isMutable: true, typeArgs: [expectedElem]);
+        }
+
+        ShardType? inferredElem = null;
+        foreach (var elem in arr.Elements)
+        {
+            var elemType = AnalyzeExpr(elem, scope, diagnostics);
+            inferredElem = inferredElem is null
+                ? elemType
+                : UnifyArrayElementTypes(inferredElem, elemType, diagnostics);
+        }
+
+        if (inferredElem is null or ShardType.UnknownType or ShardType.NullType)
+        {
+            if (inferredElem is ShardType.NullType)
+                diagnostics.Error("Cannot infer element type of array literal containing only 'null'; specify an explicit type.");
+            return ShardType.Unknown;
+        }
+
+        return ShardType.Named(rawArrayName, isMutable: true, typeArgs: [inferredElem]);
+    }
+
+    private ShardType UnifyArrayElementTypes(ShardType a, ShardType b, IDiagnosticSink diagnostics)
+    {
+        if (a is ShardType.UnknownType || b is ShardType.UnknownType)
+            return ShardType.Unknown;
+        if (a is ShardType.NeverType) return b;
+        if (b is ShardType.NeverType) return a;
+        if (a is ShardType.NullType && b is ShardType.NullType) return ShardType.Null;
+        if (a is ShardType.NullType) return b.AsNullable();
+        if (b is ShardType.NullType) return a.AsNullable();
+
+        if (a is ShardType.ErrorVariantType ev1 && b is ShardType.ErrorVariantType ev2 && ev1.ErrorName == ev2.ErrorName)
+            return ShardType.ErrorType(ev1.ErrorName);
+
+        if (TypeCompatibility.IsAssignable(a, b, _symbols) && TypeCompatibility.IsAssignable(b, a, _symbols))
+        {
+            bool bothMut = a.IsMutableType && b.IsMutableType;
+            bool eitherNull = a.IsNullableType || b.IsNullableType;
+            var unified = bothMut ? a : a.AsReadOnly();
+            return eitherNull ? unified.AsNullable() : unified;
+        }
+
+        if (TypeCompatibility.IsAssignable(a, b, _symbols))
+            return b;
+        if (TypeCompatibility.IsAssignable(b, a, _symbols))
+            return a;
+
+        if (a is ShardType.ImplType implA && b is ShardType.ImplType implB && implA.InterfaceName == implB.InterfaceName)
+        {
+            bool bothMut = implA.IsMutable && implB.IsMutable;
+            bool eitherNull = implA.IsNullable || implB.IsNullable;
+            return ShardType.Named(implA.InterfaceName, isNullable: eitherNull, isMutable: bothMut);
+        }
+
+        diagnostics.Error($"Incompatible element types in array literal: '{a.DisplayName}' and '{b.DisplayName}'.");
+        return ShardType.Unknown;
     }
 
     private bool TryGetImplementation(string implName, string interfaceName, out ImplementationDecl? impl)

@@ -65,27 +65,24 @@ public sealed class StatementParser : IStatementParser
         if (tokens.Check(TokenKind.LBrace))
             throw new ParseException("Block test requires a name", tokens.Peek());
 
-        if (tokens.Check(TokenKind.StringStart) && IsNamedTestAfterString(tokens))
+        if (tokens.Check(TokenKind.StringStart) && IsStringFollowedByLBrace(tokens))
         {
             var nameExpr = _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
-            if (tokens.Check(TokenKind.LBrace))
-                return new TestNode(new LiteralTestName(nameExpr), ParseBlock(tokens), testToken.Span);
-
-            var bodyExpr = _exprParser.ParseExpression(tokens, this);
-            tokens.ExpectEndOfStatement();
-            return new TestNode(new LiteralTestName(nameExpr), new ExprStmt(bodyExpr), testToken.Span);
+            return new TestNode(new LiteralTestName(nameExpr), ParseBlock(tokens), testToken.Span);
         }
 
         var firstToken = tokens.Peek();
-        var expr = _exprParser.ParseExpression(tokens, this);
+        var stmt = ParseStatement(tokens);
         var lastToken = tokens.Previous();
-        tokens.ExpectEndOfStatement();
+        string rawSlice = tokens.SliceSource(firstToken, lastToken);
+        if (lastToken.Kind == TokenKind.Semicolon && stmt is not BlockStmt)
+            rawSlice = rawSlice.TrimEnd(';');
 
-        string normalized = ParsingHelpers.NormalizeTestSourceName(tokens.SliceSource(firstToken, lastToken));
-        return new TestNode(new SourceTestName(normalized), new ExprStmt(expr), testToken.Span);
+        string normalized = ParsingHelpers.NormalizeTestSourceName(rawSlice);
+        return new TestNode(new SourceTestName(normalized), stmt, testToken.Span);
     }
 
-    private static bool IsNamedTestAfterString(ITokenStream tokens)
+    private static bool IsStringFollowedByLBrace(ITokenStream tokens)
     {
         int offset = 0;
         int stringDepth = 0;
@@ -109,22 +106,8 @@ public sealed class StatementParser : IStatementParser
             offset++;
         }
 
-        var afterKind = tokens.Peek(offset).Kind;
-        if (afterKind == TokenKind.LBrace)
-            return true;
-
-        return !IsTestStringContinuationOrTerminator(afterKind);
+        return tokens.Peek(offset).Kind == TokenKind.LBrace;
     }
-
-    private static bool IsTestStringContinuationOrTerminator(TokenKind kind) => kind is
-        TokenKind.NewLine or TokenKind.Semicolon or TokenKind.RBrace or TokenKind.EndOfFile
-        or TokenKind.Dot or TokenKind.DoubleColon or TokenKind.LParen or TokenKind.LBracket
-        or TokenKind.Elvis or TokenKind.KwOr or TokenKind.KwIs or TokenKind.KwAs or TokenKind.Range
-        or TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
-        or TokenKind.EqualsEquals or TokenKind.EqualsEqualsEquals or TokenKind.BangEquals or TokenKind.BangEqualsEquals
-        or TokenKind.Less or TokenKind.LessEquals or TokenKind.Greater or TokenKind.GreaterEquals
-        or TokenKind.AndAnd or TokenKind.OrOr or TokenKind.PlusPlus or TokenKind.MinusMinus
-        or TokenKind.BangBang or TokenKind.Equals or TokenKind.PlusEquals or TokenKind.MinusEquals;
 
     public VarDeclStmt ParseValVarDecl(ITokenStream tokens) =>
         ParseValVarDecl(tokens, isInner: false);

@@ -16,6 +16,7 @@
 | `Console` | [console.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/console.shard) | Композит `ConsoleInput, ConsoleOutput` |
 | `Clock` | [clock.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/system/clock.shard) | Источник времени (`fun now() -> int`) |
 | `Random` | [random.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/util/random.shard) | ГПСЧ (`mut fun nextIntBetween(int from, int to) -> int`); реализации `Seeded:Random(int)`, `Clocked:Random uses Clock` |
+| `TestRunner` | [test_runner.shard](file:///c:/Code/Personal/Shard/Shard.Cli/stl/testing/test_runner.shard) | Исполнитель проверок в тестах (`mut fun assert(string statement, string message, bool pass)`); автоматически предоставляется как `mut TestRunner` внутри блоков `test` |
 
 ---
 
@@ -24,7 +25,7 @@
 > **Статус:** реализовано в `Shard.Compiler` (ключи `TypeRef` с type-аргументами в `CapabilityContainer`, ambient-инициализация, `revoke Eq<T>`, понижение `==`/`!=` и `===`/`!==`, `ShardOption<T>` для generic `T?`, адаптеры `Eq<T?>` поверх `Eq<T>`).
 
 ### Принцип работы
-1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), а также структурный `Eq<T>` / `Hash<T>` для `data` и `error`.
+1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), структурный `Eq<T>` / `Hash<T>` / `Display<T>` для `data` и `error`, а также `Compiler` (`stl/reflection/compiler.shard`).
 2. **Явная зависимость от вызывающего кода:**
    - Если функция **не пишет** `with Eq<string>`, она не зависит от внешнего контекста и использует локальный default (при этом внутри своих блоков `{ use ... }` или `{ revoke ... }` всё равно может локально подменять/запрещать её).
    - Если функция **пишет** `with Eq<string>`, она явно объявляет зависимость и получает активную в месте вызова реализацию (в т.ч. подменённую через `use`).
@@ -47,7 +48,17 @@ interface Ord<T> {
 interface Display<T> {
     fun display(T value) -> string
 }
+
+interface Compiler {
+    fun getMyArgumentName(int argumentNo) -> string
+    fun getMyArgumentExpression(int argumentNo) -> string
+}
 ```
+
+### Рефлексия вызовов (`Compiler`)
+- `Compiler.getMyArgumentExpression(int argumentNo)` возвращает нормализованный исходный текст аргумента №`argumentNo` из места вызова текущей функции/метода (или `""`, если индекс вне диапазона).
+- `Compiler.getMyArgumentName(int argumentNo)` возвращает имя переданного аргумента-идентификатора/члена (например `x` или `age` для `user.age`, либо `""` для составного выражения/литерала).
+- Как и остальные ambient capabilities, `Compiler` можно локально подменить через `use Compiler { ... }` или запретить через `revoke Compiler`.
 
 ### Операторы `==` / `!=` и `===` / `!==`
 - **`a == b`** (когда ни один из операндов не является литералом `null`):

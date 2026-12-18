@@ -79,13 +79,15 @@ public sealed class ImplementationAnalyzer(
         ActivateDeclaredCapabilities(implementation.UsesDependencies, implScope, "uses", diagnostics);
 
         string implDisplay = symbols.GetCanonicalKey(implementation);
+        var ifaceTarget = ShardType.FromTypeRef(implementation.InterfaceType, symbols);
         AnalyzeMembers(
             string.IsNullOrEmpty(implDisplay) ? SymbolTable.ImplKey(implementation.Name, interfaceName) : implDisplay,
             interfaceName,
             implementation.Members,
             implScope,
             diagnostics,
-            implementation.UsesDependencies);
+            implementation.UsesDependencies,
+            ifaceTarget);
     }
 
     public void AnalyzeMembers(
@@ -94,35 +96,37 @@ public sealed class ImplementationAnalyzer(
         IReadOnlyList<MemberDecl> members,
         SemanticScope memberScope,
         IDiagnosticSink diagnostics) =>
-        AnalyzeMembers(implDisplayName, interfaceName, members, memberScope, diagnostics, usesDependencies: null);
+        AnalyzeMembers(implDisplayName, interfaceName, members, memberScope, diagnostics, usesDependencies: null, ifaceTarget: null);
 
-    private void AnalyzeMembers(
+    internal void AnalyzeMembers(
         string implDisplayName,
         string interfaceName,
         IReadOnlyList<MemberDecl> members,
         SemanticScope memberScope,
         IDiagnosticSink diagnostics,
-        IReadOnlyList<CapabilityRequirement>? usesDependencies)
+        IReadOnlyList<CapabilityRequirement>? usesDependencies,
+        ShardType? ifaceTarget = null)
     {
         memberScope.IsInsideImpl = true;
         SeedInterfaceFields(interfaceName, memberScope);
 
-        var implementedMethods = new HashSet<string>();
+        var implementedMethods = new List<FunctionDecl>();
+        var seenOwnMethodsByName = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
         var delegatedInterfaces = new HashSet<string>();
 
         foreach (var member in members)
-            AnalyzeMemberDeclaration(member, implDisplayName, interfaceName, memberScope, diagnostics, implementedMethods, delegatedInterfaces);
+            AnalyzeMemberDeclaration(member, implDisplayName, interfaceName, memberScope, diagnostics, implementedMethods, seenOwnMethodsByName, delegatedInterfaces);
 
         foreach (var mm in members.OfType<MemberMethodDecl>())
         {
-            VerifyMethodSignatureMutability(implDisplayName, interfaceName, mm.Method, diagnostics);
+            VerifyMethodSignatureMutability(implDisplayName, interfaceName, mm.Method, ifaceTarget, diagnostics);
             var methodScope = memberScope.CreateChild();
             if (usesDependencies is { Count: > 0 } && !mm.Method.IsMutable)
                 ProjectNonInnerUsesToReadOnly(usesDependencies, methodScope, diagnostics);
             AnalyzeFunction(mm.Method, methodScope, diagnostics);
         }
 
-        VerifyMethodCompleteness(implDisplayName, interfaceName, implementedMethods, delegatedInterfaces, diagnostics);
+        VerifyMethodCompleteness(implDisplayName, interfaceName, implementedMethods, delegatedInterfaces, ifaceTarget, diagnostics);
     }
 
     public void ActivateDeclaredCapabilities(
@@ -161,7 +165,7 @@ public sealed class ImplementationAnalyzer(
                 continue;
 
             string capName = symbols.ResolveTypeRefName(cap.Type);
-            if (!symbols.Interfaces.ContainsKey(capName) || symbols.IsLibrary(capName))
+            if (!symbols.Interfaces.TryGetValue(capName, out var capIface) || capIface.IsLibrary)
                 continue;
 
             string capKey = ShardType.CapabilityKey(cap.Type, symbols);
@@ -243,7 +247,8 @@ public sealed class ImplementationAnalyzer(
         string interfaceName,
         SemanticScope memberScope,
         IDiagnosticSink diagnostics,
-        HashSet<string> implementedMethods,
+        List<FunctionDecl> implementedMethods,
+        Dictionary<string, List<FunctionDecl>> seenOwnMethodsByName,
         HashSet<string> delegatedInterfaces)
     {
         switch (member)
@@ -258,8 +263,26 @@ public sealed class ImplementationAnalyzer(
                 AnalyzeMemberAssign(ma, interfaceName, memberScope, diagnostics);
                 break;
             case MemberMethodDecl mm:
-                implementedMethods.Add(mm.Method.Name);
-                memberScope.Methods[mm.Method.Name] = mm.Method;
+                if (seenOwnMethodsByName.TryGetValue(mm.Method.Name, out var earlierMethods))
+                {
+                    OverloadResolver.CheckOverloadDuplicateAndShadowing(
+                        earlierMethods,
+                        mm.Method,
+                        implDisplayName,
+                        symbols,
+                        memberScope,
+                        diagnostics: null,
+                        out bool isDup);
+                    if (isDup)
+                        diagnostics.Error($"Duplicate overload '{OverloadResolver.FormatCallableSignature(mm.Method)}' in '{implDisplayName}'.");
+                    earlierMethods.Add(mm.Method);
+                }
+                else
+                {
+                    seenOwnMethodsByName[mm.Method.Name] = [mm.Method];
+                }
+                implementedMethods.Add(mm.Method);
+                memberScope.AddMethod(mm.Method);
                 break;
             case DelegateAllDecl da:
                 AnalyzeDelegateAll(da, interfaceName, memberScope, diagnostics, delegatedInterfaces);
@@ -380,9 +403,13 @@ public sealed class ImplementationAnalyzer(
         string implDisplayName,
         string interfaceName,
         FunctionDecl method,
+        ShardType? ifaceTarget,
         IDiagnosticSink diagnostics)
     {
-        var reqMethod = symbols.GetAllInterfaceMethods(interfaceName).FirstOrDefault(m => m.Name == method.Name);
+        var reqMethod = symbols.GetAllInterfaceMethods(interfaceName)
+            .FirstOrDefault(m => ifaceTarget is not null
+                ? OverloadResolver.MatchesInterfaceContractForTarget(method, m, ifaceTarget, symbols)
+                : OverloadResolver.MatchesInterfaceContract(method, m, null, symbols));
         if (reqMethod is not null && !reqMethod.IsMutable && method.IsMutable)
         {
             diagnostics.Error($"Method '{method.Name}' in '{implDisplayName}' cannot be 'mut fun' because interface '{interfaceName}' declares it as read-only 'fun'.");
@@ -392,21 +419,27 @@ public sealed class ImplementationAnalyzer(
     private void VerifyMethodCompleteness(
         string implDisplayName,
         string interfaceName,
-        HashSet<string> implementedMethods,
+        List<FunctionDecl> implementedMethods,
         HashSet<string> delegatedInterfaces,
+        ShardType? ifaceTarget,
         IDiagnosticSink diagnostics)
     {
         foreach (var reqMethod in symbols.GetAllInterfaceMethods(interfaceName))
         {
-            if (implementedMethods.Contains(reqMethod.Name) || IsMethodDelegated(reqMethod.Name, delegatedInterfaces))
+            bool hasImpl = implementedMethods.Any(m => ifaceTarget is not null
+                ? OverloadResolver.MatchesInterfaceContractForTarget(m, reqMethod, ifaceTarget, symbols)
+                : OverloadResolver.MatchesInterfaceContract(m, reqMethod, null, symbols));
+            if (hasImpl || IsMethodDelegated(reqMethod, ifaceTarget, delegatedInterfaces))
                 continue;
 
             diagnostics.Error($"'{implDisplayName}' does not implement method '{reqMethod.Name}' of interface '{interfaceName}'.");
         }
     }
 
-    private bool IsMethodDelegated(string methodName, HashSet<string> delegatedInterfaces) =>
+    private bool IsMethodDelegated(FunctionDecl reqMethod, ShardType? ifaceTarget, HashSet<string> delegatedInterfaces) =>
         delegatedInterfaces.Any(di =>
             symbols.Interfaces.TryGetValue(di, out var decl)
-            && decl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == methodName));
+            && decl.Members.OfType<MemberMethodDecl>().Any(m => ifaceTarget is not null
+                ? OverloadResolver.MatchesInterfaceContractForTarget(m.Method, reqMethod, ifaceTarget, symbols)
+                : OverloadResolver.MatchesInterfaceContract(m.Method, reqMethod, null, symbols)));
 }

@@ -245,7 +245,7 @@ public sealed class CapabilityPolicyAndOptionTests
             interface IndexedCollection<T> : Collection<T>, Indexed<T, int> { }
 
             TinyArr<T>:IndexedCollection<T> {
-                mut RawArray<T?> dataArr = RawArrays::alloc<T>(2)
+                mut RawArray<T?> dataArr = RawArray::alloc<T>(2)
                 int count = 0
 
                 mut fun putFirst(T item) -> void {
@@ -298,7 +298,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 Console.writeLine("{strBox.unwrapOrDefault(null, "fallback")}")
                 Console.writeLine("{strBox.sameOption("hello", "hello")}")
 
-                mut var rawInts = RawArrays::alloc<int>(2)
+                mut var rawInts = RawArray::alloc<int>(2)
                 rawInts.set(0, 123)
                 Console.writeLine("{rawInts.get(0) ?: -1}")
                 Console.writeLine("{rawInts.get(1) == null}")
@@ -326,7 +326,7 @@ public sealed class CapabilityPolicyAndOptionTests
         string collectionsSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "collections", "collections.shard"));
         const string source = """
             PairIter<T>:Iterable<T> {
-                mut RawArray<T?> _items = RawArrays::alloc<T>(2)
+                mut RawArray<T?> _items = RawArray::alloc<T>(2)
                 var int _size = 2
 
                 mut fun initPair(T a, T b) -> void {
@@ -420,7 +420,7 @@ public sealed class CapabilityPolicyAndOptionTests
 
             fun main(System sys) -> void {
                 use sys.console
-                mut var users = Lists::empty<mut User>()
+                mut var users = List::empty<mut User>()
                 users.add(User::{ name = "Alice", age = 17 })
                 users.add(User::{ name = "Bob", age = 25 })
 
@@ -459,8 +459,8 @@ public sealed class CapabilityPolicyAndOptionTests
             }
 
             SimpleDict:StrIntDict {
-                mut RawArray<string?> _keys = RawArrays::alloc<string>(4)
-                mut RawArray<int?> _vals = RawArrays::alloc<int>(4)
+                mut RawArray<string?> _keys = RawArray::alloc<string>(4)
+                mut RawArray<int?> _vals = RawArray::alloc<int>(4)
                 var int count = 0
 
                 fun find(string key) -> int {
@@ -529,7 +529,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 use sys.console
 
                 mut var counter = Counter::{ calls = 0 }
-                mut var list = Lists::empty<int>()
+                mut var list = List::empty<int>()
                 list.add(10)
                 list.add(20)
                 list[0] = 5
@@ -538,7 +538,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 list[1]--
                 Console.writeLine("{old}:{list[0]}:{list[1]}:{counter.calls}")
 
-                mut var users = Lists::empty<mut Item>()
+                mut var users = List::empty<mut Item>()
                 users.add(Item::{ name = "Bolt", qty = 1 })
                 users[0].qty = 7
                 Console.writeLine("{users[0].name}:{users[0].qty}")
@@ -562,7 +562,7 @@ public sealed class CapabilityPolicyAndOptionTests
 
         const string nullPanicSource = """
             fun main() -> void {
-                mut var list = Lists::empty<int>()
+                mut var list = List::empty<int>()
                 val x = list.getOrNull(99)!
             }
             """;
@@ -615,7 +615,7 @@ public sealed class CapabilityPolicyAndOptionTests
             fun main(System sys) -> void {
                 use sys.console
 
-                mut var ints = Lists::empty<int?>()
+                mut var ints = List::empty<int?>()
                 ints.add(10)
                 ints.add(null)
                 ints.add(30)
@@ -637,7 +637,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 ints.removeAt(1)
                 Console.writeLine("{ints.size()}:{ints.contains(null)}")
 
-                mut var strs = Lists::empty<string?>()
+                mut var strs = List::empty<string?>()
                 strs.add("hi")
                 strs.add(null)
                 Console.writeLine("{strs[1] == null}:{strs.contains(null)}:{strs.contains("hi")}")
@@ -725,7 +725,7 @@ public sealed class CapabilityPolicyAndOptionTests
             fun main(System sys) -> void {
                 use sys.console
 
-                mut val nums = Lists::empty<int>()
+                mut val nums = List::empty<int>()
                 nums.add(1)
                 nums.add(2)
                 nums.add(3)
@@ -737,13 +737,13 @@ public sealed class CapabilityPolicyAndOptionTests
                     if (n == 3) break
                 }
 
-                mut val users = Lists::empty<mut User>()
+                mut val users = List::empty<mut User>()
                 users.add(User::{ name = "Alice", age = 18 })
                 for (u in users) {
                     u.age += 1
                 }
 
-                mut val set = Sets::empty<string>()
+                mut val set = Set::empty<string>()
                 set.add("go")
                 set.add("shard")
                 var setChars = 0
@@ -751,7 +751,7 @@ public sealed class CapabilityPolicyAndOptionTests
                     setChars += tag.length()
                 }
 
-                mut val map = Maps::empty<string, int>()
+                mut val map = Map::empty<string, int>()
                 map["a"] = 10
                 map["b"] = 20
                 var mapSum = 0
@@ -849,7 +849,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 var b = 2
                 mut val c = 3
                 mut var d = 4
-                mut List<int> mutList = Lists::empty<int>()
+                mut List<int> mutList = List::empty<int>()
                 fun add(int x, int y) -> int = x + y
                 mut fun badLibMut() -> void { }
             }

@@ -24,7 +24,7 @@ public sealed class StatementAnalyzer(
         [typeof(BreakStmt)] = static (_, _, sc, d) => AnalyzeBreakOrContinue("break", sc, d),
         [typeof(ContinueStmt)] = static (_, _, sc, d) => AnalyzeBreakOrContinue("continue", sc, d),
         [typeof(LocalFunctionStmt)] = static (self, st, sc, d) => self.AnalyzeLocalFunction((LocalFunctionStmt)st, sc, d),
-        [typeof(TestStmt)] = static (self, st, sc, d) => self.AnalyzeTestNode(((TestStmt)st).Test, sc, d),
+        [typeof(TestStmt)] = static (self, st, sc, d) => self.AnalyzeNestedTestStmt(((TestStmt)st).Test, sc, d),
         [typeof(ExprStmt)] = static (self, st, sc, d) => self.AnalyzeExprStmt((ExprStmt)st, sc, d),
     };
 
@@ -200,7 +200,9 @@ public sealed class StatementAnalyzer(
     {
         if (target is IdentifierExpr id && scope.LookupDeclaredShardType(id.Name) is not null)
         {
-            if (!scope.IsVarBinding(id.Name))
+            if (scope.IsOuterToTestBoundary(id.Name))
+                diagnostics.Error($"Cannot modify outer variable '{id.Name}' inside 'test'.");
+            else if (!scope.IsVarBinding(id.Name))
                 diagnostics.Error($"Cannot reassign immutable 'val' binding '{id.Name}'.");
             else if (scope.IsInsideImpl && !scope.IsInsideMutableMethod && scope.IsMemberField(id.Name) && !scope.IsInnerBinding(id.Name))
                 diagnostics.Error($"Cannot modify field '{id.Name}' inside non-mut method; mark the method 'mut fun' or the field 'inner'.");
@@ -517,14 +519,35 @@ public sealed class StatementAnalyzer(
         if (fn.Body is null)
             diagnostics.Error($"Local function '{fn.Name}' must have a body.");
 
-        if (scope.HasLocalVarInCurrentBlock(fn.Name) || scope.HasLocalFunctionInCurrentBlock(fn.Name))
+        if (scope.HasLocalVarInCurrentBlock(fn.Name))
             diagnostics.Error($"Duplicate local name '{fn.Name}' in the same block.");
 
+        var existingOverloads = scope.GetLocalFunctionsInCurrentBlock(fn.Name);
+        if (existingOverloads.Count > 0)
+        {
+            OverloadResolver.CheckOverloadDuplicateAndShadowing(
+                existingOverloads.Select(e => e.Decl).ToList(),
+                fn,
+                $"local block",
+                symbols,
+                scope,
+                diagnostics,
+                out _);
+        }
+
         string csName = (symbols as SymbolTable)?.RegisterLocalFunctionName(localFn) ?? $"__local_{fn.Name}";
-        scope.SetLocalFunction(fn.Name, fn, csName);
+        scope.AddLocalFunction(fn, csName);
 
         var boundaryScope = scope.CreateFunctionBoundaryChild();
         implementations.Value.AnalyzeFunction(fn, boundaryScope, diagnostics);
+    }
+
+    private void AnalyzeNestedTestStmt(TestNode test, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (!scope.IsInsideTest)
+            diagnostics.Error("'test' is only allowed at top level or inside another 'test'.");
+
+        AnalyzeTestNode(test, scope, diagnostics);
     }
 
     public void AnalyzeTestNode(TestNode test, SemanticScope parentScope, IDiagnosticSink diagnostics)
@@ -541,6 +564,7 @@ public sealed class StatementAnalyzer(
         }
 
         var testScope = parentScope.CreateTestBoundaryChild();
+        testScope.Capabilities.SeedTestRunner(symbols);
         AnalyzeScopedStatement(test.Body, testScope, diagnostics);
     }
 
@@ -753,6 +777,7 @@ public sealed class StatementAnalyzer(
 
         string capKey = ifaceName;
         var anonScope = scope.CreateChild();
+        ShardType? anonTarget = null;
         if (ifaceType.TypeArgs.Count > 0 && symbols.Interfaces.TryGetValue(ifaceName, out var ifaceDecl))
         {
             var resolvedArgs = ifaceType.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
@@ -763,15 +788,30 @@ public sealed class StatementAnalyzer(
                 else
                     GenericTypeSubstitution.ValidateConstraints(tp, resolvedArgs, symbols, diagnostics, $"anonymous '{ifaceName}'");
             }
-            capKey = ShardType.Named(ifaceName, typeArgs: resolvedArgs).ToCapabilityKey();
+            anonTarget = ShardType.Named(ifaceName, typeArgs: resolvedArgs);
+            capKey = anonTarget.ToCapabilityKey();
         }
 
-        implementations.AnalyzeMembers(
-            $"anonymous:{capKey}",
-            ifaceName,
-            members,
-            anonScope,
-            diagnostics);
+        if (implementations is ImplementationAnalyzer concreteImpl)
+        {
+            concreteImpl.AnalyzeMembers(
+                $"anonymous:{capKey}",
+                ifaceName,
+                members,
+                anonScope,
+                diagnostics,
+                usesDependencies: null,
+                ifaceTarget: anonTarget);
+        }
+        else
+        {
+            implementations.AnalyzeMembers(
+                $"anonymous:{capKey}",
+                ifaceName,
+                members,
+                anonScope,
+                diagnostics);
+        }
 
         return capKey;
     }

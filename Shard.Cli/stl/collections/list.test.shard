@@ -1,6 +1,10 @@
-﻿test "Lists::empty" {
-    test "Lists::empty returns empty list" {
-        val list = Lists::empty<int>()
+﻿import stl/testing/expectations
+
+use Expect
+
+test "List::empty" {
+    test "List::empty returns empty list" {
+        val list = List::empty<int>()
 
         val size = list.size()
 
@@ -8,21 +12,30 @@
     }   
 }
 
-test "Lists::add" {
-    
-    array_arrange {
-        val list = [1, 2, 3, 4];
+test "List::add" {
+    test "List<int>::add increases size" {
+        mut val list = List::of([1, 2, 3, 4]);
+        
+        list.add(2);
+        
+        // TODO: power assertions (for the future)
+        // assert(list.size == 5); 
+        
+        expect(list.size()).toBe(5)
     }
     
-    test "List<int>::append" {
-        include array_arrange
+    test "List<int>::add adds element to the end" {
+        mut val list = List::of([1, 2, 3, 4]);
+
+        list.add(5);
         
-        list.append(2);
-        
-        assert(list.size == 5); // ...
+        use List::orderedEq<int>()
+        use List::display<int>()
+
+        expect(list).toBe(List::of([1, 2, 3, 4, 5]))
     }
     
-    test "List<int>::add always increases size" after array_setup {
+    test "List<int>::add always increases size on test cases" {
         fun on(mut List<int> list) {
             val oldSize = list.size()
 
@@ -30,12 +43,12 @@ test "Lists::add" {
             val newSize = list.size()
             val delta = newSize - oldSize
 
-            expect(delta == 1).toBe(true)
+            expect(delta).toBe(1)
         }
 
-//        test on([])
-//        test on([1])
-//        test on([0])
-//        test on([1, 2, 3])
+        test on(List::of([]))
+        test on(List::of([0]))
+        test on(List::of([1]))
+        test on(List::of([1, 2, 3]))
     }
 }

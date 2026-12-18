@@ -56,6 +56,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             ShardTokenTypes.KW_ERROR -> parseErrorDecl()
             ShardTokenTypes.KW_FUN -> parseFunDecl()
             ShardTokenTypes.KW_TEST -> parseTestStmt()
+            ShardTokenTypes.KW_USE -> parseTopLevelUseStmt()
             ShardTokenTypes.KW_MUT -> {
                 if (builder.lookAhead(1) == ShardTokenTypes.KW_FUN) {
                     parseFunDecl()
@@ -160,6 +161,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         when (builder.tokenType) {
             ShardTokenTypes.KW_FUN -> parseFunDecl()
             ShardTokenTypes.KW_TEST -> parseTestStmt()
+            ShardTokenTypes.KW_USE -> parseTopLevelUseStmt()
             ShardTokenTypes.KW_MUT -> {
                 if (builder.lookAhead(1) == ShardTokenTypes.KW_FUN) {
                     parseFunDecl()
@@ -290,6 +292,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         when (builder.tokenType) {
             ShardTokenTypes.KW_FUN -> parseFunDecl()
             ShardTokenTypes.KW_TEST -> parseTestStmt()
+            ShardTokenTypes.KW_USE -> parseTopLevelUseStmt()
             ShardTokenTypes.KW_MUT -> {
                 if (builder.lookAhead(1) == ShardTokenTypes.KW_FUN) {
                     parseFunDecl()
@@ -676,6 +679,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             ShardTokenTypes.ELLIPSIS -> parseSimpleStmt(ShardElementTypes.ELLIPSIS_STMT)
             ShardTokenTypes.KW_FUN -> parseFunDecl()
             ShardTokenTypes.KW_TEST -> parseTestStmt()
+            ShardTokenTypes.KW_USE -> parseTopLevelUseStmt()
             ShardTokenTypes.KW_VAL, ShardTokenTypes.KW_VAR -> parseVarDeclStmt()
             ShardTokenTypes.KW_MUT -> {
                 if (builder.lookAhead(1) == ShardTokenTypes.KW_FUN) {
@@ -736,19 +740,9 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             parseStringExpr()
             val afterType = builder.tokenType
             val afterNewline = hasNewlineBeforeCurrent()
-            val isNamed = !afterNewline &&
-                afterType != null &&
-                afterType != ShardTokenTypes.SEMICOLON &&
-                afterType != ShardTokenTypes.RBRACE &&
-                (afterType == ShardTokenTypes.LBRACE || !isTestStringContinuation(afterType))
-
-            if (isNamed) {
+            if (!afterNewline && afterType == ShardTokenTypes.LBRACE) {
                 probe.drop()
-                if (builder.tokenType == ShardTokenTypes.LBRACE) {
-                    parseBlock()
-                } else {
-                    parseExpr()
-                }
+                parseBlock()
                 mark.done(ShardElementTypes.TEST_STMT)
                 return
             } else {
@@ -757,41 +751,10 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         }
 
         if (!builder.eof() && builder.tokenType != ShardTokenTypes.RBRACE) {
-            parseExpr()
+            parseStatement()
         }
         mark.done(ShardElementTypes.TEST_STMT)
     }
-
-    private fun isTestStringContinuation(type: IElementType): Boolean = type == ShardTokenTypes.DOT ||
-        type == ShardTokenTypes.DOUBLE_COLON ||
-        type == ShardTokenTypes.LPAREN ||
-        type == ShardTokenTypes.LBRACKET ||
-        type == ShardTokenTypes.ELVIS ||
-        type == ShardTokenTypes.KW_OR ||
-        type == ShardTokenTypes.KW_IS ||
-        type == ShardTokenTypes.KW_AS ||
-        type == ShardTokenTypes.RANGE ||
-        type == ShardTokenTypes.PLUS ||
-        type == ShardTokenTypes.MINUS ||
-        type == ShardTokenTypes.STAR ||
-        type == ShardTokenTypes.SLASH ||
-        type == ShardTokenTypes.PERCENT ||
-        type == ShardTokenTypes.EQUALS_EQUALS ||
-        type == ShardTokenTypes.EQUALS_EQUALS_EQUALS ||
-        type == ShardTokenTypes.BANG_EQUALS ||
-        type == ShardTokenTypes.BANG_EQUALS_EQUALS ||
-        type == ShardTokenTypes.LESS ||
-        type == ShardTokenTypes.LESS_EQUALS ||
-        type == ShardTokenTypes.GREATER ||
-        type == ShardTokenTypes.GREATER_EQUALS ||
-        type == ShardTokenTypes.AND_AND ||
-        type == ShardTokenTypes.OR_OR ||
-        type == ShardTokenTypes.PLUS_PLUS ||
-        type == ShardTokenTypes.MINUS_MINUS ||
-        type == ShardTokenTypes.BANG_BANG ||
-        type == ShardTokenTypes.EQUALS ||
-        type == ShardTokenTypes.PLUS_EQUALS ||
-        type == ShardTokenTypes.MINUS_EQUALS
 
     private fun parseWhileStmt() {
         val mark = builder.mark()
@@ -916,6 +879,21 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             }
         }
         mark.done(ShardElementTypes.VAR_DECL_STMT)
+    }
+
+    private fun parseTopLevelUseStmt() {
+        val mark = builder.mark()
+        expect(ShardTokenTypes.KW_USE, "Expected 'use'")
+        if (looksLikeUseInterfaceImpl()) {
+            builder.error("Anonymous implementation blocks are not allowed in top-level 'use'; specify a library name")
+            parseTypeRef(allowOrUnion = false)
+            parseMemberBlock { parseLibraryOrImplMember() }
+        } else if (!builder.eof() && builder.tokenType != ShardTokenTypes.RBRACE && builder.tokenType != ShardTokenTypes.SEMICOLON) {
+            parseExpr()
+        } else {
+            builder.error("Expected library name in top-level 'use'")
+        }
+        mark.done(ShardElementTypes.USE_STMT)
     }
 
     private fun parseUseStmt() {

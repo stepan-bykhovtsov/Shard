@@ -124,7 +124,8 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         var libCaps = new CapabilityContainer();
         AmbientCapabilities.SeedDefaults(libCaps, _symbols);
         var libScope = new SemanticScope(libCaps) { UnitScope = unitScope };
-        var implementedMethods = new HashSet<string>();
+        var ownMethods = new List<FunctionDecl>();
+        var seenMethodsByName = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
         bool delegatesAll = false;
 
         foreach (var member in lib.Members)
@@ -165,8 +166,26 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                 case MemberMethodDecl mm:
                     if (mm.Method.IsMutable)
                         diagnostics.Error($"Mutable method 'mut fun {mm.Method.Name}' is not allowed in library '{libDisplayName}'.");
-                    implementedMethods.Add(mm.Method.Name);
-                    libScope.Methods[mm.Method.Name] = mm.Method;
+                    if (seenMethodsByName.TryGetValue(mm.Method.Name, out var earlierLibMethods))
+                    {
+                        OverloadResolver.CheckOverloadDuplicateAndShadowing(
+                            earlierLibMethods,
+                            mm.Method,
+                            $"library '{libDisplayName}'",
+                            _symbols,
+                            libScope,
+                            lib.InterfaceType is null ? diagnostics : null,
+                            out bool isDup);
+                        if (isDup && lib.InterfaceType is not null)
+                            diagnostics.Error($"Duplicate overload '{OverloadResolver.FormatCallableSignature(mm.Method)}' in library '{libDisplayName}'.");
+                        earlierLibMethods.Add(mm.Method);
+                    }
+                    else
+                    {
+                        seenMethodsByName[mm.Method.Name] = [mm.Method];
+                    }
+                    ownMethods.Add(mm.Method);
+                    libScope.AddMethod(mm.Method);
                     break;
 
                 case DelegateAllDecl da:
@@ -230,8 +249,8 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         {
             foreach (var reqMethod in _symbols.GetAllInterfaceMethods(resolvedLibIfaceName))
             {
-                if (!implementedMethods.Contains(reqMethod.Name))
-                    diagnostics.Error($"Library '{libDisplayName}' does not implement method '{reqMethod.Name}' of library interface '{reqIface.Name}'.");
+                if (!ownMethods.Any(m => OverloadResolver.MatchesInterfaceContract(m, reqMethod, null, _symbols)))
+                    diagnostics.Error($"Library '{libDisplayName}' does not implement method '{OverloadResolver.FormatCallableSignature(reqMethod)}' of library interface '{reqIface.Name}'.");
             }
         }
     }
@@ -244,6 +263,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         foreach (var baseRef in iface.BaseInterfaces)
             TypeCompatibility.ValidateTypeRef(baseRef, _symbols, diagnostics, ifaceScope);
 
+        var seenIfaceMethods = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
         foreach (var member in iface.Members)
         {
             switch (member)
@@ -275,6 +295,22 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                         TypeCompatibility.ValidateTypeRef(p.Type, _symbols, diagnostics, methodScope);
                     foreach (var c in mm.Method.WithCapabilities)
                         TypeCompatibility.ValidateTypeRef(c.Type, _symbols, diagnostics, methodScope);
+                    if (seenIfaceMethods.TryGetValue(mm.Method.Name, out var earlierIface))
+                    {
+                        OverloadResolver.CheckOverloadDuplicateAndShadowing(
+                            earlierIface,
+                            mm.Method,
+                            $"interface '{iface.Name}'",
+                            _symbols,
+                            ifaceScope,
+                            diagnostics,
+                            out _);
+                        earlierIface.Add(mm.Method);
+                    }
+                    else
+                    {
+                        seenIfaceMethods[mm.Method.Name] = [mm.Method];
+                    }
                     break;
             }
         }

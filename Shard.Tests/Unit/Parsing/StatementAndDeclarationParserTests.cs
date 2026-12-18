@@ -485,8 +485,8 @@ public sealed class StatementAndDeclarationParserTests
             import stl/collections/list as stdlist
 
             fun demo(stdlist#List<int> xs) -> stl/collections/list#List<int>? {
-                val a = stl/collections/list#Lists::empty<int>()
-                val b = stdlist#Lists::empty<int>()
+                val a = stl/collections/list#List::empty<int>()
+                val b = stdlist#List::empty<int>()
                 val c = stdlist#Array:List<int>()
                 val u = models/user#User::{ name = "Alice" }
                 val div = 10 / 2
@@ -516,13 +516,13 @@ public sealed class StatementAndDeclarationParserTests
         var saA = Assert.IsType<StaticAccessExpr>(callA.Callee);
         var qA = Assert.IsType<QualifiedRefExpr>(saA.Target);
         Assert.Equal("stl/collections/list", qA.Namespace);
-        Assert.Equal("Lists", qA.Name);
+        Assert.Equal("List", qA.Name);
 
         var callB = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[1]).Initializer);
         var saB = Assert.IsType<StaticAccessExpr>(callB.Callee);
         var qB = Assert.IsType<QualifiedRefExpr>(saB.Target);
         Assert.Equal("stdlist", qB.Namespace);
-        Assert.Equal("Lists", qB.Name);
+        Assert.Equal("List", qB.Name);
 
         var callC = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[2]).Initializer);
         var implC = Assert.IsType<ImplRefExpr>(callC.Callee);

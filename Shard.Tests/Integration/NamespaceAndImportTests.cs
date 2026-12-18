@@ -55,14 +55,14 @@ public sealed class NamespaceAndImportTests
 
                 fun main(System sys) -> void {
                     use sys.console
-                    val a = stl/collections/list#Lists::empty<int>()
-                    mut var b = stdlist#Lists::empty<int>()
+                    val a = stl/collections/list#List::empty<int>()
+                    mut var b = stdlist#List::empty<int>()
                     b.add(10)
                     b.add(20)
                     val directSize = b.size()
                     val hasTen = b.contains(10)
 
-                    mut var s = Sets::empty<int>()
+                    mut var s = Set::empty<int>()
                     s.add(rootFn())
 
                     val nestedVal = pkg/sub/nested#nestedFn()
@@ -249,11 +249,11 @@ public sealed class NamespaceAndImportTests
             [
                 new("main.shard", """
                     fun main() -> void {
-                        val s = stl/collections/list#Sets::empty<int>()
+                        val s = stl/collections/list#Set::empty<int>()
                     }
                     """)
             ],
             includeStl: true);
-        Assert.Contains(wrongFileResult.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Sets"));
+        Assert.Contains(wrongFileResult.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Set"));
     }
 }

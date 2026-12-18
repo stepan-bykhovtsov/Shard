@@ -23,7 +23,8 @@
 
 - [`ITypeMapper.cs`](../Shard.Compiler/CodeGen/ITypeMapper.cs) & [`CSharpTypeMapper.cs`](../Shard.Compiler/CodeGen/CSharpTypeMapper.cs):
   - Экранирует зарезервированные слова C# префиксом `@` и манглит канонические имена из не-корневых namespaces (`ns#Name` -> `ns_<seg>___<Name>`, включая функции, ошибки, `data`, интерфейсы, `Impl:Interface` и `library`) во избежание коллизий с `global::System` и между модулями.
-  - Маппинг классов: `GetImplClassName` -> `__Impl_{implName}_{interfaceName}`, `GetLibraryClassName` -> `__Lib_{lib.Name}_{ifaceName}` (или имя библиотеки, если интерфейса нет).
+  - Маппинг классов: `GetImplClassName` -> `__Impl_{implName}_{interfaceName}`, `GetLibraryClassName` -> `__Lib_{lib.Name}_{ifaceName}` (или `__Lib_{lib.Name}` для самостоятельной библиотеки, что исключает коллизии с одноимёнными `interface`).
+  - Маппинг перегрузок (`GetEmittedTopLevelFunctionName`, `GetEmittedMethodName`): неперегруженные функции и методы сохраняют базовое имя, а перегруженные получают суффикс `__ov<index>` (или `__<DisambiguatingOwner>__ov<index>` при коллизии с базовым интерфейсом/доп. методами `Impl`), что исключает C#-коллизии `CS0111` по `mut`/`where`. Вызовы направляются в точный выбранный семантикой `ResolvedCallTargets[call]`.
   - Специальные типы:
     - `RawArray<T>` -> `T[]` (с учётом `T?` внутри дженерика как `ShardOption<T>[]`).
     - `T or E` -> `ShardResult<T, E>` (для `void or E` -> `ShardResult<ShardUnit, E>`).
@@ -56,8 +57,9 @@
 
 - [`CSharpRuntimeSupportEmitter.cs`](../Shard.Compiler/CodeGen/CSharpRuntimeSupportEmitter.cs):
   - Генерирует `ShardUnit`, `ShardOption<T>` (`None`, `Some(T)` — различает `Some(null)` и `None`), `ShardResult<T, E>` (`Ok`, `Err`), `ShardPanicException`.
-  - Класс `__ShardRuntime`: `__ShardPanic<T>`, `__FillArray<T>`, `__UnwrapOption*`, `__ToOption*`, `__EqNullable*`, `__UnwrapNotNull*`, `__UnwrapOk`.
+  - Класс `__ShardRuntime`: `__ShardPanic<T>`, `__FillArray<T>`, `__UnwrapOption*`, `__ToOption*`, `__EqNullable*`, `__UnwrapNotNull*`, `__UnwrapOk`, а при использовании `Compiler` — стек аргументов вызовов (`__WithCallArgs`, `__WithCallArgsVoid`, `__GetCompilerArgName`, `__GetCompilerArgExpr`).
   - Адаптеры `__NullableEqVal<T>`, `__NullableEqRef<T>`.
   - Системные шимы при наличии соответствующих интерфейсов: `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
+  - В режиме `CompileMode.Test` генерируется `__ShardTests` (`Run`, `Report`, дерево узлов с изолированным выполнением) и при наличии `stl/testing#TestRunner` — реализация `RuntimeTestRunner` (`__ShardTests.Runner`) и исключение `ShardTestAssertionException` для проваленных `assert`/`expect`.
 - [`CSharpAmbientDefaultsEmitter.cs`](../Shard.Compiler/CodeGen/CSharpAmbientDefaultsEmitter.cs):
-  - По `symbols.UsedAmbientKeys` генерирует ленивые синглтоны `__Default_Eq_*`, `__Default_Hash_*`, `__Default_Ord_*`, `__Default_Display_*` для примитивов, `data`-типов (структурное сравнение/хэширование/отображение по всем полям) и `error`-типов.
+  - По `symbols.UsedAmbientKeys` генерирует ленивые синглтоны `__Default_Eq_*`, `__Default_Hash_*`, `__Default_Ord_*`, `__Default_Display_*`, `__Default_*_Compiler`.

@@ -20,18 +20,45 @@ internal static class GenericTypeSubstitution
         IReadOnlyList<ShardType> typeArgs,
         ISymbolTable symbols,
         IDiagnosticSink diagnostics,
-        string ownerDisplay)
+        string ownerDisplay,
+        SemanticScope? scope = null) =>
+        CheckConstraints(typeParams, typeArgs, symbols, diagnostics, ownerDisplay, scope);
+
+    public static bool CheckConstraints(
+        IReadOnlyList<TypeParameter> typeParams,
+        IReadOnlyList<ShardType> typeArgs,
+        ISymbolTable symbols,
+        IDiagnosticSink? diagnostics = null,
+        string ownerDisplay = "",
+        SemanticScope? scope = null)
     {
+        var typeMap = BuildTypeMap(typeParams, typeArgs);
         int count = Math.Min(typeParams.Count, typeArgs.Count);
+        bool allValid = true;
         for (int i = 0; i < count; i++)
         {
             if (typeParams[i].Constraint is not { } constraintRef)
                 continue;
 
             var constraintType = ShardType.FromTypeRef(constraintRef, symbols);
-            if (!TypeCompatibility.IsAssignable(typeArgs[i], constraintType, symbols))
-                diagnostics.Error($"Type argument '{typeArgs[i].DisplayName}' does not satisfy constraint '{constraintType.DisplayName}' for type parameter '{typeParams[i].Name}' in {ownerDisplay}.");
+            if (typeMap.Count > 0)
+                constraintType = Substitute(constraintType, typeMap);
+
+            var actualArg = typeArgs[i];
+            if (scope is not null
+                && actualArg is ShardType.NamedType argNamed
+                && scope.LookupTypeParam(argNamed.Name) is { Constraint: { } argConstraintRef })
+            {
+                actualArg = ShardType.FromTypeRef(argConstraintRef, symbols);
+            }
+
+            if (!TypeCompatibility.IsAssignable(actualArg, constraintType, symbols))
+            {
+                allValid = false;
+                diagnostics?.Error($"Type argument '{typeArgs[i].DisplayName}' does not satisfy constraint '{constraintType.DisplayName}' for type parameter '{typeParams[i].Name}' in {ownerDisplay}.");
+            }
         }
+        return allValid;
     }
 
     public static ShardType Substitute(ShardType type, IReadOnlyDictionary<string, ShardType> typeMap)
@@ -60,14 +87,126 @@ internal static class GenericTypeSubstitution
     public static Dictionary<string, ShardType> InferTypeArgs(
         IReadOnlyList<TypeParameter> typeParams,
         IReadOnlyList<Parameter> parameters,
-        IReadOnlyList<ShardType> argTypes)
+        IReadOnlyList<ShardType> argTypes,
+        ISymbolTable? symbols = null,
+        SemanticScope? scope = null)
     {
         var paramSet = typeParams.Select(t => t.Name).ToHashSet();
         var map = new Dictionary<string, ShardType>();
         int count = Math.Min(parameters.Count, argTypes.Count);
         for (int i = 0; i < count; i++)
             MatchTypeRef(parameters[i].Type, argTypes[i], paramSet, map);
+
+        if (symbols is not null)
+            InferTypeArgsFromConstraints(typeParams, paramSet, map, symbols, scope);
+
         return map;
+    }
+
+    internal static void InferTypeArgsFromConstraints(
+        IReadOnlyList<TypeParameter> typeParams,
+        HashSet<string> paramSet,
+        Dictionary<string, ShardType> map,
+        ISymbolTable symbols,
+        SemanticScope? scope = null)
+    {
+        bool progress = true;
+        while (progress)
+        {
+            progress = false;
+            foreach (var tp in typeParams)
+            {
+                if (tp.Constraint is not { } constraintRef || constraintRef.TypeArgs.Count == 0)
+                    continue;
+                if (!map.TryGetValue(tp.Name, out var boundArg))
+                    continue;
+
+                var effectiveArg = ResolveEffectiveConstraintTarget(boundArg, symbols, scope);
+                string targetIface = symbols.ResolveTypeRefName(constraintRef);
+                var matches = FindInterfaceInstantiations(effectiveArg, targetIface, symbols);
+                if (matches.Count != 1)
+                    continue;
+
+                int before = map.Count;
+                MatchTypeRef(constraintRef, matches[0], paramSet, map);
+                if (map.Count > before)
+                    progress = true;
+            }
+        }
+    }
+
+    private static ShardType ResolveEffectiveConstraintTarget(ShardType boundArg, ISymbolTable symbols, SemanticScope? scope)
+    {
+        var current = boundArg.AsNonNullable();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (scope is not null
+            && current is ShardType.NamedType argNamed
+            && visited.Add(argNamed.Name)
+            && scope.LookupTypeParam(argNamed.Name) is { Constraint: { } argConstraintRef })
+        {
+            current = ShardType.FromTypeRef(argConstraintRef, symbols);
+        }
+        return current;
+    }
+
+    internal static List<ShardType.NamedType> FindInterfaceInstantiations(
+        ShardType sourceType,
+        string targetIfaceName,
+        ISymbolTable symbols)
+    {
+        ShardType.NamedType? startNamed = null;
+        var nonNullable = sourceType.AsNonNullable();
+        if (nonNullable is ShardType.NamedType named)
+        {
+            startNamed = named;
+        }
+        else if (nonNullable is ShardType.ImplType { ImplName: var implName, InterfaceName: var implIfaceName, TypeArgs: var implArgs }
+            && symbols.Implementations.TryGetValue(SymbolTable.ImplKey(implName, implIfaceName), out var implDecl))
+        {
+            Dictionary<string, ShardType>? implMap = null;
+            if (implDecl.TypeParams is { Count: > 0 } implParams && implArgs is { Count: > 0 })
+                implMap = BuildTypeMap(implParams, implArgs);
+            var ifaceType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
+            if (implMap is not null)
+                ifaceType = Substitute(ifaceType, implMap);
+            startNamed = ifaceType as ShardType.NamedType;
+        }
+
+        if (startNamed is null || !symbols.Interfaces.ContainsKey(startNamed.Name))
+            return [];
+
+        var queue = new Queue<ShardType.NamedType>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var matches = new List<ShardType.NamedType>();
+        var seenMatchKeys = new HashSet<string>(StringComparer.Ordinal);
+        queue.Enqueue(startNamed);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            string currentKey = current.AsReadOnly().ToCapabilityKey();
+            if (!visited.Add(currentKey) || !symbols.Interfaces.TryGetValue(current.Name, out var ifaceDecl))
+                continue;
+
+            if (current.Name == targetIfaceName && seenMatchKeys.Add(currentKey))
+                matches.Add((ShardType.NamedType)current.AsReadOnly());
+
+            Dictionary<string, ShardType>? localMap = null;
+            if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca)
+                localMap = BuildTypeMap(tp, ca);
+
+            foreach (var baseRef in ifaceDecl.BaseInterfaces)
+            {
+                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
+                {
+                    if (localMap is not null)
+                        baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
+                    queue.Enqueue(baseNamed);
+                }
+            }
+        }
+
+        return matches;
     }
 
     private static ShardType ApplyModifiers(ShardType sub, bool isNullable, bool isMutable)
@@ -76,7 +215,7 @@ internal static class GenericTypeSubstitution
         return isMutable ? result.AsMutable() : result;
     }
 
-    private static void MatchTypeRef(
+    internal static void MatchTypeRef(
         TypeRef paramType,
         ShardType argType,
         HashSet<string> typeParams,
@@ -116,7 +255,8 @@ internal static class GenericTypeSubstitution
     public static Dictionary<string, ShardType>? BuildMemberTypeMap(
         ShardType? targetType,
         ISymbolTable symbols,
-        string? declaringMethodName = null)
+        string? declaringMethodName = null,
+        FunctionDecl? declaringMethod = null)
     {
         ShardType.NamedType? startNamed = null;
         Dictionary<string, ShardType>? fallbackMap = null;
@@ -139,11 +279,11 @@ internal static class GenericTypeSubstitution
             if (implDecl.TypeParams is { Count: > 0 } implParams && implArgs is { Count: > 0 })
                 implMap = BuildTypeMap(implParams, implArgs);
 
-            if (declaringMethodName is not null
-                && implDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName))
-            {
+            bool inOwnMembers = declaringMethod is not null
+                ? implDecl.Members.OfType<MemberMethodDecl>().Any(m => ReferenceEquals(m.Method, declaringMethod))
+                : declaringMethodName is not null && implDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName);
+            if (inOwnMembers)
                 return implMap;
-            }
 
             fallbackMap = implMap;
             var ifaceType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
@@ -166,22 +306,22 @@ internal static class GenericTypeSubstitution
             if (!visited.Add(current.Name) || !symbols.Interfaces.TryGetValue(current.Name, out var ifaceDecl))
                 continue;
 
+            bool declaredHere = declaringMethod is not null
+                ? ifaceDecl.Members.OfType<MemberMethodDecl>().Any(m => ReferenceEquals(m.Method, declaringMethod))
+                : declaringMethodName is not null && ifaceDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName);
+
             Dictionary<string, ShardType>? localMap = null;
             if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca)
             {
                 localMap = BuildTypeMap(tp, ca);
-                if (declaringMethodName is not null
-                    && ifaceDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName))
-                {
+                if (declaredHere)
                     return localMap;
-                }
 
                 merged ??= new();
                 foreach (var (k, v) in localMap)
                     merged.TryAdd(k, v);
             }
-            else if (declaringMethodName is not null
-                && ifaceDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName))
+            else if (declaredHere)
             {
                 return null;
             }
