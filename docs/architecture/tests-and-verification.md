@@ -1,9 +1,6 @@
-# Тестирование и верификация
+# Тестирование, верификация и CI
 
 > [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · Тесты
-
-> [!NOTE]
-> На ветке `cli-ci-agents` добавляется CI workflow (`.github/workflows/`). Секция про CI-проверки будет дополнена после её слияния вместе со сводной синхронизацией документации после рефакторинга.
 
 ## 1. Набор тестов .NET (`Shard.Tests/`, xUnit)
 
@@ -28,8 +25,8 @@
 ### Интеграционные тесты (`Shard.Tests/Integration/`)
 - [`AstParsingIntegrationTests.cs`](../../Shard.Tests/Integration/AstParsingIntegrationTests.cs) — сложные конструкции парсинга (`Impl:Interface`, `library`, `for`, `return` в `?:`).
 - [`LanguageExamplesIntegrationTests.cs`](../../Shard.Tests/Integration/LanguageExamplesIntegrationTests.cs) — end-to-end выполнение программ (циклы, `use`/`revoke`, `Base:MathOps` / `Fast:MathOps` + `select`, `Random`, `String`, `RawArrays`, `data`, лямбды, `List`).
-- [`CapabilityPolicyAndOptionTests.cs`](../../Shard.Tests/Integration/CapabilityPolicyAndOptionTests.cs) — `Eq`/`Hash`/`Ord`/`Display`, `===`/`!==`, `ShardOption<T>.Some(null)`, анонимные `Iterator<T>`, `!`/`!!`, `target[key]` операторы, `HashSet`/`HashMap` (`Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`), `IfExpr`, `for-each`, `select`, запрет изменяемых членов в библиотеках.
-- [`LocalFunctionsAndTestsIntegrationTests.cs`](../../Shard.Tests/Integration/LocalFunctionsAndTestsIntegrationTests.cs) — локальные функции, лексический захват и встроенная конструкция `test` (включая `immut`-границу, `TestRunner`, `Expect`, `CompileMode.Test` и изоляцию падений).
+- [`CapabilityPolicyAndOptionTests.cs`](../../Shard.Tests/Integration/CapabilityPolicyAndOptionTests.cs) — `Eq`/`Hash`/`Ord`/`Display`, `===`/`!==`, `ShardOption<T>.Some(null)`, анонимные `Iterator<T>`, `!`/`!!`, `target[key]` операторы, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`, `IfExpr`, `for-each`, `select`, запрет изменяемых членов в библиотеках.
+- [`LocalFunctionsAndTestsIntegrationTests.cs`](../../Shard.Tests/Integration/LocalFunctionsAndTestsIntegrationTests.cs) — локальные функции, лексический захват и встроенная конструкция `test` (включая `immut`-границу, `TestRunner`, `Expect`, `CompileMode.Test`, `Cli_TestMode_RunsStlListTests_WithExpectationsAndTestRunner` и изоляцию падений).
 - [`NamespaceAndImportTests.cs`](../../Shard.Tests/Integration/NamespaceAndImportTests.cs) — пространства имён (папки), автоматическая видимость в одном namespace, все 7 форм `import`, алиасы (`as`), `#`-квалификация типов/функций/библиотек/реализаций и диагностика неоднозначности/дубликатов.
 - [`SemanticDiagnosticsIntegrationTests.cs`](../../Shard.Tests/Integration/SemanticDiagnosticsIntegrationTests.cs) — негативные сценарии: ошибки capabilities, невалидные `or`/`is`/`as`/индексации/дженерики/обращения к `library interface`.
 
@@ -43,3 +40,15 @@
 - [`ShardParserAndAnnotatorTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/psi/ShardParserAndAnnotatorTest.kt) — PSI-дерево для всех деклараций/инструкций/выражений (`library`, `select`, `IfExpr`, `Iterator<T> { ... }`, `!`/`!!`, `===`), восстановление после ошибок, порядок объявления локальных переменных в `ShardAnnotator`.
 - [`ShardEditorSupportTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/editor/ShardEditorSupportTest.kt) — метаданные языка/файла, `ShardBraceMatcher`, `ShardCommenter`.
 - [`ShardFormattingAndCodeStyleTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/formatter/ShardFormattingAndCodeStyleTest.kt) — отступы (4 пробела), автоотступы по Enter и переформатирование.
+
+---
+
+## 3. Непрерывная интеграция (`.github/workflows/ci.yml`)
+
+Конфигурация [`ci.yml`](../../.github/workflows/ci.yml) запускается на `ubuntu-latest` при `pull_request` в ветку `main` и вручную через `workflow_dispatch`:
+- **Job `dotnet` (.NET `10.0.x`):**
+  1. `dotnet build Shard.sln`
+  2. `dotnet test Shard.sln --no-build --verbosity minimal`
+  3. `dotnet run --project Shard.Cli -- main.shard` (CLI smoke run)
+- **Job `intellij-plugin` (Temurin Java `25`, `gradle/actions/setup-gradle@v4`):**
+  1. `chmod +x ./gradlew` и `./gradlew test --console=plain` в каталоге `Shard.IntelliJ/`.
