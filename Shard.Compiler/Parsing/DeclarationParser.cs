@@ -7,38 +7,26 @@ public sealed class DeclarationParser(
     IExpressionParser exprParser,
     IStatementParser statementParser) : IDeclarationParser
 {
-    public TopLevelDecl ParseTopLevelDecl(ITokenStream tokens)
+    public TopLevelDecl ParseTopLevelDecl(ITokenStream tokens) => tokens.Peek().Kind switch
     {
-        if (tokens.Check(TokenKind.KwInterface))
-            return ParseInterfaceDecl(tokens, isLibrary: false);
+        TokenKind.KwInterface => ParseInterfaceDecl(tokens, isLibrary: false),
+        TokenKind.KwLibrary => ParseLibraryOrLibraryInterfaceDecl(tokens),
+        TokenKind.KwData => ParseDataDecl(tokens),
+        TokenKind.KwError => ParseErrorDecl(tokens),
+        TokenKind.KwFun => ParseFunctionDecl(tokens, FunctionContext.TopLevel),
+        TokenKind.KwTest => new TestDecl(statementParser.ParseTestNode(tokens)),
+        TokenKind.KwUse => ParseTopLevelUseDecl(tokens),
+        TokenKind.KwImport => throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek()),
+        _ when IsImplementationDeclStart(tokens) => ParseImplementationDecl(tokens),
+        _ => throw new ParseException("Expected top-level declaration", tokens.Peek())
+    };
 
-        if (tokens.Match(TokenKind.KwLibrary))
-            return tokens.Check(TokenKind.KwInterface)
-                ? ParseInterfaceDecl(tokens, isLibrary: true)
-                : ParseLibraryDecl(tokens);
-
-        if (tokens.Check(TokenKind.KwData))
-            return ParseDataDecl(tokens);
-
-        if (tokens.Check(TokenKind.KwError))
-            return ParseErrorDecl(tokens);
-
-        if (tokens.Check(TokenKind.KwFun))
-            return ParseFunctionDecl(tokens, FunctionContext.TopLevel);
-
-        if (tokens.Check(TokenKind.KwTest))
-            return new TestDecl(statementParser.ParseTestNode(tokens));
-
-        if (tokens.Check(TokenKind.KwUse))
-            return ParseTopLevelUseDecl(tokens);
-
-        if (tokens.Check(TokenKind.KwImport))
-            throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek());
-
-        if (IsImplementationDeclStart(tokens))
-            return ParseImplementationDecl(tokens);
-
-        throw new ParseException("Expected top-level declaration", tokens.Peek());
+    private TopLevelDecl ParseLibraryOrLibraryInterfaceDecl(ITokenStream tokens)
+    {
+        tokens.Advance();
+        return tokens.Check(TokenKind.KwInterface)
+            ? ParseInterfaceDecl(tokens, isLibrary: true)
+            : ParseLibraryDecl(tokens);
     }
 
     private TopLevelUseDecl ParseTopLevelUseDecl(ITokenStream tokens)
@@ -57,21 +45,29 @@ public sealed class DeclarationParser(
             return false;
 
         int offset = 1;
-        if (tokens.Peek(offset).Kind == TokenKind.Less)
-        {
-            int depth = 1;
-            offset++;
-            while (depth > 0)
-            {
-                var kind = tokens.Peek(offset).Kind;
-                if (kind == TokenKind.EndOfFile) return false;
-                if (kind == TokenKind.Less) depth++;
-                else if (kind == TokenKind.Greater) depth--;
-                offset++;
-            }
-        }
+        if (tokens.Peek(offset).Kind == TokenKind.Less && !TrySkipTypeParamBrackets(tokens, ref offset))
+            return false;
 
         return tokens.Peek(offset).Kind == TokenKind.Colon;
+    }
+
+    private static bool TrySkipTypeParamBrackets(ITokenStream tokens, ref int offset)
+    {
+        int depth = 1;
+        offset++;
+        while (depth > 0)
+        {
+            var kind = tokens.Peek(offset).Kind;
+            if (kind == TokenKind.EndOfFile)
+                return false;
+            if (kind == TokenKind.Less)
+                depth++;
+            else if (kind == TokenKind.Greater)
+                depth--;
+            offset++;
+        }
+
+        return true;
     }
 
     public List<MemberDecl> ParseMemberBlock(ITokenStream tokens) =>
@@ -153,13 +149,7 @@ public sealed class DeclarationParser(
 
     private FieldDecl ParseDataField(ITokenStream tokens)
     {
-        bool isInner = false;
-        if (ParsingHelpers.IsInnerModifier(tokens))
-        {
-            tokens.Advance();
-            isInner = true;
-        }
-
+        bool isInner = ParsingHelpers.TryConsumeInnerModifier(tokens);
         bool isMutPrefix = false;
         if (tokens.Check(TokenKind.KwMut) && tokens.Peek(1).Kind is TokenKind.KwVal or TokenKind.KwVar)
         {
@@ -167,10 +157,8 @@ public sealed class DeclarationParser(
             isMutPrefix = true;
         }
 
-        bool isVar = false;
-        if (tokens.Match(TokenKind.KwVar))
-            isVar = true;
-        else
+        bool isVar = tokens.Match(TokenKind.KwVar);
+        if (!isVar)
             tokens.Match(TokenKind.KwVal);
 
         var field = ParseFieldDecl(tokens, isVar, isInner);
@@ -216,12 +204,7 @@ public sealed class DeclarationParser(
             return new MemberMethodDecl(ParseFunctionDecl(tokens, FunctionContext.Member, isMutable: true));
         }
 
-        bool isInner = false;
-        if (ParsingHelpers.IsInnerModifier(tokens))
-        {
-            tokens.Advance();
-            isInner = true;
-        }
+        bool isInner = ParsingHelpers.TryConsumeInnerModifier(tokens);
 
         if (tokens.Check(TokenKind.KwVal)
             || tokens.Check(TokenKind.KwVar)
@@ -244,17 +227,8 @@ public sealed class DeclarationParser(
     private static bool IsDelegateMemberStart(ITokenStream tokens)
     {
         int offset = 0;
-        if (!ParsingHelpers.TrySkipQualifiedName(tokens, ref offset))
-            return false;
-
-        if (tokens.Peek(offset).Kind == TokenKind.Less)
-        {
-            if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))
-                return false;
-            offset = closingOffset + 1;
-        }
-
-        return tokens.Peek(offset).Kind == TokenKind.KwBy;
+        return ParsingHelpers.TrySkipQualifiedGenericName(tokens, ref offset)
+            && tokens.Peek(offset).Kind == TokenKind.KwBy;
     }
 
     private DelegateAllDecl ParseDelegateAll(ITokenStream tokens)
@@ -396,13 +370,7 @@ public sealed class DeclarationParser(
 
     private CapabilityRequirement ParseCapabilityRequirement(ITokenStream tokens, bool defaultInner = false)
     {
-        bool isInner = defaultInner;
-        if (ParsingHelpers.IsInnerModifier(tokens))
-        {
-            tokens.Advance();
-            isInner = true;
-        }
-
+        bool isInner = defaultInner || ParsingHelpers.TryConsumeInnerModifier(tokens);
         var type = typeParser.ParseTypeRef(tokens);
         string? alias = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : null;
         return new CapabilityRequirement(type, alias, isInner);

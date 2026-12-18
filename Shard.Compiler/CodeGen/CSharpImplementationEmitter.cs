@@ -38,7 +38,7 @@ public sealed class CSharpImplementationEmitter(
     {
         string className = context.NextAnonymousClassName();
         var captured = captureAnalyzer.CollectCapturedVars(members, outerScope, symbols);
-        var ifaceTypeRef = ParseAnonymousInterfaceRef(interfaceName, symbols);
+        var ifaceTypeRef = ParseAnonymousInterfaceRef(interfaceName);
         var enclosingTypeParams = outerScope.TypeParams.Count > 0 ? outerScope.TypeParams : null;
 
         EmitImplementationClass(
@@ -60,7 +60,7 @@ public sealed class CSharpImplementationEmitter(
         return $"new {className}{typeArgsSuffix}({args})";
     }
 
-    private static TypeRef ParseAnonymousInterfaceRef(string interfaceKey, ISymbolTable symbols)
+    private static TypeRef ParseAnonymousInterfaceRef(string interfaceKey)
     {
         var (name, args) = SymbolTable.ParseGenericKey(interfaceKey);
         if (args.Count == 0)
@@ -93,14 +93,10 @@ public sealed class CSharpImplementationEmitter(
         EmissionContext context)
     {
         var sb = new StringBuilder();
-        var classScope = new EmitterScope { IsMemberScope = true, TypeParams = typeParams ?? [] };
-        foreach (var key in symbols.UsedAmbientKeys)
-            classScope.SetCapability(symbols, key, $"{AmbientCapabilities.DefaultSingletonClassName(key)}.Instance");
-        if (context.Mode == Pipeline.CompileMode.Test && symbols.FindBuiltinInterfaceKey("TestRunner") is { } testRunnerKey)
-            classScope.SetCapability(symbols, testRunnerKey, "__ShardTests.Runner");
+        var classScope = CreateClassScope(typeParams, symbols, context);
         string interfaceName = symbols.ResolveTypeRefName(interfaceType);
         string typeParamList = CSharpTypeMapper.FormatTypeParams(typeParams);
-        string constraints = typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(typeParams, symbols) : "";
+        string constraints = typeMapper.FormatTypeConstraintsOrEmpty(typeParams, symbols);
 
         sb.AppendLine($"internal sealed class {className}{typeParamList} : {typeMapper.MapType(interfaceType, symbols)}{constraints}");
         sb.AppendLine("{");
@@ -121,6 +117,18 @@ public sealed class CSharpImplementationEmitter(
         sb.AppendLine("}");
         sb.AppendLine();
         targetSb.Append(sb);
+    }
+
+    private static EmitterScope CreateClassScope(
+        IReadOnlyList<TypeParameter>? typeParams,
+        ISymbolTable symbols,
+        EmissionContext context)
+    {
+        var classScope = new EmitterScope { IsMemberScope = true, TypeParams = typeParams ?? [] };
+        classScope.SeedAmbient(symbols);
+        if (context.Mode == Pipeline.CompileMode.Test && symbols.FindBuiltinInterfaceKey("TestRunner") is { } testRunnerKey)
+            classScope.SetCapability(symbols, testRunnerKey, "__ShardTests.Runner");
+        return classScope;
     }
 
     private DelegateAllDecl? EmitDelegateAllField(
@@ -195,8 +203,7 @@ public sealed class CSharpImplementationEmitter(
             string csName = typeMapper.EscapeIdentifier(pName);
             allCtorParams.Add((csType, csName));
             sb.AppendLine($"    private readonly {csType} {csName};");
-            string resolvedPType = symbols.ResolveTypeRefName(p.Type);
-            classScope.Locals[pName] = new LocalBinding(resolvedPType, csName);
+            classScope.Locals[pName] = new LocalBinding(symbols.ResolveTypeRefName(p.Type), csName);
         }
     }
 
@@ -210,8 +217,7 @@ public sealed class CSharpImplementationEmitter(
         foreach (var dep in usesDeps)
         {
             string capKey = ShardType.CapabilityKey(dep.Type, symbols);
-            string sanitized = CSharpTypeMapper.SanitizeCapabilityKey(capKey);
-            string depName = dep.Alias ?? $"__uses_{sanitized}";
+            string depName = dep.Alias ?? $"__uses_{CSharpTypeMapper.SanitizeCapabilityKey(capKey)}";
             string csType = typeMapper.MapType(dep.Type, symbols);
             string csName = typeMapper.EscapeIdentifier(depName);
             allCtorParams.Add((csType, csName));
@@ -310,9 +316,7 @@ public sealed class CSharpImplementationEmitter(
         EmissionContext context)
     {
         var ifaceProp = interfaceFields.FirstOrDefault(x => x.Name == field.Name);
-        string csName = ifaceProp is null && methodNames.Contains(field.Name)
-            ? $"__field_{field.Name}"
-            : typeMapper.EscapeIdentifier(field.Name);
+        string csName = ifaceProp is null ? ResolveBackingFieldName(field.Name, methodNames) : typeMapper.EscapeIdentifier(field.Name);
         string resolvedFieldType = symbols.ResolveTypeRefName(field.Type);
         classScope.Locals[field.Name] = new LocalBinding(resolvedFieldType, csName, ShardType.FromTypeRef(field.Type, symbols));
         string csType = typeMapper.MapType(field.Type, symbols);
@@ -342,9 +346,7 @@ public sealed class CSharpImplementationEmitter(
         if (typeName is null)
             throw new InvalidOperationException($"Cannot infer type for member '{vd.Name}' in '{className}'");
 
-        string csName = methodNames.Contains(vd.Name)
-            ? $"__field_{vd.Name}"
-            : typeMapper.EscapeIdentifier(vd.Name);
+        string csName = ResolveBackingFieldName(vd.Name, methodNames);
         var fullType = vd.ExplicitType is not null
             ? ShardType.FromTypeRef(vd.ExplicitType, symbols)
             : (vd.Initializer is not null ? symbols.GetExprType(vd.Initializer) : null);
@@ -358,6 +360,9 @@ public sealed class CSharpImplementationEmitter(
         if (vd.Initializer is not null)
             ctorInitLines.Add(EmitCtorInitAssignment($"this.{csName}", vd.Initializer, classScope, symbols, context));
     }
+
+    private string ResolveBackingFieldName(string name, HashSet<string> methodNames) =>
+        methodNames.Contains(name) ? $"__field_{name}" : typeMapper.EscapeIdentifier(name);
 
     private static void EmitConstructor(
         StringBuilder sb,
@@ -374,12 +379,7 @@ public sealed class CSharpImplementationEmitter(
         foreach (var (_, pName) in allCtorParams)
             sb.AppendLine($"        this.{pName} = {pName};");
         foreach (var line in ctorInitLines)
-        {
-            if (line.Contains('\n'))
-                sb.AppendLine(line);
-            else
-                sb.AppendLine($"        {line}");
-        }
+            sb.AppendLine(line.Contains('\n') ? line : $"        {line}");
         sb.AppendLine("    }");
     }
 
@@ -403,16 +403,14 @@ public sealed class CSharpImplementationEmitter(
             if (reqMethod is not null)
                 explicitContracts.Add(reqMethod);
 
-            string csMethodName = typeMapper is CSharpTypeMapper tm
-                ? tm.GetEmittedMethodName(reqMethod ?? mm.Method, symbols)
-                : typeMapper.EscapeIdentifier(mm.Method.Name);
-
-            if (reqMethod is not null && NeedsOptionBridge(reqMethod, mm.Method, symbols))
+            string csMethodName = typeMapper.GetEmittedMethodNameOrEscaped(reqMethod ?? mm.Method, symbols);
+            if (reqMethod is not null && CSharpOptionBridgeEmitter.NeedsOptionBridge(reqMethod, mm.Method, symbols))
             {
                 var methodIfaceMap = (implTypeParams is null or { Count: 0 })
                     ? GenericTypeSubstitution.BuildMemberTypeMap(ifaceTarget, symbols, reqMethod.Name, reqMethod)
                     : null;
-                EmitOptionBridgedMethod(sb, mm.Method, reqMethod, csMethodName, methodIfaceMap, classScope, symbols, context);
+                CSharpOptionBridgeEmitter.EmitOptionBridgedMethod(
+                    sb, typeMapper, stmtEmitter, this, mm.Method, reqMethod, csMethodName, methodIfaceMap, classScope, symbols, context);
             }
             else
             {
@@ -420,104 +418,6 @@ public sealed class CSharpImplementationEmitter(
             }
         }
         return explicitContracts;
-    }
-
-    private static bool NeedsOptionBridge(FunctionDecl reqMethod, FunctionDecl implMethod, ISymbolTable symbols)
-    {
-        if (CSharpExpressionEmitter.IsTypeParamNullableRef(reqMethod.ReturnType, symbols)
-            && !CSharpExpressionEmitter.IsTypeParamNullableRef(implMethod.ReturnType, symbols))
-            return true;
-
-        int pCount = Math.Min(reqMethod.Parameters.Count, implMethod.Parameters.Count);
-        for (int i = 0; i < pCount; i++)
-        {
-            if (CSharpExpressionEmitter.IsTypeParamNullableRef(reqMethod.Parameters[i].Type, symbols)
-                && !CSharpExpressionEmitter.IsTypeParamNullableRef(implMethod.Parameters[i].Type, symbols))
-                return true;
-        }
-        return false;
-    }
-
-    private void EmitOptionBridgedMethod(
-        StringBuilder sb,
-        FunctionDecl implMethod,
-        FunctionDecl reqMethod,
-        string csPublicName,
-        IReadOnlyDictionary<string, ShardType>? ifaceMap,
-        EmitterScope classScope,
-        ISymbolTable symbols,
-        EmissionContext context)
-    {
-        string rawPublic = csPublicName.StartsWith('@') ? csPublicName[1..] : csPublicName;
-        string innerName = $"__impl_{rawPublic}";
-        stmtEmitter.EmitFunction(sb, implMethod, classScope, symbols, this, context, indent: 1, isStatic: false, isPublic: false, overrideName: innerName);
-
-        var sigParams = new List<string>(implMethod.Parameters.Count + implMethod.WithCapabilities.Count);
-        var callArgs = new List<string>(implMethod.Parameters.Count + implMethod.WithCapabilities.Count);
-
-        for (int i = 0; i < implMethod.Parameters.Count; i++)
-        {
-            var p = implMethod.Parameters[i];
-            string pName = typeMapper.EscapeIdentifier(CSharpTypeMapper.GetParameterName(p, i));
-            bool bridgeParam = i < reqMethod.Parameters.Count
-                && CSharpExpressionEmitter.IsTypeParamNullableRef(reqMethod.Parameters[i].Type, symbols)
-                && !CSharpExpressionEmitter.IsTypeParamNullableRef(p.Type, symbols);
-
-            if (bridgeParam && ifaceMap is not null && ifaceMap.TryGetValue(reqMethod.Parameters[i].Type.Name, out var boundP))
-            {
-                string boundCs = typeMapper.MapShardType(boundP, symbols);
-                sigParams.Add($"ShardOption<{boundCs}> {pName}");
-                callArgs.Add(WrapFromOption(pName, boundP));
-            }
-            else
-            {
-                sigParams.Add($"{typeMapper.MapType(p.Type, symbols)} {pName}");
-                callArgs.Add(pName);
-            }
-        }
-
-        foreach (var cap in implMethod.WithCapabilities)
-        {
-            string capName = typeMapper.EscapeIdentifier(CSharpTypeMapper.GetCapabilityParamName(cap, symbols));
-            sigParams.Add($"{typeMapper.MapType(cap.Type, symbols)} {capName}");
-            callArgs.Add(capName);
-        }
-
-        string retCs = typeMapper.MapType(implMethod.ReturnType, symbols);
-        bool bridgeRet = CSharpExpressionEmitter.IsTypeParamNullableRef(reqMethod.ReturnType, symbols)
-            && !CSharpExpressionEmitter.IsTypeParamNullableRef(implMethod.ReturnType, symbols);
-        ShardType? boundRet = null;
-        if (bridgeRet && ifaceMap is not null && ifaceMap.TryGetValue(reqMethod.ReturnType!.Name, out boundRet))
-            retCs = $"ShardOption<{typeMapper.MapShardType(boundRet, symbols)}>";
-
-        string callExpr = $"{innerName}({string.Join(", ", callArgs)})";
-        if (bridgeRet && boundRet is not null)
-            callExpr = WrapToOption(callExpr, boundRet);
-
-        string pubName = csPublicName;
-        if (implMethod.ReturnType is null || (implMethod.ReturnType.Name == "void" && !implMethod.ReturnType.IsNullable && implMethod.ReturnType.ErrorType is null))
-            sb.AppendLine($"    public void {pubName}({string.Join(", ", sigParams)}) => {callExpr};");
-        else
-            sb.AppendLine($"    public {retCs} {pubName}({string.Join(", ", sigParams)}) => {callExpr};");
-        sb.AppendLine();
-    }
-
-    private static string WrapToOption(string csExpr, ShardType boundType)
-    {
-        if (boundType.IsNullableType)
-            return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__ToOptionIdentity({csExpr})";
-        if (boundType is ShardType.NamedType n && CSharpTypeMapper.IsValueTypeName(n.Name))
-            return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__ToOptionVal({csExpr})";
-        return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__ToOptionRef({csExpr})";
-    }
-
-    private static string WrapFromOption(string csExpr, ShardType boundType)
-    {
-        if (boundType.IsNullableType)
-            return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapOptionIdentity({csExpr})";
-        if (boundType is ShardType.NamedType n && CSharpTypeMapper.IsValueTypeName(n.Name))
-            return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapOptionVal({csExpr})";
-        return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapOptionRef({csExpr})";
     }
 
     private void EmitDelegatedMethods(
@@ -557,12 +457,10 @@ public sealed class CSharpImplementationEmitter(
     {
         string ret = typeMapper.MapType(method.ReturnType, symbols);
         string typeParams = CSharpTypeMapper.FormatTypeParams(method.TypeParams);
-        string constraints = typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(method.TypeParams, symbols) : "";
+        string constraints = typeMapper.FormatTypeConstraintsOrEmpty(method.TypeParams, symbols);
         string ps = typeMapper.FormatMethodParams(method, symbols);
         string callArgs = CSharpTypeMapper.FormatMethodCallArgs(method, typeMapper, symbols);
-        string methodName = typeMapper is CSharpTypeMapper tmMethod
-            ? tmMethod.GetEmittedMethodName(method, symbols)
-            : typeMapper.EscapeIdentifier(method.Name);
+        string methodName = typeMapper.GetEmittedMethodNameOrEscaped(method, symbols);
 
         sb.AppendLine($"    public {ret} {methodName}{typeParams}({ps}){constraints} => {targetExpr}.{methodName}{typeParams}({callArgs});");
     }

@@ -71,6 +71,11 @@ public sealed class StatementParser : IStatementParser
             return new TestNode(new LiteralTestName(nameExpr), ParseBlock(tokens), testToken.Span);
         }
 
+        return ParseSourceTestNode(tokens, testToken);
+    }
+
+    private TestNode ParseSourceTestNode(ITokenStream tokens, Token testToken)
+    {
         var firstToken = tokens.Peek();
         var stmt = ParseStatement(tokens);
         var lastToken = tokens.Previous();
@@ -94,15 +99,12 @@ public sealed class StatementParser : IStatementParser
 
             if (kind == TokenKind.StringStart)
                 stringDepth++;
-            else if (kind == TokenKind.StringEnd)
+            else if (kind == TokenKind.StringEnd && --stringDepth == 0)
             {
-                stringDepth--;
-                if (stringDepth == 0)
-                {
-                    offset++;
-                    break;
-                }
+                offset++;
+                break;
             }
+
             offset++;
         }
 
@@ -138,14 +140,23 @@ public sealed class StatementParser : IStatementParser
             name = tokens.Consume(TokenKind.Identifier, "Expected variable name").Lexeme;
         }
 
-        return new VarDeclStmt(
+        return BuildVarDeclStmt(tokens, isVar, explicitType, name, isMutPrefix || (explicitType?.IsMutable ?? false), isInner);
+    }
+
+    private VarDeclStmt BuildVarDeclStmt(
+        ITokenStream tokens,
+        bool isVar,
+        TypeRef? explicitType,
+        string name,
+        bool isMutable,
+        bool isInner) =>
+        new(
             isVar,
             explicitType,
             name,
             ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)),
-            isMutPrefix || (explicitType?.IsMutable ?? false),
+            isMutable,
             isInner);
-    }
 
     private Stmt ParseTerminatedDirectiveOrJump(ITokenStream tokens)
     {
@@ -172,12 +183,7 @@ public sealed class StatementParser : IStatementParser
 
     private Stmt ParseSimpleStatement(ITokenStream tokens)
     {
-        bool isInner = false;
-        if (ParsingHelpers.IsInnerModifier(tokens))
-        {
-            tokens.Advance();
-            isInner = true;
-        }
+        bool isInner = ParsingHelpers.TryConsumeInnerModifier(tokens);
 
         if (tokens.Check(TokenKind.KwVal)
             || tokens.Check(TokenKind.KwVar)
@@ -190,13 +196,7 @@ public sealed class StatementParser : IStatementParser
         {
             var type = _typeParser.ParseTypeRef(tokens);
             string name = tokens.Consume(TokenKind.Identifier, "Expected variable name").Lexeme;
-            return new VarDeclStmt(
-                false,
-                type,
-                name,
-                ParsingHelpers.ParseOptionalInitializer(tokens, t => _exprParser.ParseExpression(t, this)),
-                type.IsMutable,
-                isInner);
+            return BuildVarDeclStmt(tokens, isVar: false, type, name, type.IsMutable, isInner);
         }
 
         var expr = _exprParser.ParseExpression(tokens, this);
@@ -222,25 +222,7 @@ public sealed class StatementParser : IStatementParser
     private UseStmt ParseUseStmt(ITokenStream tokens)
     {
         tokens.Advance();
-        Expr target;
-        int lookahead = 0;
-        if (ParsingHelpers.TrySkipQualifiedName(tokens, ref lookahead)
-            && tokens.Peek(lookahead).Kind == TokenKind.Less
-            && ParsingHelpers.TryFindClosingGenericBracket(tokens, lookahead, out int closingOffset)
-            && tokens.Peek(closingOffset + 1).Kind == TokenKind.LBrace)
-        {
-            string? ns = ParsingHelpers.LooksLikeQualifiedPrefix(tokens)
-                ? ParsingHelpers.ParseNamespacePrefix(tokens)
-                : null;
-            string name = tokens.Advance().Lexeme;
-            tokens.Advance(); // '<'
-            var typeArgs = _typeParser.ParseTypeArgs(tokens);
-            target = new GenericRefExpr(name, typeArgs, ns);
-        }
-        else
-        {
-            target = _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
-        }
+        Expr target = ParseUseTarget(tokens);
         List<MemberDecl>? anonMembers = null;
 
         if (tokens.Check(TokenKind.LBrace))
@@ -249,6 +231,23 @@ public sealed class StatementParser : IStatementParser
             tokens.ExpectEndOfStatement();
 
         return new UseStmt(target, anonMembers);
+    }
+
+    private Expr ParseUseTarget(ITokenStream tokens)
+    {
+        int lookahead = 0;
+        bool isGenericAnonTarget = ParsingHelpers.TrySkipQualifiedName(tokens, ref lookahead)
+            && tokens.Peek(lookahead).Kind == TokenKind.Less
+            && ParsingHelpers.TryFindClosingGenericBracket(tokens, lookahead, out int closingOffset)
+            && tokens.Peek(closingOffset + 1).Kind == TokenKind.LBrace;
+
+        if (!isGenericAnonTarget)
+            return _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
+
+        string? ns = ParsingHelpers.ParseOptionalNamespacePrefix(tokens);
+        string name = tokens.Advance().Lexeme;
+        tokens.Advance(); // '<'
+        return new GenericRefExpr(name, _typeParser.ParseTypeArgs(tokens), ns);
     }
 
     private Expr ParseParenthesizedCondition(ITokenStream tokens, string keyword)
@@ -362,61 +361,7 @@ public sealed class StatementParser : IStatementParser
     private static bool IsTypedVarDeclStart(ITokenStream tokens)
     {
         int offset = 0;
-        if (!TrySkipPrimaryTypeRef(tokens, ref offset))
-            return false;
-
-        if (tokens.Peek(offset).Kind == TokenKind.KwOr)
-        {
-            offset++;
-            if (!TrySkipPrimaryTypeRef(tokens, ref offset))
-                return false;
-        }
-
-        return tokens.Peek(offset).Kind == TokenKind.Identifier;
-    }
-
-    private static bool TrySkipPrimaryTypeRef(ITokenStream tokens, ref int offset)
-    {
-        if (tokens.Peek(offset).Kind == TokenKind.LParen)
-        {
-            int depth = 1;
-            offset++;
-            while (depth > 0)
-            {
-                var k = tokens.Peek(offset).Kind;
-                if (k == TokenKind.EndOfFile) return false;
-                if (k == TokenKind.LParen) depth++;
-                else if (k == TokenKind.RParen) depth--;
-                offset++;
-            }
-
-            if (tokens.Peek(offset).Kind == TokenKind.Arrow)
-            {
-                offset++;
-                return TrySkipPrimaryTypeRef(tokens, ref offset);
-            }
-
-            if (tokens.Peek(offset).Kind == TokenKind.Question)
-                offset++;
-            return true;
-        }
-
-        if (tokens.Peek(offset).Kind == TokenKind.KwMut)
-            offset++;
-
-        if (!ParsingHelpers.TrySkipQualifiedName(tokens, ref offset))
-            return false;
-
-        if (tokens.Peek(offset).Kind == TokenKind.Less)
-        {
-            if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))
-                return false;
-            offset = closingOffset + 1;
-        }
-
-        if (tokens.Peek(offset).Kind == TokenKind.Question)
-            offset++;
-
-        return true;
+        return ParsingHelpers.TrySkipTypeRef(tokens, ref offset)
+            && tokens.Peek(offset).Kind == TokenKind.Identifier;
     }
 }

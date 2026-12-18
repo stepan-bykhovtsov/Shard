@@ -71,7 +71,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
             return;
 
         string typeParams = CSharpTypeMapper.FormatTypeParams(iface.TypeParams);
-        string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(iface.TypeParams, symbols) : "";
+        string constraints = _typeMapper.FormatTypeConstraintsOrEmpty(iface.TypeParams, symbols);
         var bases = iface.BaseInterfaces.Count > 0
             ? " : " + string.Join(", ", iface.BaseInterfaces.Select(b => _typeMapper.MapType(b, symbols)))
             : "";
@@ -90,7 +90,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
     {
         string canonical = symbols.GetCanonicalKey(data);
         string typeParams = CSharpTypeMapper.FormatTypeParams(data.TypeParams);
-        string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(data.TypeParams, symbols) : "";
+        string constraints = _typeMapper.FormatTypeConstraintsOrEmpty(data.TypeParams, symbols);
         sb.AppendLine($"public sealed class {_typeMapper.MapTypeName(canonical, symbols)}{typeParams}{constraints}");
         sb.AppendLine("{");
         var dataScope = new EmitterScope();
@@ -164,8 +164,8 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
             case MemberMethodDecl mm:
                 var m = mm.Method;
                 string mTypeParams = CSharpTypeMapper.FormatTypeParams(m.TypeParams);
-                string mConstraints = _typeMapper is CSharpTypeMapper mTm ? mTm.FormatTypeConstraints(m.TypeParams, symbols) : "";
-                string csMethodName = _typeMapper is CSharpTypeMapper mTmName ? mTmName.GetEmittedMethodName(m, symbols) : _typeMapper.EscapeIdentifier(m.Name);
+                string mConstraints = _typeMapper.FormatTypeConstraintsOrEmpty(m.TypeParams, symbols);
+                string csMethodName = _typeMapper.GetEmittedMethodNameOrEscaped(m, symbols);
                 sb.AppendLine($"    {_typeMapper.MapType(m.ReturnType, symbols)} {csMethodName}{mTypeParams}({_typeMapper.FormatMethodParams(m, symbols)}){mConstraints};");
                 break;
 
@@ -189,76 +189,88 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
         var libScope = new EmitterScope();
         libScope.SeedAmbient(symbols);
-        foreach (var member in lib.Members)
-        {
-            switch (member)
-            {
-                case MemberFieldDecl mf:
-                {
-                    string csType = _typeMapper.MapType(mf.Field.Type, symbols);
-                    string csName = _typeMapper.EscapeIdentifier(mf.Field.Name);
-                    string resolvedType = symbols.ResolveTypeRefName(mf.Field.Type);
-                    string initExpr = mf.Field.Initializer is not null
-                        ? _exprEmitter.Emit(mf.Field.Initializer, libScope, symbols)
-                        : _typeMapper.DefaultValueFor(resolvedType);
-                    sb.AppendLine($"    public static readonly {csType} {csName} = {initExpr};");
-                    libScope.Locals[mf.Field.Name] = new LocalBinding(resolvedType, csName);
-                    break;
-                }
-                case MemberVarDecl mv:
-                {
-                    var vd = mv.VarDecl;
-                    string? typeName = vd.ExplicitType is not null
-                        ? symbols.ResolveTypeRefName(vd.ExplicitType)
-                        : (vd.Initializer is not null ? _exprEmitter.InferType(vd.Initializer, libScope, symbols) : null);
-                    if (typeName is null)
-                        throw new InvalidOperationException($"Cannot infer type for library member '{vd.Name}' in '{lib.Name}'");
-                    string csType = vd.ExplicitType is not null
-                        ? _typeMapper.MapType(vd.ExplicitType, symbols)
-                        : _typeMapper.MapTypeName(typeName, symbols);
-                    string csName = _typeMapper.EscapeIdentifier(vd.Name);
-                    string initExpr = vd.Initializer is not null
-                        ? _exprEmitter.Emit(vd.Initializer, libScope, symbols)
-                        : _typeMapper.DefaultValueFor(typeName);
-                    sb.AppendLine($"    public static readonly {csType} {csName} = {initExpr};");
-                    libScope.Locals[vd.Name] = new LocalBinding(typeName, csName);
-                    break;
-                }
-            }
-        }
+        EmitLibraryFields(sb, lib, libScope, symbols);
+
         foreach (var m in methods)
             libScope.Methods[m.Name] = m;
 
         foreach (var m in methods)
             _statementEmitter.EmitFunction(sb, m, libScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true);
 
-        if (lib.InterfaceType is { } ifaceType
-            && lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is { Target: var delTarget }
-            && symbols.ResolveStaticLibrary(delTarget) is { } targetLib)
-        {
-            string targetLibCs = _typeMapper.GetLibraryClassName(targetLib, symbols);
-            string resolvedIfaceName = symbols.ResolveTypeRefName(ifaceType);
-            foreach (var ifaceMethod in symbols.GetAllInterfaceMethods(resolvedIfaceName))
-            {
-                if (methods.Any(m => OverloadResolver.MatchesInterfaceContract(m, ifaceMethod, null, symbols)))
-                    continue;
-
-                string retType = _typeMapper.MapType(ifaceMethod.ReturnType, symbols);
-                string typeParams = CSharpTypeMapper.FormatTypeParams(ifaceMethod.TypeParams);
-                string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(ifaceMethod.TypeParams, symbols) : "";
-                string methodParams = _typeMapper.FormatMethodParams(ifaceMethod, symbols);
-                string callArgs = CSharpTypeMapper.FormatMethodCallArgs(ifaceMethod, _typeMapper, symbols);
-                string csIfaceMethodName = _typeMapper is CSharpTypeMapper tmMethodName
-                    ? tmMethodName.GetEmittedMethodName(ifaceMethod, symbols)
-                    : _typeMapper.EscapeIdentifier(ifaceMethod.Name);
-                string targetCall = $"{targetLibCs}.{csIfaceMethodName}{typeParams}({callArgs})";
-                string body = retType == "void" ? $"{targetCall};" : $"return {targetCall};";
-                sb.AppendLine($"    public static {retType} {csIfaceMethodName}{typeParams}({methodParams}){constraints} {{ {body} }}");
-            }
-        }
+        EmitLibraryDelegatedMethods(sb, lib, methods, symbols);
 
         sb.AppendLine("}");
         sb.AppendLine();
+    }
+
+    private void EmitLibraryFields(StringBuilder sb, LibraryDecl lib, EmitterScope libScope, ISymbolTable symbols)
+    {
+        foreach (var member in lib.Members)
+        {
+            switch (member)
+            {
+                case MemberFieldDecl mf:
+                    EmitLibraryStaticField(sb, mf.Field.Name, mf.Field.Type, mf.Field.Initializer, lib.Name, libScope, symbols);
+                    break;
+                case MemberVarDecl mv:
+                    EmitLibraryStaticField(sb, mv.VarDecl.Name, mv.VarDecl.ExplicitType, mv.VarDecl.Initializer, lib.Name, libScope, symbols);
+                    break;
+            }
+        }
+    }
+
+    private void EmitLibraryStaticField(
+        StringBuilder sb,
+        string name,
+        TypeRef? explicitType,
+        Expr? initializer,
+        string libName,
+        EmitterScope libScope,
+        ISymbolTable symbols)
+    {
+        string? typeName = explicitType is not null
+            ? symbols.ResolveTypeRefName(explicitType)
+            : (initializer is not null ? _exprEmitter.InferType(initializer, libScope, symbols) : null);
+        if (typeName is null)
+            throw new InvalidOperationException($"Cannot infer type for library member '{name}' in '{libName}'");
+
+        string csType = explicitType is not null
+            ? _typeMapper.MapType(explicitType, symbols)
+            : _typeMapper.MapTypeName(typeName, symbols);
+        string csName = _typeMapper.EscapeIdentifier(name);
+        string initExpr = initializer is not null
+            ? _exprEmitter.Emit(initializer, libScope, symbols)
+            : _typeMapper.DefaultValueFor(typeName);
+        sb.AppendLine($"    public static readonly {csType} {csName} = {initExpr};");
+        libScope.Locals[name] = new LocalBinding(typeName, csName);
+    }
+
+    private void EmitLibraryDelegatedMethods(StringBuilder sb, LibraryDecl lib, List<FunctionDecl> methods, ISymbolTable symbols)
+    {
+        if (lib.InterfaceType is not { } ifaceType
+            || lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is not { Target: var delTarget }
+            || symbols.ResolveStaticLibrary(delTarget) is not { } targetLib)
+        {
+            return;
+        }
+
+        string targetLibCs = _typeMapper.GetLibraryClassName(targetLib, symbols);
+        string resolvedIfaceName = symbols.ResolveTypeRefName(ifaceType);
+        foreach (var ifaceMethod in symbols.GetAllInterfaceMethods(resolvedIfaceName))
+        {
+            if (methods.Any(m => OverloadResolver.MatchesInterfaceContract(m, ifaceMethod, null, symbols)))
+                continue;
+
+            string retType = _typeMapper.MapType(ifaceMethod.ReturnType, symbols);
+            string typeParams = CSharpTypeMapper.FormatTypeParams(ifaceMethod.TypeParams);
+            string constraints = _typeMapper.FormatTypeConstraintsOrEmpty(ifaceMethod.TypeParams, symbols);
+            string methodParams = _typeMapper.FormatMethodParams(ifaceMethod, symbols);
+            string callArgs = CSharpTypeMapper.FormatMethodCallArgs(ifaceMethod, _typeMapper, symbols);
+            string csIfaceMethodName = _typeMapper.GetEmittedMethodNameOrEscaped(ifaceMethod, symbols);
+            string targetCall = $"{targetLibCs}.{csIfaceMethodName}{typeParams}({callArgs})";
+            string body = retType == "void" ? $"{targetCall};" : $"return {targetCall};";
+            sb.AppendLine($"    public static {retType} {csIfaceMethodName}{typeParams}({methodParams}){constraints} {{ {body} }}");
+        }
     }
 
     private void EmitProgramClass(StringBuilder sb, ISymbolTable symbols, EmissionContext context)
@@ -281,29 +293,30 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 EmitEntryPoint(sb, mainFn, symbols);
         }
 
+        EmitTopLevelFunctions(sb, rootScope, symbols, context);
+        sb.AppendLine("}");
+    }
+
+    private void EmitTopLevelFunctions(StringBuilder sb, EmitterScope rootScope, ISymbolTable symbols, EmissionContext context)
+    {
         if (symbols.FunctionOverloads.Count > 0)
         {
             foreach (var (fnKey, overloads) in symbols.FunctionOverloads)
             {
                 foreach (var fn in overloads)
                 {
-                    string csFnName = _typeMapper is CSharpTypeMapper tmFn
-                        ? tmFn.GetEmittedTopLevelFunctionName(fn, fnKey, symbols)
-                        : _typeMapper.MapFunctionName(fnKey);
+                    string csFnName = _typeMapper.GetEmittedTopLevelFunctionNameOrMapped(fn, fnKey, symbols);
                     _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
                 }
             }
-        }
-        else
-        {
-            foreach (var (fnKey, fn) in symbols.Functions)
-            {
-                string csFnName = _typeMapper.MapFunctionName(fnKey);
-                _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
-            }
+            return;
         }
 
-        sb.AppendLine("}");
+        foreach (var (fnKey, fn) in symbols.Functions)
+        {
+            string csFnName = _typeMapper.MapFunctionName(fnKey);
+            _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
+        }
     }
 
     private void EmitTestEntryPoint(StringBuilder sb, EmitterScope rootScope, ISymbolTable symbols, EmissionContext context)
