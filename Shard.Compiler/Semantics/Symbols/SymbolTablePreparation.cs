@@ -119,7 +119,11 @@ internal sealed class SymbolTablePreparation(
                 : null;
 
             foreach (var topUse in unit.Declarations.OfType<TopLevelUseDecl>())
+            {
+                if (unitDiag is not null)
+                    unitDiag.CurrentLine = AstSourceMap.GetLine(topUse);
                 ResolveSingleTopLevelUse(topUse.Target, scope, unitDiag);
+            }
         }
     }
 

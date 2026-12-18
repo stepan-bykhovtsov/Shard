@@ -14,7 +14,8 @@ public sealed class ShardParser(ITokenStream tokens, IDeclarationParser declarat
 
         while (tokens.Check(TokenKind.KwImport))
         {
-            imports.Add(ParseImportDecl(tokens));
+            int line = tokens.Peek().Span.Line;
+            imports.Add(ParseImportDecl(tokens).WithLine(line));
             tokens.SkipNewLines();
         }
 

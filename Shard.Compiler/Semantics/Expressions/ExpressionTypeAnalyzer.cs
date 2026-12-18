@@ -80,18 +80,29 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        var result = expr switch
+        int prevLine = diagnostics.CurrentLine;
+        int line = AstSourceMap.GetLine(expr);
+        if (line > 0)
+            diagnostics.CurrentLine = line;
+        try
         {
-            LambdaExpr lambda => _collectionsAndControl.AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics),
-            ArrayLiteralExpr arr => _collectionsAndControl.AnalyzeArrayLiteral(arr, expectedType, scope, diagnostics),
-            CallExpr call => _callInference.AnalyzeCallWithExpected(call, expectedType, scope, diagnostics),
-            IfExpr ifExpr => _collectionsAndControl.AnalyzeIfExpr(ifExpr, expectedType, scope, diagnostics),
-            BlockExpr blockExpr => _collectionsAndControl.AnalyzeBlockExpr(blockExpr, expectedType, scope, diagnostics),
-            _ when ExprAnalyzers.TryGetValue(expr.GetType(), out var handler) => handler(this, expr, scope, diagnostics),
-            _ => ShardType.Unknown
-        };
-        (_symbols as SymbolTable)?.RecordExprType(expr, result);
-        return result;
+            var result = expr switch
+            {
+                LambdaExpr lambda => _collectionsAndControl.AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics),
+                ArrayLiteralExpr arr => _collectionsAndControl.AnalyzeArrayLiteral(arr, expectedType, scope, diagnostics),
+                CallExpr call => _callInference.AnalyzeCallWithExpected(call, expectedType, scope, diagnostics),
+                IfExpr ifExpr => _collectionsAndControl.AnalyzeIfExpr(ifExpr, expectedType, scope, diagnostics),
+                BlockExpr blockExpr => _collectionsAndControl.AnalyzeBlockExpr(blockExpr, expectedType, scope, diagnostics),
+                _ when ExprAnalyzers.TryGetValue(expr.GetType(), out var handler) => handler(this, expr, scope, diagnostics),
+                _ => ShardType.Unknown
+            };
+            (_symbols as SymbolTable)?.RecordExprType(expr, result);
+            return result;
+        }
+        finally
+        {
+            diagnostics.CurrentLine = prevLine;
+        }
     }
 
     public void CheckRequiredCapabilities(

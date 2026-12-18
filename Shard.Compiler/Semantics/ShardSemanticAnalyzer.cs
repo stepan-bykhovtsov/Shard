@@ -61,33 +61,42 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         switch (decl)
         {
             case InterfaceDecl iface:
-                AnalyzeInterfaceDecl(iface, unitScope, diagnostics.ForContext($"{fileName} -> interface {iface.Name}"));
+                AnalyzeInterfaceDecl(iface, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> interface {iface.Name}", iface));
                 break;
 
             case LibraryDecl lib:
-                AnalyzeLibraryDecl(lib, unitScope, diagnostics.ForContext($"{fileName} -> library {SymbolTable.LibraryKey(lib)}"));
+                AnalyzeLibraryDecl(lib, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> library {SymbolTable.LibraryKey(lib)}", lib));
                 break;
 
             case DataDecl data:
-                AnalyzeDataDecl(data, unitScope, diagnostics.ForContext($"{fileName} -> data {data.Name}"));
+                AnalyzeDataDecl(data, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> data {data.Name}", data));
                 break;
 
             case ErrorDecl err:
-                AnalyzeErrorDecl(err, unitScope, seenErrors, diagnostics.ForContext($"{fileName} -> error {err.Name}"));
+                AnalyzeErrorDecl(err, unitScope, seenErrors, CreateDeclDiagnostics(diagnostics, $"{fileName} -> error {err.Name}", err));
                 break;
 
             case FunctionDecl fn:
-                _implementations.AnalyzeFunction(fn, CreateDefaultScope(unitScope), diagnostics.ForContext($"{fileName} -> {fn.Name}"));
+                _implementations.AnalyzeFunction(fn, CreateDefaultScope(unitScope), CreateDeclDiagnostics(diagnostics, $"{fileName} -> {fn.Name}", fn));
                 break;
 
             case TestDecl testDecl:
-                _statements.AnalyzeTestNode(testDecl.Test, CreateDefaultScope(unitScope), diagnostics.ForContext($"{fileName} -> test"));
+                var testDiag = diagnostics.ForContext($"{fileName} -> test");
+                testDiag.CurrentLine = testDecl.Test.Span.Line;
+                _statements.AnalyzeTestNode(testDecl.Test, CreateDefaultScope(unitScope), testDiag);
                 break;
 
             case ImplementationDecl impl:
                 AnalyzeImplementationDecl(impl, fileName, unitScope, diagnostics);
                 break;
         }
+    }
+
+    private static IDiagnosticSink CreateDeclDiagnostics(DiagnosticSink diagnostics, string context, AstNode node)
+    {
+        var sink = diagnostics.ForContext(context);
+        sink.CurrentLine = AstSourceMap.GetLine(node);
+        return sink;
     }
 
     private SemanticScope CreateDefaultScope(UnitImportScope? unitScope)
@@ -103,7 +112,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         UnitImportScope? unitScope,
         DiagnosticSink diagnostics)
     {
-        var ctxDiag = diagnostics.ForContext($"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}");
+        var ctxDiag = CreateDeclDiagnostics(diagnostics, $"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}", impl);
         if (_implementations is ImplementationAnalyzer concreteImpl)
             concreteImpl.AnalyzeImplementation(impl, unitScope, ctxDiag);
         else
@@ -122,6 +131,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
 
         foreach (var member in lib.Members)
         {
+            diagnostics.CurrentLine = AstSourceMap.GetLine(member);
             switch (member)
             {
                 case MemberFieldDecl mf:
@@ -139,6 +149,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     break;
             }
         }
+        diagnostics.CurrentLine = AstSourceMap.GetLine(lib);
 
         foreach (var mm in lib.Members.OfType<MemberMethodDecl>())
         {
@@ -325,6 +336,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         var seenIfaceMethods = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
         foreach (var member in iface.Members)
         {
+            diagnostics.CurrentLine = AstSourceMap.GetLine(member);
             switch (member)
             {
                 case MemberFieldDecl mf:
@@ -342,6 +354,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     break;
             }
         }
+        diagnostics.CurrentLine = AstSourceMap.GetLine(iface);
     }
 
     private void AnalyzeInterfaceField(MemberFieldDecl mf, InterfaceDecl iface, SemanticScope ifaceScope, IDiagnosticSink diagnostics)
@@ -423,11 +436,13 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         var seenVariants = new HashSet<string>();
         foreach (var variant in err.Variants)
         {
+            diagnostics.CurrentLine = AstSourceMap.GetLine(variant);
             if (!seenVariants.Add(variant.Name))
                 diagnostics.Error($"Duplicate variant '{variant.Name}' in error '{err.Name}'.");
 
             ValidateVariantFields(err.Name, variant, errScope, diagnostics);
         }
+        diagnostics.CurrentLine = AstSourceMap.GetLine(err);
     }
 
     private void ValidateVariantFields(string errorName, ErrorVariantDecl variant, SemanticScope scope, IDiagnosticSink diagnostics)

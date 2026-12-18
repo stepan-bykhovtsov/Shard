@@ -37,8 +37,10 @@ public sealed class StatementParser : IStatementParser
     public BlockStmt ParseBlock(ITokenStream tokens) =>
         new(ParsingHelpers.ParseBraceBlock(tokens, ParseStatement));
 
-    public Stmt ParseStatement(ITokenStream tokens) =>
-        tokens.Peek().Kind switch
+    public Stmt ParseStatement(ITokenStream tokens)
+    {
+        int line = tokens.Peek().Span.Line;
+        Stmt stmt = tokens.Peek().Kind switch
         {
             TokenKind.LBrace => ParseBlock(tokens),
             TokenKind.KwIf => ParseIfStmt(tokens),
@@ -52,6 +54,10 @@ public sealed class StatementParser : IStatementParser
                 => ParseTerminatedDirectiveOrJump(tokens),
             _ => ParseTerminatedSimpleStatement(tokens)
         };
+        if (stmt is LocalFunctionStmt lf)
+            lf.Function.WithLine(line);
+        return stmt.WithLine(line);
+    }
 
     private LocalFunctionStmt ParseLocalFunctionStmt(ITokenStream tokens, bool isMutable)
     {

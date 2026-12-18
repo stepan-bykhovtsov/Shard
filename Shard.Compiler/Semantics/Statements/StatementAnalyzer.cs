@@ -56,8 +56,21 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
 
     public void AnalyzeStatement(Stmt stmt, SemanticScope scope, IDiagnosticSink diagnostics)
     {
-        if (StatementAnalyzers.TryGetValue(stmt.GetType(), out var handler))
+        if (!StatementAnalyzers.TryGetValue(stmt.GetType(), out var handler))
+            return;
+
+        int prevLine = diagnostics.CurrentLine;
+        int line = AstSourceMap.GetLine(stmt);
+        if (line > 0)
+            diagnostics.CurrentLine = line;
+        try
+        {
             handler(this, stmt, scope, diagnostics);
+        }
+        finally
+        {
+            diagnostics.CurrentLine = prevLine;
+        }
     }
 
     private void AnalyzeVarDecl(VarDeclStmt varDecl, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -436,20 +449,30 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
 
     public void AnalyzeTestNode(TestNode test, SemanticScope parentScope, IDiagnosticSink diagnostics)
     {
-        if (test.Name is LiteralTestName lit)
+        int prevLine = diagnostics.CurrentLine;
+        if (test.Span.Line > 0)
+            diagnostics.CurrentLine = test.Span.Line;
+        try
         {
-            var nameType = _expressions.AnalyzeShardType(lit.NameExpr, parentScope, diagnostics);
-            if (nameType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(nameType, ShardType.Named("string"), _symbols))
-                diagnostics.Error($"Test name must be 'string', got '{nameType.DisplayName}'.");
-        }
-        else if (test.Body is ExprStmt { Expression: StringLiteralExpr or InterpolatedStringExpr })
-        {
-            diagnostics.Warning("Test has a string literal expression without a body.");
-        }
+            if (test.Name is LiteralTestName lit)
+            {
+                var nameType = _expressions.AnalyzeShardType(lit.NameExpr, parentScope, diagnostics);
+                if (nameType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(nameType, ShardType.Named("string"), _symbols))
+                    diagnostics.Error($"Test name must be 'string', got '{nameType.DisplayName}'.");
+            }
+            else if (test.Body is ExprStmt { Expression: StringLiteralExpr or InterpolatedStringExpr })
+            {
+                diagnostics.Warning("Test has a string literal expression without a body.");
+            }
 
-        var testScope = parentScope.CreateTestBoundaryChild();
-        testScope.Capabilities.SeedTestRunner(_symbols);
-        AnalyzeScopedStatement(test.Body, testScope, diagnostics);
+            var testScope = parentScope.CreateTestBoundaryChild();
+            testScope.Capabilities.SeedTestRunner(_symbols);
+            AnalyzeScopedStatement(test.Body, testScope, diagnostics);
+        }
+        finally
+        {
+            diagnostics.CurrentLine = prevLine;
+        }
     }
 
     private void AnalyzeExprStmt(ExprStmt exprStmt, SemanticScope scope, IDiagnosticSink diagnostics) =>

@@ -20,9 +20,15 @@ public sealed partial class ExpressionParser(
         int minPrecedence = 0,
         bool allowTrailingLambda = true)
     {
-        Expr left = ParseUnary(tokens, statements, allowTrailingLambda);
-        while (TryParseInfixStep(tokens, statements, left, minPrecedence, allowTrailingLambda, out var next))
-            left = next;
+        int line = tokens.Peek().Span.Line;
+        Expr left = ParseUnary(tokens, statements, allowTrailingLambda).WithLine(line);
+        while (true)
+        {
+            int infixLine = tokens.PeekSkippingNewLines().Span.Line;
+            if (!TryParseInfixStep(tokens, statements, left, minPrecedence, allowTrailingLambda, out var next))
+                break;
+            left = next.WithLine(infixLine);
+        }
 
         return left;
     }
@@ -171,18 +177,20 @@ public sealed partial class ExpressionParser(
 
     private Expr ParsePostfix(ITokenStream tokens, IStatementParser statements, bool allowTrailingLambda)
     {
-        Expr expr = ParsePrimary(tokens, statements);
+        int primaryLine = tokens.Peek().Span.Line;
+        Expr expr = ParsePrimary(tokens, statements).WithLine(primaryLine);
 
         while (true)
         {
             if (tokens.Check(TokenKind.NewLine) && tokens.PeekSkippingNewLines().Kind == TokenKind.Dot)
                 tokens.SkipNewLines();
 
+            int stepLine = tokens.Peek().Span.Line;
             var next = TryParsePostfixStep(tokens, statements, expr, allowTrailingLambda);
             if (next is null)
                 return expr;
 
-            expr = next;
+            expr = next.WithLine(stepLine);
         }
     }
 

@@ -15,19 +15,30 @@ public sealed class ImplementationAnalyzer(
 {
     public void AnalyzeFunction(FunctionDecl function, SemanticScope parentScope, IDiagnosticSink diagnostics)
     {
-        if (function.IsMutable && !parentScope.IsInsideImpl)
-            diagnostics.Error($"Top-level function '{function.Name}' cannot be marked 'mut'; 'mut fun' is only allowed on interfaces and implementations.");
+        int prevLine = diagnostics.CurrentLine;
+        int fnLine = AstSourceMap.GetLine(function);
+        if (fnLine > 0)
+            diagnostics.CurrentLine = fnLine;
+        try
+        {
+            if (function.IsMutable && !parentScope.IsInsideImpl)
+                diagnostics.Error($"Top-level function '{function.Name}' cannot be marked 'mut'; 'mut fun' is only allowed on interfaces and implementations.");
 
-        var scope = parentScope.CreateChild();
-        scope.IsInsideMutableMethod = function.IsMutable;
-        scope.AddTypeParams(function.TypeParams);
-        TypeCompatibility.ValidateTypeParameters(function.TypeParams, symbols, diagnostics, scope);
-        ValidateSignatureTypes(function, scope, diagnostics);
-        scope.CurrentFunctionReturnType = ShardType.FromTypeRef(function.ReturnType, symbols);
+            var scope = parentScope.CreateChild();
+            scope.IsInsideMutableMethod = function.IsMutable;
+            scope.AddTypeParams(function.TypeParams);
+            TypeCompatibility.ValidateTypeParameters(function.TypeParams, symbols, diagnostics, scope);
+            ValidateSignatureTypes(function, scope, diagnostics);
+            scope.CurrentFunctionReturnType = ShardType.FromTypeRef(function.ReturnType, symbols);
 
-        AddParametersToScope(function.Parameters, scope);
-        ActivateDeclaredCapabilities(function.WithCapabilities, scope, "with", diagnostics);
-        AnalyzeFunctionBody(function, scope, diagnostics);
+            AddParametersToScope(function.Parameters, scope);
+            ActivateDeclaredCapabilities(function.WithCapabilities, scope, "with", diagnostics);
+            AnalyzeFunctionBody(function, scope, diagnostics);
+        }
+        finally
+        {
+            diagnostics.CurrentLine = prevLine;
+        }
     }
 
     public void AnalyzeImplementation(ImplementationDecl implementation, IDiagnosticSink diagnostics) =>
@@ -98,8 +109,15 @@ public sealed class ImplementationAnalyzer(
         var seenOwnMethodsByName = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
         var delegatedInterfaces = new HashSet<string>();
 
+        int prevLine = diagnostics.CurrentLine;
         foreach (var member in members)
+        {
+            int memberLine = AstSourceMap.GetLine(member);
+            if (memberLine > 0)
+                diagnostics.CurrentLine = memberLine;
             AnalyzeMemberDeclaration(member, implDisplayName, interfaceName, memberScope, diagnostics, implementedMethods, seenOwnMethodsByName, delegatedInterfaces);
+        }
+        diagnostics.CurrentLine = prevLine;
 
         foreach (var mm in members.OfType<MemberMethodDecl>())
         {

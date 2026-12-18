@@ -107,6 +107,11 @@ public interface IDiagnosticSink
     string CurrentContext { get; set; }
 
     /// <summary>
+    /// Current 1-based source line within the active file, or <c>0</c> if unavailable.
+    /// </summary>
+    int CurrentLine { get => 0; set { } }
+
+    /// <summary>
     /// Records an error diagnostic prefixed with <see cref="CurrentContext"/>.
     /// </summary>
     void Error(string message);

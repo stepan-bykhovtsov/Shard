@@ -9,19 +9,24 @@ public sealed class DeclarationParser(
     IExpressionParser exprParser,
     IStatementParser statementParser) : IDeclarationParser
 {
-    public TopLevelDecl ParseTopLevelDecl(ITokenStream tokens) => tokens.Peek().Kind switch
+    public TopLevelDecl ParseTopLevelDecl(ITokenStream tokens)
     {
-        TokenKind.KwInterface => ParseInterfaceDecl(tokens, isLibrary: false),
-        TokenKind.KwLibrary => ParseLibraryOrLibraryInterfaceDecl(tokens),
-        TokenKind.KwData => ParseDataDecl(tokens),
-        TokenKind.KwError => ParseErrorDecl(tokens),
-        TokenKind.KwFun => ParseFunctionDecl(tokens, FunctionContext.TopLevel),
-        TokenKind.KwTest => new TestDecl(statementParser.ParseTestNode(tokens)),
-        TokenKind.KwUse => ParseTopLevelUseDecl(tokens),
-        TokenKind.KwImport => throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek()),
-        _ when IsImplementationDeclStart(tokens) => ParseImplementationDecl(tokens),
-        _ => throw new ParseException("Expected top-level declaration", tokens.Peek())
-    };
+        int line = tokens.Peek().Span.Line;
+        TopLevelDecl decl = tokens.Peek().Kind switch
+        {
+            TokenKind.KwInterface => ParseInterfaceDecl(tokens, isLibrary: false),
+            TokenKind.KwLibrary => ParseLibraryOrLibraryInterfaceDecl(tokens),
+            TokenKind.KwData => ParseDataDecl(tokens),
+            TokenKind.KwError => ParseErrorDecl(tokens),
+            TokenKind.KwFun => ParseFunctionDecl(tokens, FunctionContext.TopLevel),
+            TokenKind.KwTest => new TestDecl(statementParser.ParseTestNode(tokens)),
+            TokenKind.KwUse => ParseTopLevelUseDecl(tokens),
+            TokenKind.KwImport => throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek()),
+            _ when IsImplementationDeclStart(tokens) => ParseImplementationDecl(tokens),
+            _ => throw new ParseException("Expected top-level declaration", tokens.Peek())
+        };
+        return decl.WithLine(line);
+    }
 
     private TopLevelDecl ParseLibraryOrLibraryInterfaceDecl(ITokenStream tokens)
     {
@@ -125,12 +130,13 @@ public sealed class DeclarationParser(
 
     private ErrorVariantDecl ParseErrorVariantDecl(ITokenStream tokens)
     {
+        int line = tokens.Peek().Span.Line;
         string name = tokens.Consume(TokenKind.Identifier, "Expected error variant name").Lexeme;
         var fields = tokens.Match(TokenKind.LParen)
             ? ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RParen, "Expected ')'", ParseErrorVariantField)
             : [];
         ExpectErrorVariantSeparator(tokens);
-        return new ErrorVariantDecl(name, fields);
+        return new ErrorVariantDecl(name, fields).WithLine(line);
     }
 
     private Parameter ParseErrorVariantField(ITokenStream tokens)
@@ -193,6 +199,15 @@ public sealed class DeclarationParser(
     }
 
     private MemberDecl ParseMemberDecl(ITokenStream tokens)
+    {
+        int line = tokens.Peek().Span.Line;
+        MemberDecl member = ParseMemberDeclCore(tokens);
+        if (member is MemberMethodDecl mm)
+            mm.Method.WithLine(line);
+        return member.WithLine(line);
+    }
+
+    private MemberDecl ParseMemberDeclCore(ITokenStream tokens)
     {
         if (tokens.Match(TokenKind.KwBy))
             return ParseDelegateAll(tokens);
