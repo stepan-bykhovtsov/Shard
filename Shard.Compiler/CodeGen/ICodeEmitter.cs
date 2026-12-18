@@ -1,5 +1,6 @@
 using System.Text;
 using Shard.Compiler.Ast;
+using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
 
 namespace Shard.Compiler.CodeGen;
@@ -13,7 +14,7 @@ public interface ICodeEmitter
     /// Generates complete compilable C# source code for all interfaces, implementations, runtime shims, and functions in <paramref name="symbols"/>.
     /// Must be stateless or reset internal state on each invocation so repeated calls are idempotent.
     /// </summary>
-    string Emit(ISymbolTable symbols);
+    string Emit(ISymbolTable symbols, CompileOptions? options = null);
 }
 
 /// <summary>
@@ -56,7 +57,20 @@ public interface IStatementEmitter
         EmissionContext context,
         int indent,
         bool isStatic,
-        bool isPublic);
+        bool isPublic,
+        string? overrideName = null);
+
+    /// <summary>
+    /// Emits a <see cref="TestNode"/> execution call into <paramref name="output"/> when emitting in test mode.
+    /// </summary>
+    void EmitTestNode(
+        StringBuilder output,
+        TestNode test,
+        EmitterScope parentScope,
+        ISymbolTable symbols,
+        IImplementationEmitter implEmitter,
+        EmissionContext context,
+        int indent);
 
     /// <summary>
     /// Emits a brace-delimited block statement into <paramref name="output"/> in a fresh child <see cref="EmitterScope"/>.
@@ -105,5 +119,5 @@ public interface IImplementationEmitter
 /// </summary>
 public interface IRuntimeSupportEmitter
 {
-    void Emit(StringBuilder output, ISymbolTable symbols);
+    void Emit(StringBuilder output, ISymbolTable symbols, CompileMode mode = CompileMode.Run);
 }

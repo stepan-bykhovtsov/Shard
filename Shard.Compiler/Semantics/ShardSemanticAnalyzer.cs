@@ -80,6 +80,16 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     diagnostics.ForContext($"{fileName} -> {fn.Name}"));
                 break;
 
+            case TestDecl testDecl:
+                var testCaps = new CapabilityContainer();
+                AmbientCapabilities.SeedDefaults(testCaps, _symbols);
+                var testScope = new SemanticScope(testCaps) { UnitScope = unitScope };
+                _statements.AnalyzeTestNode(
+                    testDecl.Test,
+                    testScope,
+                    diagnostics.ForContext($"{fileName} -> test"));
+                break;
+
             case ImplementationDecl impl:
                 if (_implementations is ImplementationAnalyzer concreteImpl)
                 {

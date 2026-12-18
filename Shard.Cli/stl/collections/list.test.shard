@@ -1,29 +1,41 @@
-﻿//test "Lists::empty" {
-//    test "Lists::empty returns empty list" {
-//        val list = Lists::empty<int>()
-//        
-//        val size = list.size()
-//        
-//        expect(size).toBe(0)
-//    }   
-//}
-//
-//test "Lists::add" {
-//    
-//    test "List<int>::add always increases size" {
-//        fun on(mut List<int> list) {
-//            val oldSize = list.size()
-//
-//            list.add(0)
-//            val newSize = list.size()
-//            val delta = newSize - oldSize
-//
-//            expect(delta).toBe(1)
-//        }
-//    
+﻿test "Lists::empty" {
+    test "Lists::empty returns empty list" {
+        val list = Lists::empty<int>()
+
+        val size = list.size()
+
+        expect(size).toBe(0)
+    }   
+}
+
+test "Lists::add" {
+    
+    array_arrange {
+        val list = [1, 2, 3, 4];
+    }
+    
+    test "List<int>::append" {
+        include array_arrange
+        
+        list.append(2);
+        
+        assert(list.size == 5); // ...
+    }
+    
+    test "List<int>::add always increases size" after array_setup {
+        fun on(mut List<int> list) {
+            val oldSize = list.size()
+
+            list.add(0)
+            val newSize = list.size()
+            val delta = newSize - oldSize
+
+            expect(delta == 1).toBe(true)
+        }
+
 //        test on([])
 //        test on([1])
 //        test on([0])
 //        test on([1, 2, 3])
-//    } 
-//}
+    }
+}

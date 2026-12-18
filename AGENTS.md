@@ -1,0 +1,120 @@
+# AGENTS.md
+
+Руководство по процессам разработки, сборки, тестирования и сопровождения репозитория **Shard** для агентов и контрибьюторов.
+
+---
+
+## 1. Обзор репозитория
+
+Репозиторий состоит из четырёх основных компонентов и документации:
+
+| Путь | Назначение | Стек / Target |
+|---|---|---|
+| `Shard.Compiler/` | Ядро компилятора Shard -> C# (lexer, AST, parser, semantics, codegen, pipeline) | C# / `.NET 10` (`net10.0`) |
+| `Shard.Cli/` | Консольный раннер, `--ast` дампер (`AstPrinter`) и стандартная библиотека (`stl/**/*.shard`) | C# / `.NET 10` |
+| `Shard.Tests/` | Unit- и end-to-end интеграционные тесты (xUnit + компиляция и запуск сгенерированного C# через Roslyn) | xUnit / `net10.0` |
+| `Shard.IntelliJ/` | Плагин для IntelliJ IDEA (лексер, PSI-парсер, семантический аннотатор, подсветка, форматер) | Kotlin / Gradle / IntelliJ Platform (`sinceBuild = 262`) |
+| `docs/` | Спецификация языка ([docs/language.md](docs/language.md)) и стандартных capabilities ([docs/standard-capabilities.md](docs/standard-capabilities.md)) | Markdown |
+| `CODE_DOCS.md`, `code_cods/` | Архитектурная документация кодовой базы | Markdown |
+
+---
+
+## 2. Окружение и команды
+
+Оболочка по умолчанию на Windows в этом репозитории — **Windows PowerShell 5.1**:
+- Для последовательного запуска команд используйте `;` и проверку `$LASTEXITCODE`, а не `&&` / `||`.
+- Не полагайтесь на Unix-утилиты (`grep`, `head`, `tail`, `rm -rf`) — используйте PowerShell-командлеты (`Select-String`, `Get-ChildItem`, `Get-Content`).
+
+### Сборка и запуск тестов .NET (`Shard.Compiler`, `Shard.Cli`, `Shard.Tests`)
+
+```powershell
+# Сборка всего .NET-решения (Shard.sln)
+dotnet build
+
+# Полный прогон unit + integration тестов
+dotnet test --verbosity minimal
+
+# Фильтрованный запуск конкретного теста/класса
+dotnet test --verbosity minimal --filter "FullyQualifiedName~CapabilityPolicyAndOptionTests"
+```
+
+### Запуск программ и AST через CLI (`Shard.Cli`)
+
+`ShardCliRunner` автоматически подгружает STL-файлы из `Shard.Cli/stl/**/*.shard` (исключая `*.test.shard`), определяет рабочую директорию (`Shard.Cli/` или текущую) и либо выводит AST, либо генерирует C# и запускает сборку/выполнение через `dotnet run` во временном каталоге `%TEMP%\shard-cli-build\<guid>`.
+
+```powershell
+# Собрать и выполнить main.shard (по умолчанию берётся main.shard в Shard.Cli)
+dotnet run --project Shard.Cli -- main.shard
+
+# Выполнить произвольный .shard-файл (относительно рабочей директории Shard.Cli)
+dotnet run --project Shard.Cli -- path\to\file.shard
+
+# Распечатать токены/AST без кодогенерации и запуска
+dotnet run --project Shard.Cli -- --ast main.shard
+
+# Запустить тесты (включая файлы *.test.shard)
+dotnet run --project Shard.Cli -- --test path\to\tests
+```
+
+### Сборка и тесты IntelliJ-плагина (`Shard.IntelliJ`)
+
+```powershell
+# Прогон всех тестов плагина (лексер, PSI-парсер, аннотатор, форматер, редактор)
+Push-Location Shard.IntelliJ; .\gradlew.bat test --console=plain; $code = $LASTEXITCODE; Pop-Location; exit $code
+
+# Сборка дистрибутива плагина
+Push-Location Shard.IntelliJ; .\gradlew.bat buildPlugin --console=plain; Pop-Location
+
+# Запуск песочницы IntelliJ IDEA с плагином
+Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
+```
+
+> **Требования `Shard.IntelliJ`:** `build.gradle.kts` настроен на `jvmToolchain(25)`, `org.jetbrains.kotlin.jvm` `2.4.0`, `org.jetbrains.intellij.platform` `2.20.1`, `intellijIdea("2026.2.4")`. При отсутствии локального кэша Gradle/IntelliJ первый запуск может требовать доступ к сети.
+
+---
+
+## 3. Критические особенности и контракты кодовой базы
+
+1. **Warnings = Errors в `Shard.Tests` (`ShardTestHarness`)**
+   `ShardTestHarness.CompileCSharpToAssembly` компилирует сгенерированный C# через Roslyn в памяти и **падает на любом предупреждении C#** (`warnings.Count > 0`).
+   - В `ShardCSharpEmitter` включён `#nullable enable` и `#pragma warning disable CS0162` (для паттерна `while (true)` с недостижимым завершающим `return`).
+   - Имена `data`-типов в тестах называйте с заглавной буквы (`User`, а не `user`), иначе Roslyn выдаст предупреждение `CS8981`.
+
+2. **STL-файлы и `*.test.shard`**
+   - Все боевые `.shard`-файлы в `Shard.Cli/stl/**` автоматически подключаются и в CLI (`ShardCliRunner`), и в тестах (`ShardTestHarness`, `CSharpCodeGenAndPipelineTests`).
+   - Файлы `*.test.shard` (например `Shard.Cli/stl/collections/list.test.shard`) намеренно исключены из автозагрузки STL, чтобы черновики будущих тестов не ломали парсер. Сохраняйте этот фильтр при любых изменениях загрузки STL.
+   - `Shard.Cli/stl/string/string.shard` содержит интринсик-заглушку `library String` и закомментированную документацию методов `string` (`DONE BY COMPILER`). В `CSharpCodeGenAndPipelineTests.EndToEnd_SystemAndUtilStl_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly` она фильтруется явно; `ShardTestHarness` подключает её вместе с остальной STL.
+
+3. **Составные имена реализаций и библиотек (`Impl:Interface`, `Lib:Interface`)**
+   - Именованные реализации хранятся в `SymbolTable.Implementations` под ключом `Impl:Interface` (`__Impl_<Impl>_<Iface>` в C#). `Impl` без `:Interface` не является именем типа.
+   - Библиотеки с интерфейсом (`library Fast:Math`) хранятся под ключом `Lib:Interface` (`__Lib_<Lib>_<Iface>` в C#), а самостоятельные (`library Lists`) — под `<Lib>`.
+   - В `library` и `library interface` запрещены любые изменяемые члены (`var`, `mut`, `mut var`, `mut val`, `mut <Type>`, `mut fun`). Статические поля генерируются как `public static readonly`.
+   - `select Fast:Math` действует в текущем лексическом блоке и связывает интерфейс `Math` с выбранной библиотекой.
+
+4. **Типы `T?`, дженерики и capabilities**
+   - Nullable generic type parameter `T?` внутри дженерик-типов/функций отображается на `ShardOption<T>` (`Some(null)` допустим для `T = string?`/`int?`, в отличие от `None`).
+   - Контекстные зависимости (`use` / `revoke` / `with` / `uses` / `select`) строго ограничены лексическим блоком; ambient-дефолты (`Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`) эмитятся через `CSharpAmbientDefaultsEmitter` только если реально использовались.
+
+---
+
+## 4. Чеклист при изменении языка или компилятора
+
+Если вы добавляете или меняете синтаксическую конструкцию, правило семантики или конструкцию STL, пройдите все слои:
+
+1. **Лексика (`Shard.Compiler/Lexing/`)**: `Token.cs`, `KeywordTable.cs`, `ShardLexer.cs`.
+2. **AST (`Shard.Compiler/Ast/`) + принтер**: `AstBase.cs`, `Declarations.cs`, `Statements.cs`, `Expressions.cs` и `Shard.Cli/AstPrinter.cs`.
+3. **Парсер (`Shard.Compiler/Parsing/`)**: `DeclarationParser.cs`, `StatementParser.cs`, `ExpressionParser.cs`, `TypeRefParser.cs`, `OperatorPrecedenceTable.cs`.
+4. **Семантика (`Shard.Compiler/Semantics/`)**: `SymbolTable.cs`, `SemanticScope.cs`, `ShardSemanticAnalyzer.cs`, `StatementAnalyzer.cs`, `ExpressionTypeAnalyzer.cs`, `TypeCompatibility.cs`, `GenericTypeSubstitution.cs`, `CapabilityContainer.cs`, `OrElseAnalyzer.cs`, `FlowNarrowing.cs`, `ReturnValidator.cs`.
+5. **Кодогенерация (`Shard.Compiler/CodeGen/`)**: `ShardCSharpEmitter.cs`, `CSharpStatementEmitter.cs`, `CSharpExpressionLowerer.cs`, `CSharpExpressionEmitter.cs`, `CSharpImplementationEmitter.cs`, `CaptureAnalyzer.cs`, `CSharpTypeMapper.cs`, `CSharpRuntimeSupportEmitter.cs`, `CSharpAmbientDefaultsEmitter.cs`.
+6. **STL и спецификация**: `Shard.Cli/stl/**/*.shard`, [docs/language.md](docs/language.md), [docs/standard-capabilities.md](docs/standard-capabilities.md).
+7. **IntelliJ-плагин (`Shard.IntelliJ/`)**: синхронизируйте `ShardTokenTypes.kt`, `ShardLexer.kt`/`LexerState.kt`, `ShardElementTypes.kt`, `ShardPsiElements.kt`, `ShardParser.kt`, `ShardAnnotator.kt`, `ShardFormattingModelBuilder.kt` и тесты в `Shard.IntelliJ/src/test/`.
+8. **Документация кода**: при изменении архитектуры или добавлении новых модулей обновляйте [CODE_DOCS.md](CODE_DOCS.md) и соответствующие файлы в `code_cods/`.
+
+---
+
+## 5. Правила проверки перед завершением задачи
+
+- После любых правок компилятора/STL/тестов обязательно запускайте `dotnet test --verbosity minimal` (все тесты должны проходить с `0` ошибок).
+- После любых правок `Shard.IntelliJ/` обязательно запускайте `.\gradlew.bat test --console=plain` в каталоге `Shard.IntelliJ`.
+- Если правили `Shard.Cli/` или `main.shard`, проверьте запуск `dotnet run --project Shard.Cli -- main.shard`.
+- В итоговом отчёте указывайте только реально проверенные файлы, символы и наблюдаемые результаты последних прогонов тестов.

@@ -21,6 +21,10 @@ public sealed class StatementAnalyzer(
         [typeof(ForInStmt)] = static (self, st, sc, d) => self.AnalyzeForIn((ForInStmt)st, sc, d),
         [typeof(ForLoopStmt)] = static (self, st, sc, d) => self.AnalyzeForLoop((ForLoopStmt)st, sc, d),
         [typeof(ReturnStmt)] = static (self, st, sc, d) => self.AnalyzeReturn((ReturnStmt)st, sc, d),
+        [typeof(BreakStmt)] = static (_, _, sc, d) => AnalyzeBreakOrContinue("break", sc, d),
+        [typeof(ContinueStmt)] = static (_, _, sc, d) => AnalyzeBreakOrContinue("continue", sc, d),
+        [typeof(LocalFunctionStmt)] = static (self, st, sc, d) => self.AnalyzeLocalFunction((LocalFunctionStmt)st, sc, d),
+        [typeof(TestStmt)] = static (self, st, sc, d) => self.AnalyzeTestNode(((TestStmt)st).Test, sc, d),
         [typeof(ExprStmt)] = static (self, st, sc, d) => self.AnalyzeExprStmt((ExprStmt)st, sc, d),
     };
 
@@ -41,6 +45,9 @@ public sealed class StatementAnalyzer(
     {
         if (varDecl.IsInner)
             diagnostics.Error($"Modifier 'inner' is not allowed on local variable '{varDecl.Name}'; it is only allowed on fields inside an implementation or anonymous 'use' block.");
+
+        if (scope.HasLocalFunctionInCurrentBlock(varDecl.Name))
+            diagnostics.Error($"Duplicate local name '{varDecl.Name}' in the same block.");
 
         TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics, scope);
 
@@ -278,6 +285,7 @@ public sealed class StatementAnalyzer(
 
         var narrowings = FlowNarrowing.Collect(whileStmt.Condition, scope, symbols);
         var bodyScope = scope.CreateChild();
+        bodyScope.IsInsideLoop = true;
         FlowNarrowing.Apply(bodyScope, narrowings.WhenTrue);
         AnalyzeScopedStatement(whileStmt.Body, bodyScope, diagnostics);
     }
@@ -301,6 +309,7 @@ public sealed class StatementAnalyzer(
         }
 
         var loopScope = scope.CreateChild();
+        loopScope.IsInsideLoop = true;
         loopScope.SetLocal(forRange.VarName, ShardType.Named("int"));
         AnalyzeScopedStatement(forRange.Body, loopScope, diagnostics);
     }
@@ -454,6 +463,7 @@ public sealed class StatementAnalyzer(
             expressions.CheckRequiredCapabilities(nextMethod.WithCapabilities, scope, $"Method '{nextMethod.Name}'", diagnostics, plan.NextTypeMap);
 
         var loopScope = scope.CreateChild();
+        loopScope.IsInsideLoop = true;
         loopScope.SetLocal(forIn.VarName, plan.ElementType);
         AnalyzeScopedStatement(forIn.Body, loopScope, diagnostics);
     }
@@ -461,6 +471,7 @@ public sealed class StatementAnalyzer(
     private void AnalyzeForLoop(ForLoopStmt forLoop, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         var loopScope = scope.CreateChild();
+        loopScope.IsInsideLoop = true;
         if (forLoop.Init is not null) AnalyzeStatement(forLoop.Init, loopScope, diagnostics);
         if (forLoop.Condition is not null)
         {
@@ -473,6 +484,13 @@ public sealed class StatementAnalyzer(
 
     private void AnalyzeReturn(ReturnStmt ret, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        if (scope.IsInsideTest && ret.Value is not null)
+        {
+            expressions.AnalyzeShardType(ret.Value, scope, diagnostics);
+            diagnostics.Error("Cannot return a value from a 'test' block.");
+            return;
+        }
+
         if (expressions is ExpressionTypeAnalyzer concrete)
         {
             ReturnValidator.AnalyzeReturnValue(ret.Value, scope.CurrentFunctionReturnType, concrete, symbols, scope, diagnostics);
@@ -481,6 +499,49 @@ public sealed class StatementAnalyzer(
 
         if (ret.Value is not null)
             expressions.AnalyzeShardType(ret.Value, scope, diagnostics);
+    }
+
+    private static void AnalyzeBreakOrContinue(string keyword, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (!scope.IsInsideLoop)
+            diagnostics.Error($"'{keyword}' is not allowed outside of a loop.");
+    }
+
+    private void AnalyzeLocalFunction(LocalFunctionStmt localFn, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        var fn = localFn.Function;
+        if (fn.IsMutable)
+            diagnostics.Error($"Local function '{fn.Name}' cannot be declared 'mut'.");
+        if (fn.Body is DelegatedBody)
+            diagnostics.Error($"Local function '{fn.Name}' cannot use 'by' delegation.");
+        if (fn.Body is null)
+            diagnostics.Error($"Local function '{fn.Name}' must have a body.");
+
+        if (scope.HasLocalVarInCurrentBlock(fn.Name) || scope.HasLocalFunctionInCurrentBlock(fn.Name))
+            diagnostics.Error($"Duplicate local name '{fn.Name}' in the same block.");
+
+        string csName = (symbols as SymbolTable)?.RegisterLocalFunctionName(localFn) ?? $"__local_{fn.Name}";
+        scope.SetLocalFunction(fn.Name, fn, csName);
+
+        var boundaryScope = scope.CreateFunctionBoundaryChild();
+        implementations.Value.AnalyzeFunction(fn, boundaryScope, diagnostics);
+    }
+
+    public void AnalyzeTestNode(TestNode test, SemanticScope parentScope, IDiagnosticSink diagnostics)
+    {
+        if (test.Name is LiteralTestName lit)
+        {
+            var nameType = expressions.AnalyzeShardType(lit.NameExpr, parentScope, diagnostics);
+            if (nameType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(nameType, ShardType.Named("string"), symbols))
+                diagnostics.Error($"Test name must be 'string', got '{nameType.DisplayName}'.");
+        }
+        else if (test.Body is ExprStmt { Expression: StringLiteralExpr or InterpolatedStringExpr })
+        {
+            diagnostics.Warning("Test has a string literal expression without a body.");
+        }
+
+        var testScope = parentScope.CreateTestBoundaryChild();
+        AnalyzeScopedStatement(test.Body, testScope, diagnostics);
     }
 
     private void AnalyzeExprStmt(ExprStmt exprStmt, SemanticScope scope, IDiagnosticSink diagnostics) =>

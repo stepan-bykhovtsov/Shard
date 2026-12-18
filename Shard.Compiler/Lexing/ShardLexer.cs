@@ -50,13 +50,13 @@ internal sealed class LexerCursor(string source, string fileName)
             Advance();
     }
 
-    public (int Line, int Column) CapturePosition() => (_line, _col);
+    public (int Line, int Column, int Offset) CapturePosition() => (_line, _col, _pos);
 
-    public SourceSpan CreateSpan(int line, int column, int length) =>
-        new(fileName, line, column, length);
+    public SourceSpan CreateSpan(int line, int column, int length, int offset) =>
+        new(fileName, line, column, length, offset);
 
     public SourceSpan CurrentSpan(int length) =>
-        new(fileName, _line, _col, length);
+        new(fileName, _line, _col, length, _pos);
 }
 
 public sealed class ShardLexer : ILexer
@@ -270,20 +270,19 @@ public sealed class ShardLexer : ILexer
 
     private bool ConsumeCharLiteral(List<Token> tokens)
     {
-        var (startLine, startCol) = _cursor.CapturePosition();
-        int startPos = _cursor.Position;
+        var (startLine, startCol, startPos) = _cursor.CapturePosition();
         _cursor.Advance();
 
         if (_cursor.IsAtEnd() || _cursor.Peek() is '\n' or '\r')
         {
-            tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+            tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos, startPos)));
             return true;
         }
 
         if (_cursor.Peek() == '\'')
         {
             _cursor.Advance();
-            tokens.Add(new Token(TokenKind.Error, "Empty char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+            tokens.Add(new Token(TokenKind.Error, "Empty char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos, startPos)));
             return true;
         }
 
@@ -293,7 +292,7 @@ public sealed class ShardLexer : ILexer
             _cursor.Advance();
             if (_cursor.IsAtEnd() || _cursor.Peek() is '\n' or '\r')
             {
-                tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+                tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos, startPos)));
                 return true;
             }
             value = UnescapeChar(_cursor.Advance());
@@ -309,12 +308,12 @@ public sealed class ShardLexer : ILexer
                 _cursor.Advance();
             if (_cursor.Peek() == '\'')
                 _cursor.Advance();
-            tokens.Add(new Token(TokenKind.Error, "Invalid char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+            tokens.Add(new Token(TokenKind.Error, "Invalid char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos, startPos)));
             return true;
         }
 
         _cursor.Advance();
-        tokens.Add(new Token(TokenKind.CharLiteral, value.ToString(), _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos)));
+        tokens.Add(new Token(TokenKind.CharLiteral, value.ToString(), _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos, startPos)));
         return true;
     }
 
@@ -365,8 +364,7 @@ public sealed class ShardLexer : ILexer
 
     private void ReadStringTextSegment(List<Token> tokens)
     {
-        var (startLine, startCol) = _cursor.CapturePosition();
-        int startPos = _cursor.Position;
+        var (startLine, startCol, startPos) = _cursor.CapturePosition();
         var sb = new StringBuilder();
 
         while (!_cursor.IsAtEnd() && _cursor.Peek() is not ('"' or '{'))
@@ -375,7 +373,7 @@ public sealed class ShardLexer : ILexer
         if (sb.Length > 0)
         {
             int sourceLength = _cursor.Position - startPos;
-            tokens.Add(new Token(TokenKind.StringText, sb.ToString(), _cursor.CreateSpan(startLine, startCol, sourceLength)));
+            tokens.Add(new Token(TokenKind.StringText, sb.ToString(), _cursor.CreateSpan(startLine, startCol, sourceLength, startPos)));
         }
     }
 
@@ -408,8 +406,7 @@ public sealed class ShardLexer : ILexer
 
     private Token ReadNumber()
     {
-        int start = _cursor.Position;
-        var (startLine, startCol) = _cursor.CapturePosition();
+        var (startLine, startCol, start) = _cursor.CapturePosition();
         ConsumeDigits();
 
         bool isDouble = false;
@@ -424,7 +421,7 @@ public sealed class ShardLexer : ILexer
         return new Token(
             isDouble ? TokenKind.DoubleLiteral : TokenKind.IntLiteral,
             lexeme,
-            _cursor.CreateSpan(startLine, startCol, lexeme.Length));
+            _cursor.CreateSpan(startLine, startCol, lexeme.Length, start));
     }
 
     private void ConsumeDigits()
@@ -435,8 +432,7 @@ public sealed class ShardLexer : ILexer
 
     private Token ReadIdentifierOrKeyword()
     {
-        int start = _cursor.Position;
-        var (startLine, startCol) = _cursor.CapturePosition();
+        var (startLine, startCol, start) = _cursor.CapturePosition();
         while (!_cursor.IsAtEnd() && IsIdentifierPart(_cursor.Peek()))
             _cursor.Advance();
 
@@ -444,21 +440,21 @@ public sealed class ShardLexer : ILexer
         return new Token(
             KeywordTable.Resolve(lexeme),
             lexeme,
-            _cursor.CreateSpan(startLine, startCol, lexeme.Length));
+            _cursor.CreateSpan(startLine, startCol, lexeme.Length, start));
     }
 
     private Token ReadOperatorOrPunctuation()
     {
-        var (startLine, startCol) = _cursor.CapturePosition();
-        if (TryMatchMultiCharOperator(startLine, startCol, out var multiToken))
+        var (startLine, startCol, start) = _cursor.CapturePosition();
+        if (TryMatchMultiCharOperator(startLine, startCol, start, out var multiToken))
             return multiToken;
 
         char c = _cursor.Advance();
         var kind = SingleCharTokens.GetValueOrDefault(c, TokenKind.Error);
-        return new Token(kind, c.ToString(), _cursor.CreateSpan(startLine, startCol, 1));
+        return new Token(kind, c.ToString(), _cursor.CreateSpan(startLine, startCol, 1, start));
     }
 
-    private bool TryMatchMultiCharOperator(int startLine, int startCol, [NotNullWhen(true)] out Token? token)
+    private bool TryMatchMultiCharOperator(int startLine, int startCol, int startOffset, [NotNullWhen(true)] out Token? token)
     {
         foreach (var (lexeme, kind) in MultiCharOperators)
         {
@@ -466,7 +462,7 @@ public sealed class ShardLexer : ILexer
                 continue;
 
             _cursor.Advance(lexeme.Length);
-            token = new Token(kind, lexeme, _cursor.CreateSpan(startLine, startCol, lexeme.Length));
+            token = new Token(kind, lexeme, _cursor.CreateSpan(startLine, startCol, lexeme.Length, startOffset));
             return true;
         }
 

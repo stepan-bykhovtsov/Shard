@@ -81,6 +81,7 @@ private val DECLARATION_KEYWORDS = TokenSet.create(
     ShardTokenTypes.KW_BY,
     ShardTokenTypes.KW_IN,
     ShardTokenTypes.KW_NOT,
+    ShardTokenTypes.KW_TEST,
 )
 
 private val POSTFIX_NO_SPACE_BEFORE = TokenSet.create(

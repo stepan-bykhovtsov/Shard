@@ -30,4 +30,9 @@ public interface IStatementParser
     /// </summary>
     List<MemberDecl> ParseMemberBlock(ITokenStream tokens) =>
         throw new InvalidOperationException("Declaration parser is required to parse anonymous implementation blocks.");
+
+    /// <summary>
+    /// Parses a <c>test</c> node (named block, named expression, or unnamed expression).
+    /// </summary>
+    TestNode ParseTestNode(ITokenStream tokens);
 }

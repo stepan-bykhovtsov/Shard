@@ -433,6 +433,8 @@ private fun findContextualInnerKeyword(decl: ShardPsiElement): PsiElement? {
     return null
 }
 
+class ShardTestStmt(node: ASTNode) : ShardPsiElement(node)
+
 fun createShardPsiElement(node: ASTNode): PsiElement = when (node.elementType) {
     ShardElementTypes.IMPORT_DECL -> ShardImportDecl(node)
     ShardElementTypes.IMPORT_ITEM -> ShardImportItem(node)
@@ -470,6 +472,7 @@ fun createShardPsiElement(node: ASTNode): PsiElement = when (node.elementType) {
     ShardElementTypes.ELLIPSIS_STMT -> ShardEllipsisStmt(node)
     ShardElementTypes.ASSIGN_STMT -> ShardAssignStmt(node)
     ShardElementTypes.EXPR_STMT -> ShardExprStmt(node)
+    ShardElementTypes.TEST_STMT -> ShardTestStmt(node)
     ShardElementTypes.LITERAL_EXPR -> ShardLiteralExpr(node)
     ShardElementTypes.STRING_EXPR -> ShardStringExpr(node)
     ShardElementTypes.STRING_INTERPOLATION -> ShardStringInterpolation(node)

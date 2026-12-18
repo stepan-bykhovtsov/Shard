@@ -54,6 +54,7 @@ object ShardTokenTypes {
     @JvmField val KW_FALSE = ShardTokenType("KW_FALSE")
     @JvmField val KW_ERROR = ShardTokenType("KW_ERROR")
     @JvmField val KW_OR = ShardTokenType("KW_OR")
+    @JvmField val KW_TEST = ShardTokenType("KW_TEST")
 
     @JvmField val LBRACE = ShardTokenType("LBRACE")
     @JvmField val RBRACE = ShardTokenType("RBRACE")
@@ -128,6 +129,7 @@ object ShardTokenTypes {
         "false" to KW_FALSE,
         "error" to KW_ERROR,
         "or" to KW_OR,
+        "test" to KW_TEST,
     )
 
     val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "char", "void")

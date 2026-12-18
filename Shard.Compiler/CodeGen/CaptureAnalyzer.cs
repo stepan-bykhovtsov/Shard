@@ -158,6 +158,25 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
             case BlockStmt b:
                 CollectBlockIds(b, ids, excluded, symbols);
                 break;
+            case LocalFunctionStmt lf:
+            {
+                excluded.Add(lf.Function.Name);
+                var fnExcluded = new HashSet<string>(excluded);
+                foreach (var p in lf.Function.Parameters)
+                    if (p.Name is not null) fnExcluded.Add(p.Name);
+                foreach (var c in lf.Function.WithCapabilities)
+                    if (c.Alias is not null) fnExcluded.Add(c.Alias);
+                if (lf.Function.Body is BlockBody bb)
+                    CollectBlockIds(bb.Block, ids, fnExcluded, symbols);
+                else if (lf.Function.Body is ExpressionBody eb)
+                    CollectExprIds(eb.Expression, ids, fnExcluded, symbols);
+                break;
+            }
+            case TestStmt ts:
+                if (ts.Test.Name is LiteralTestName lit)
+                    CollectExprIds(lit.NameExpr, ids, excluded, symbols);
+                CollectScopedChildIds(ts.Test.Body, ids, excluded, symbols);
+                break;
             default:
                 CollectControlFlowStmtIds(stmt, ids, excluded, symbols);
                 break;

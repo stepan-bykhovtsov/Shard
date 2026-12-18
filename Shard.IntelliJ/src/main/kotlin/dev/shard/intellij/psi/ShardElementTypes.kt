@@ -49,6 +49,7 @@ object ShardElementTypes {
     @JvmField val ELLIPSIS_STMT = ShardElementType("ELLIPSIS_STMT")
     @JvmField val ASSIGN_STMT = ShardElementType("ASSIGN_STMT")
     @JvmField val EXPR_STMT = ShardElementType("EXPR_STMT")
+    @JvmField val TEST_STMT = ShardElementType("TEST_STMT")
 
     // Expressions
     @JvmField val LITERAL_EXPR = ShardElementType("LITERAL_EXPR")

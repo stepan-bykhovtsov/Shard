@@ -5,7 +5,14 @@ using Shard.Compiler.Semantics;
 
 namespace Shard.Cli;
 
-public sealed record CliOptions(bool AstOnly, string TargetArg);
+public enum CliMode
+{
+    Run,
+    Ast,
+    Test
+}
+
+public sealed record CliOptions(CliMode Mode, string TargetArg);
 
 public static class ShardCliRunner
 {
@@ -13,16 +20,19 @@ public static class ShardCliRunner
     {
         var options = ParseOptions(args);
         string baseDir = ResolveBaseDir(workingDir);
-        var sources = CollectSourceFiles(baseDir, options.TargetArg, stderr);
+        var sources = CollectSourceFiles(baseDir, options.TargetArg, includeTests: options.Mode == CliMode.Test, stderr);
         if (sources is null)
             return 1;
 
         IShardCompiler compiler = new ShardCompiler();
         try
         {
-            return options.AstOnly
-                ? RunAstMode(sources, compiler, stdout)
-                : RunCompileAndExecute(sources, compiler, stdout, stderr);
+            return options.Mode switch
+            {
+                CliMode.Ast => RunAstMode(sources, compiler, stdout),
+                CliMode.Test => RunTestMode(sources, compiler, stdout, stderr),
+                _ => RunCompileAndExecute(sources, compiler, stdout, stderr)
+            };
         }
         catch (ParseException ex)
         {
@@ -38,12 +48,17 @@ public static class ShardCliRunner
 
     private static CliOptions ParseOptions(string[] args)
     {
-        bool astOnly = args.Contains("--ast");
-        string targetArg = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "main.shard";
-        return new CliOptions(astOnly, targetArg);
+        CliMode mode = args.Contains("--test")
+            ? CliMode.Test
+            : args.Contains("--ast")
+                ? CliMode.Ast
+                : CliMode.Run;
+        string defaultTarget = mode == CliMode.Test ? "." : "main.shard";
+        string targetArg = args.FirstOrDefault(a => !a.StartsWith("--")) ?? defaultTarget;
+        return new CliOptions(mode, targetArg);
     }
 
-    private static IReadOnlyList<SourceFile>? CollectSourceFiles(string baseDir, string targetArg, TextWriter stderr)
+    private static IReadOnlyList<SourceFile>? CollectSourceFiles(string baseDir, string targetArg, bool includeTests, TextWriter stderr)
     {
         string stlDir = Path.Combine(baseDir, "stl");
         string targetPath = Path.IsPathRooted(targetArg) ? targetArg : Path.Combine(baseDir, targetArg);
@@ -58,7 +73,7 @@ public static class ShardCliRunner
             }
         }
 
-        if (!TryAddTargetFiles(diskToLogical, baseDir, targetPath))
+        if (!TryAddTargetFiles(diskToLogical, baseDir, targetPath, includeTests))
         {
             stderr.WriteLine($"Файл или папка не найдены: {targetPath}");
             return null;
@@ -83,7 +98,7 @@ public static class ShardCliRunner
         return IsUnderDirectory(baseDir, targetPath) ? baseDir : targetDir;
     }
 
-    private static bool TryAddTargetFiles(Dictionary<string, string> diskToLogical, string baseDir, string targetPath)
+    private static bool TryAddTargetFiles(Dictionary<string, string> diskToLogical, string baseDir, string targetPath, bool includeTests)
     {
         string fullTarget = Path.GetFullPath(targetPath);
         if (File.Exists(fullTarget))
@@ -98,8 +113,9 @@ public static class ShardCliRunner
         if (Directory.Exists(fullTarget))
         {
             string root = IsUnderDirectory(baseDir, fullTarget) ? baseDir : fullTarget;
-            foreach (var p in Directory.GetFiles(fullTarget, "*.shard", SearchOption.AllDirectories)
-                         .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)))
+            var files = Directory.GetFiles(fullTarget, "*.shard", SearchOption.AllDirectories)
+                .Where(p => includeTests || !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase));
+            foreach (var p in files)
             {
                 diskToLogical[Path.GetFullPath(p)] = NormalizeLogicalPath(Path.GetRelativePath(root, p));
             }
@@ -230,6 +246,20 @@ public static class ShardCliRunner
         stdout.WriteLine("--- Сгенерированный C# ---");
         stdout.WriteLine(result.EmittedCode);
         stdout.WriteLine("--- Запуск программы ---");
+
+        return ExecuteInTempProject(result.EmittedCode, stdout, stderr);
+    }
+
+    private static int RunTestMode(
+        IReadOnlyList<SourceFile> sources,
+        IShardCompiler compiler,
+        TextWriter stdout,
+        TextWriter stderr)
+    {
+        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Test));
+        ReportDiagnostics(result.Diagnostics, stdout, stderr);
+        if (result.HasErrors || result.EmittedCode is null)
+            return 1;
 
         return ExecuteInTempProject(result.EmittedCode, stdout, stderr);
     }

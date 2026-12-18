@@ -451,4 +451,37 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
         // Only `val x = 1` should be highlighted as LOCAL_VARIABLE, NOT `other#x`.
         assertEquals(1, xLocalHighlights.size)
     }
+
+    fun testParsesLocalFunctionsAndTestNodes() {
+        val code = """
+            test "Lists::add" {
+                test "add increases size" {
+                    fun on(mut List<int> list) {
+                        val oldSize = list.size()
+                        list.add(0)
+                    }
+                    fun sq(int x) -> int = x * x
+
+                    test on([])
+                    test "named expr" on([1])
+                    test "a" + "b"
+                }
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+
+        val testNodes = PsiTreeUtil.findChildrenOfType(file, ShardTestStmt::class.java)
+        assertEquals(5, testNodes.size)
+
+        val localFuns = PsiTreeUtil.findChildrenOfType(file, ShardFunDecl::class.java)
+        assertEquals(listOf("on", "sq"), localFuns.map { it.nameIdentifier?.text })
+    }
+
+    fun testReportsErrorForBlockTestWithoutName() {
+        val file = parseShard("test { val x = 1 }")
+        val errors = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java)
+        assertTrue(errors.any { it.errorDescription.contains("Block test requires a name") })
+    }
 }

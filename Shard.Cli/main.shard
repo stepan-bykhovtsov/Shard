@@ -1,7 +1,7 @@
 ﻿import stl/system
-import stl/collections/list
-
-import stl/*
+import stl/collections
+import stl/util
+import stl/string
 
 data user {
     var string name
@@ -10,6 +10,11 @@ data user {
 
 fun main(System sys) {
     use sys.console
+    use sys.clock
+    
+    mut val rand = Clocked:Random()
+    Console.writeLine(String::fromInt(rand.nextIntBetween(0, 42)))
+    
     mut var list = Sets::empty<mut user>()
     list.add(user::{name = "Alice", age = 18})
     list.add(user::{name = "Bob", age = 38})

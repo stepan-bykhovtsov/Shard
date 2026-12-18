@@ -199,4 +199,99 @@ internal static class ParsingHelpers
             or TokenKind.Comma or TokenKind.Question or TokenKind.KwMut or TokenKind.KwOr
             or TokenKind.Slash or TokenKind.Hash;
     }
+
+    public static string NormalizeTestSourceName(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0)
+            return trimmed;
+
+        var sb = new System.Text.StringBuilder(trimmed.Length);
+        var interpolationDepths = new Stack<int>();
+        bool inString = false;
+        bool inChar = false;
+
+        int i = 0;
+        while (i < trimmed.Length)
+        {
+            char c = trimmed[i];
+            if (inChar)
+            {
+                sb.Append(c);
+                i++;
+                if (c == '\\' && i < trimmed.Length)
+                {
+                    sb.Append(trimmed[i++]);
+                }
+                else if (c == '\'')
+                {
+                    inChar = false;
+                }
+                continue;
+            }
+
+            if (inString)
+            {
+                sb.Append(c);
+                i++;
+                if (c == '\\' && i < trimmed.Length)
+                {
+                    sb.Append(trimmed[i++]);
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+                else if (c == '{')
+                {
+                    inString = false;
+                    interpolationDepths.Push(0);
+                }
+                continue;
+            }
+
+            if (char.IsWhiteSpace(c))
+            {
+                int start = i;
+                bool hasNewLine = false;
+                while (i < trimmed.Length && char.IsWhiteSpace(trimmed[i]))
+                {
+                    if (trimmed[i] is '\r' or '\n')
+                        hasNewLine = true;
+                    i++;
+                }
+
+                if (hasNewLine)
+                    sb.Append(' ');
+                else
+                    sb.Append(trimmed, start, i - start);
+                continue;
+            }
+
+            sb.Append(c);
+            i++;
+            if (c == '"')
+            {
+                inString = true;
+            }
+            else if (c == '\'')
+            {
+                inChar = true;
+            }
+            else if (c == '{' && interpolationDepths.Count > 0)
+            {
+                interpolationDepths.Push(interpolationDepths.Pop() + 1);
+            }
+            else if (c == '}' && interpolationDepths.Count > 0)
+            {
+                int depth = interpolationDepths.Pop();
+                if (depth == 0)
+                    inString = true;
+                else
+                    interpolationDepths.Push(depth - 1);
+            }
+        }
+
+        return sb.ToString();
+    }
 }

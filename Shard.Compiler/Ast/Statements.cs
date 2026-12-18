@@ -37,4 +37,7 @@ public sealed record BreakStmt() : Stmt;
 public sealed record ContinueStmt() : Stmt;
 public sealed record PlaceholderStmt() : Stmt;
 
+public sealed record LocalFunctionStmt(FunctionDecl Function) : Stmt;
+public sealed record TestStmt(TestNode Test) : Stmt;
+
 public sealed record ExprStmt(Expr Expression) : Stmt;

@@ -64,3 +64,11 @@ public abstract record FunctionBody : AstNode;
 public sealed record BlockBody(BlockStmt Block) : FunctionBody;
 public sealed record ExpressionBody(Expr Expression) : FunctionBody;
 public sealed record DelegatedBody(Expr Target) : FunctionBody;
+
+public abstract record TestName : AstNode;
+public sealed record LiteralTestName(Expr NameExpr) : TestName;
+public sealed record SourceTestName(string Text) : TestName;
+
+public sealed record TestNode(TestName Name, Stmt Body, SourceSpan Span) : AstNode;
+
+public sealed record TestDecl(TestNode Test) : TopLevelDecl;

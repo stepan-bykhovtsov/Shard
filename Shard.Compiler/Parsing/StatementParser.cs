@@ -43,10 +43,88 @@ public sealed class StatementParser : IStatementParser
             TokenKind.KwWhile => ParseWhileStmt(tokens),
             TokenKind.KwFor => ParseForStmt(tokens),
             TokenKind.KwUse => ParseUseStmt(tokens),
+            TokenKind.KwFun => ParseLocalFunctionStmt(tokens, isMutable: false),
+            TokenKind.KwMut when tokens.Peek(1).Kind == TokenKind.KwFun => ParseLocalFunctionStmt(tokens, isMutable: true),
+            TokenKind.KwTest => new TestStmt(ParseTestNode(tokens)),
             TokenKind.Ellipsis or TokenKind.KwRevoke or TokenKind.KwSelect or TokenKind.KwReturn or TokenKind.KwBreak or TokenKind.KwContinue
                 => ParseTerminatedDirectiveOrJump(tokens),
             _ => ParseTerminatedSimpleStatement(tokens)
         };
+
+    private LocalFunctionStmt ParseLocalFunctionStmt(ITokenStream tokens, bool isMutable)
+    {
+        if (isMutable)
+            tokens.Advance(); // consume 'mut' so DeclarationParser reports error with Previous()
+        return new LocalFunctionStmt(_declParser.Value.ParseFunctionDecl(tokens, FunctionContext.Local, isMutable));
+    }
+
+    public TestNode ParseTestNode(ITokenStream tokens)
+    {
+        var testToken = tokens.Consume(TokenKind.KwTest, "Expected 'test'");
+
+        if (tokens.Check(TokenKind.LBrace))
+            throw new ParseException("Block test requires a name", tokens.Peek());
+
+        if (tokens.Check(TokenKind.StringStart) && IsNamedTestAfterString(tokens))
+        {
+            var nameExpr = _exprParser.ParseExpression(tokens, this, allowTrailingLambda: false);
+            if (tokens.Check(TokenKind.LBrace))
+                return new TestNode(new LiteralTestName(nameExpr), ParseBlock(tokens), testToken.Span);
+
+            var bodyExpr = _exprParser.ParseExpression(tokens, this);
+            tokens.ExpectEndOfStatement();
+            return new TestNode(new LiteralTestName(nameExpr), new ExprStmt(bodyExpr), testToken.Span);
+        }
+
+        var firstToken = tokens.Peek();
+        var expr = _exprParser.ParseExpression(tokens, this);
+        var lastToken = tokens.Previous();
+        tokens.ExpectEndOfStatement();
+
+        string normalized = ParsingHelpers.NormalizeTestSourceName(tokens.SliceSource(firstToken, lastToken));
+        return new TestNode(new SourceTestName(normalized), new ExprStmt(expr), testToken.Span);
+    }
+
+    private static bool IsNamedTestAfterString(ITokenStream tokens)
+    {
+        int offset = 0;
+        int stringDepth = 0;
+        while (true)
+        {
+            var kind = tokens.Peek(offset).Kind;
+            if (kind == TokenKind.EndOfFile)
+                return false;
+
+            if (kind == TokenKind.StringStart)
+                stringDepth++;
+            else if (kind == TokenKind.StringEnd)
+            {
+                stringDepth--;
+                if (stringDepth == 0)
+                {
+                    offset++;
+                    break;
+                }
+            }
+            offset++;
+        }
+
+        var afterKind = tokens.Peek(offset).Kind;
+        if (afterKind == TokenKind.LBrace)
+            return true;
+
+        return !IsTestStringContinuationOrTerminator(afterKind);
+    }
+
+    private static bool IsTestStringContinuationOrTerminator(TokenKind kind) => kind is
+        TokenKind.NewLine or TokenKind.Semicolon or TokenKind.RBrace or TokenKind.EndOfFile
+        or TokenKind.Dot or TokenKind.DoubleColon or TokenKind.LParen or TokenKind.LBracket
+        or TokenKind.Elvis or TokenKind.KwOr or TokenKind.KwIs or TokenKind.KwAs or TokenKind.Range
+        or TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
+        or TokenKind.EqualsEquals or TokenKind.EqualsEqualsEquals or TokenKind.BangEquals or TokenKind.BangEqualsEquals
+        or TokenKind.Less or TokenKind.LessEquals or TokenKind.Greater or TokenKind.GreaterEquals
+        or TokenKind.AndAnd or TokenKind.OrOr or TokenKind.PlusPlus or TokenKind.MinusMinus
+        or TokenKind.BangBang or TokenKind.Equals or TokenKind.PlusEquals or TokenKind.MinusEquals;
 
     public VarDeclStmt ParseValVarDecl(ITokenStream tokens) =>
         ParseValVarDecl(tokens, isInner: false);

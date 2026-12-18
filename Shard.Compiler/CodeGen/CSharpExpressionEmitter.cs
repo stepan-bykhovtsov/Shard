@@ -57,6 +57,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     internal static bool IsBuiltinPanicCall(Expr expr, EmitterScope scope, ISymbolTable symbols) =>
         expr is CallExpr { Callee: IdentifierExpr { Name: "panic" } fnId }
         && scope.LookupLocal("panic") is null
+        && scope.LookupLocalFunction("panic") is null
         && !scope.Methods.ContainsKey("panic")
         && symbols.GetResolvedExprSymbol(fnId) is null
         && !symbols.Functions.ContainsKey("panic");
@@ -125,6 +126,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         if (call.Callee is IdentifierExpr fnId)
         {
             var typeArgs = symbols.GetCallTypeArgs(call);
+            if (scope.LookupLocalFunction(fnId.Name) is { } localFn)
+                return EmitFunctionCall(localFn.Decl, call.Arguments, args, scope, qualifier: null, typeArgs, symbols, overrideCsName: localFn.CsName);
             if (scope.Methods.TryGetValue(fnId.Name, out var methodDecl))
                 return EmitFunctionCall(methodDecl, call.Arguments, args, scope, qualifier: null, typeArgs, symbols);
             string fnKey = symbols.GetResolvedExprSymbol(fnId) ?? fnId.Name;
@@ -144,6 +147,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         {
             var typeArgs = symbols.GetCallTypeArgs(call)
                 ?? genRef.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
+            if (genRef.Namespace is null && scope.LookupLocalFunction(genRef.Name) is { } localFn)
+                return EmitFunctionCall(localFn.Decl, call.Arguments, args, scope, qualifier: null, typeArgs, symbols, overrideCsName: localFn.CsName);
             if (genRef.Namespace is null && scope.Methods.TryGetValue(genRef.Name, out var methodDecl))
                 return EmitFunctionCall(methodDecl, call.Arguments, args, scope, qualifier: null, typeArgs, symbols);
             string fnKey = symbols.GetResolvedExprSymbol(genRef)
@@ -538,7 +543,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         string? qualifier,
         IReadOnlyList<ShardType>? typeArgs,
         ISymbolTable symbols,
-        string? canonicalFnKey = null)
+        string? canonicalFnKey = null,
+        string? overrideCsName = null)
     {
         var typeMap = fnDecl.TypeParams is { Count: > 0 } && typeArgs is { Count: > 0 }
             ? GenericTypeSubstitution.BuildTypeMap(fnDecl.TypeParams, typeArgs)
@@ -548,9 +554,10 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         string typeArgSuffix = typeArgs is { Count: > 0 }
             ? $"<{string.Join(", ", typeArgs.Select(t => typeMapper.MapShardType(t, symbols)))}>"
             : "";
-        string csFnName = canonicalFnKey is not null
-            ? typeMapper.MapFunctionName(canonicalFnKey)
-            : typeMapper.EscapeIdentifier(fnDecl.Name);
+        string csFnName = overrideCsName
+            ?? (canonicalFnKey is not null
+                ? typeMapper.MapFunctionName(canonicalFnKey)
+                : typeMapper.EscapeIdentifier(fnDecl.Name));
         string callCs = $"{qualifier}{csFnName}{typeArgSuffix}({string.Join(", ", convertedArgs)})";
         return typeMap is { Count: > 0 }
             ? MaybeUnwrapOption(callCs, fnDecl.ReturnType, typeMap, symbols)

@@ -19,6 +19,8 @@ public sealed record OrElseResolution(
     string? TargetErrorTypeName = null,
     string? VariantName = null);
 
+public sealed record RegisteredTest(CompilationUnit Unit, TestDecl Decl);
+
 /// <summary>
 /// Global symbol registry and type-hierarchy query contract across all compilation units.
 /// </summary>
@@ -32,6 +34,8 @@ public interface ISymbolTable
     private static readonly IReadOnlyDictionary<CallExpr, IReadOnlyList<ShardType>> EmptyCallTypeArgs = new Dictionary<CallExpr, IReadOnlyList<ShardType>>();
     private static readonly IReadOnlyDictionary<BinaryExpr, EqualityResolution> EmptyEqualityResolutions = new Dictionary<BinaryExpr, EqualityResolution>();
     private static readonly IReadOnlySet<string> EmptyUsedAmbientKeys = new HashSet<string>();
+    private static readonly IReadOnlyList<RegisteredTest> EmptyTests = [];
+    private static readonly IReadOnlyDictionary<LocalFunctionStmt, string> EmptyLocalFunctionNames = new Dictionary<LocalFunctionStmt, string>();
 
     IReadOnlyDictionary<string, InterfaceDecl> Interfaces { get; }
     IReadOnlyDictionary<string, LibraryDecl> Libraries { get; }
@@ -46,6 +50,8 @@ public interface ISymbolTable
     IReadOnlyDictionary<CallExpr, IReadOnlyList<ShardType>> CallTypeArgs => EmptyCallTypeArgs;
     IReadOnlyDictionary<BinaryExpr, EqualityResolution> EqualityResolutions => EmptyEqualityResolutions;
     IReadOnlySet<string> UsedAmbientKeys => EmptyUsedAmbientKeys;
+    IReadOnlyList<RegisteredTest> Tests => EmptyTests;
+    IReadOnlyDictionary<LocalFunctionStmt, string> LocalFunctionNames => EmptyLocalFunctionNames;
 
     /// <summary>
     /// Registers all top-level declarations from <paramref name="unit"/> into the symbol table.

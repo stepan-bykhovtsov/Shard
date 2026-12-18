@@ -1,4 +1,5 @@
 using System.Text;
+using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
 
 namespace Shard.Compiler.CodeGen;
@@ -7,7 +8,7 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 {
     internal const string RuntimeHelperClass = "__ShardRuntime";
 
-    public void Emit(StringBuilder output, ISymbolTable symbols)
+    public void Emit(StringBuilder output, ISymbolTable symbols, CompileMode mode = CompileMode.Run)
     {
         EmitErrorAndPanicSupport(output);
 
@@ -24,6 +25,9 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
             EmitSystemShim(output, systemKey, symbols);
 
         CSharpAmbientDefaultsEmitter.Emit(output, symbols, typeMapper);
+
+        if (mode == CompileMode.Test)
+            EmitTestRuntime(output);
     }
 
     private static void EmitErrorAndPanicSupport(StringBuilder output) =>
@@ -174,4 +178,80 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
         output.AppendLine("}");
         output.AppendLine();
     }
+
+    private static void EmitTestRuntime(StringBuilder output) =>
+        output.AppendLine("""
+                          internal static class __ShardTests
+                          {
+                              private sealed class Node(string name, string location)
+                              {
+                                  public string Name { get; } = name;
+                                  public string Location { get; } = location;
+                                  public string? OwnError { get; set; }
+                                  public global::System.Collections.Generic.List<Node> Children { get; } = new();
+                                  public bool HasFailedChild => Children.Exists(c => c.IsFailed);
+                                  public bool IsFailed => OwnError is not null || HasFailedChild;
+                              }
+
+                              private static readonly global::System.Collections.Generic.List<Node> _roots = new();
+                              private static readonly global::System.Collections.Generic.Stack<Node> _stack = new();
+
+                              public static void Run(string name, string location, global::System.Action body)
+                              {
+                                  var node = new Node(name, location);
+                                  if (_stack.Count > 0)
+                                      _stack.Peek().Children.Add(node);
+                                  else
+                                      _roots.Add(node);
+
+                                  _stack.Push(node);
+                                  try
+                                  {
+                                      body();
+                                  }
+                                  catch (ShardPanicException ex)
+                                  {
+                                      node.OwnError = "panic: " + ex.Message;
+                                  }
+                                  catch (global::System.Exception ex)
+                                  {
+                                      node.OwnError = ex.GetType().Name + ": " + ex.Message;
+                                  }
+                                  finally
+                                  {
+                                      _stack.Pop();
+                                  }
+                              }
+
+                              public static int Report()
+                              {
+                                  int passed = 0;
+                                  int failed = 0;
+                                  foreach (var root in _roots)
+                                      PrintNode(root, 0, ref passed, ref failed);
+                                  global::System.Console.WriteLine($"{passed} passed, {failed} failed");
+                                  return failed == 0 ? 0 : 1;
+                              }
+
+                              private static void PrintNode(Node node, int depth, ref int passed, ref int failed)
+                              {
+                                  string indent = new string(' ', depth * 2);
+                                  string mark = node.IsFailed ? "✗" : "✓";
+                                  if (node.Children.Count == 0 || node.OwnError is not null)
+                                  {
+                                      if (node.IsFailed) failed++;
+                                      else passed++;
+                                  }
+
+                                  if (node.OwnError is not null)
+                                      global::System.Console.WriteLine($"{indent}{mark} {node.Name}   {node.OwnError}  ({node.Location})");
+                                  else
+                                      global::System.Console.WriteLine($"{indent}{mark} {node.Name}");
+
+                                  foreach (var child in node.Children)
+                                      PrintNode(child, depth + 1, ref passed, ref failed);
+                              }
+                          }
+
+                          """);
 }

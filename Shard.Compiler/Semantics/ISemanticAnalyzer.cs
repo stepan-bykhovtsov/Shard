@@ -51,6 +51,11 @@ public interface IStatementAnalyzer
     /// Analyzes <paramref name="stmt"/> within <paramref name="scope"/>.
     /// </summary>
     void AnalyzeStatement(Stmt stmt, SemanticScope scope, IDiagnosticSink diagnostics);
+
+    /// <summary>
+    /// Analyzes a <see cref="TestNode"/> (top-level or nested) within <paramref name="parentScope"/>.
+    /// </summary>
+    void AnalyzeTestNode(TestNode test, SemanticScope parentScope, IDiagnosticSink diagnostics);
 }
 
 /// <summary>

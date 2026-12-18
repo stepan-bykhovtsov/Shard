@@ -18,12 +18,12 @@ public sealed class ShardCompiler : IShardCompiler
         foreach (var source in sources)
         {
             var tokens = _lexerFactory.Create(source.Content, source.FilePath).Tokenize();
-            units.Add(_parserFactory.Create(tokens).ParseCompilationUnit(source.FilePath));
+            units.Add(_parserFactory.Create(tokens, source.Content).ParseCompilationUnit(source.FilePath));
         }
         return units;
     }
 
-    public CompilationOutput Compile(IReadOnlyList<SourceFile> sources, bool skipCodeGen = false)
+    public CompilationOutput Compile(IReadOnlyList<SourceFile> sources, bool skipCodeGen = false, CompileOptions? options = null)
     {
         var units = Parse(sources);
         var symbols = new SymbolTable();
@@ -32,7 +32,7 @@ public sealed class ShardCompiler : IShardCompiler
 
         var diagnostics = new ShardSemanticAnalyzer(symbols).Analyze(units);
         bool hasErrors = diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
-        string? code = skipCodeGen || hasErrors ? null : _codeEmitter.Emit(symbols);
+        string? code = skipCodeGen || hasErrors ? null : _codeEmitter.Emit(symbols, options);
 
         return new CompilationOutput(units, symbols, diagnostics, code);
     }

@@ -178,6 +178,12 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             return localType;
         }
 
+        if (scope.LookupLocalFunction(id.Name) is { } localFn)
+        {
+            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(id, localFn.CsName);
+            return ShardType.Named(localFn.CsName);
+        }
+
         if (scope.Capabilities.FindProvider(id.Name) is { } entry)
         {
             entry.WasRead = true;
@@ -926,7 +932,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             case IdentifierExpr fnId:
             {
-                var fnDecl = scope.Methods.GetValueOrDefault(fnId.Name)
+                var fnDecl = scope.LookupLocalFunction(fnId.Name)?.Decl
+                    ?? scope.Methods.GetValueOrDefault(fnId.Name)
                     ?? ResolveTopLevelFunction(null, fnId.Name, scope, null, out _);
                 if (fnDecl is not null)
                 {
@@ -951,7 +958,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             }
             case GenericRefExpr genRef:
             {
-                var fnDecl = (genRef.Namespace is null ? scope.Methods.GetValueOrDefault(genRef.Name) : null)
+                var fnDecl = (genRef.Namespace is null ? scope.LookupLocalFunction(genRef.Name)?.Decl : null)
+                    ?? (genRef.Namespace is null ? scope.Methods.GetValueOrDefault(genRef.Name) : null)
                     ?? ResolveTopLevelFunction(genRef.Namespace, genRef.Name, scope, null, out _);
                 if (fnDecl is not null)
                 {
@@ -1067,6 +1075,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
     private bool IsBuiltinPanic(string name, SemanticScope scope) =>
         scope.LookupLocalShardType(name) is null
+        && scope.LookupLocalFunction(name) is null
         && !scope.Methods.ContainsKey(name)
         && ResolveTopLevelFunction(null, name, scope, null, out _) is null;
 
@@ -1123,6 +1132,12 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
+        if (scope.LookupLocalFunction(fnId.Name) is { } localFn)
+        {
+            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(fnId, localFn.CsName);
+            return InvokeResolvedFunction(fnId, localFn.Decl, isMethod: false, call, arguments, argTypes, scope, diagnostics);
+        }
+
         var methodDecl = scope.Methods.GetValueOrDefault(fnId.Name);
         if (methodDecl is not null)
             return InvokeResolvedFunction(fnId, methodDecl, isMethod: true, call, arguments, argTypes, scope, diagnostics);
@@ -1238,10 +1253,12 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        bool isMethod = genRef.Namespace is null && scope.Methods.ContainsKey(genRef.Name);
-        var fnDecl = isMethod
-            ? scope.Methods.GetValueOrDefault(genRef.Name)
-            : ResolveTopLevelFunction(genRef.Namespace, genRef.Name, scope, diagnostics, out string? fnKey);
+        var localFn = genRef.Namespace is null ? scope.LookupLocalFunction(genRef.Name) : null;
+        bool isMethod = localFn is null && genRef.Namespace is null && scope.Methods.ContainsKey(genRef.Name);
+        var fnDecl = localFn?.Decl
+            ?? (isMethod
+                ? scope.Methods.GetValueOrDefault(genRef.Name)
+                : ResolveTopLevelFunction(genRef.Namespace, genRef.Name, scope, diagnostics, out string? fnKey));
         if (fnDecl is null)
         {
             if (genRef.Namespace is null || scope.UnitScope is null)
@@ -1249,7 +1266,11 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
             return ShardType.Unknown;
         }
 
-        if (!isMethod && scope.UnitScope is not null)
+        if (localFn is not null)
+        {
+            (_symbols as SymbolTable)?.RecordResolvedExprSymbol(genRef, localFn.Value.CsName);
+        }
+        else if (!isMethod && scope.UnitScope is not null)
         {
             var resolvedKey = _symbols.GetCanonicalKey(fnDecl);
             if (!string.IsNullOrEmpty(resolvedKey))
@@ -1647,6 +1668,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
 
         var paramTypes = new List<ShardType>(lambda.Parameters.Count);
         var lambdaScope = scope.CreateChild();
+        lambdaScope.IsInsideLoop = false;
+        lambdaScope.IsInsideTest = false;
         for (int i = 0; i < lambda.Parameters.Count; i++)
         {
             ShardType paramType = ShardType.Unknown;

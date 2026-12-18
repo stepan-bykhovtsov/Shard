@@ -89,9 +89,9 @@ public sealed class ShardParserFactory : IParserFactory
     private readonly IOperatorPrecedenceTable _precedence = new OperatorPrecedenceTable();
     private readonly ITypeRefParser _typeParser = new TypeRefParser();
 
-    public IParser Create(IReadOnlyList<Token> tokens)
+    public IParser Create(IReadOnlyList<Token> tokens, string? sourceText = null)
     {
-        var stream = new TokenStream(tokens);
+        var stream = new TokenStream(tokens, sourceText);
         var exprParser = new ExpressionParser(_precedence, _typeParser);
         IDeclarationParser? declParser = null;
         var stmtParser = new StatementParser(

@@ -164,9 +164,9 @@ public sealed class ShardLexerTests
     {
         var tokens = CreateLexer("val x\n  y").Tokenize();
 
-        Assert.Equal(new SourceSpan("test.shard", 1, 1, 3), tokens[0].Span);
-        Assert.Equal(new SourceSpan("test.shard", 1, 5, 1), tokens[1].Span);
-        Assert.Equal(new SourceSpan("test.shard", 2, 3, 1), tokens[3].Span);
+        Assert.Equal(new SourceSpan("test.shard", 1, 1, 3, 0), tokens[0].Span);
+        Assert.Equal(new SourceSpan("test.shard", 1, 5, 1, 4), tokens[1].Span);
+        Assert.Equal(new SourceSpan("test.shard", 2, 3, 1, 8), tokens[3].Span);
     }
 
     [Fact]
@@ -183,8 +183,8 @@ public sealed class ShardLexerTests
 
         var textToken = Assert.Single(tokens, t => t.Kind == TokenKind.StringText);
         Assert.Equal("a\nb\"c", textToken.Lexeme);
-        Assert.Equal(new SourceSpan("test.shard", 1, 2, 7), textToken.Span);
-        Assert.Equal(new SourceSpan("test.shard", 1, 9, 1), tokens[^2].Span);
+        Assert.Equal(new SourceSpan("test.shard", 1, 2, 7, 1), textToken.Span);
+        Assert.Equal(new SourceSpan("test.shard", 1, 9, 1, 8), tokens[^2].Span);
     }
 
     [Fact]
@@ -203,7 +203,7 @@ public sealed class ShardLexerTests
         Assert.Equal(
             [TokenKind.KwVal, TokenKind.Identifier, TokenKind.Equals, TokenKind.IntLiteral, TokenKind.EndOfFile],
             tokens.Select(t => t.Kind).ToArray());
-        Assert.Equal(new SourceSpan("test.shard", 1, 22, 1), tokens[3].Span);
+        Assert.Equal(new SourceSpan("test.shard", 1, 22, 1, 21), tokens[3].Span);
     }
 
     [Fact]
@@ -212,9 +212,9 @@ public sealed class ShardLexerTests
         var tokens = CreateLexer("val a = 1 /* line1\nline2\n  */ val b = 2").Tokenize();
 
         Assert.DoesNotContain(tokens, t => t.Kind == TokenKind.NewLine);
-        Assert.Equal(new SourceSpan("test.shard", 1, 1, 3), tokens[0].Span);
-        Assert.Equal(new SourceSpan("test.shard", 3, 6, 3), tokens[4].Span);
-        Assert.Equal(new SourceSpan("test.shard", 3, 10, 1), tokens[5].Span);
+        Assert.Equal(new SourceSpan("test.shard", 1, 1, 3, 0), tokens[0].Span);
+        Assert.Equal(new SourceSpan("test.shard", 3, 6, 3, 30), tokens[4].Span);
+        Assert.Equal(new SourceSpan("test.shard", 3, 10, 1, 34), tokens[5].Span);
     }
 
     [Fact]

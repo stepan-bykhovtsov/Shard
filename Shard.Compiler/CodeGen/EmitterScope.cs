@@ -30,9 +30,14 @@ public sealed class EmitterScope(EmitterScope? parent = null)
     public Dictionary<string, LocalBinding> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; } =
         parent is not null ? new(parent.Methods) : new();
+    public Dictionary<string, (FunctionDecl Decl, string CsName)> LocalFunctions { get; } =
+        parent is not null ? new(parent.LocalFunctions) : new();
     public List<EmittedCapabilityEntry> Capabilities { get; } =
         parent is not null ? new(parent.Capabilities) : new();
     private readonly Dictionary<string, string> _selectedLibraries = new();
+
+    public (FunctionDecl Decl, string CsName)? LookupLocalFunction(string name) =>
+        LocalFunctions.TryGetValue(name, out var fn) ? fn : null;
 
     public void SelectLibrary(string interfaceName, string libraryKey) =>
         _selectedLibraries[interfaceName] = libraryKey;

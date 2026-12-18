@@ -5,7 +5,7 @@
 }
 
 // _states: 0 = empty, 1 = occupied, 2 = tombstone
-HashSet<T>:Set<T> uses Hash<T>, Eq<T> {
+Hash<T>:Set<T> uses Hash<T>, Eq<T> {
     var _size = 0
     var _used = 0
     mut var RawArray<T?> _keys = RawArrays::alloc<T>(8)
@@ -137,5 +137,5 @@ HashSet<T>:Set<T> uses Hash<T>, Eq<T> {
 }
 
 library Sets {
-    fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = HashSet<T>:Set<T>()
+    fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = Hash<T>:Set<T>()
 }

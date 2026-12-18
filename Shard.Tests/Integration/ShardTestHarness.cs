@@ -80,7 +80,7 @@ internal static class ShardTestHarness
         return string.Join("\n", kept);
     }
 
-    public static CompilationResult Compile(IEnumerable<string> sources, bool includeStl = true)
+    public static CompilationResult Compile(IEnumerable<string> sources, bool includeStl = true, CompileOptions? options = null)
     {
         var allSources = new List<string>();
         if (includeStl)
@@ -91,12 +91,22 @@ internal static class ShardTestHarness
             .Select((src, idx) => new SourceFile($"source_{idx}.shard", src))
             .ToList();
 
-        var output = Compiler.Compile(sourceFiles);
+        var output = Compiler.Compile(sourceFiles, options: options);
         return new CompilationResult(output.Units, output.Diagnostics, output.EmittedCode);
     }
 
-    public static CompilationResult CompileSingle(string source, bool includeStl = true) =>
-        Compile([source], includeStl);
+    public static CompilationResult CompileSingle(string source, bool includeStl = true, CompileOptions? options = null) =>
+        Compile([source], includeStl, options);
+
+    public static (int ExitCode, string Output) CompileAndRunTests(string source, bool includeStl = true)
+    {
+        var result = CompileSingle(source, includeStl, new CompileOptions(CompileMode.Test));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+        Assert.NotNull(result.EmittedCSharp);
+
+        var assemblyBytes = CompileCSharpToAssembly(result.EmittedCSharp!);
+        return ExecuteAssemblyMainWithExitCode(assemblyBytes);
+    }
 
     public static string CompileAndRunMain(string source, bool includeStl = true, string? standardInput = null)
     {
@@ -108,7 +118,10 @@ internal static class ShardTestHarness
         return ExecuteAssemblyMain(assemblyBytes, standardInput);
     }
 
-    public static string ExecuteAssemblyMain(byte[] assemblyBytes, string? standardInput = null)
+    public static string ExecuteAssemblyMain(byte[] assemblyBytes, string? standardInput = null) =>
+        ExecuteAssemblyMainWithExitCode(assemblyBytes, standardInput).Output;
+
+    public static (int ExitCode, string Output) ExecuteAssemblyMainWithExitCode(byte[] assemblyBytes, string? standardInput = null)
     {
         var alc = new AssemblyLoadContext("ShardTestExec", isCollectible: true);
         try
@@ -129,9 +142,12 @@ internal static class ShardTestHarness
                 Console.SetOut(sw);
                 if (sr is not null)
                     Console.SetIn(sr);
+                int exitCode = 0;
                 try
                 {
-                    mainMethod.Invoke(null, [Array.Empty<string>()]);
+                    var ret = mainMethod.Invoke(null, [Array.Empty<string>()]);
+                    if (ret is int code)
+                        exitCode = code;
                 }
                 finally
                 {
@@ -140,7 +156,7 @@ internal static class ShardTestHarness
                         Console.SetIn(originalIn);
                 }
 
-                return sw.ToString().Replace("\r\n", "\n");
+                return (exitCode, sw.ToString().Replace("\r\n", "\n"));
             }
         }
         finally

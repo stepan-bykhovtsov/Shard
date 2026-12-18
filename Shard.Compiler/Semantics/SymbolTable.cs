@@ -12,6 +12,7 @@ public sealed class SymbolTable : ISymbolTable
     private readonly Dictionary<TypeRef, string> _resolvedTypeRefs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<Expr, string> _resolvedExprSymbols = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<TopLevelDecl, string> _declCanonicalKeys = new(ReferenceEqualityComparer.Instance);
+    private int _localFunctionCounter;
 
     public Dictionary<string, InterfaceDecl> Interfaces { get; } = new();
     public Dictionary<string, LibraryDecl> Libraries { get; } = new();
@@ -26,6 +27,8 @@ public sealed class SymbolTable : ISymbolTable
     public Dictionary<CallExpr, IReadOnlyList<ShardType>> CallTypeArgs { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<BinaryExpr, EqualityResolution> EqualityResolutions { get; } = new(ReferenceEqualityComparer.Instance);
     public HashSet<string> UsedAmbientKeys { get; } = new();
+    public List<RegisteredTest> Tests { get; } = [];
+    public Dictionary<LocalFunctionStmt, string> LocalFunctionNames { get; } = new(ReferenceEqualityComparer.Instance);
 
     IReadOnlyDictionary<string, InterfaceDecl> ISymbolTable.Interfaces => Interfaces;
     IReadOnlyDictionary<string, LibraryDecl> ISymbolTable.Libraries => Libraries;
@@ -40,6 +43,8 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlyDictionary<CallExpr, IReadOnlyList<ShardType>> ISymbolTable.CallTypeArgs => CallTypeArgs;
     IReadOnlyDictionary<BinaryExpr, EqualityResolution> ISymbolTable.EqualityResolutions => EqualityResolutions;
     IReadOnlySet<string> ISymbolTable.UsedAmbientKeys => UsedAmbientKeys;
+    IReadOnlyList<RegisteredTest> ISymbolTable.Tests => Tests;
+    IReadOnlyDictionary<LocalFunctionStmt, string> ISymbolTable.LocalFunctionNames => LocalFunctionNames;
 
     private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
 
@@ -73,7 +78,16 @@ public sealed class SymbolTable : ISymbolTable
         CallTypeArgs.Clear();
         EqualityResolutions.Clear();
         UsedAmbientKeys.Clear();
+        LocalFunctionNames.Clear();
+        _localFunctionCounter = 0;
         _resolvedExprSymbols.Clear();
+    }
+
+    internal string RegisterLocalFunctionName(LocalFunctionStmt stmt)
+    {
+        string csName = $"__local_{stmt.Function.Name}_{++_localFunctionCounter}";
+        LocalFunctionNames[stmt] = csName;
+        return csName;
     }
 
     internal void RecordExprType(Expr expr, ShardType type) => ExprTypes[expr] = type;
@@ -190,6 +204,11 @@ public sealed class SymbolTable : ISymbolTable
                     _implementationsByKey[(implOwner, ifaceKey)] = impl;
                     Implementations[key] = impl;
                     _declCanonicalKeys[impl] = key;
+                    break;
+                }
+                case TestDecl testDecl:
+                {
+                    Tests.Add(new RegisteredTest(unit, testDecl));
                     break;
                 }
             }

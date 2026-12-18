@@ -21,6 +21,20 @@ public sealed record CompilationOutput(
 }
 
 /// <summary>
+/// Compilation mode controlling entry point and test code emission.
+/// </summary>
+public enum CompileMode
+{
+    Run,
+    Test
+}
+
+/// <summary>
+/// Options controlling code generation behavior.
+/// </summary>
+public sealed record CompileOptions(CompileMode Mode = CompileMode.Run);
+
+/// <summary>
 /// High-level compiler pipeline orchestrating lexing, parsing, symbol registration, semantic analysis, and code emission.
 /// </summary>
 public interface IShardCompiler
@@ -36,5 +50,5 @@ public interface IShardCompiler
     /// Returns <see cref="CompilationOutput"/> with <see cref="CompilationOutput.EmittedCode"/> populated only when <see cref="CompilationOutput.HasErrors"/> is <see langword="false"/>,
     /// unless <paramref name="skipCodeGen"/> is <see langword="true"/>.
     /// </summary>
-    CompilationOutput Compile(IReadOnlyList<SourceFile> sources, bool skipCodeGen = false);
+    CompilationOutput Compile(IReadOnlyList<SourceFile> sources, bool skipCodeGen = false, CompileOptions? options = null);
 }

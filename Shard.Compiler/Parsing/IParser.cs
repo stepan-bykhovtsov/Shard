@@ -20,7 +20,7 @@ public interface IParser
 public interface IParserFactory
 {
     /// <summary>
-    /// Creates a parser operating on <paramref name="tokens"/>.
+    /// Creates a parser operating on <paramref name="tokens"/> and optional raw <paramref name="sourceText"/>.
     /// </summary>
-    IParser Create(IReadOnlyList<Token> tokens);
+    IParser Create(IReadOnlyList<Token> tokens, string? sourceText = null);
 }

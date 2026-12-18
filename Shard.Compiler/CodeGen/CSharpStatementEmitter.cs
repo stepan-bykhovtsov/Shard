@@ -1,5 +1,6 @@
 using System.Text;
 using Shard.Compiler.Ast;
+using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
 
 namespace Shard.Compiler.CodeGen;
@@ -29,20 +30,8 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         EmissionContext context,
         int indent,
         bool isStatic,
-        bool isPublic) =>
-        EmitFunction(output, fn, parentScope, symbols, implEmitter, context, indent, isStatic, isPublic, overrideName: null);
-
-    internal void EmitFunction(
-        StringBuilder output,
-        FunctionDecl fn,
-        EmitterScope parentScope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent,
-        bool isStatic,
         bool isPublic,
-        string? overrideName)
+        string? overrideName = null)
     {
         var scope = BuildFunctionScope(fn, parentScope, symbols);
         string ret = _typeMapper.MapType(fn.ReturnType, symbols);
@@ -56,6 +45,81 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         output.AppendLine($"{mods}{ret} {csFnName}{typeParams}({ps}){constraints}");
         EmitFunctionBody(output, fn, ret, scope, symbols, implEmitter, context, indent);
         output.AppendLine();
+    }
+
+    public void EmitTestNode(
+        StringBuilder output,
+        TestNode test,
+        EmitterScope parentScope,
+        ISymbolTable symbols,
+        IImplementationEmitter implEmitter,
+        EmissionContext context,
+        int indent)
+    {
+        if (context.Mode != CompileMode.Test)
+            return;
+
+        string nameCs;
+        if (test.Name is LiteralTestName lit)
+        {
+            nameCs = _lowerer.Lower(lit.NameExpr, output, parentScope, symbols, context, indent).CsExpr;
+        }
+        else if (test.Name is SourceTestName src)
+        {
+            nameCs = $"\"{_typeMapper.EscapeStringLiteral(src.Text)}\"";
+        }
+        else
+        {
+            nameCs = "\"\"";
+        }
+
+        string fileName = Path.GetFileName(test.Span.File);
+        string locationCs = $"\"{_typeMapper.EscapeStringLiteral($"{fileName}:{test.Span.Line}")}\"";
+
+        AppendIndent(output, indent);
+        output.AppendLine($"__ShardTests.Run({nameCs}, {locationCs}, () =>");
+        AppendIndent(output, indent);
+        output.AppendLine("{");
+
+        var testScope = new EmitterScope(parentScope) { CurrentReturnType = null };
+        if (test.Body is BlockStmt block)
+        {
+            foreach (var stmt in block.Statements)
+                EmitStatement(output, stmt, testScope, symbols, implEmitter, context, indent + 1);
+        }
+        else if (test.Body is ExprStmt exprStmt)
+        {
+            EmitTestExprBody(output, exprStmt, testScope, symbols, context, indent + 1);
+        }
+        else
+        {
+            EmitStatement(output, test.Body, testScope, symbols, implEmitter, context, indent + 1);
+        }
+
+        AppendIndent(output, indent);
+        output.AppendLine("});");
+    }
+
+    private void EmitTestExprBody(
+        StringBuilder output,
+        ExprStmt exprStmt,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        if (symbols.GetExprType(exprStmt.Expression) is ShardType.ErrorUnionType)
+        {
+            var lowered = _lowerer.Lower(exprStmt.Expression, output, scope, symbols, context, indent);
+            string tempVar = context.NextTempVar("testRes");
+            AppendIndent(output, indent);
+            output.AppendLine($"var {tempVar} = {lowered.CsExpr};");
+            AppendIndent(output, indent);
+            output.AppendLine($"if (!{tempVar}.IsOk) throw new ShardPanicException(((object?){tempVar}.Error)?.ToString() ?? \"error\");");
+            return;
+        }
+
+        EmitExprStmt(output, exprStmt, scope, symbols, context, indent);
     }
 
     public void EmitBlock(
@@ -134,6 +198,17 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
                 break;
             case ExprStmt exprStmt:
                 EmitExprStmt(output, exprStmt, scope, symbols, context, indent);
+                break;
+            case LocalFunctionStmt localFn:
+            {
+                string csName = symbols.LocalFunctionNames.GetValueOrDefault(localFn)
+                    ?? $"__local_{localFn.Function.Name}";
+                scope.LocalFunctions[localFn.Function.Name] = (localFn.Function, csName);
+                EmitFunction(output, localFn.Function, scope, symbols, implEmitter, context, indent, isStatic: false, isPublic: false, overrideName: csName);
+                break;
+            }
+            case TestStmt testStmt:
+                EmitTestNode(output, testStmt.Test, scope, symbols, implEmitter, context, indent);
                 break;
             case ReturnStmt ret:
                 _lowerer.EmitReturn(ret.Value, output, scope, symbols, context, indent);

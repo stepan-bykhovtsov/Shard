@@ -65,4 +65,9 @@ public interface ITokenStream
     /// Returns <see langword="true"/> when the current token terminates an expression inside delimiters or statements.
     /// </summary>
     bool IsExprTerminator();
+
+    /// <summary>
+    /// Returns the raw source slice spanning from <paramref name="first"/> through <paramref name="last"/> inclusive.
+    /// </summary>
+    string SliceSource(Token first, Token last);
 }

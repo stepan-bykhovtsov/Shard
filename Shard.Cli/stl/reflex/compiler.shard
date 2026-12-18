@@ -1,0 +1,4 @@
+﻿interface Compiler {
+    fun getMyArgumentName(int argumentNo)
+    fun getMyArgumentExpression(int argumentNo)
+}

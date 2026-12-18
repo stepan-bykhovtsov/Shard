@@ -47,6 +47,7 @@ public enum TokenKind
     KwNull,
     KwTrue,
     KwFalse,
+    KwTest,
 
     LBrace,
     RBrace,
@@ -90,7 +91,7 @@ public enum TokenKind
     OrOr
 }
 
-public readonly record struct SourceSpan(string File, int Line, int Column, int Length);
+public readonly record struct SourceSpan(string File, int Line, int Column, int Length, int Offset = 0);
 
 public sealed record Token(TokenKind Kind, string Lexeme, SourceSpan Span)
 {

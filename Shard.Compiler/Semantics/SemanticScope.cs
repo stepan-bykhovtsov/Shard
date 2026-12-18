@@ -16,6 +16,8 @@ public sealed class SemanticScope
     private readonly Dictionary<string, bool> _isMemberField = new();
     private readonly Dictionary<string, TypeParameter> _typeParams = new();
     private readonly Dictionary<string, string> _selectedLibraries = new();
+    private readonly Dictionary<string, (FunctionDecl Decl, string CsName)> _localFunctions = new();
+    private readonly bool _blockOuterVarNarrowing;
 
     public Dictionary<string, string> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; }
@@ -25,6 +27,8 @@ public sealed class SemanticScope
     internal ShardType? ErrorVarType { get; set; }
     internal bool IsInsideImpl { get; set; }
     internal bool IsInsideMutableMethod { get; set; }
+    internal bool IsInsideLoop { get; set; }
+    internal bool IsInsideTest { get; set; }
     internal UnitImportScope? UnitScope { get; set; }
 
     public SemanticScope(ICapabilityContainer capabilities)
@@ -34,15 +38,18 @@ public sealed class SemanticScope
         Capabilities = capabilities;
     }
 
-    private SemanticScope(SemanticScope parent)
+    private SemanticScope(SemanticScope parent, bool blockOuterVarNarrowing = false)
     {
         _parent = parent;
+        _blockOuterVarNarrowing = blockOuterVarNarrowing;
         Methods = new(parent.Methods);
         Capabilities = parent.Capabilities.Fork();
         CurrentFunctionReturnType = parent.CurrentFunctionReturnType;
         ErrorVarType = parent.ErrorVarType;
         IsInsideImpl = parent.IsInsideImpl;
         IsInsideMutableMethod = parent.IsInsideMutableMethod;
+        IsInsideLoop = parent.IsInsideLoop;
+        IsInsideTest = parent.IsInsideTest;
         UnitScope = parent.UnitScope;
         foreach (var kv in parent._typeParams)
             _typeParams[kv.Key] = kv.Value;
@@ -65,6 +72,31 @@ public sealed class SemanticScope
         _selectedLibraries.GetValueOrDefault(interfaceName) ?? _parent?.LookupSelectedLibrary(interfaceName);
 
     public SemanticScope CreateChild() => new(this);
+
+    internal SemanticScope CreateFunctionBoundaryChild() => new(this, blockOuterVarNarrowing: true)
+    {
+        IsInsideLoop = false,
+        IsInsideTest = false
+    };
+
+    internal SemanticScope CreateTestBoundaryChild() => new(this)
+    {
+        CurrentFunctionReturnType = ShardType.Void,
+        IsInsideLoop = false,
+        IsInsideTest = true
+    };
+
+    internal void SetLocalFunction(string name, FunctionDecl decl, string csName) =>
+        _localFunctions[name] = (decl, csName);
+
+    internal (FunctionDecl Decl, string CsName)? LookupLocalFunction(string name) =>
+        _localFunctions.TryGetValue(name, out var fn) ? fn : _parent?.LookupLocalFunction(name);
+
+    internal bool HasLocalVarInCurrentBlock(string name) =>
+        _declaredTypes.ContainsKey(name);
+
+    internal bool HasLocalFunctionInCurrentBlock(string name) =>
+        _localFunctions.ContainsKey(name);
 
     public string? LookupLocalType(string name) =>
         LookupLocalShardType(name)?.ToSymbolName();
@@ -105,7 +137,13 @@ public sealed class SemanticScope
         if (Locals.TryGetValue(name, out var legacyName))
             return ShardType.FromExternalName(legacyName);
 
-        return _parent?.LookupLocalShardType(name);
+        if (_parent is null)
+            return null;
+
+        if (_blockOuterVarNarrowing && _parent.IsVarBinding(name))
+            return _parent.LookupDeclaredShardType(name);
+
+        return _parent.LookupLocalShardType(name);
     }
 
     internal ShardType? LookupDeclaredShardType(string name)

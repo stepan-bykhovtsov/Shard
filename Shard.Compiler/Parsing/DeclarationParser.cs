@@ -24,7 +24,10 @@ public sealed class DeclarationParser(
             return ParseErrorDecl(tokens);
 
         if (tokens.Check(TokenKind.KwFun))
-            return ParseFunctionDecl(tokens, requireBody: true);
+            return ParseFunctionDecl(tokens, FunctionContext.TopLevel);
+
+        if (tokens.Check(TokenKind.KwTest))
+            return new TestDecl(statementParser.ParseTestNode(tokens));
 
         if (tokens.Check(TokenKind.KwImport))
             throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek());
@@ -192,12 +195,12 @@ public sealed class DeclarationParser(
             return ParseDelegateAll(tokens);
 
         if (tokens.Check(TokenKind.KwFun))
-            return new MemberMethodDecl(ParseFunctionDecl(tokens, requireBody: false));
+            return new MemberMethodDecl(ParseFunctionDecl(tokens, FunctionContext.Member));
 
         if (tokens.Check(TokenKind.KwMut) && tokens.Peek(1).Kind == TokenKind.KwFun)
         {
             tokens.Advance();
-            return new MemberMethodDecl(ParseFunctionDecl(tokens, requireBody: false, isMutable: true));
+            return new MemberMethodDecl(ParseFunctionDecl(tokens, FunctionContext.Member, isMutable: true));
         }
 
         bool isInner = false;
@@ -285,8 +288,11 @@ public sealed class DeclarationParser(
         return new FieldDecl(type, fieldName, init, isVar, isInner);
     }
 
-    private FunctionDecl ParseFunctionDecl(ITokenStream tokens, bool requireBody, bool isMutable = false)
+    public FunctionDecl ParseFunctionDecl(ITokenStream tokens, FunctionContext context, bool isMutable = false)
     {
+        if (context == FunctionContext.Local && isMutable)
+            throw new ParseException("Local function cannot be declared 'mut'", tokens.Previous());
+
         tokens.Consume(TokenKind.KwFun, "Expected 'fun'");
         string name = tokens.Consume(TokenKind.Identifier, "Expected function name").Lexeme;
         var typeParams = TryParseTypeParamList(tokens);
@@ -301,7 +307,8 @@ public sealed class DeclarationParser(
         if (withCaps.Count == 0)
             withCaps = TryParseWithClause(tokens);
 
-        FunctionBody? body = ParseFunctionBody(tokens, requireBody);
+        bool requireBody = context != FunctionContext.Member;
+        FunctionBody? body = ParseFunctionBody(tokens, requireBody, allowDelegation: context != FunctionContext.Local);
         return new FunctionDecl(returnType, name, parameters, withCaps, body, isMutable, typeParams);
     }
 
@@ -330,7 +337,7 @@ public sealed class DeclarationParser(
             ? ParseCapabilityList(tokens)
             : [];
 
-    private FunctionBody? ParseFunctionBody(ITokenStream tokens, bool requireBody)
+    private FunctionBody? ParseFunctionBody(ITokenStream tokens, bool requireBody, bool allowDelegation)
     {
         var nextNonNl = tokens.PeekSkippingNewLines().Kind;
 
@@ -338,10 +345,14 @@ public sealed class DeclarationParser(
             return new BlockBody(statementParser.ParseBlock(tokens));
 
         if (nextNonNl is TokenKind.Equals or TokenKind.KwBy)
+        {
+            if (nextNonNl == TokenKind.KwBy && !allowDelegation)
+                throw new ParseException("Local function cannot use 'by' delegation", tokens.PeekSkippingNewLines());
             return ParseInlineFunctionBody(tokens, nextNonNl == TokenKind.KwBy);
+        }
 
         if (requireBody)
-            throw new ParseException("Expected function body ('{', '=' or 'by')", tokens.Peek());
+            throw new ParseException(allowDelegation ? "Expected function body ('{', '=' or 'by')" : "Expected function body ('{' or '=')", tokens.Peek());
 
         tokens.ExpectEndOfStatement();
         return null;

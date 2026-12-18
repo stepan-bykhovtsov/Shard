@@ -1,0 +1,40 @@
+﻿interface GeneralExpectation<T>  {
+    fun toBe(T value) with TestRunner, Display<T>, Eq<T>
+}
+
+Default<T>:GeneralExpectation<T>(T actual, string actualExpr) {
+    fun toBe(T expected) with TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should be {expectedExpr}", 
+            "{actual} should be {expected}", 
+            actual == expected)
+    }
+}
+
+interface CollectionExpectation<V, T:Collection<V>> {
+    fun toContain(V value) with TestRunner, Display<V>, Display<T>, Eq<V> 
+}
+
+Default<V, T:Collection<V>>:CollectionExpectation<V, T>(T actual, string actualExpr) {
+    fun toContain(V value) with TestRunner, Display<V>, Display<T>, Eq<V> {
+
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should contain {expectedExpr}",
+            "{actual} should contain {expected}",
+            actual.contains(expected))
+    }
+}
+
+library Expect {
+    fun expect<T: Collection>(T actual) {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default:CollectionExpectation(actual, actualExpr)
+    }
+    
+    fun expect<T>(T actual) {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default:GeneralExpectation(actual, actualExpr)
+    }
+}

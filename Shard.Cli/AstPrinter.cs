@@ -94,6 +94,9 @@ public sealed class AstPrinter
             case FunctionDecl fn:
                 PrintFunctionDecl(sb, fn, indent);
                 break;
+            case TestDecl testDecl:
+                PrintTestNode(sb, testDecl.Test, indent);
+                break;
         }
     }
 
@@ -122,14 +125,30 @@ public sealed class AstPrinter
         PrintChildren(sb, impl.Members, indent + 1);
     }
 
-    private static void PrintFunctionDecl(StringBuilder sb, FunctionDecl fn, int indent)
+    private static void PrintFunctionDecl(StringBuilder sb, FunctionDecl fn, int indent, bool isLocal = false)
     {
+        var localPrefix = isLocal ? "Local" : "";
         var mutPrefix = fn.IsMutable ? "mut " : "";
         var withPart = fn.WithCapabilities.Count > 0 ? " with " + FormatCaps(fn.WithCapabilities) : "";
         var ret = fn.ReturnType is not null ? " -> " + FormatType(fn.ReturnType) : "";
-        Line(sb, indent, $"{mutPrefix}Fun {fn.Name}({FormatParams(fn.Parameters)}){withPart}{ret}");
+        Line(sb, indent, $"{mutPrefix}{localPrefix}Fun {fn.Name}({FormatParams(fn.Parameters)}){withPart}{ret}");
         if (fn.Body is not null)
             PrintNode(sb, fn.Body, indent + 1);
+    }
+
+    private static void PrintTestNode(StringBuilder sb, TestNode test, int indent)
+    {
+        switch (test.Name)
+        {
+            case LiteralTestName lit:
+                Line(sb, indent, "Test (literal)");
+                PrintNode(sb, lit.NameExpr, indent + 1);
+                break;
+            case SourceTestName src:
+                Line(sb, indent, $"Test \"{Escape(src.Text)}\" (source)");
+                break;
+        }
+        PrintNode(sb, test.Body, indent + 1);
     }
 
     private static void PrintErrorDecl(StringBuilder sb, ErrorDecl errorDecl, int indent)
@@ -232,6 +251,12 @@ public sealed class AstPrinter
             case ExprStmt exprStmt:
                 Line(sb, indent, "ExprStmt");
                 PrintNode(sb, exprStmt.Expression, indent + 1);
+                break;
+            case LocalFunctionStmt localFn:
+                PrintFunctionDecl(sb, localFn.Function, indent, isLocal: true);
+                break;
+            case TestStmt testStmt:
+                PrintTestNode(sb, testStmt.Test, indent);
                 break;
             default:
                 PrintControlOrJumpStmt(sb, stmt, indent);

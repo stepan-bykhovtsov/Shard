@@ -34,6 +34,7 @@ internal static class KeywordTable
         ["null"] = TokenKind.KwNull,
         ["true"] = TokenKind.KwTrue,
         ["false"] = TokenKind.KwFalse,
+        ["test"] = TokenKind.KwTest,
     };
 
     public static TokenKind Resolve(string lexeme) =>

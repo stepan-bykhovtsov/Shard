@@ -3,6 +3,16 @@ using Shard.Compiler.Ast;
 namespace Shard.Compiler.Parsing;
 
 /// <summary>
+/// Syntactic context in which a function declaration is parsed.
+/// </summary>
+public enum FunctionContext
+{
+    TopLevel,
+    Member,
+    Local
+}
+
+/// <summary>
 /// Parses Shard top-level declarations and type/library/implementation member declarations.
 /// </summary>
 public interface IDeclarationParser
@@ -18,4 +28,9 @@ public interface IDeclarationParser
     /// libraries, named implementations, and anonymous <c>use Interface { ... }</c> blocks.
     /// </summary>
     List<MemberDecl> ParseMemberBlock(ITokenStream tokens);
+
+    /// <summary>
+    /// Parses a function declaration in the specified <paramref name="context"/>.
+    /// </summary>
+    FunctionDecl ParseFunctionDecl(ITokenStream tokens, FunctionContext context, bool isMutable = false);
 }
