@@ -15,18 +15,7 @@ public sealed class ImplementationAnalyzer(
         var scope = parentScope.CreateChild();
         scope.IsInsideMutableMethod = function.IsMutable;
         scope.AddTypeParams(function.TypeParams);
-        if (function.TypeParams is { Count: > 0 } fnTypeParams)
-        {
-            foreach (var tp in fnTypeParams)
-            {
-                if (tp.Constraint is { } c)
-                {
-                    TypeCompatibility.ValidateTypeRef(c, symbols, diagnostics, scope);
-                    if (!symbols.Interfaces.ContainsKey(symbols.ResolveTypeRefName(c)))
-                        diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
-                }
-            }
-        }
+        TypeCompatibility.ValidateTypeParameters(function.TypeParams, symbols, diagnostics, scope);
         ValidateSignatureTypes(function, scope, diagnostics);
         scope.CurrentFunctionReturnType = ShardType.FromTypeRef(function.ReturnType, symbols);
 
@@ -60,18 +49,7 @@ public sealed class ImplementationAnalyzer(
             diagnostics.Error($"Interface '{interfaceName}' expects {expectedIfaceArgs} type argument(s), got {actualIfaceArgs}.");
         }
 
-        if (implementation.TypeParams is { Count: > 0 } implTypeParams)
-        {
-            foreach (var tp in implTypeParams)
-            {
-                if (tp.Constraint is { } c)
-                {
-                    TypeCompatibility.ValidateTypeRef(c, symbols, diagnostics, implScope);
-                    if (!symbols.Interfaces.ContainsKey(symbols.ResolveTypeRefName(c)))
-                        diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
-                }
-            }
-        }
+        TypeCompatibility.ValidateTypeParameters(implementation.TypeParams, symbols, diagnostics, implScope);
         foreach (var p in implementation.ConstructorParams)
             TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics, implScope);
 
@@ -263,26 +241,7 @@ public sealed class ImplementationAnalyzer(
                 AnalyzeMemberAssign(ma, interfaceName, memberScope, diagnostics);
                 break;
             case MemberMethodDecl mm:
-                if (seenOwnMethodsByName.TryGetValue(mm.Method.Name, out var earlierMethods))
-                {
-                    OverloadResolver.CheckOverloadDuplicateAndShadowing(
-                        earlierMethods,
-                        mm.Method,
-                        implDisplayName,
-                        symbols,
-                        memberScope,
-                        diagnostics: null,
-                        out bool isDup);
-                    if (isDup)
-                        diagnostics.Error($"Duplicate overload '{OverloadResolver.FormatCallableSignature(mm.Method)}' in '{implDisplayName}'.");
-                    earlierMethods.Add(mm.Method);
-                }
-                else
-                {
-                    seenOwnMethodsByName[mm.Method.Name] = [mm.Method];
-                }
-                implementedMethods.Add(mm.Method);
-                memberScope.AddMethod(mm.Method);
+                RegisterMemberMethod(mm.Method, implDisplayName, memberScope, diagnostics, implementedMethods, seenOwnMethodsByName);
                 break;
             case DelegateAllDecl da:
                 AnalyzeDelegateAll(da, interfaceName, memberScope, diagnostics, delegatedInterfaces);
@@ -291,6 +250,37 @@ public sealed class ImplementationAnalyzer(
                 AnalyzeDelegateMember(dm, implDisplayName, interfaceName, memberScope, diagnostics, delegatedInterfaces);
                 break;
         }
+    }
+
+    private void RegisterMemberMethod(
+        FunctionDecl method,
+        string implDisplayName,
+        SemanticScope memberScope,
+        IDiagnosticSink diagnostics,
+        List<FunctionDecl> implementedMethods,
+        Dictionary<string, List<FunctionDecl>> seenOwnMethodsByName)
+    {
+        if (seenOwnMethodsByName.TryGetValue(method.Name, out var earlierMethods))
+        {
+            OverloadResolver.CheckOverloadDuplicateAndShadowing(
+                earlierMethods,
+                method,
+                implDisplayName,
+                symbols,
+                memberScope,
+                diagnostics: null,
+                out bool isDup);
+            if (isDup)
+                diagnostics.Error($"Duplicate overload '{OverloadResolver.FormatCallableSignature(method)}' in '{implDisplayName}'.");
+            earlierMethods.Add(method);
+        }
+        else
+        {
+            seenOwnMethodsByName[method.Name] = [method];
+        }
+
+        implementedMethods.Add(method);
+        memberScope.AddMethod(method);
     }
 
     private void AnalyzeMemberField(MemberFieldDecl mf, SemanticScope memberScope, IDiagnosticSink diagnostics)
@@ -309,34 +299,7 @@ public sealed class ImplementationAnalyzer(
 
     private void AnalyzeMemberVar(VarDeclStmt varDecl, SemanticScope memberScope, IDiagnosticSink diagnostics)
     {
-        TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics, memberScope);
-        ShardType fieldType;
-        if (varDecl.ExplicitType is null)
-        {
-            var initType = varDecl.Initializer is not null
-                ? expressions.AnalyzeShardType(varDecl.Initializer, memberScope, diagnostics)
-                : ShardType.Unknown;
-            if (varDecl.IsMutable)
-            {
-                if (varDecl.Initializer is not null && initType is not ShardType.UnknownType && !initType.IsMutableType)
-                    diagnostics.Error($"Cannot initialize 'mut' field '{varDecl.Name}' with read-only value of type '{initType.DisplayName}'.");
-                fieldType = initType.AsMutable();
-            }
-            else
-            {
-                fieldType = initType.AsReadOnly();
-            }
-        }
-        else
-        {
-            fieldType = ShardType.FromTypeRef(varDecl.ExplicitType, symbols);
-            var initType = varDecl.Initializer is not null
-                ? expressions.AnalyzeShardTypeWithExpected(varDecl.Initializer, fieldType, memberScope, diagnostics)
-                : ShardType.Unknown;
-            if (varDecl.Initializer is not null && !TypeCompatibility.IsAssignable(initType, fieldType, symbols))
-                diagnostics.Error($"Cannot assign value of type '{initType.DisplayName}' to field '{varDecl.Name}' of type '{fieldType.DisplayName}'.");
-        }
-
+        var fieldType = MutabilityValidator.ResolveVarDeclType(varDecl, "field", expressions, symbols, memberScope, diagnostics);
         memberScope.SetLocal(varDecl.Name, fieldType, isVar: varDecl.IsVar, isInner: varDecl.IsInner, isMemberField: true);
     }
 
@@ -407,9 +370,7 @@ public sealed class ImplementationAnalyzer(
         IDiagnosticSink diagnostics)
     {
         var reqMethod = symbols.GetAllInterfaceMethods(interfaceName)
-            .FirstOrDefault(m => ifaceTarget is not null
-                ? OverloadResolver.MatchesInterfaceContractForTarget(method, m, ifaceTarget, symbols)
-                : OverloadResolver.MatchesInterfaceContract(method, m, null, symbols));
+            .FirstOrDefault(m => OverloadResolver.MatchesInterfaceContractForOptionalTarget(method, m, ifaceTarget, symbols));
         if (reqMethod is not null && !reqMethod.IsMutable && method.IsMutable)
         {
             diagnostics.Error($"Method '{method.Name}' in '{implDisplayName}' cannot be 'mut fun' because interface '{interfaceName}' declares it as read-only 'fun'.");
@@ -426,9 +387,8 @@ public sealed class ImplementationAnalyzer(
     {
         foreach (var reqMethod in symbols.GetAllInterfaceMethods(interfaceName))
         {
-            bool hasImpl = implementedMethods.Any(m => ifaceTarget is not null
-                ? OverloadResolver.MatchesInterfaceContractForTarget(m, reqMethod, ifaceTarget, symbols)
-                : OverloadResolver.MatchesInterfaceContract(m, reqMethod, null, symbols));
+            bool hasImpl = implementedMethods.Any(m =>
+                OverloadResolver.MatchesInterfaceContractForOptionalTarget(m, reqMethod, ifaceTarget, symbols));
             if (hasImpl || IsMethodDelegated(reqMethod, ifaceTarget, delegatedInterfaces))
                 continue;
 
@@ -439,7 +399,6 @@ public sealed class ImplementationAnalyzer(
     private bool IsMethodDelegated(FunctionDecl reqMethod, ShardType? ifaceTarget, HashSet<string> delegatedInterfaces) =>
         delegatedInterfaces.Any(di =>
             symbols.Interfaces.TryGetValue(di, out var decl)
-            && decl.Members.OfType<MemberMethodDecl>().Any(m => ifaceTarget is not null
-                ? OverloadResolver.MatchesInterfaceContractForTarget(m.Method, reqMethod, ifaceTarget, symbols)
-                : OverloadResolver.MatchesInterfaceContract(m.Method, reqMethod, null, symbols)));
+            && decl.Members.OfType<MemberMethodDecl>().Any(m =>
+                OverloadResolver.MatchesInterfaceContractForOptionalTarget(m.Method, reqMethod, ifaceTarget, symbols)));
 }
