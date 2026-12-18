@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Shard.Compiler.Ast;
 
 namespace Shard.Compiler.Parsing;
@@ -111,6 +112,15 @@ internal static class ParsingHelpers
         return parseExpr(tokens);
     }
 
+    public static bool TryConsumeInnerModifier(ITokenStream tokens)
+    {
+        if (!IsInnerModifier(tokens))
+            return false;
+
+        tokens.Advance();
+        return true;
+    }
+
     public static bool IsInnerModifier(ITokenStream tokens, int offset = 0)
     {
         if (tokens.Peek(offset).Kind != TokenKind.Identifier || tokens.Peek(offset).Lexeme != "inner")
@@ -120,19 +130,15 @@ internal static class ParsingHelpers
         if (next is TokenKind.KwVal or TokenKind.KwVar or TokenKind.KwMut or TokenKind.KwUses)
             return true;
 
-        if (next == TokenKind.Identifier)
-        {
-            int typeEnd = offset + 1;
-            if (!TrySkipQualifiedName(tokens, ref typeEnd))
-                return false;
-            if (tokens.Peek(typeEnd).Kind == TokenKind.Less && TryFindClosingGenericBracket(tokens, typeEnd, out int closing))
-                typeEnd = closing + 1;
-            if (tokens.Peek(typeEnd).Kind == TokenKind.Question)
-                typeEnd++;
-            return tokens.Peek(typeEnd).Kind == TokenKind.Identifier;
-        }
+        if (next != TokenKind.Identifier)
+            return false;
 
-        return false;
+        int typeEnd = offset + 1;
+        if (!TrySkipQualifiedGenericName(tokens, ref typeEnd))
+            return false;
+        if (tokens.Peek(typeEnd).Kind == TokenKind.Question)
+            typeEnd++;
+        return tokens.Peek(typeEnd).Kind == TokenKind.Identifier;
     }
 
     public static bool LooksLikeQualifiedPrefix(ITokenStream tokens, int startOffset = 0)
@@ -167,6 +173,77 @@ internal static class ParsingHelpers
         offset++;
         return true;
     }
+
+    public static bool TrySkipQualifiedGenericName(ITokenStream tokens, ref int offset)
+    {
+        if (!TrySkipQualifiedName(tokens, ref offset))
+            return false;
+
+        if (tokens.Peek(offset).Kind == TokenKind.Less)
+        {
+            if (!TryFindClosingGenericBracket(tokens, offset, out int closingOffset))
+                return false;
+            offset = closingOffset + 1;
+        }
+
+        return true;
+    }
+
+    public static bool TrySkipTypeRef(ITokenStream tokens, ref int offset)
+    {
+        if (!TrySkipPrimaryTypeRef(tokens, ref offset))
+            return false;
+
+        if (tokens.Peek(offset).Kind != TokenKind.KwOr)
+            return true;
+
+        offset++;
+        return TrySkipPrimaryTypeRef(tokens, ref offset);
+    }
+
+    public static bool TrySkipPrimaryTypeRef(ITokenStream tokens, ref int offset)
+    {
+        if (tokens.Peek(offset).Kind == TokenKind.LParen)
+            return TrySkipParenthesizedTypeRef(tokens, ref offset);
+
+        if (tokens.Peek(offset).Kind == TokenKind.KwMut)
+            offset++;
+
+        if (!TrySkipQualifiedGenericName(tokens, ref offset))
+            return false;
+
+        if (tokens.Peek(offset).Kind == TokenKind.Question)
+            offset++;
+
+        return true;
+    }
+
+    private static bool TrySkipParenthesizedTypeRef(ITokenStream tokens, ref int offset)
+    {
+        int depth = 1;
+        offset++;
+        while (depth > 0)
+        {
+            var k = tokens.Peek(offset).Kind;
+            if (k == TokenKind.EndOfFile) return false;
+            if (k == TokenKind.LParen) depth++;
+            else if (k == TokenKind.RParen) depth--;
+            offset++;
+        }
+
+        if (tokens.Peek(offset).Kind == TokenKind.Arrow)
+        {
+            offset++;
+            return TrySkipPrimaryTypeRef(tokens, ref offset);
+        }
+
+        if (tokens.Peek(offset).Kind == TokenKind.Question)
+            offset++;
+        return true;
+    }
+
+    public static string? ParseOptionalNamespacePrefix(ITokenStream tokens) =>
+        LooksLikeQualifiedPrefix(tokens) ? ParseNamespacePrefix(tokens) : null;
 
     public static string ParseNamespacePrefix(ITokenStream tokens)
     {
@@ -206,7 +283,7 @@ internal static class ParsingHelpers
         if (trimmed.Length == 0)
             return trimmed;
 
-        var sb = new System.Text.StringBuilder(trimmed.Length);
+        var sb = new StringBuilder(trimmed.Length);
         var interpolationDepths = new Stack<int>();
         bool inString = false;
         bool inChar = false;
@@ -214,84 +291,109 @@ internal static class ParsingHelpers
         int i = 0;
         while (i < trimmed.Length)
         {
-            char c = trimmed[i];
             if (inChar)
             {
-                sb.Append(c);
-                i++;
-                if (c == '\\' && i < trimmed.Length)
-                {
-                    sb.Append(trimmed[i++]);
-                }
-                else if (c == '\'')
-                {
-                    inChar = false;
-                }
+                inChar = ConsumeCharStep(trimmed, ref i, sb);
                 continue;
             }
 
             if (inString)
             {
-                sb.Append(c);
-                i++;
-                if (c == '\\' && i < trimmed.Length)
-                {
-                    sb.Append(trimmed[i++]);
-                }
-                else if (c == '"')
-                {
-                    inString = false;
-                }
-                else if (c == '{')
-                {
-                    inString = false;
-                    interpolationDepths.Push(0);
-                }
+                inString = ConsumeStringStep(trimmed, ref i, sb, interpolationDepths);
                 continue;
             }
 
-            if (char.IsWhiteSpace(c))
+            if (char.IsWhiteSpace(trimmed[i]))
             {
-                int start = i;
-                bool hasNewLine = false;
-                while (i < trimmed.Length && char.IsWhiteSpace(trimmed[i]))
-                {
-                    if (trimmed[i] is '\r' or '\n')
-                        hasNewLine = true;
-                    i++;
-                }
-
-                if (hasNewLine)
-                    sb.Append(' ');
-                else
-                    sb.Append(trimmed, start, i - start);
+                ConsumeWhitespaceRun(trimmed, ref i, sb);
                 continue;
             }
 
-            sb.Append(c);
-            i++;
-            if (c == '"')
-            {
-                inString = true;
-            }
-            else if (c == '\'')
-            {
-                inChar = true;
-            }
-            else if (c == '{' && interpolationDepths.Count > 0)
-            {
-                interpolationDepths.Push(interpolationDepths.Pop() + 1);
-            }
-            else if (c == '}' && interpolationDepths.Count > 0)
-            {
-                int depth = interpolationDepths.Pop();
-                if (depth == 0)
-                    inString = true;
-                else
-                    interpolationDepths.Push(depth - 1);
-            }
+            ConsumeNormalChar(trimmed[i++], sb, interpolationDepths, ref inString, ref inChar);
         }
 
         return sb.ToString();
+    }
+
+    private static bool ConsumeCharStep(string text, ref int index, StringBuilder sb)
+    {
+        char c = text[index++];
+        sb.Append(c);
+        if (c == '\\' && index < text.Length)
+        {
+            sb.Append(text[index++]);
+            return true;
+        }
+
+        return c != '\'';
+    }
+
+    private static bool ConsumeStringStep(string text, ref int index, StringBuilder sb, Stack<int> interpolationDepths)
+    {
+        char c = text[index++];
+        sb.Append(c);
+        if (c == '\\' && index < text.Length)
+        {
+            sb.Append(text[index++]);
+            return true;
+        }
+
+        if (c == '"')
+            return false;
+
+        if (c == '{')
+        {
+            interpolationDepths.Push(0);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void ConsumeWhitespaceRun(string text, ref int index, StringBuilder sb)
+    {
+        int start = index;
+        bool hasNewLine = false;
+        while (index < text.Length && char.IsWhiteSpace(text[index]))
+        {
+            if (text[index] is '\r' or '\n')
+                hasNewLine = true;
+            index++;
+        }
+
+        if (hasNewLine)
+            sb.Append(' ');
+        else
+            sb.Append(text, start, index - start);
+    }
+
+    private static void ConsumeNormalChar(
+        char c,
+        StringBuilder sb,
+        Stack<int> interpolationDepths,
+        ref bool inString,
+        ref bool inChar)
+    {
+        sb.Append(c);
+        if (c == '"')
+        {
+            inString = true;
+        }
+        else if (c == '\'')
+        {
+            inChar = true;
+        }
+        else if (c == '{' && interpolationDepths.Count > 0)
+        {
+            interpolationDepths.Push(interpolationDepths.Pop() + 1);
+        }
+        else if (c == '}' && interpolationDepths.Count > 0)
+        {
+            int depth = interpolationDepths.Pop();
+            if (depth == 0)
+                inString = true;
+            else
+                interpolationDepths.Push(depth - 1);
+        }
     }
 }

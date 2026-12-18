@@ -148,9 +148,6 @@ internal static class CSharpAmbientDefaultsEmitter
                 return "value is null ? 0 : 1";
 
             var parts = dataDecl.Fields.Select(f => $"value.{typeMapper.EscapeIdentifier(f.Name)}");
-            string combine = dataDecl.Fields.Count == 1
-                ? $"global::System.HashCode.Combine({parts.First()})"
-                : $"HashCombineAll({string.Join(", ", parts)})";
             if (dataDecl.Fields.Count <= 8)
                 return $"value is null ? 0 : global::System.HashCode.Combine({string.Join(", ", parts)})";
             return $"value is null ? 0 : ({string.Join(" ^ ", dataDecl.Fields.Select(f => $"global::System.HashCode.Combine(value.{typeMapper.EscapeIdentifier(f.Name)})"))})";
@@ -169,7 +166,7 @@ internal static class CSharpAmbientDefaultsEmitter
         ISymbolTable symbols)
     {
         var compareParam = symbols.FindMethod(capName, "compare")?.Parameters.FirstOrDefault()?.Type;
-        bool optionParams = compareParam is not null && CSharpExpressionEmitter.IsTypeParamNullableRef(compareParam, symbols);
+        bool optionParams = compareParam is not null && CSharpOptionHelper.IsTypeParamNullableRef(compareParam, symbols);
         string paramType = optionParams ? $"ShardOption<{csTargetType}>" : csTargetType;
         string compareNonNull = targetTypeText == "string"
             ? "string.CompareOrdinal(a.Value, b.Value)"

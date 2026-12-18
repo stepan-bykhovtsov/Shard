@@ -11,6 +11,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
     private readonly IExpressionEmitter _exprEmitter;
     private readonly CSharpExpressionEmitter _concreteExprEmitter;
     private readonly CSharpExpressionLowerer _lowerer;
+    private readonly CSharpControlFlowEmitter _controlFlowEmitter;
 
     public CSharpStatementEmitter(ITypeMapper typeMapper, IExpressionEmitter exprEmitter)
     {
@@ -19,6 +20,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         _concreteExprEmitter = exprEmitter as CSharpExpressionEmitter ?? new CSharpExpressionEmitter(typeMapper);
         _concreteExprEmitter.StatementEmitter = this;
         _lowerer = new CSharpExpressionLowerer(typeMapper, _concreteExprEmitter, this);
+        _controlFlowEmitter = new CSharpControlFlowEmitter(typeMapper, exprEmitter, _concreteExprEmitter, _lowerer, this);
     }
 
     public void EmitFunction(
@@ -36,11 +38,10 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         var scope = BuildFunctionScope(fn, parentScope, symbols);
         string ret = _typeMapper.MapType(fn.ReturnType, symbols);
         string typeParams = CSharpTypeMapper.FormatTypeParams(fn.TypeParams);
-        string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(fn.TypeParams, symbols) : "";
+        string constraints = _typeMapper.FormatTypeConstraintsOrEmpty(fn.TypeParams, symbols);
         string ps = _typeMapper.FormatMethodParams(fn, symbols);
         string mods = $"{(isPublic ? "public " : "")}{(isStatic ? "static " : "")}";
-        string csFnName = overrideName
-            ?? (_typeMapper is CSharpTypeMapper tmFn ? tmFn.GetEmittedMethodName(fn, symbols) : _typeMapper.EscapeIdentifier(fn.Name));
+        string csFnName = overrideName ?? _typeMapper.GetEmittedMethodNameOrEscaped(fn, symbols);
 
         AppendIndent(output, indent);
         output.AppendLine($"{mods}{ret} {csFnName}{typeParams}({ps}){constraints}");
@@ -60,19 +61,12 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         if (context.Mode != CompileMode.Test)
             return;
 
-        string nameCs;
-        if (test.Name is LiteralTestName lit)
+        string nameCs = test.Name switch
         {
-            nameCs = _lowerer.Lower(lit.NameExpr, output, parentScope, symbols, context, indent).CsExpr;
-        }
-        else if (test.Name is SourceTestName src)
-        {
-            nameCs = $"\"{_typeMapper.EscapeStringLiteral(src.Text)}\"";
-        }
-        else
-        {
-            nameCs = "\"\"";
-        }
+            LiteralTestName lit => _lowerer.Lower(lit.NameExpr, output, parentScope, symbols, context, indent).CsExpr,
+            SourceTestName src => $"\"{_typeMapper.EscapeStringLiteral(src.Text)}\"",
+            _ => "\"\""
+        };
 
         string fileName = Path.GetFileName(test.Span.File);
         string locationCs = $"\"{_typeMapper.EscapeStringLiteral($"{fileName}:{test.Span.Line}")}\"";
@@ -83,22 +77,173 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         output.AppendLine("{");
 
         var testScope = new EmitterScope(parentScope) { CurrentReturnType = null };
-        if (test.Body is BlockStmt block)
-        {
-            foreach (var stmt in block.Statements)
-                EmitStatement(output, stmt, testScope, symbols, implEmitter, context, indent + 1);
-        }
-        else if (test.Body is ExprStmt exprStmt)
-        {
-            EmitTestExprBody(output, exprStmt, testScope, symbols, context, indent + 1);
-        }
-        else
-        {
-            EmitStatement(output, test.Body, testScope, symbols, implEmitter, context, indent + 1);
-        }
+        EmitTestBody(output, test.Body, testScope, symbols, implEmitter, context, indent + 1);
 
         AppendIndent(output, indent);
         output.AppendLine("});");
+    }
+
+    public void EmitBlock(
+        StringBuilder output,
+        BlockStmt block,
+        EmitterScope parentScope,
+        ISymbolTable symbols,
+        IImplementationEmitter implEmitter,
+        EmissionContext context,
+        int indent)
+    {
+        var scope = new EmitterScope(parentScope);
+        AppendIndent(output, indent);
+        output.AppendLine("{");
+        foreach (var stmt in block.Statements)
+            EmitStatement(output, stmt, scope, symbols, implEmitter, context, indent + 1);
+        AppendIndent(output, indent);
+        output.AppendLine("}");
+    }
+
+    public void EmitStatement(
+        StringBuilder output,
+        Stmt stmt,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        IImplementationEmitter implEmitter,
+        EmissionContext context,
+        int indent)
+    {
+        switch (stmt)
+        {
+            case BlockStmt block:
+                EmitBlock(output, block, scope, symbols, implEmitter, context, indent);
+                break;
+            case UseStmt useStmt:
+                EmitUseStmt(output, useStmt, scope, symbols, implEmitter, context, indent);
+                break;
+            case RevokeStmt revoke:
+                EmitRevokeStmt(revoke, scope, symbols);
+                break;
+            case SelectStmt selectStmt:
+                EmitSelectStmt(selectStmt, scope, symbols);
+                break;
+            case VarDeclStmt varDecl:
+                EmitVarDeclStmt(output, varDecl, scope, symbols, context, indent);
+                break;
+            case AssignStmt assign:
+                EmitAssignStmt(output, assign, scope, symbols, context, indent);
+                break;
+            case ExprStmt exprStmt:
+                EmitExprStmt(output, exprStmt, scope, symbols, context, indent);
+                break;
+            case LocalFunctionStmt localFn:
+                EmitLocalFunctionStmt(output, localFn, scope, symbols, implEmitter, context, indent);
+                break;
+            case TestStmt testStmt:
+                EmitTestNode(output, testStmt.Test, scope, symbols, implEmitter, context, indent);
+                break;
+            case ReturnStmt ret:
+                _lowerer.EmitReturn(ret.Value, output, scope, symbols, context, indent);
+                break;
+            case BreakStmt or ContinueStmt:
+                EmitJumpStmt(output, stmt, indent);
+                break;
+            default:
+                _controlFlowEmitter.EmitControlFlowStmt(output, stmt, scope, symbols, implEmitter, context, indent);
+                break;
+        }
+    }
+
+    internal void EmitStatementsList(
+        StringBuilder output,
+        IReadOnlyList<Stmt> statements,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        foreach (var stmt in statements)
+            EmitStatement(output, stmt, scope, symbols, NullImplementationEmitter.Instance, context, indent);
+    }
+
+    internal void EmitLambdaBody(
+        StringBuilder output,
+        LambdaExpr lambda,
+        ShardType? returnType,
+        EmitterScope lambdaScope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        for (int i = 0; i < lambda.Body.Count; i++)
+        {
+            var stmt = lambda.Body[i];
+            bool isLast = i == lambda.Body.Count - 1;
+            if (isLast && stmt is ExprStmt lastExpr && returnType is not null and not ShardType.VoidType)
+                _lowerer.EmitReturn(lastExpr.Expression, output, lambdaScope, symbols, context, indent);
+            else
+                EmitStatement(output, stmt, lambdaScope, symbols, NullImplementationEmitter.Instance, context, indent);
+        }
+
+        if (returnType is ShardType.ErrorUnionType { ValueType: ShardType.VoidType }
+            && (lambda.Body.Count == 0 || !FlowNarrowing.AlwaysExits(lambda.Body[^1], symbols)))
+        {
+            string retCs = _typeMapper.MapShardType(returnType, symbols);
+            AppendIndent(output, indent);
+            output.AppendLine($"return {retCs}.Ok(ShardUnit.Value);");
+        }
+    }
+
+    internal LoweredExpr LowerExpression(
+        Expr expr,
+        StringBuilder preamble,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent) =>
+        _lowerer.Lower(expr, preamble, scope, symbols, context, indent);
+
+    internal (string TypeStr, string CsName) BindLocalVarDecl(VarDeclStmt varDecl, EmitterScope scope, ISymbolTable symbols)
+    {
+        string typeStr = varDecl.ExplicitType is not null ? _typeMapper.MapType(varDecl.ExplicitType, symbols) : "var";
+        string? inferred = varDecl.ExplicitType is not null
+            ? symbols.ResolveTypeRefName(varDecl.ExplicitType)
+            : (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
+
+        string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
+        if (inferred is not null)
+        {
+            var fullType = varDecl.ExplicitType is not null
+                ? ShardType.FromTypeRef(varDecl.ExplicitType, symbols)
+                : (varDecl.Initializer is not null ? symbols.GetExprType(varDecl.Initializer) : null);
+            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName, fullType);
+        }
+
+        return (typeStr, csName);
+    }
+
+    internal static void AppendIndent(StringBuilder output, int indent) => output.Append(' ', indent * 4);
+
+    private void EmitTestBody(
+        StringBuilder output,
+        Stmt body,
+        EmitterScope testScope,
+        ISymbolTable symbols,
+        IImplementationEmitter implEmitter,
+        EmissionContext context,
+        int indent)
+    {
+        if (body is BlockStmt block)
+        {
+            foreach (var stmt in block.Statements)
+                EmitStatement(output, stmt, testScope, symbols, implEmitter, context, indent);
+            return;
+        }
+
+        if (body is ExprStmt exprStmt)
+        {
+            EmitTestExprBody(output, exprStmt, testScope, symbols, context, indent);
+            return;
+        }
+
+        EmitStatement(output, body, testScope, symbols, implEmitter, context, indent);
     }
 
     private void EmitTestExprBody(
@@ -123,104 +268,40 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         EmitExprStmt(output, exprStmt, scope, symbols, context, indent);
     }
 
-    public void EmitBlock(
-        StringBuilder output,
-        BlockStmt block,
-        EmitterScope parentScope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
+    private static void EmitRevokeStmt(RevokeStmt revoke, EmitterScope scope, ISymbolTable symbols)
     {
-        var scope = new EmitterScope(parentScope);
-        AppendIndent(output, indent);
-        output.AppendLine("{");
-        foreach (var stmt in block.Statements)
-            EmitStatement(output, stmt, scope, symbols, implEmitter, context, indent + 1);
-        AppendIndent(output, indent);
-        output.AppendLine("}");
+        string capKey = revoke.TargetType is not null
+            ? ShardType.CapabilityKey(revoke.TargetType, symbols)
+            : revoke.TargetName;
+        scope.RevokeCapability(capKey);
     }
 
-    internal void EmitStatementsList(
-        StringBuilder output,
-        IReadOnlyList<Stmt> statements,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        EmissionContext context,
-        int indent)
+    private static void EmitSelectStmt(SelectStmt selectStmt, EmitterScope scope, ISymbolTable symbols)
     {
-        foreach (var stmt in statements)
-            EmitStatement(output, stmt, scope, symbols, NullImplementationEmitter.Instance, context, indent);
+        if (selectStmt.Target is not ImplRefExpr selectRef)
+            return;
+
+        string libKey = symbols.GetResolvedExprSymbol(selectRef)
+            ?? SymbolTable.ImplKey(selectRef.ImplName, symbols.ResolveTypeRefName(selectRef.InterfaceType));
+        string ifaceKey = symbols.Libraries.TryGetValue(libKey, out var lib) && lib.InterfaceType is not null
+            ? symbols.ResolveTypeRefName(lib.InterfaceType)
+            : symbols.ResolveTypeRefName(selectRef.InterfaceType);
+        scope.SelectLibrary(ifaceKey, libKey);
     }
 
-    public void EmitStatement(
+    private void EmitLocalFunctionStmt(
         StringBuilder output,
-        Stmt stmt,
+        LocalFunctionStmt localFn,
         EmitterScope scope,
         ISymbolTable symbols,
         IImplementationEmitter implEmitter,
         EmissionContext context,
         int indent)
     {
-        switch (stmt)
-        {
-            case BlockStmt block:
-                EmitBlock(output, block, scope, symbols, implEmitter, context, indent);
-                break;
-            case UseStmt useStmt:
-                EmitUseStmt(output, useStmt, scope, symbols, implEmitter, context, indent);
-                break;
-            case RevokeStmt revoke:
-            {
-                string capKey = revoke.TargetType is not null
-                    ? ShardType.CapabilityKey(revoke.TargetType, symbols)
-                    : revoke.TargetName;
-                scope.RevokeCapability(capKey);
-                break;
-            }
-            case SelectStmt selectStmt:
-            {
-                if (selectStmt.Target is ImplRefExpr selectRef)
-                {
-                    string libKey = symbols.GetResolvedExprSymbol(selectRef)
-                        ?? SymbolTable.ImplKey(selectRef.ImplName, symbols.ResolveTypeRefName(selectRef.InterfaceType));
-                    string ifaceKey = symbols.Libraries.TryGetValue(libKey, out var lib) && lib.InterfaceType is not null
-                        ? symbols.ResolveTypeRefName(lib.InterfaceType)
-                        : symbols.ResolveTypeRefName(selectRef.InterfaceType);
-                    scope.SelectLibrary(ifaceKey, libKey);
-                }
-                break;
-            }
-            case VarDeclStmt varDecl:
-                EmitVarDeclStmt(output, varDecl, scope, symbols, context, indent);
-                break;
-            case AssignStmt assign:
-                EmitAssignStmt(output, assign, scope, symbols, context, indent);
-                break;
-            case ExprStmt exprStmt:
-                EmitExprStmt(output, exprStmt, scope, symbols, context, indent);
-                break;
-            case LocalFunctionStmt localFn:
-            {
-                string csName = symbols.LocalFunctionNames.GetValueOrDefault(localFn)
-                    ?? $"__local_{localFn.Function.Name}";
-                scope.LocalFunctions[localFn.Function.Name] = (localFn.Function, csName);
-                EmitFunction(output, localFn.Function, scope, symbols, implEmitter, context, indent, isStatic: false, isPublic: false, overrideName: csName);
-                break;
-            }
-            case TestStmt testStmt:
-                EmitTestNode(output, testStmt.Test, scope, symbols, implEmitter, context, indent);
-                break;
-            case ReturnStmt ret:
-                _lowerer.EmitReturn(ret.Value, output, scope, symbols, context, indent);
-                break;
-            case BreakStmt or ContinueStmt:
-                EmitJumpStmt(output, stmt, indent);
-                break;
-            default:
-                EmitControlFlowStmt(output, stmt, scope, symbols, implEmitter, context, indent);
-                break;
-        }
+        string csName = symbols.LocalFunctionNames.GetValueOrDefault(localFn)
+            ?? $"__local_{localFn.Function.Name}";
+        scope.LocalFunctions[localFn.Function.Name] = (localFn.Function, csName);
+        EmitFunction(output, localFn.Function, scope, symbols, implEmitter, context, indent, isStatic: false, isPublic: false, overrideName: csName);
     }
 
     private EmitterScope BuildFunctionScope(FunctionDecl fn, EmitterScope parentScope, ISymbolTable symbols)
@@ -237,9 +318,8 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
 
         var scope = new EmitterScope(parentScope) { CurrentReturnType = fn.ReturnType, TypeParams = mergedTypeParams };
         scope.SeedAmbient(symbols);
-        for (int i = 0; i < fn.Parameters.Count; i++)
+        foreach (var p in fn.Parameters)
         {
-            var p = fn.Parameters[i];
             if (p.Name is not null)
                 scope.Locals[p.Name] = new LocalBinding(symbols.ResolveTypeRefName(p.Type), _typeMapper.EscapeIdentifier(p.Name), ShardType.FromTypeRef(p.Type, symbols));
         }
@@ -345,19 +425,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         EmissionContext context,
         int indent)
     {
-        string typeStr = varDecl.ExplicitType is not null ? _typeMapper.MapType(varDecl.ExplicitType, symbols) : "var";
-        string? inferred = varDecl.ExplicitType is not null
-            ? symbols.ResolveTypeRefName(varDecl.ExplicitType)
-            : (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
-
-        string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
-        if (inferred is not null)
-        {
-            var fullType = varDecl.ExplicitType is not null
-                ? ShardType.FromTypeRef(varDecl.ExplicitType, symbols)
-                : (varDecl.Initializer is not null ? symbols.GetExprType(varDecl.Initializer) : null);
-            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName, fullType);
-        }
+        var (typeStr, csName) = BindLocalVarDecl(varDecl, scope, symbols);
 
         if (varDecl.Initializer is null)
         {
@@ -366,7 +434,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             return;
         }
 
-        if (CSharpExpressionEmitter.IsTypeParamNullableRef(varDecl.ExplicitType, symbols) && varDecl.Initializer is NullLiteralExpr)
+        if (CSharpOptionHelper.IsTypeParamNullableRef(varDecl.ExplicitType, symbols) && varDecl.Initializer is NullLiteralExpr)
         {
             AppendIndent(output, indent);
             output.AppendLine($"{typeStr} {csName} = {typeStr}.None;");
@@ -396,7 +464,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             ? _concreteExprEmitter.EmitUnnarrowed(assign.Target, scope, symbols)
             : _lowerer.Lower(assign.Target, output, scope, symbols, context, indent).CsExpr;
         string valueCs = assign.Value is NullLiteralExpr
-            && CSharpExpressionEmitter.IsTypeParamNullableShard(symbols.GetExprType(assign.Target), symbols)
+            && CSharpOptionHelper.IsTypeParamNullableShard(symbols.GetExprType(assign.Target), symbols)
                 ? $"{_typeMapper.MapShardType(symbols.GetExprType(assign.Target)!, symbols)}.None"
                 : _lowerer.Lower(assign.Value, output, scope, symbols, context, indent).CsExpr;
         AppendIndent(output, indent);
@@ -420,7 +488,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         {
             string rawValueCs = valueExpr is NullLiteralExpr
                 && symbols.GetExprType(idx.Target)?.AsNonNullable() is ShardType.NamedType { TypeArgs: [var elemType] }
-                && CSharpExpressionEmitter.IsTypeParamNullableShard(elemType, symbols)
+                && CSharpOptionHelper.IsTypeParamNullableShard(elemType, symbols)
                     ? $"{_typeMapper.MapShardType(elemType, symbols)}.None"
                     : _lowerer.Lower(valueExpr, output, scope, symbols, context, indent).CsExpr;
             AppendIndent(output, indent);
@@ -437,18 +505,32 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             return;
         }
 
+        EmitCompoundIndexAssignStmt(output, idx, op, target.CsExpr, index.CsExpr, valueExpr, scope, symbols, context, indent);
+    }
+
+    private void EmitCompoundIndexAssignStmt(
+        StringBuilder output,
+        IndexExpr idx,
+        string op,
+        string targetCs,
+        string indexCs,
+        Expr valueExpr,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
         string targetVar = context.NextTempVar("idxTarget");
         string keyVar = context.NextTempVar("idxKey");
         string curVar = context.NextTempVar("idxCur");
         AppendIndent(output, indent);
-        output.AppendLine($"var {targetVar} = {target.CsExpr};");
+        output.AppendLine($"var {targetVar} = {targetCs};");
         AppendIndent(output, indent);
-        output.AppendLine($"var {keyVar} = {index.CsExpr};");
+        output.AppendLine($"var {keyVar} = {indexCs};");
         AppendIndent(output, indent);
         output.AppendLine($"var {curVar} = {_concreteExprEmitter.EmitIndexUnwrappedGet(idx, targetVar, keyVar, scope, symbols)};");
         var rhs = _lowerer.Lower(valueExpr, output, scope, symbols, context, indent);
-        string binOp = op[..^1];
-        string updatedExpr = $"({curVar} {binOp} ({rhs.CsExpr}))";
+        string updatedExpr = $"({curVar} {op[..^1]} ({rhs.CsExpr}))";
         string compoundSet = _concreteExprEmitter.EmitIndexSetCall(idx, targetVar, keyVar, updatedExpr, null, scope, symbols);
         AppendIndent(output, indent);
         output.AppendLine($"{compoundSet};");
@@ -504,241 +586,6 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         });
     }
 
-    private void EmitControlFlowStmt(
-        StringBuilder output,
-        Stmt stmt,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        switch (stmt)
-        {
-            case IfStmt ifStmt:
-                EmitIfStmt(output, ifStmt, scope, symbols, implEmitter, context, indent);
-                break;
-            case WhileStmt whileStmt:
-                EmitWhileStmt(output, whileStmt, scope, symbols, implEmitter, context, indent);
-                break;
-            case ForStmt forRange when forRange.Range is BinaryExpr { Operator: ".." } range:
-                EmitForRangeStmt(output, forRange.VarName, range, forRange.Body, scope, symbols, implEmitter, context, indent);
-                break;
-            case ForInStmt forIn:
-                EmitForInStmt(output, forIn, scope, symbols, implEmitter, context, indent);
-                break;
-            case ForLoopStmt forLoop:
-                EmitForLoopStmt(output, forLoop, scope, symbols, implEmitter, context, indent);
-                break;
-            default:
-                throw new NotSupportedException($"Unsupported statement in emitter: {stmt.GetType().Name}");
-        }
-    }
-
-    private void EmitIfStmt(
-        StringBuilder output,
-        IfStmt ifStmt,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        var cond = _lowerer.Lower(ifStmt.Condition, output, scope, symbols, context, indent);
-        AppendIndent(output, indent);
-        output.AppendLine($"if ({cond.CsExpr})");
-        EmitScopedChildStmt(output, ifStmt.ThenBranch, scope, symbols, implEmitter, context, indent);
-        if (ifStmt.ElseBranch is not null)
-        {
-            AppendIndent(output, indent);
-            output.AppendLine("else");
-            EmitScopedChildStmt(output, ifStmt.ElseBranch, scope, symbols, implEmitter, context, indent);
-        }
-    }
-
-    private void EmitWhileStmt(
-        StringBuilder output,
-        WhileStmt whileStmt,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        var condPreamble = new StringBuilder();
-        var cond = _lowerer.Lower(whileStmt.Condition, condPreamble, scope, symbols, context, indent + 1);
-        if (condPreamble.Length == 0)
-        {
-            AppendIndent(output, indent);
-            output.AppendLine($"while ({cond.CsExpr})");
-            EmitScopedChildStmt(output, whileStmt.Body, scope, symbols, implEmitter, context, indent);
-            return;
-        }
-
-        AppendIndent(output, indent);
-        output.AppendLine("while (true)");
-        AppendIndent(output, indent);
-        output.AppendLine("{");
-        output.Append(condPreamble);
-        AppendIndent(output, indent + 1);
-        output.AppendLine($"if (!({cond.CsExpr})) break;");
-        EmitWhileBodyStatements(output, whileStmt.Body, scope, symbols, implEmitter, context, indent + 1);
-        AppendIndent(output, indent);
-        output.AppendLine("}");
-    }
-
-    private void EmitWhileBodyStatements(
-        StringBuilder output,
-        Stmt body,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        var bodyScope = new EmitterScope(scope);
-        if (body is BlockStmt block)
-        {
-            foreach (var stmt in block.Statements)
-                EmitStatement(output, stmt, bodyScope, symbols, implEmitter, context, indent);
-        }
-        else
-        {
-            EmitStatement(output, body, bodyScope, symbols, implEmitter, context, indent);
-        }
-    }
-
-    private void EmitForRangeStmt(
-        StringBuilder output,
-        string varName,
-        BinaryExpr range,
-        Stmt body,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        var left = _lowerer.Lower(range.Left, output, scope, symbols, context, indent);
-        var right = _lowerer.Lower(range.Right, output, scope, symbols, context, indent);
-        var loopScope = new EmitterScope(scope);
-        string csVar = _typeMapper.EscapeIdentifier(varName);
-        loopScope.Locals[varName] = new LocalBinding("int", csVar);
-        AppendIndent(output, indent);
-        output.AppendLine($"for (var {csVar} = {left.CsExpr}; {csVar} <= {right.CsExpr}; {csVar}++)");
-        EmitScopedChildStmt(output, body, loopScope, symbols, implEmitter, context, indent);
-    }
-
-    private void EmitForInStmt(
-        StringBuilder output,
-        ForInStmt forIn,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        var col = _lowerer.Lower(forIn.Collection, output, scope, symbols, context, indent);
-        var collType = symbols.GetExprType(forIn.Collection);
-        var plan = StatementAnalyzer.ResolveForInPlan(
-            collType,
-            name => scope.TypeParams.FirstOrDefault(tp => tp.Name == name),
-            symbols);
-
-        var loopScope = new EmitterScope(scope);
-        string csVar = _typeMapper.EscapeIdentifier(forIn.VarName);
-        string elemTypeName = plan.ElementType.ToSymbolName() ?? "unknown";
-        var localFullType = plan.ElementType is ShardType.UnknownType ? null : plan.ElementType;
-        loopScope.Locals[forIn.VarName] = new LocalBinding(elemTypeName, csVar, localFullType);
-
-        if (plan.Kind is StatementAnalyzer.ForInKind.IteratorCall or StatementAnalyzer.ForInKind.DirectIterator
-            && plan.IteratorType is { } iterType)
-        {
-            string iterVar = context.NextTempVar("iter");
-            string initExpr = plan.Kind == StatementAnalyzer.ForInKind.IteratorCall
-                ? _concreteExprEmitter.FormatZeroArgMemberCall($"({col.CsExpr})", collType, "iterator", scope, symbols)
-                : col.CsExpr;
-            string hasNextExpr = _concreteExprEmitter.FormatZeroArgMemberCall(iterVar, iterType, "hasNext", loopScope, symbols);
-            string nextExpr = _concreteExprEmitter.FormatZeroArgMemberCall(iterVar, iterType, "next", loopScope, symbols);
-
-            AppendIndent(output, indent);
-            output.AppendLine($"var {iterVar} = {initExpr};");
-            AppendIndent(output, indent);
-            output.AppendLine($"while ({hasNextExpr})");
-            AppendIndent(output, indent);
-            output.AppendLine("{");
-            AppendIndent(output, indent + 1);
-            output.AppendLine($"var {csVar} = {nextExpr};");
-            EmitWhileBodyStatements(output, forIn.Body, loopScope, symbols, implEmitter, context, indent + 1);
-            AppendIndent(output, indent);
-            output.AppendLine("}");
-            return;
-        }
-
-        AppendIndent(output, indent);
-        output.AppendLine($"foreach (var {csVar} in {col.CsExpr})");
-        EmitScopedChildStmt(output, forIn.Body, loopScope, symbols, implEmitter, context, indent);
-    }
-
-    internal void EmitLambdaBody(
-        StringBuilder output,
-        LambdaExpr lambda,
-        ShardType? returnType,
-        EmitterScope lambdaScope,
-        ISymbolTable symbols,
-        EmissionContext context,
-        int indent)
-    {
-        for (int i = 0; i < lambda.Body.Count; i++)
-        {
-            var stmt = lambda.Body[i];
-            bool isLast = i == lambda.Body.Count - 1;
-            if (isLast && stmt is ExprStmt lastExpr && returnType is not null and not ShardType.VoidType)
-            {
-                _lowerer.EmitReturn(lastExpr.Expression, output, lambdaScope, symbols, context, indent);
-            }
-            else
-            {
-                EmitStatement(output, stmt, lambdaScope, symbols, NullImplementationEmitter.Instance, context, indent);
-            }
-        }
-
-        if (returnType is ShardType.ErrorUnionType { ValueType: ShardType.VoidType }
-            && (lambda.Body.Count == 0 || !FlowNarrowing.AlwaysExits(lambda.Body[^1], symbols)))
-        {
-            string retCs = _typeMapper.MapShardType(returnType, symbols);
-            AppendIndent(output, indent);
-            output.AppendLine($"return {retCs}.Ok(ShardUnit.Value);");
-        }
-    }
-
-    internal LoweredExpr LowerExpression(
-        Expr expr,
-        StringBuilder preamble,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        EmissionContext context,
-        int indent) =>
-        _lowerer.Lower(expr, preamble, scope, symbols, context, indent);
-
-    private void EmitForLoopStmt(
-        StringBuilder output,
-        ForLoopStmt forLoop,
-        EmitterScope scope,
-        ISymbolTable symbols,
-        IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
-    {
-        var loopScope = new EmitterScope(scope);
-        string init = forLoop.Init is not null ? EmitSimpleInline(forLoop.Init, loopScope, symbols) : "";
-        string cond = forLoop.Condition is not null ? _exprEmitter.Emit(forLoop.Condition, loopScope, symbols) : "";
-        string step = forLoop.Step is not null ? EmitSimpleInline(forLoop.Step, loopScope, symbols) : "";
-        AppendIndent(output, indent);
-        output.AppendLine($"for ({init}; {cond}; {step})");
-        EmitScopedChildStmt(output, forLoop.Body, loopScope, symbols, implEmitter, context, indent);
-    }
-
     private void EmitUseStmt(
         StringBuilder output,
         UseStmt useStmt,
@@ -765,95 +612,49 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         int indent)
     {
         if (useStmt.AnonymousImplMembers is not null)
-        {
-            string iface = symbols.GetResolvedExprSymbol(useStmt.Target)
-                ?? useStmt.Target switch
-                {
-                    IdentifierExpr id => id.Name,
-                    QualifiedRefExpr qr => ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
-                    GenericRefExpr gen => ShardType.Named(
-                        gen.Namespace is not null ? ModulePathHelper.CanonicalName(gen.Namespace, gen.Name) : gen.Name,
-                        typeArgs: gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList())
-                        .ToCapabilityKey(),
-                    _ => throw new InvalidOperationException($"Unsupported anonymous capability target '{useStmt.Target}'.")
-                };
-            string init = implEmitter.EmitAnonymous(iface, useStmt.AnonymousImplMembers, scope, symbols, context);
-            return (iface, init);
-        }
+            return ResolveAnonymousUseTarget(useStmt, scope, symbols, implEmitter, context);
 
-        string keyInterface;
-        if (symbols.GetExprType(useStmt.Target) is { } exprShardType && exprShardType.ToSymbolName() is { } targetSym)
-        {
-            string ifaceType = exprShardType is ShardType.ImplType impl
-                ? impl.InterfaceName
-                : symbols.GetImplementationInterface(targetSym) ?? targetSym;
-            keyInterface = StatementAnalyzer.ResolveExpressionUseCapabilityKey(exprShardType, ifaceType, symbols);
-        }
-        else
-        {
-            string? exprType = _exprEmitter.InferType(useStmt.Target, scope, symbols);
-            if (exprType is null)
-                throw new InvalidOperationException($"Cannot infer capability type for 'use {useStmt.Target}'");
-            keyInterface = symbols.GetImplementationInterface(exprType) ?? exprType;
-        }
-
+        string keyInterface = ResolveExpressionUseCapabilityKey(useStmt.Target, scope, symbols);
         var lowered = _lowerer.Lower(useStmt.Target, output, scope, symbols, context, indent);
         return (keyInterface, lowered.CsExpr);
     }
 
-    private void EmitScopedChildStmt(
-        StringBuilder output,
-        Stmt stmt,
-        EmitterScope parentScope,
+    private static (string KeyInterface, string InitExprCs) ResolveAnonymousUseTarget(
+        UseStmt useStmt,
+        EmitterScope scope,
         ISymbolTable symbols,
         IImplementationEmitter implEmitter,
-        EmissionContext context,
-        int indent)
+        EmissionContext context)
     {
-        if (stmt is BlockStmt block)
-        {
-            EmitBlock(output, block, parentScope, symbols, implEmitter, context, indent);
-            return;
-        }
-
-        var childScope = new EmitterScope(parentScope);
-        AppendIndent(output, indent);
-        output.AppendLine("{");
-        EmitStatement(output, stmt, childScope, symbols, implEmitter, context, indent + 1);
-        AppendIndent(output, indent);
-        output.AppendLine("}");
+        string iface = symbols.GetResolvedExprSymbol(useStmt.Target)
+            ?? useStmt.Target switch
+            {
+                IdentifierExpr id => id.Name,
+                QualifiedRefExpr qr => ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+                GenericRefExpr gen => ShardType.Named(
+                    gen.Namespace is not null ? ModulePathHelper.CanonicalName(gen.Namespace, gen.Name) : gen.Name,
+                    typeArgs: gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList())
+                    .ToCapabilityKey(),
+                _ => throw new InvalidOperationException($"Unsupported anonymous capability target '{useStmt.Target}'.")
+            };
+        string init = implEmitter.EmitAnonymous(iface, useStmt.AnonymousImplMembers!, scope, symbols, context);
+        return (iface, init);
     }
 
-    private string EmitSimpleInline(Stmt stmt, EmitterScope scope, ISymbolTable symbols) => stmt switch
+    private string ResolveExpressionUseCapabilityKey(Expr target, EmitterScope scope, ISymbolTable symbols)
     {
-        VarDeclStmt varDecl => EmitVarDeclInline(varDecl, scope, symbols),
-        AssignStmt assign => $"{(assign.Target is IdentifierExpr ? _concreteExprEmitter.EmitUnnarrowed(assign.Target, scope, symbols) : _exprEmitter.Emit(assign.Target, scope, symbols))} {assign.Operator} {_exprEmitter.Emit(assign.Value, scope, symbols)}",
-        ExprStmt exprStmt => _exprEmitter.Emit(exprStmt.Expression, scope, symbols),
-        _ => throw new NotSupportedException($"Unsupported inline statement: {stmt.GetType().Name}")
-    };
-
-    private string EmitVarDeclInline(VarDeclStmt varDecl, EmitterScope scope, ISymbolTable symbols)
-    {
-        string typeStr = varDecl.ExplicitType is not null ? _typeMapper.MapType(varDecl.ExplicitType, symbols) : "var";
-        string? inferred = varDecl.ExplicitType is not null
-            ? symbols.ResolveTypeRefName(varDecl.ExplicitType)
-            : (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
-
-        string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
-        if (inferred is not null)
+        if (symbols.GetExprType(target) is { } exprShardType && exprShardType.ToSymbolName() is { } targetSym)
         {
-            var fullType = varDecl.ExplicitType is not null
-                ? ShardType.FromTypeRef(varDecl.ExplicitType, symbols)
-                : (varDecl.Initializer is not null ? symbols.GetExprType(varDecl.Initializer) : null);
-            scope.Locals[varDecl.Name] = new LocalBinding(inferred, csName, fullType);
+            string ifaceType = exprShardType is ShardType.ImplType impl
+                ? impl.InterfaceName
+                : symbols.GetImplementationInterface(targetSym) ?? targetSym;
+            return StatementAnalyzer.ResolveExpressionUseCapabilityKey(exprShardType, ifaceType, symbols);
         }
 
-        return varDecl.Initializer is not null
-            ? $"{typeStr} {csName} = {_exprEmitter.Emit(varDecl.Initializer, scope, symbols)}"
-            : $"{typeStr} {csName}";
+        string? exprType = _exprEmitter.InferType(target, scope, symbols)
+            ?? throw new InvalidOperationException($"Cannot infer capability type for 'use {target}'");
+        return symbols.GetImplementationInterface(exprType) ?? exprType;
     }
-
-    private static void AppendIndent(StringBuilder output, int indent) => output.Append(' ', indent * 4);
 
     private sealed class NullImplementationEmitter : IImplementationEmitter
     {

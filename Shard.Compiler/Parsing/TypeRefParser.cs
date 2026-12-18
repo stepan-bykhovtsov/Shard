@@ -23,9 +23,7 @@ public sealed class TypeRefParser : ITypeRefParser
             return ParseParenthesizedOrFunctionTypeRef(tokens);
 
         bool isMut = tokens.Match(TokenKind.KwMut);
-        string? ns = ParsingHelpers.LooksLikeQualifiedPrefix(tokens)
-            ? ParsingHelpers.ParseNamespacePrefix(tokens)
-            : null;
+        string? ns = ParsingHelpers.ParseOptionalNamespacePrefix(tokens);
         string name = tokens.Consume(TokenKind.Identifier, "Expected type name").Lexeme;
         var typeArgs = tokens.Match(TokenKind.Less) ? ParseTypeArgs(tokens) : [];
         bool isNullable = tokens.Match(TokenKind.Question);
@@ -36,11 +34,7 @@ public sealed class TypeRefParser : ITypeRefParser
     {
         tokens.Advance(); // '('
         if (tokens.Match(TokenKind.RParen))
-        {
-            tokens.Consume(TokenKind.Arrow, "Expected '->' after '()' in function type");
-            var retType = ParsePrimaryTypeRef(tokens);
-            return TypeRef.Function([], retType);
-        }
+            return ParseFunctionTypeAfterArrow(tokens, [], "Expected '->' after '()' in function type");
 
         var first = ParseTypeRef(tokens);
         if (tokens.Match(TokenKind.Comma))
@@ -52,20 +46,20 @@ public sealed class TypeRefParser : ITypeRefParser
             } while (tokens.Match(TokenKind.Comma));
 
             tokens.Consume(TokenKind.RParen, "Expected ')' in function type");
-            tokens.Consume(TokenKind.Arrow, "Expected '->' in function type");
-            var retType = ParsePrimaryTypeRef(tokens);
-            return TypeRef.Function(paramTypes, retType);
+            return ParseFunctionTypeAfterArrow(tokens, paramTypes, "Expected '->' in function type");
         }
 
         tokens.Consume(TokenKind.RParen, "Expected ')'");
         if (tokens.Match(TokenKind.Arrow))
-        {
-            var retType = ParsePrimaryTypeRef(tokens);
-            return TypeRef.Function([first], retType);
-        }
+            return TypeRef.Function([first], ParsePrimaryTypeRef(tokens));
 
-        bool isNullable = tokens.Match(TokenKind.Question);
-        return isNullable ? first with { IsNullable = true } : first;
+        return tokens.Match(TokenKind.Question) ? first with { IsNullable = true } : first;
+    }
+
+    private TypeRef ParseFunctionTypeAfterArrow(ITokenStream tokens, List<TypeRef> paramTypes, string arrowMessage)
+    {
+        tokens.Consume(TokenKind.Arrow, arrowMessage);
+        return TypeRef.Function(paramTypes, ParsePrimaryTypeRef(tokens));
     }
 
     public List<TypeArg> ParseTypeArgs(ITokenStream tokens) =>

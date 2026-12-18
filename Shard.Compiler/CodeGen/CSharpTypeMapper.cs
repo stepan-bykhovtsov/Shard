@@ -98,12 +98,9 @@ public sealed class CSharpTypeMapper : ITypeMapper
             return EscapeIdentifier(name);
 
         var (ns, shortName) = ModulePathHelper.SplitCanonicalName(name);
-        if (string.IsNullOrEmpty(ns))
-            return EscapeIdentifier(shortName);
-
-        string escapedNs = string.Join("_", ns.Split('/').Select(s => s.Replace("_", "__")));
-        string escapedShort = shortName.Replace("_", "__");
-        return $"ns_{escapedNs}___{escapedShort}";
+        return string.IsNullOrEmpty(ns)
+            ? EscapeIdentifier(shortName)
+            : FormatNamespacedIdentifier(ns, shortName);
     }
 
     private static string MangleImplPart(string part)
@@ -112,9 +109,13 @@ public sealed class CSharpTypeMapper : ITypeMapper
             return part;
 
         var (ns, shortName) = ModulePathHelper.SplitCanonicalName(part);
-        if (string.IsNullOrEmpty(ns))
-            return shortName;
+        return string.IsNullOrEmpty(ns)
+            ? shortName
+            : FormatNamespacedIdentifier(ns, shortName);
+    }
 
+    private static string FormatNamespacedIdentifier(string ns, string shortName)
+    {
         string escapedNs = string.Join("_", ns.Split('/').Select(s => s.Replace("_", "__")));
         string escapedShort = shortName.Replace("_", "__");
         return $"ns_{escapedNs}___{escapedShort}";
