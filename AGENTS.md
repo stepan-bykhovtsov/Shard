@@ -14,8 +14,8 @@
 | `Shard.Cli/` | Консольный раннер, `--ast` дампер (`AstPrinter`) и стандартная библиотека (`stl/**/*.shard`) | C# / `.NET 10` |
 | `Shard.Tests/` | Unit- и end-to-end интеграционные тесты (xUnit + компиляция и запуск сгенерированного C# через Roslyn) | xUnit / `net10.0` |
 | `Shard.IntelliJ/` | Плагин для IntelliJ IDEA (лексер, PSI-парсер, семантический аннотатор, подсветка, форматер) | Kotlin / Gradle / IntelliJ Platform (`sinceBuild = 262`) |
-| `docs/` | Спецификация языка ([docs/language.md](docs/language.md)) и стандартных capabilities ([docs/standard-capabilities.md](docs/standard-capabilities.md)) | Markdown |
-| `CODE_DOCS.md`, `code_cods/` | Архитектурная документация кодовой базы | Markdown |
+| `docs/` | Документация ([docs/README.md](docs/README.md)), спецификация языка ([docs/language/reference.md](docs/language/reference.md)) и стандартных capabilities ([docs/language/standard-capabilities.md](docs/language/standard-capabilities.md)) | Markdown |
+| `CODE_DOCS.md`, `docs/architecture/` | Архитектурная документация кодовой базы | Markdown |
 
 ---
 
@@ -106,9 +106,9 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 3. **Парсер (`Shard.Compiler/Parsing/`)**: `DeclarationParser.cs`, `StatementParser.cs`, `ExpressionParser.cs`, `TypeRefParser.cs`, `OperatorPrecedenceTable.cs`.
 4. **Семантика (`Shard.Compiler/Semantics/`)**: `SymbolTable.cs`, `SemanticScope.cs`, `ShardSemanticAnalyzer.cs`, `StatementAnalyzer.cs`, `ExpressionTypeAnalyzer.cs`, `TypeCompatibility.cs`, `GenericTypeSubstitution.cs`, `CapabilityContainer.cs`, `OrElseAnalyzer.cs`, `FlowNarrowing.cs`, `ReturnValidator.cs`.
 5. **Кодогенерация (`Shard.Compiler/CodeGen/`)**: `ShardCSharpEmitter.cs`, `CSharpStatementEmitter.cs`, `CSharpExpressionLowerer.cs`, `CSharpExpressionEmitter.cs`, `CSharpImplementationEmitter.cs`, `CaptureAnalyzer.cs`, `CSharpTypeMapper.cs`, `CSharpRuntimeSupportEmitter.cs`, `CSharpAmbientDefaultsEmitter.cs`.
-6. **STL и спецификация**: `Shard.Cli/stl/**/*.shard`, [docs/language.md](docs/language.md), [docs/standard-capabilities.md](docs/standard-capabilities.md).
+6. **STL и спецификация**: `Shard.Cli/stl/**/*.shard`, [docs/language/reference.md](docs/language/reference.md), [docs/language/standard-capabilities.md](docs/language/standard-capabilities.md).
 7. **IntelliJ-плагин (`Shard.IntelliJ/`)**: синхронизируйте `ShardTokenTypes.kt`, `ShardLexer.kt`/`LexerState.kt`, `ShardElementTypes.kt`, `ShardPsiElements.kt`, `ShardParser.kt`, `ShardAnnotator.kt`, `ShardFormattingModelBuilder.kt` и тесты в `Shard.IntelliJ/src/test/`.
-8. **Документация кода**: при изменении архитектуры или добавлении новых модулей обновляйте [CODE_DOCS.md](CODE_DOCS.md) и соответствующие файлы в `code_cods/`.
+8. **Документация кода**: при изменении архитектуры или добавлении новых модулей обновляйте [CODE_DOCS.md](CODE_DOCS.md) и соответствующие файлы в `docs/architecture/` (индекс: [docs/README.md](docs/README.md)).
 
 ---
 
@@ -117,4 +117,51 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 - После любых правок компилятора/STL/тестов обязательно запускайте `dotnet test --verbosity minimal` (все тесты должны проходить с `0` ошибок).
 - После любых правок `Shard.IntelliJ/` обязательно запускайте `.\gradlew.bat test --console=plain` в каталоге `Shard.IntelliJ`.
 - Если правили `Shard.Cli/` или `main.shard`, проверьте запуск `dotnet run --project Shard.Cli -- main.shard`.
-- В итоговом отчёте указывайте только реально проверенные файлы, символы и наблюдаемые результаты последних прогонов тестов.
+- После успешной проверки обязательно зафиксируйте изменения коммитом в ветке `dev` или `feature/<name>` по правилам раздела 6.
+- В итоговом отчёте указывайте только реально проверенные файлы, символы, хеш коммита/ветку и наблюдаемые результаты последних прогонов тестов.
+
+---
+
+## 6. Git-процесс для агентов (ветки и коммиты)
+
+### Обязательные правила ветвления
+
+- **Никогда не коммитьте напрямую в `main` или `master` при выполнении задач.**
+- После **каждой завершённой задачи** агент **ОБЯЗАН** закоммитить свои изменения в ветку `dev` или `feature/<name>`.
+- Перед первым коммитом проверьте текущую ветку. Если вы находитесь на `main`/`master` (или в `detached HEAD`), сначала создайте/переключитесь на рабочую ветку.
+- **Именование веток:**
+  - `dev` — интеграционная ветка разработки (когда задача явно выполняется в `dev`).
+  - `feature/<name>` — предпочтительный формат для задач, фич и рефакторингов в `kebab-case` (например: `feature/ci-cli-agents`, `feature/nullable-checks`).
+- Не выполняйте `git push` без явного запроса пользователя.
+
+### Рабочий процесс в Windows PowerShell 5.1
+
+Помните, что в PowerShell 5.1 нельзя использовать `&&` и `||` — разделяйте команды через `;` и проверяйте `$LASTEXITCODE`.
+
+```powershell
+# 1. Проверить текущую ветку и рабочее дерево
+git branch --show-current; git status
+
+# 2. Создать и переключиться на feature/<name> (или переключиться на dev)
+git checkout -b feature/<name>; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# либо для существующей ветки dev:
+# git checkout dev; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# 3. Проверить изменения и добавить файлы в индекс
+git status; git diff
+git add <files>; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# 4. Защита от случайного коммита в main/master и создание коммита
+$branch = git branch --show-current
+if ($branch -eq "main" -or $branch -eq "master") { throw "Запрещено коммитить напрямую в $branch" }
+git commit -m "<краткий заголовок>" -m "Why: <зачем сделано изменение>" -m "What changed: <что изменено>" -m "How verified: <команды и результаты проверок>"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+### Требования к сообщению коммита
+
+Каждый коммит обязан содержать понятное описание в следующем формате:
+
+1. **Заголовок (subject)**: краткое повелительное резюме (до ~72 символов).
+2. **Why**: причина изменения (какая проблема решалась или какое требование выполнялось).
+3. **What changed**: конкретный перечень затронутых компонентов, файлов или контрактов.
+4. **How verified**: точные команды проверки и их фактические результаты (например, `dotnet test --verbosity minimal` — 238 passed, 0 failed; `dotnet run --project Shard.Cli -- main.shard` — exit 0).

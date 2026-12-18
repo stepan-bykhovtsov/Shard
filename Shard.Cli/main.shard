@@ -3,7 +3,7 @@ import stl/collections
 import stl/util
 import stl/string
 
-data user {
+data User {
     var string name
     var int age
 }
@@ -15,9 +15,9 @@ fun main(System sys) {
     mut val rand = Clocked:Random()
     Console.writeLine(String::fromInt(rand.nextIntBetween(0, 42)))
     
-    mut var list = Set::empty<mut user>()
-    list.add(user::{name = "Alice", age = 18})
-    list.add(user::{name = "Bob", age = 38})
+    mut var list = Set::empty<mut User>()
+    list.add(User::{name = "Alice", age = 18})
+    list.add(User::{name = "Bob", age = 38})
     
     for (user in list) {
         Console.writeLine("User {user.name}, age: {user.age}")
