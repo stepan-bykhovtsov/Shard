@@ -9,6 +9,13 @@
 - [Справочник языка Shard](language/reference.md) — синтаксис, система типов (`T?`, `mut`, `T or E`), функции и лямбды, интерфейсы и `Impl:Interface`, система capabilities, `library` и `select`, пространства имён и `import`, стандартная библиотека, локальные функции и встроенная конструкция `test`.
 - [Стандартные capabilities](language/standard-capabilities.md) — системные эффекты (`System`, `Console`, `Clock`, `Random`, `TestRunner`) и встроенные политики значений / рефлексии (`Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`, `Compiler`), правила `==`/`!=` и `===`/`!==`, а также их применение в STL.
 
+## Учебные пособия (`docs/guides/`, чекпоинт `shard-v0.2`)
+
+- [Центр учебных пособий](guides/README.md) — обзор серии, маршруты чтения и ссылки на [Паспорт версии `shard-v0.2`](guides/checkpoint-v0.2.md).
+- [Введение в Shard для разработчиков C#, Java и Kotlin](guides/intro/README.md) — 7 концентрированных глав с параллелями к JVM/.NET и сменой ментальной модели.
+- [Настольная шпаргалка по Shard](guides/cheatsheet/README.md) — плотные сниппеты по синтаксису и STL плюс отдельная глава [Идиомы и антипаттерны `shard-v0.2`](guides/cheatsheet/8_Idioms.md).
+- [Полный учебник по Shard](guides/book/README.md) — 6 частей (23 главы) с разбором нюансов, философии дизайна, заданиями и сквозным проектом [`OrderEngine`](../examples/order-engine/main.shard).
+
 ## Архитектура кодовой базы (`docs/architecture/`)
 
 - [Пайплайн, лексер, AST и парсер](architecture/compiler-pipeline-and-ast.md)

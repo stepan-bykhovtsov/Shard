@@ -122,7 +122,7 @@ public sealed class ImplementationAnalyzer(
         foreach (var mm in members.OfType<MemberMethodDecl>())
         {
             VerifyMethodSignatureMutability(implDisplayName, interfaceName, mm.Method, ifaceTarget, diagnostics);
-            var methodScope = memberScope.CreateChild();
+            var methodScope = memberScope.CreateFunctionBoundaryChild();
             if (usesDependencies is { Count: > 0 } && !mm.Method.IsMutable)
                 ProjectNonInnerUsesToReadOnly(usesDependencies, methodScope, diagnostics);
             AnalyzeFunction(mm.Method, methodScope, diagnostics);

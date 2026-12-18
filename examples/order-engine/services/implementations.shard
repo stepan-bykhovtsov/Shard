@@ -1,0 +1,53 @@
+import stl/collections
+import stl/system
+import stl/util
+import domain
+
+InMemory:Inventory {
+    mut val Map<string, int> _stock = Map::empty<string, int>()
+
+    fun available(string sku) -> int = _stock.getOrNull(sku) ?: 0
+
+    mut fun restock(string sku, int quantity) {
+        if (quantity <= 0) return
+        val current = available(sku)
+        _stock.put(sku, current + quantity)
+    }
+
+    mut fun reserve(string sku, int quantity) -> void or InventoryError {
+        if (!_stock.containsKey(sku)) {
+            return InventoryError.UnknownSku(sku)
+        }
+        val current = _stock.get(sku)
+        if (current < quantity) {
+            return InventoryError.InsufficientStock(sku, quantity, current)
+        }
+        _stock.put(sku, current - quantity)
+    }
+}
+
+Sandbox:PaymentGateway(int maxLimitCents) uses Clock, mut Random {
+    fun providerName() -> string = "sandbox"
+
+    mut fun charge(string orderId, int cents) -> string or PaymentError {
+        if (cents <= 0) {
+            return PaymentError.ZeroOrNegativeAmount(cents)
+        }
+        if (cents > maxLimitCents) {
+            return PaymentError.Declined("exceeds limit {maxLimitCents}")
+        }
+        val ts = Clock.now()
+        val nonce = Random.nextIntBetween(100, 999)
+        return "tx-{orderId}-{ts}-{nonce}"
+    }
+}
+
+Memory:AuditLog {
+    mut val List<string> _items = List::empty<string>()
+
+    mut fun record(string entry) {
+        _items.add(entry)
+    }
+
+    fun entries() -> List<string> = _items
+}

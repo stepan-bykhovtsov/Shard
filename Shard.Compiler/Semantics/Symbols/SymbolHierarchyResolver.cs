@@ -79,7 +79,7 @@ internal sealed class SymbolHierarchyResolver(SymbolTable symbols)
     public IReadOnlyList<FunctionDecl> GetMethodOverloads(string typeName, string methodName)
     {
         if (typeName == "string")
-            return StringBuiltins.InstanceMethods.TryGetValue(methodName, out var sm) ? [sm] : [];
+            return StringBuiltins.GetInstanceMethods(symbols).TryGetValue(methodName, out var sm) ? [sm] : [];
 
         if (symbols.TryFindImplementation(typeName, out var impl) && impl is not null)
         {

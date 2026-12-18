@@ -1,0 +1,60 @@
+import stl/collections
+import stl/string
+import domain
+
+fun parseOrder(string raw) -> OrderDraft or ParseError {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) {
+        return ParseError.EmptyInput
+    }
+
+    val parts = trimmed.splitChar('|')
+    if (parts.size() != 3) {
+        return ParseError.BadFormat(raw)
+    }
+
+    val orderId = parts[0].trim()
+    val tier = parts[1].trim()
+    val itemsPart = parts[2].trim()
+
+    if (orderId.isEmpty() || itemsPart.isEmpty()) {
+        return ParseError.BadFormat(raw)
+    }
+    if (tier != "VIP" && tier != "STD") {
+        return ParseError.BadFormat(raw)
+    }
+
+    mut val items = List::empty<LineItem>()
+    val itemSpecs = itemsPart.splitChar(',')
+    for (spec in itemSpecs) {
+        val fields = spec.trim().splitChar(':')
+        if (fields.size() != 3) {
+            return ParseError.BadFormat(spec)
+        }
+        val sku = fields[0].trim()
+        val rawQty = fields[1].trim()
+        val rawPrice = fields[2].trim()
+
+        val qty = String::parseInt(rawQty) ?: return ParseError.InvalidQuantity(sku, rawQty)
+        if (qty <= 0) {
+            return ParseError.InvalidQuantity(sku, rawQty)
+        }
+
+        val cents = String::parseInt(rawPrice) ?: return ParseError.InvalidPrice(sku, rawPrice)
+        if (cents <= 0) {
+            return ParseError.InvalidPrice(sku, rawPrice)
+        }
+
+        items.add(LineItem::{
+            sku = sku,
+            quantity = qty,
+            unitPrice = Money::{ cents = cents }
+        })
+    }
+
+    return OrderDraft::{
+        orderId = orderId,
+        isVip = tier == "VIP",
+        items = items
+    }
+}

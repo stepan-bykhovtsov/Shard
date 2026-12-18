@@ -582,18 +582,18 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 
 ### Строки (`stl/string/string.shard`)
 - **`library String`** (статические методы):
-  - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(RawArray<char> chars) -> string`
+  - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(List<char> chars) -> string`
   - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
   - Парсинг (однозначная неудача → `T?`): `parseInt(string s) -> int?`, `parseDouble(string s) -> double?`, `parseBool(string s) -> bool?`
-  - Объединение: `join(string separator, RawArray<string> parts) -> string`, `concat(RawArray<string> parts) -> string`
+  - Объединение: `join(string separator, List<string> parts) -> string`, `concat(List<string> parts) -> string`
   - Проверки и сравнение: `isNullOrEmpty(string? s) -> bool`, `isNullOrBlank(string? s) -> bool`, `compare(string a, string b) -> int`, `equalsIgnoreCase(string a, string b) -> bool`
 - **Методы экземпляра `string`**:
   - Размер и пустота: `length() -> int`, `isEmpty() -> bool`, `isBlank() -> bool`
-  - Символы: `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> RawArray<char>`
+  - Символы: `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> mut List<char>`
   - Поиск: `contains(string value) -> bool`, `startsWith(string prefix) -> bool`, `endsWith(string suffix) -> bool`, `indexOf(string value) -> int?`, `indexOfFrom(string value, int startIndex) -> int?`, `lastIndexOf(string value) -> int?`
   - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
   - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
-  - Разбиение: `split(string separator) -> RawArray<string>`, `splitChar(char separator) -> RawArray<string>`, `splitLines() -> RawArray<string>`
+  - Разбиение: `split(string separator) -> mut List<string>`, `splitChar(char separator) -> mut List<string>`, `splitLines() -> mut List<string>`
 
 ### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
 - `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён и текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`).

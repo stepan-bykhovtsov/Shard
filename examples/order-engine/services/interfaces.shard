@@ -1,0 +1,18 @@
+import stl/collections
+import domain
+
+interface Inventory {
+    fun available(string sku) -> int
+    mut fun restock(string sku, int quantity) -> void
+    mut fun reserve(string sku, int quantity) -> void or InventoryError
+}
+
+interface PaymentGateway {
+    fun providerName() -> string
+    mut fun charge(string orderId, int cents) -> string or PaymentError
+}
+
+interface AuditLog {
+    mut fun record(string entry) -> void
+    fun entries() -> List<string>
+}

@@ -1,0 +1,14 @@
+import domain
+
+Audited:PaymentGateway(mut PaymentGateway next) uses mut AuditLog {
+    by next
+
+    mut fun charge(string orderId, int cents) -> string or PaymentError {
+        val tx = next.charge(orderId, cents) or {
+            AuditLog.record("payment-declined:{orderId}:{cents}")
+            return error
+        }
+        AuditLog.record("payment-ok:{orderId}:{tx}")
+        return tx
+    }
+}

@@ -254,7 +254,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         return items;
     }
 
-    private string ResolveListLibraryClassName(string listKey, ISymbolTable symbols)
+    internal string ResolveListLibraryClassName(string listKey, ISymbolTable symbols)
     {
         string listShort = ModulePathHelper.ShortName(listKey);
         var listLib = symbols.Libraries.Values.FirstOrDefault(l =>
@@ -263,10 +263,13 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         return listLib is not null ? _typeMapper.GetLibraryClassName(listLib, symbols) : listShort;
     }
 
-    private string ResolveListAddMethodName(string listKey, ISymbolTable symbols)
+    internal string ResolveListAddMethodName(string listKey, ISymbolTable symbols) =>
+        ResolveListMethodName(listKey, "add", symbols);
+
+    internal string ResolveListMethodName(string listKey, string methodName, ISymbolTable symbols)
     {
-        var addMethod = symbols.FindMethod(listKey, "add");
-        return addMethod is not null ? _typeMapper.GetEmittedMethodNameOrEscaped(addMethod, symbols) : "add";
+        var method = symbols.FindMethod(listKey, methodName);
+        return method is not null ? _typeMapper.GetEmittedMethodNameOrEscaped(method, symbols) : methodName;
     }
 
     internal string EmitAnonImpl(

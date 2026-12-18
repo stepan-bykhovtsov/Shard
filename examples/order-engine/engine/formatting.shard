@@ -1,0 +1,30 @@
+import stl/collections
+import domain
+
+fun receiptDisplay() -> Display<OrderReceipt> = Display<OrderReceipt> {
+    fun display(OrderReceipt r) -> string =
+        "[{r.orderId}] total={MoneyFmt::formatCents(r.totalCents, "USD")} tx={r.transactionId} ts={r.createdAt}"
+}
+
+fun formatOrderError(OrderError err) -> string {
+    if (err is OrderError.InvalidInput) {
+        val cause = err.cause
+        if (cause is ParseError.EmptyInput) return "INVALID_INPUT: empty order line"
+        if (cause is ParseError.BadFormat) return "INVALID_INPUT: bad format '{cause.raw}'"
+        if (cause is ParseError.InvalidQuantity) return "INVALID_INPUT: bad qty '{cause.rawQty}' for {cause.sku}"
+        if (cause is ParseError.InvalidPrice) return "INVALID_INPUT: bad price '{cause.rawPrice}' for {cause.sku}"
+    }
+    if (err is OrderError.OutOfStock) {
+        val cause = err.cause
+        if (cause is InventoryError.UnknownSku) return "OUT_OF_STOCK: unknown SKU {cause.sku}"
+        if (cause is InventoryError.InsufficientStock) {
+            return "OUT_OF_STOCK: {cause.sku} requested {cause.requested}, available {cause.available}"
+        }
+    }
+    if (err is OrderError.PaymentFailed) {
+        val cause = err.cause
+        if (cause is PaymentError.ZeroOrNegativeAmount) return "PAYMENT_FAILED: non-positive amount {cause.cents}"
+        if (cause is PaymentError.Declined) return "PAYMENT_FAILED: {cause.reason}"
+    }
+    return "ORDER_ERROR: unknown"
+}

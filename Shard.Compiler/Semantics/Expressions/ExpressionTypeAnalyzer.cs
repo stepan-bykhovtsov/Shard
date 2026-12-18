@@ -121,6 +121,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     {
         if (scope.LookupTypeParam(typeName) is { Constraint: { } constraintRef })
             return (symbols.ResolveTypeRefName(constraintRef), ShardType.FromTypeRef(constraintRef, symbols));
+        if (symbols.IsRawArrayName(typeName) && symbols.FindBuiltinInterfaceKey("RawArray") is { } rawKey)
+            return (rawKey, targetType);
         return (typeName, targetType);
     }
 

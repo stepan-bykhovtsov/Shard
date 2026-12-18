@@ -1,4 +1,5 @@
 using Shard.Compiler.Ast;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Compiler.Semantics.Types;
 
@@ -10,11 +11,21 @@ internal static class StringBuiltins
     private static readonly TypeRef CharType = Type("char");
     private static readonly TypeRef CharNullableType = Type("char", isNullable: true);
     private static readonly TypeRef StringType = Type("string");
-    private static readonly TypeRef ListCharType = RawArrayOf(CharType);
-    private static readonly TypeRef ListStringType = RawArrayOf(StringType);
 
-    public static readonly IReadOnlyDictionary<string, FunctionDecl> InstanceMethods =
-        new Dictionary<string, FunctionDecl>
+    private static readonly IReadOnlyDictionary<string, FunctionDecl> RootInstanceMethods = BuildMethods(listNamespace: null);
+    private static readonly IReadOnlyDictionary<string, FunctionDecl> StlInstanceMethods = BuildMethods(listNamespace: "stl/collections");
+
+    public static IReadOnlyDictionary<string, FunctionDecl> GetInstanceMethods(ISymbolTable symbols) =>
+        symbols.FindBuiltinInterfaceKey("List") == "stl/collections#List"
+            ? StlInstanceMethods
+            : RootInstanceMethods;
+
+    private static IReadOnlyDictionary<string, FunctionDecl> BuildMethods(string? listNamespace)
+    {
+        var listCharType = ListOf(CharType, listNamespace);
+        var listStringType = ListOf(StringType, listNamespace);
+
+        return new Dictionary<string, FunctionDecl>
         {
             ["length"] = Method("length", IntType),
             ["isEmpty"] = Method("isEmpty", BoolType),
@@ -22,7 +33,7 @@ internal static class StringBuiltins
 
             ["charAt"] = Method("charAt", CharType, Param("index", IntType)),
             ["charAtOrNull"] = Method("charAtOrNull", CharNullableType, Param("index", IntType)),
-            ["toChars"] = Method("toChars", ListCharType),
+            ["toChars"] = Method("toChars", listCharType),
 
             ["contains"] = Method("contains", BoolType, Param("value", StringType)),
             ["startsWith"] = Method("startsWith", BoolType, Param("prefix", StringType)),
@@ -45,16 +56,17 @@ internal static class StringBuiltins
             ["remove"] = Method("remove", StringType, Param("startIndex", IntType), Param("count", IntType)),
             ["insert"] = Method("insert", StringType, Param("startIndex", IntType), Param("value", StringType)),
 
-            ["split"] = Method("split", ListStringType, Param("separator", StringType)),
-            ["splitChar"] = Method("splitChar", ListStringType, Param("separator", CharType)),
-            ["splitLines"] = Method("splitLines", ListStringType),
+            ["split"] = Method("split", listStringType, Param("separator", StringType)),
+            ["splitChar"] = Method("splitChar", listStringType, Param("separator", CharType)),
+            ["splitLines"] = Method("splitLines", listStringType),
         };
+    }
 
     private static TypeRef Type(string name, bool isNullable = false) =>
         new(name, [], IsNullable: isNullable);
 
-    private static TypeRef RawArrayOf(TypeRef elementType) =>
-        new("RawArray", [new TypeRefArg(elementType)]);
+    private static TypeRef ListOf(TypeRef elementType, string? listNamespace) =>
+        new("List", [new TypeRefArg(elementType)], IsMutable: true, Namespace: listNamespace);
 
     private static Parameter Param(string name, TypeRef type) =>
         new(type, name);

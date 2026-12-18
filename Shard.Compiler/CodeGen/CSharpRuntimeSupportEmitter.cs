@@ -190,6 +190,15 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   foreach (var item in items)
                                       add(list, item);
                                   return list;
+                              }
+
+                              public static T[] __ListToArray<TList, T>(TList list, global::System.Func<TList, int> size, global::System.Func<TList, int, T> get)
+                              {
+                                  int n = size(list);
+                                  var arr = new T[n];
+                                  for (int i = 0; i < n; i++)
+                                      arr[i] = get(list, i);
+                                  return arr;
                               }{{compilerHelpers}}
                           }
 

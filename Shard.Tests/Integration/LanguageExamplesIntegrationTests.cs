@@ -900,14 +900,14 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void UserStringSnippet_WithRawArray_CompileAndRun()
+    public void UserStringSnippet_WithList_CompileAndRun()
     {
         const string source = """
             fun main(System sys) {
                 use sys.console
                 val n = String::parseInt("42") ?: 0
                 val text = String::fromInt(n)
-                mut val parts = RawArray::filled(2, "a")
+                mut val parts = ["a", "a"]
                 parts.set(1, "b")
                 val joined = String::join(", ", parts)
                 Console.writeLine(text)
@@ -1592,5 +1592,55 @@ public sealed class LanguageExamplesIntegrationTests
         Assert.Contains(warnings, m => m.Contains("shadowed") && m.Contains("shadowed(int)"));
         Assert.Contains(warnings, m => m.Contains("shadowed") && m.Contains("m(int)"));
         Assert.DoesNotContain(warnings, m => m.Contains("f(List<int>)"));
+    }
+
+    [Fact]
+    public void StringListMethods_InMultiFileProject_And_AnonImplReturnInsideTest_Work()
+    {
+        string projectOutput = ShardTestHarness.CompileAndRunProject(
+        [
+            new("main.shard", """
+                import stl/system
+                import stl/collections
+                import stl/string
+
+                fun main(System sys) {
+                    use sys.console
+                    val parts = "a|b|c".splitChar('|')
+                    val chars = "xy".toChars()
+                    val rebuilt = String::fromChars(chars)
+                    val joined = String::join(", ", parts)
+                    Console.writeLine("{parts.size()}:{rebuilt}:{joined}")
+                }
+                """)
+        ]);
+        Assert.Equal("3:xy:a, b, c\n", projectOutput);
+
+        const string testSource = """
+            interface Worker {
+                mut fun run(int x) -> string
+            }
+
+            fun invokeWorker(int x) with mut Worker -> string = Worker.run(x)
+
+            test "AnonImpl inside test" {
+                test "allows return statement inside method body" {
+                    use Worker {
+                        inner var int calls = 0
+                        mut fun run(int x) -> string {
+                            calls++
+                            return "call-{calls}-{x}"
+                        }
+                    }
+
+                    val res = invokeWorker(42)
+                    if (res != "call-1-42") panic("unexpected: {res}")
+                }
+            }
+            """;
+
+        var (exitCode, testOutput) = ShardTestHarness.CompileAndRunTests(testSource);
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 passed, 0 failed", testOutput);
     }
 }

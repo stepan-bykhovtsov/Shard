@@ -7,6 +7,8 @@
 | Раздел | Описание |
 |---|---|
 | [Центр документации](docs/README.md) | Общий индекс документации языка и кодовой базы |
+| [Учебные пособия (`shard-v0.2`)](docs/guides/README.md) | Три книги: [Введение для C#/Java/Kotlin](docs/guides/intro/README.md), [Шпаргалка и идиомы](docs/guides/cheatsheet/README.md), [Полный учебник](docs/guides/book/README.md) + [паспорт `shard-v0.2`](docs/guides/checkpoint-v0.2.md) |
+| [Сквозной проект `OrderEngine`](examples/order-engine/main.shard) | Многомодульное приложение и набор тестов `*.tests.shard` по канонам `shard-v0.2` |
 | [Справочник языка Shard](docs/language/reference.md) | Полная спецификация синтаксиса, типов, capabilities, ошибок, модулей и `test` |
 | [Стандартные capabilities](docs/language/standard-capabilities.md) | Системные эффекты (`System`, `Console`, `Clock`, `Random`, `TestRunner`) и ambient-политики (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`) |
 | [Архитектура кодовой базы](CODE_DOCS.md) | Карта модулей компилятора, CLI, STL, тестов и IntelliJ-плагина (`docs/architecture/`) |

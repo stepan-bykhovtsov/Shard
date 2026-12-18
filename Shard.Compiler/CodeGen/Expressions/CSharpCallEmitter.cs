@@ -315,7 +315,7 @@ internal sealed class CSharpCallEmitter(
     {
         string? targetType = typeInferrer.InferType(ma.Target, scope, symbols);
         if (targetType == "string")
-            return stringEmitter.EmitInstanceCall(targetCs, ma.MemberName, args);
+            return stringEmitter.EmitInstanceCall(targetCs, ma.MemberName, args, symbols, exprEmitter);
 
         if (targetType is not null && symbols.IsRawArrayName(targetType))
             return EmitRawArrayCall(ma.Target, targetCs, ma.MemberName, rawArgs, args, symbols);
@@ -461,7 +461,7 @@ internal sealed class CSharpCallEmitter(
         string? targetResolved = ResolveStaticTargetSymbol(sa, symbols);
 
         if (targetResolved is not null && symbols.IsStringLibraryName(targetResolved))
-            return stringEmitter.EmitStaticCall(sa.MemberName, args);
+            return stringEmitter.EmitStaticCall(sa.MemberName, args, symbols, exprEmitter);
 
         if (targetResolved is not null && (symbols.IsRawArrayName(targetResolved) || symbols.IsRawArraysName(targetResolved)))
             return EmitRawArrayLibraryCall(sa.MemberName, ResolveStaticTypeArg(sa, symbols), args, symbols);
@@ -491,7 +491,7 @@ internal sealed class CSharpCallEmitter(
         ISymbolTable symbols)
     {
         if (symbols.IsStringLibraryName(usedLibKey))
-            return stringEmitter.EmitStaticCall(methodName, args);
+            return stringEmitter.EmitStaticCall(methodName, args, symbols, exprEmitter);
 
         if (symbols.IsRawArrayName(usedLibKey) || symbols.IsRawArraysName(usedLibKey))
         {
