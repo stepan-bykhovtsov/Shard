@@ -146,11 +146,7 @@ private fun scanWhitespace(
         if (isLineBreak(buffer[pos])) hasLineBreak = true
         pos++
     }
-    val nextState = when {
-        hasLineBreak -> state.resetImportState()
-        state.inImportPath -> state.resetImportState()
-        else -> state
-    }
+    val nextState = if (hasLineBreak || state.inImportPath) state.resetImportState() else state
     return ScanResult(TokenType.WHITE_SPACE, pos, nextState)
 }
 
@@ -172,10 +168,8 @@ private fun scanCharLiteral(
         if (pos >= endOffset || isLineBreak(buffer[pos])) {
             return ScanResult(TokenType.BAD_CHARACTER, pos, state)
         }
-        pos++
-    } else {
-        pos++
     }
+    pos++
     if (pos < endOffset && buffer[pos] == '\'') {
         return ScanResult(ShardTokenTypes.CHAR_LITERAL, pos + 1, state)
     }
