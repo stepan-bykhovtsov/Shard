@@ -1,10 +1,31 @@
 # Язык Shard — справочник возможностей и синтаксиса
 
+> [Главная](../../README.md) · [Центр документации](../README.md) · [Стандартные capabilities](standard-capabilities.md) · [Архитектура](../../CODE_DOCS.md)
+
 Документ описывает актуальные конструкции языка Shard, поддерживаемые компилятором: **формат синтаксиса** и практические примеры для каждой возможности.
 
 > Примечание о статусе компиляции:
 > - **Полный цикл** — конструкция проходит лексинг, парсинг, семантический анализ и генерацию исполняемого C#-кода.
-> - **AST / Семантика** — конструкция разбирается парсером (и при наличии правил проверяется семантическим анализатором), но генерация C# для неё ещё не реализована (раздел 10).
+> - **AST / Семантика** — конструкция разбирается парсером (и при наличии правил проверяется семантическим анализатором), но генерация C# для неё ещё не реализована ([раздел 16](#16-конструкции-на-этапе-парсинга--семантики-ast--семантика)).
+
+## Содержание
+
+1. [Базовые типы, комментарии, переменные, символы и строки](#1-базовые-типы-комментарии-переменные-символы-и-строки)
+2. [Null-безопасность и smart-casts (`T?`, `?:`, `is [not] null`)](#2-null-безопасность-и-smart-casts-t--is-not-null)
+3. [Функции, перегрузки и вывод типовых параметров](#3-функции-перегрузки-и-вывод-типовых-параметров)
+4. [Функциональные типы и лямбда-выражения](#4-функциональные-типы-и-лямбда-выражения)
+5. [Интерфейсы и композиция интерфейсов](#5-интерфейсы-и-композиция-интерфейсов)
+6. [Именованные реализации и делегирование (`Impl:Interface`, `uses`, `by`)](#6-именованные-реализации-и-делегирование-implinterface-uses-by)
+7. [Система capabilities (`use`, `revoke`, `with`)](#7-система-capabilities-контейнер-зависимостей-use-revoke-with)
+8. [Типы данных (`data`), библиотеки (`library`) и дженерики (`<T>`)](#8-типы-данных-data-библиотеки-library-и-дженерики-t)
+9. [Приведение и проверка типов (`as`, `is`, `is not`)](#9-приведение-и-проверка-типов-as-is-is-not)
+10. [Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)](#10-система-ошибок-t-error-t-or-e-or-panic)
+11. [Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)](#11-управляющие-конструкции-if-while-for-return-break-continue)
+12. [Пространства имён, модули и `import`](#12-пространства-имён-папка-как-namespace-модули-и-import)
+13. [Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)](#13-стандартная-библиотека-shardclistlshard)
+14. [Локальные функции](#14-локальные-функции)
+15. [Встроенная конструкция `test`](#15-встроенная-конструкция-test)
+16. [Конструкции на этапе парсинга / семантики (AST / Семантика)](#16-конструкции-на-этапе-парсинга--семантики-ast--семантика)
 
 ---
 
@@ -56,7 +77,7 @@ fun nullableDemo(string? maybeText) -> string {
 
 ---
 
-## 1a. Null-безопасность и smart-casts (`T?`, `?:`, `is [not] null`)
+## 2. Null-безопасность и smart-casts (`T?`, `?:`, `is [not] null`)
 
 ### Синтаксис
 ```shard
@@ -85,7 +106,7 @@ fun requirePort(int? port) -> int = port ?: panic("port is required")
 
 ---
 
-## 2. Функции
+## 3. Функции, перегрузки и вывод типовых параметров
 
 ### Синтаксис
 ```shard
@@ -124,7 +145,7 @@ fun main(System sys) -> void {
 
 ---
 
-## 2a. Функциональные типы и лямбда-выражения
+## 4. Функциональные типы и лямбда-выражения
 
 ### Синтаксис
 ```shard
@@ -164,7 +185,7 @@ fun lambdaDemo(System sys) -> void {
 
 ---
 
-## 3. Интерфейсы и композиция интерфейсов
+## 5. Интерфейсы и композиция интерфейсов
 
 ### Синтаксис
 ```shard
@@ -198,7 +219,7 @@ interface CounterConfig {
 
 ---
 
-## 4. Именованные реализации и делегирование (`Impl:Interface`, `uses`, `by`)
+## 6. Именованные реализации и делегирование (`Impl:Interface`, `uses`, `by`)
 
 ### Синтаксис
 ```shard
@@ -239,7 +260,7 @@ Mixed:Console(ConsoleInput input, ConsoleOutput output) {
 
 ---
 
-## 5. Система capabilities (контейнер зависимостей): `use`, `revoke`, `with`
+## 7. Система capabilities (контейнер зависимостей): `use`, `revoke`, `with`
 
 ### Синтаксис
 ```shard
@@ -248,10 +269,10 @@ use <выражениеРеализации>
 use <Интерфейс>[<АргументыТипа>] { <членыАнонимнойРеализации> }
 revoke <Интерфейс>[<АргументыТипа>]
 ```
-- Анонимная реализация `<Интерфейс> { ... }` (в т.ч. generic `<Интерфейс><T> { ... }`) является полноценным выражением, возвращающим свежий `mut`-экземпляр интерфейса с захватом внешних локальных переменных, полей, типовых параметров и активных capabilities (например `fun iterator() -> mut Iterator<T> = Iterator<T> { ... }`).
+- Анонимная реализация `<Интерфейс> { ... }` (в т. ч. generic `<Интерфейс><T> { ... }`) является полноценным выражением, возвращающим свежий `mut`-экземпляр интерфейса с захватом внешних локальных переменных, полей, типовых параметров и активных capabilities (например `fun iterator() -> mut Iterator<T> = Iterator<T> { ... }`).
 - `use` регистрирует переданный экземпляр реализации по ключу её интерфейса, включая параметры типа (`Eq<string>`, `Eq<int>`), либо заменяет существующую с тем же ключом. Если передан `mut`-экземпляр (включая свежий конструктор или `Interface { ... }` / `use Interface { ... }`), capability регистрируется как `mut` и удовлетворяет как `with mut Cap`, так и `with Cap`; read-only экземпляр удовлетворяет только `with Cap`.
 - `revoke` удаляет capability из контейнера в текущем блоке (поддерживаются типизированные ключи вроде `revoke Eq<int>`; нельзя отозвать часть композитного интерфейса отдельно — нужно отзывать сам композит).
-- **Равенство и идентичность (`==`/`!=` и `===`/`!==`):** `a == b` (когда ни один из операндов не `null`) транслируется в `Eq<T>.eq(a, b)` из активного контекста (`Eq<T>` предзагружен как ambient default для примитивов, `data` и `error`, а для `interface`/`Impl` требует явного `use`/`with Eq<...>`). Для сравнения ссылок на идентичность без `Eq<T>` используются `===` и `!==` (запрещены для примитивов значения). Подробнее — в [standard-capabilities.md](file:///c:/Code/Personal/Shard/docs/standard-capabilities.md).
+- **Равенство и идентичность (`==`/`!=` и `===`/`!==`):** `a == b` (когда ни один из операндов не `null`) транслируется в `Eq<T>.eq(a, b)` из активного контекста (`Eq<T>` предзагружен как ambient default для примитивов, `data` и `error`, а для `interface`/`Impl` требует явного `use`/`with Eq<...>`). Для сравнения ссылок на идентичность без `Eq<T>` используются `===` и `!==` (запрещены для примитивов значения). Подробнее — в [standard-capabilities.md](standard-capabilities.md).
 - Любые изменения `use` / `revoke` ограничены лексическим блоком `{ ... }`.
 
 ### Примеры
@@ -279,7 +300,7 @@ fun main(System sys) -> void {
 
 ---
 
-## 6. Типы данных (`data`), библиотеки (`library`) и дженерики (`<T>`)
+## 8. Типы данных (`data`), библиотеки (`library`) и дженерики (`<T>`)
 
 ### Data-классы и инициализация `Type::{ ... }`
 ```shard
@@ -321,7 +342,8 @@ library <Имя>[: <ИмяИф>] {
 }
 
 // Вызов статического метода библиотеки:
-<ИмяБиблиотеки>[::<ИмяИф>] ... // точнее: <Имя>::<метод> или <Имя>:<ИмяИф>::<метод>
+<Имя>::<метод>[<АргументыТипа>](...)
+<Имя>:<ИмяИф>::<метод>[<АргументыТипа>](...)
 select <Имя>:<ИмяИф>              // выбор реализации в лексическом блоке
 <ИмяИф>::<метод>[<АргументыТипа>](...)
 ```
@@ -362,7 +384,7 @@ fun calc() -> int {
 
 ---
 
-## 7. Приведение и проверка типов (`as`, `is`, `is not`)
+## 9. Приведение и проверка типов (`as`, `is`, `is not`)
 
 ### Синтаксис
 ```shard
@@ -386,7 +408,7 @@ fun upcastExample(System sys) -> void {
 
 ---
 
-## 7a. Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)
+## 10. Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)
 
 Shard разделяет сбои строго на три категории:
 
@@ -465,7 +487,7 @@ fun readPort(string path) -> int or ReadPortError {
 
 ---
 
-## 8. Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)
+## 11. Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)
 
 ### Синтаксис
 ```shard
@@ -500,54 +522,7 @@ fun countChars(string s) -> int {
 
 ---
 
-## 9. Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)
-
-Стандартная библиотека организована в пространстве имён `stl/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import stl/*`, `import stl/system/*` или `import stl/collections/list as stdlist`).
-
-### Система и утилиты (`stl/system/`, `stl/util/`)
-- `Clock` (`fun now() -> int`)
-- `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
-- `System` (`Console console`, `Clock clock`)
-- `Random` (`mut fun nextIntBetween(int from, int to) -> int`), `Seeded:Random(int seed)`, `Clocked:Random uses Clock`
-
-В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
-
-### Операторы индексации (`target[key]`)
-- **Чтение `target[key]`:** поддерживается для `RawArray<T>` и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
-- **Запись и составное присваивание (`target[key] = val`, `+=`, `-=`, `++`, `--`):** поддерживаются для `mut RawArray<T>` и любых `mut`-объектов с 2-аргументным методом `mut fun set(K, V)` (для `+=`, `-=`, `++`, `--` требуется также `get`). Цель и индекс вычисляются ровно один раз; для `+=`/`-=`/`++`/`--` над nullable результатом `get` (например `T?`) выполняется unwrap с `panic("unexpected null")` при `null`.
-
-### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
-- **Массивы (`stl/collections/array.shard`):**
-  - `interface RawArray<T>`: `length() -> int`, `get(int index) -> T`, `mut fun set(int index, T value) -> void`
-  - `library RawArray`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
-  - Поддерживаются литералы массивов `[1, 2, 3]` (тип `mut RawArray<T>`, а `[]` выводится из ожидаемого типа).
-- **Базовые интерфейсы (`stl/collections/collections.shard`):**
-  - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size()`, `isEmpty() -> bool`)
-  - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`)
-  - `Indexed<T, K>` (`get(K index) -> T`, `getOrNull(K index) -> T?`)
-  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`stl/reflection/compiler.shard`, см. [standard-capabilities.md](file:///c:/Code/Personal/Shard/docs/standard-capabilities.md))
-- **Списки (`stl/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
-  - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`), реализация `Array<T>:List<T>` и `library List` (`empty<T>() -> mut List<T>`, `of<T>(RawArray<T> items) -> mut List<T>`)
-  - `Set<T>` / `library Set` (`empty<T>()`) и `Map<K, V>` / `library Map` (`empty<K, V>()`)
-
-### Строки (`stl/string/string.shard`)
-- **`library String`** (статические методы):
-  - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(RawArray<char> chars) -> string`
-  - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
-  - Парсинг (однозначная неудача → `T?`): `parseInt(string s) -> int?`, `parseDouble(string s) -> double?`, `parseBool(string s) -> bool?`
-  - Объединение: `join(string separator, RawArray<string> parts) -> string`, `concat(RawArray<string> parts) -> string`
-  - Проверки и сравнение: `isNullOrEmpty(string? s) -> bool`, `isNullOrBlank(string? s) -> bool`, `compare(string a, string b) -> int`, `equalsIgnoreCase(string a, string b) -> bool`
-- **Методы экземпляра `string`**:
-  - Размер и пустота: `length() -> int`, `isEmpty() -> bool`, `isBlank() -> bool`
-  - Символы: `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> RawArray<char>`
-  - Поиск: `contains(string value) -> bool`, `startsWith(string prefix) -> bool`, `endsWith(string suffix) -> bool`, `indexOf(string value) -> int?`, `indexOfFrom(string value, int startIndex) -> int?`, `lastIndexOf(string value) -> int?`
-  - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
-  - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
-  - Разбиение: `split(string separator) -> RawArray<string>`, `splitChar(char separator) -> RawArray<string>`, `splitLines() -> RawArray<string>`
-
----
-
-## 9a. Пространства имён (папка как namespace), модули и `import`
+## 12. Пространства имён (папка как namespace), модули и `import`
 
 Физический относительный путь файла от корня проекта задаёт его `namespace`: файлы в корне проекта находятся в корневом namespace (`""`), а файл `stl/collections/list.shard` принадлежит namespace `stl/collections` (и модулю файла `stl/collections/list`).
 
@@ -576,16 +551,59 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 
 ---
 
-## 10. Конструкции на этапе парсинга / семантики (AST / Семантика)
+## 13. Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)
 
-Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
+Стандартная библиотека организована в пространстве имён `stl/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import stl/*`, `import stl/system/*` или `import stl/collections/list as stdlist`).
 
-- **Целочисленные generic-аргументы (`ArrayOf<5, int>`)**
-- **Инструкция-заглушка `...` (`PlaceholderStmt`)**
+### Система и утилиты (`stl/system/`, `stl/util/`)
+- `Clock` (`fun now() -> int`)
+- `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
+- `System` (`Console console`, `Clock clock`)
+- `Random` (`mut fun nextIntBetween(int from, int to) -> int`), `Seeded:Random(int seed)`, `Clocked:Random uses Clock`
+
+В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
+
+### Операторы индексации (`target[key]`)
+- **Чтение `target[key]`:** поддерживается для `RawArray<T>` и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
+- **Запись и составное присваивание (`target[key] = val`, `+=`, `-=`, `++`, `--`):** поддерживаются для `mut RawArray<T>` и любых `mut`-объектов с 2-аргументным методом `mut fun set(K, V)` (для `+=`, `-=`, `++`, `--` требуется также `get`). Цель и индекс вычисляются ровно один раз; для `+=`/`-=`/`++`/`--` над nullable результатом `get` (например `T?`) выполняется unwrap с `panic("unexpected null")` при `null`.
+
+### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
+- **Массивы (`stl/collections/array.shard`):**
+  - `interface RawArray<T>`: `length() -> int`, `get(int index) -> T`, `mut fun set(int index, T value) -> void`
+  - `library RawArray`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
+  - Поддерживаются литералы массивов `[1, 2, 3]` (тип `mut RawArray<T>`, а `[]` выводится из ожидаемого типа).
+- **Базовые интерфейсы (`stl/collections/collections.shard`):**
+  - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size()`, `isEmpty() -> bool`)
+  - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`)
+  - `Indexed<T, K>` (`get(K index) -> T`, `getOrNull(K index) -> T?`)
+  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`stl/reflection/compiler.shard`, см. [standard-capabilities.md](standard-capabilities.md)).
+- **Списки (`stl/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
+  - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`), реализация `Array<T>:List<T>` и `library List` (`empty<T>() -> mut List<T>`, `of<T>(RawArray<T> items) -> mut List<T>`)
+  - `Set<T>` / `Hash<T>:Set<T>` / `library Set` (`empty<T>()`) и `Map<K, V>` / `HashMap<K, V>:Map<K, V>` / `library Map` (`empty<K, V>()`)
+
+### Строки (`stl/string/string.shard`)
+- **`library String`** (статические методы):
+  - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(RawArray<char> chars) -> string`
+  - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
+  - Парсинг (однозначная неудача → `T?`): `parseInt(string s) -> int?`, `parseDouble(string s) -> double?`, `parseBool(string s) -> bool?`
+  - Объединение: `join(string separator, RawArray<string> parts) -> string`, `concat(RawArray<string> parts) -> string`
+  - Проверки и сравнение: `isNullOrEmpty(string? s) -> bool`, `isNullOrBlank(string? s) -> bool`, `compare(string a, string b) -> int`, `equalsIgnoreCase(string a, string b) -> bool`
+- **Методы экземпляра `string`**:
+  - Размер и пустота: `length() -> int`, `isEmpty() -> bool`, `isBlank() -> bool`
+  - Символы: `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> RawArray<char>`
+  - Поиск: `contains(string value) -> bool`, `startsWith(string prefix) -> bool`, `endsWith(string suffix) -> bool`, `indexOf(string value) -> int?`, `indexOfFrom(string value, int startIndex) -> int?`, `lastIndexOf(string value) -> int?`
+  - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
+  - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
+  - Разбиение: `split(string separator) -> RawArray<string>`, `splitChar(char separator) -> RawArray<string>`, `splitLines() -> RawArray<string>`
+
+### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
+- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён и текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`).
+- `TestRunner` (`stl/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
+- `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`stl/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
 
 ---
 
-## 11. Локальные функции
+## 14. Локальные функции
 
 Внутри любого блока кода (функции, метода, лямбды, `test`) можно объявлять локальные функции тем же синтаксисом, что и функции верхнего уровня (блочное тело `{ ... }` или тело-выражение `= expr`, дженерики `<T>`, `with`-capabilities):
 
@@ -612,7 +630,7 @@ fun main(System sys) {
 
 ---
 
-## 12. Встроенная конструкция `test`
+## 15. Встроенная конструкция `test`
 
 Ключевое слово `test` создаёт узел дерева тестов. `test` разрешён **только** на верхнем уровне файла или внутри другого `test` (объявление `test` внутри `fun`, методов `Impl`/`library` и лямбд запрещено).
 
@@ -639,3 +657,11 @@ test on(List::of([1, 2, 3]))
 - В обычном режиме запуска (`dotnet run --project Shard.Cli -- main.shard`) `test`-узлы проходят полную проверку типов, но код для них не генерируется и `*.test.shard` не загружаются.
 - В тестовом режиме (`dotnet run --project Shard.Cli -- --test [path]`) загружаются в том числе `*.test.shard`, `Main` запускает все `test` верхнего уровня с активным `TestRunner`, строит динамическое дерево результатов в консоли (падение ассерта или `panic` одного узла изолировано и не прерывает соседние), печатает отчёт и возвращает код выхода `0` или `1`.
 
+---
+
+## 16. Конструкции на этапе парсинга / семантики (AST / Семантика)
+
+Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
+
+- **Целочисленные generic-аргументы (`ArrayOf<5, int>`)**
+- **Инструкция-заглушка `...` (`PlaceholderStmt`)**
