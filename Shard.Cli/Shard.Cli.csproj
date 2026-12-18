@@ -12,9 +12,6 @@
     </ItemGroup>
 
     <ItemGroup>
-      <None Update="huge_sample.shard1">
-        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      </None>
       <None Update="main.shard">
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       </None>
