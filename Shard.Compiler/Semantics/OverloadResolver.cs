@@ -41,6 +41,15 @@ internal static class OverloadResolver
         return MatchesInterfaceContract(implMethod, ifaceMethod, ifaceMap, symbols);
     }
 
+    public static bool MatchesInterfaceContractForOptionalTarget(
+        FunctionDecl implMethod,
+        FunctionDecl ifaceMethod,
+        ShardType? ifaceTarget,
+        ISymbolTable symbols) =>
+        ifaceTarget is not null
+            ? MatchesInterfaceContractForTarget(implMethod, ifaceMethod, ifaceTarget, symbols)
+            : MatchesInterfaceContract(implMethod, ifaceMethod, null, symbols);
+
     public static bool MatchesInterfaceContract(
         FunctionDecl implMethod,
         FunctionDecl ifaceMethod,
@@ -111,57 +120,24 @@ internal static class OverloadResolver
         if (argumentCount != candidate.Parameters.Count)
             return null;
 
-        var typeMap = baseTypeMap is not null
-            ? new Dictionary<string, ShardType>(baseTypeMap)
-            : new Dictionary<string, ShardType>();
-        List<ShardType>? recordedTypeArgs = null;
-
-        if (candidate.TypeParams is { Count: > 0 } tp)
-        {
-            var tpSet = tp.Select(t => t.Name).ToHashSet();
-            if (explicitTypeArgs is not null)
-            {
-                if (explicitTypeArgs.Count != tp.Count)
-                    return null;
-
-                for (int i = 0; i < tp.Count; i++)
-                    typeMap[tp[i].Name] = explicitTypeArgs[i];
-
-                if (!ValidateConstraintsWithBaseMap(tp, explicitTypeArgs, typeMap, symbols, scope))
-                    return null;
-
-                recordedTypeArgs = [.. explicitTypeArgs];
-            }
-            else
-            {
-                var inferred = new Dictionary<string, ShardType>(typeMap);
-                int count = Math.Min(candidate.Parameters.Count, argTypes.Count);
-                for (int i = 0; i < count; i++)
-                    GenericTypeSubstitution.MatchTypeRef(candidate.Parameters[i].Type, argTypes[i], tpSet, inferred);
-
-                GenericTypeSubstitution.InferTypeArgsFromConstraints(tp, tpSet, inferred, symbols, scope);
-
-                if (tp.Any(p => !inferred.ContainsKey(p.Name)))
-                    return null;
-
-                recordedTypeArgs = tp.Select(p => inferred[p.Name]).ToList();
-                if (!ValidateConstraintsWithBaseMap(tp, recordedTypeArgs, inferred, symbols, scope))
-                    return null;
-
-                typeMap = inferred;
-            }
-        }
-        else if (explicitTypeArgs is { Count: > 0 })
+        if (!TryBuildCandidateTypeMap(
+                candidate.TypeParams,
+                explicitTypeArgs,
+                candidate.Parameters,
+                argTypes,
+                baseTypeMap,
+                allowPartialDeferred: false,
+                scope,
+                symbols,
+                out var typeMap,
+                out var recordedTypeArgs))
         {
             return null;
         }
 
         for (int i = 0; i < candidate.Parameters.Count; i++)
         {
-            var expectedType = ShardType.FromTypeRef(candidate.Parameters[i].Type, symbols);
-            if (typeMap.Count > 0)
-                expectedType = GenericTypeSubstitution.Substitute(expectedType, typeMap);
-
+            var expectedType = SubstituteParameterType(candidate.Parameters[i].Type, typeMap, symbols);
             if (!TypeCompatibility.IsAssignable(argTypes[i], expectedType, symbols))
                 return null;
         }
@@ -198,44 +174,24 @@ internal static class OverloadResolver
         if (arguments.Count != candidate.Parameters.Count)
             return false;
 
-        var typeMap = baseTypeMap is not null
-            ? new Dictionary<string, ShardType>(baseTypeMap)
-            : new Dictionary<string, ShardType>();
-        var tp = candidate.TypeParams;
-
-        if (tp is { Count: > 0 })
-        {
-            var tpSet = tp.Select(t => t.Name).ToHashSet();
-            if (explicitTypeArgs is not null)
-            {
-                if (explicitTypeArgs.Count != tp.Count)
-                    return false;
-                for (int i = 0; i < tp.Count; i++)
-                    typeMap[tp[i].Name] = explicitTypeArgs[i];
-                if (!ValidateConstraintsWithBaseMap(tp, explicitTypeArgs, typeMap, symbols, scope))
-                    return false;
-            }
-            else
-            {
-                for (int i = 0; i < arguments.Count; i++)
-                {
-                    if (eagerArgTypes[i] is { } argType)
-                        GenericTypeSubstitution.MatchTypeRef(candidate.Parameters[i].Type, argType, tpSet, typeMap);
-                }
-                GenericTypeSubstitution.InferTypeArgsFromConstraints(tp, tpSet, typeMap, symbols, scope);
-            }
-        }
-        else if (explicitTypeArgs is { Count: > 0 })
+        if (!TryBuildCandidateTypeMap(
+                candidate.TypeParams,
+                explicitTypeArgs,
+                candidate.Parameters,
+                eagerArgTypes,
+                baseTypeMap,
+                allowPartialDeferred: true,
+                scope,
+                symbols,
+                out var typeMap,
+                out _))
         {
             return false;
         }
 
         for (int i = 0; i < arguments.Count; i++)
         {
-            var expectedType = ShardType.FromTypeRef(candidate.Parameters[i].Type, symbols);
-            if (typeMap.Count > 0)
-                expectedType = GenericTypeSubstitution.Substitute(expectedType, typeMap);
-
+            var expectedType = SubstituteParameterType(candidate.Parameters[i].Type, typeMap, symbols);
             if (eagerArgTypes[i] is { } argType)
             {
                 if (!TypeCompatibility.IsAssignable(argType, expectedType, symbols))
@@ -243,27 +199,85 @@ internal static class OverloadResolver
                 continue;
             }
 
-            if (arguments[i] is LambdaExpr lambda)
-            {
-                if (expectedType.AsNonNullable() is not ShardType.FunctionType fnType
-                    || fnType.ParamTypes.Count != lambda.Parameters.Count)
-                {
-                    return false;
-                }
-            }
-            else if (arguments[i] is ArrayLiteralExpr { Elements.Count: 0 })
-            {
-                if (expectedType.AsNonNullable() is not ShardType.NamedType { Name: var arrName, TypeArgs: [var elemType] }
-                    || !symbols.IsRawArrayName(arrName)
-                    || elemType is ShardType.UnknownType)
-                {
-                    return false;
-                }
-            }
+            if (!IsDeferredArgCompatible(arguments[i], expectedType, symbols))
+                return false;
         }
 
         return true;
     }
+
+    private static bool TryBuildCandidateTypeMap(
+        IReadOnlyList<TypeParameter>? typeParams,
+        IReadOnlyList<ShardType>? explicitTypeArgs,
+        IReadOnlyList<Parameter> parameters,
+        IReadOnlyList<ShardType?> argTypes,
+        IReadOnlyDictionary<string, ShardType>? baseTypeMap,
+        bool allowPartialDeferred,
+        SemanticScope scope,
+        ISymbolTable symbols,
+        out Dictionary<string, ShardType> typeMap,
+        out List<ShardType>? recordedTypeArgs)
+    {
+        var map = baseTypeMap is not null ? new Dictionary<string, ShardType>(baseTypeMap) : new Dictionary<string, ShardType>();
+        typeMap = map;
+        recordedTypeArgs = null;
+
+        if (typeParams is not { Count: > 0 } tp)
+            return explicitTypeArgs is not { Count: > 0 };
+
+        if (explicitTypeArgs is not null)
+        {
+            if (explicitTypeArgs.Count != tp.Count)
+                return false;
+
+            for (int i = 0; i < tp.Count; i++)
+                map[tp[i].Name] = explicitTypeArgs[i];
+
+            if (!ValidateConstraintsWithBaseMap(tp, explicitTypeArgs, map, symbols, scope))
+                return false;
+
+            recordedTypeArgs = [.. explicitTypeArgs];
+            return true;
+        }
+
+        var tpSet = tp.Select(t => t.Name).ToHashSet();
+        int count = Math.Min(parameters.Count, argTypes.Count);
+        for (int i = 0; i < count; i++)
+        {
+            if (argTypes[i] is { } argType)
+                GenericTypeSubstitution.MatchTypeRef(parameters[i].Type, argType, tpSet, map);
+        }
+
+        GenericTypeSubstitution.InferTypeArgsFromConstraints(tp, tpSet, map, symbols, scope);
+
+        if (allowPartialDeferred)
+            return true;
+
+        if (tp.Any(p => !map.ContainsKey(p.Name)))
+            return false;
+
+        recordedTypeArgs = tp.Select(p => map[p.Name]).ToList();
+        return ValidateConstraintsWithBaseMap(tp, recordedTypeArgs, map, symbols, scope);
+    }
+
+    private static ShardType SubstituteParameterType(
+        TypeRef paramType,
+        IReadOnlyDictionary<string, ShardType> typeMap,
+        ISymbolTable symbols)
+    {
+        var expectedType = ShardType.FromTypeRef(paramType, symbols);
+        return typeMap.Count > 0 ? GenericTypeSubstitution.Substitute(expectedType, typeMap) : expectedType;
+    }
+
+    private static bool IsDeferredArgCompatible(Expr arg, ShardType expectedType, ISymbolTable symbols) => arg switch
+    {
+        LambdaExpr lambda => expectedType.AsNonNullable() is ShardType.FunctionType fnType
+            && fnType.ParamTypes.Count == lambda.Parameters.Count,
+        ArrayLiteralExpr { Elements.Count: 0 } => expectedType.AsNonNullable() is ShardType.NamedType { Name: var arrName, TypeArgs: [var elemType] }
+            && symbols.IsRawArrayName(arrName)
+            && elemType is not ShardType.UnknownType,
+        _ => true
+    };
 
     public static void CheckOverloadDuplicateAndShadowing(
         IReadOnlyList<FunctionDecl> earlierOverloads,

@@ -149,28 +149,35 @@ internal static class GenericTypeSubstitution
         return current;
     }
 
+    internal static (ShardType.NamedType? InterfaceType, Dictionary<string, ShardType>? ImplMap) ResolveImplInterfaceType(
+        ShardType.ImplType impl,
+        ISymbolTable symbols)
+    {
+        if (!symbols.Implementations.TryGetValue(SymbolTable.ImplKey(impl.ImplName, impl.InterfaceName), out var implDecl))
+            return (null, null);
+
+        Dictionary<string, ShardType>? implMap = null;
+        if (implDecl.TypeParams is { Count: > 0 } implParams && impl.TypeArgs is { Count: > 0 } implArgs)
+            implMap = BuildTypeMap(implParams, implArgs);
+
+        var ifaceType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
+        if (implMap is not null)
+            ifaceType = Substitute(ifaceType, implMap);
+
+        return (ifaceType as ShardType.NamedType, implMap);
+    }
+
     internal static List<ShardType.NamedType> FindInterfaceInstantiations(
         ShardType sourceType,
         string targetIfaceName,
         ISymbolTable symbols)
     {
-        ShardType.NamedType? startNamed = null;
-        var nonNullable = sourceType.AsNonNullable();
-        if (nonNullable is ShardType.NamedType named)
+        ShardType.NamedType? startNamed = sourceType.AsNonNullable() switch
         {
-            startNamed = named;
-        }
-        else if (nonNullable is ShardType.ImplType { ImplName: var implName, InterfaceName: var implIfaceName, TypeArgs: var implArgs }
-            && symbols.Implementations.TryGetValue(SymbolTable.ImplKey(implName, implIfaceName), out var implDecl))
-        {
-            Dictionary<string, ShardType>? implMap = null;
-            if (implDecl.TypeParams is { Count: > 0 } implParams && implArgs is { Count: > 0 })
-                implMap = BuildTypeMap(implParams, implArgs);
-            var ifaceType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
-            if (implMap is not null)
-                ifaceType = Substitute(ifaceType, implMap);
-            startNamed = ifaceType as ShardType.NamedType;
-        }
+            ShardType.NamedType named => named,
+            ShardType.ImplType impl => ResolveImplInterfaceType(impl, symbols).InterfaceType,
+            _ => null
+        };
 
         if (startNamed is null || !symbols.Interfaces.ContainsKey(startNamed.Name))
             return [];
@@ -272,13 +279,10 @@ internal static class GenericTypeSubstitution
 
             startNamed = named;
         }
-        else if (targetType is ShardType.ImplType { ImplName: var implName, InterfaceName: var implIfaceName, TypeArgs: var implArgs }
+        else if (targetType is ShardType.ImplType { ImplName: var implName, InterfaceName: var implIfaceName } impl
             && symbols.Implementations.TryGetValue(SymbolTable.ImplKey(implName, implIfaceName), out var implDecl))
         {
-            Dictionary<string, ShardType>? implMap = null;
-            if (implDecl.TypeParams is { Count: > 0 } implParams && implArgs is { Count: > 0 })
-                implMap = BuildTypeMap(implParams, implArgs);
-
+            var (resolvedIface, implMap) = ResolveImplInterfaceType(impl, symbols);
             bool inOwnMembers = declaringMethod is not null
                 ? implDecl.Members.OfType<MemberMethodDecl>().Any(m => ReferenceEquals(m.Method, declaringMethod))
                 : declaringMethodName is not null && implDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName);
@@ -286,10 +290,7 @@ internal static class GenericTypeSubstitution
                 return implMap;
 
             fallbackMap = implMap;
-            var ifaceType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
-            if (implMap is not null)
-                ifaceType = Substitute(ifaceType, implMap);
-            startNamed = ifaceType as ShardType.NamedType;
+            startNamed = resolvedIface;
         }
 
         if (startNamed is null)

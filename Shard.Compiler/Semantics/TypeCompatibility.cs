@@ -100,6 +100,74 @@ internal static class TypeCompatibility
             diagnostics.Error($"Unknown error type '{errRef.Name}' in '{typeRef.Name} or {errRef.Name}'.");
     }
 
+    public static void ValidateTypeParameters(
+        IReadOnlyList<TypeParameter>? typeParams,
+        ISymbolTable symbols,
+        IDiagnosticSink diagnostics,
+        SemanticScope scope)
+    {
+        if (typeParams is null)
+            return;
+
+        foreach (var tp in typeParams)
+        {
+            if (tp.Constraint is not { } constraint)
+                continue;
+
+            ValidateTypeRef(constraint, symbols, diagnostics, scope);
+            if (!symbols.Interfaces.ContainsKey(symbols.ResolveTypeRefName(constraint)))
+                diagnostics.Error($"Constraint '{constraint.Name}' on type parameter '{tp.Name}' must be a known interface.");
+        }
+    }
+
+    public static bool TryUnifyTypes(
+        ShardType a,
+        ShardType b,
+        ISymbolTable symbols,
+        out ShardType unified)
+    {
+        if (a is ShardType.UnknownType || b is ShardType.UnknownType)
+        {
+            unified = ShardType.Unknown;
+            return true;
+        }
+
+        if (a is ShardType.NeverType) { unified = b; return true; }
+        if (b is ShardType.NeverType) { unified = a; return true; }
+        if (a is ShardType.NullType && b is ShardType.NullType) { unified = ShardType.Null; return true; }
+        if (a is ShardType.NullType) { unified = b.AsNullable(); return true; }
+        if (b is ShardType.NullType) { unified = a.AsNullable(); return true; }
+
+        if (a is ShardType.ErrorVariantType ev1 && b is ShardType.ErrorVariantType ev2 && ev1.ErrorName == ev2.ErrorName)
+        {
+            unified = ShardType.ErrorType(ev1.ErrorName);
+            return true;
+        }
+
+        if (IsAssignable(a, b, symbols) && IsAssignable(b, a, symbols))
+        {
+            bool bothMut = a.IsMutableType && b.IsMutableType;
+            bool eitherNull = a.IsNullableType || b.IsNullableType;
+            var result = bothMut ? a : a.AsReadOnly();
+            unified = eitherNull ? result.AsNullable() : result;
+            return true;
+        }
+
+        if (IsAssignable(a, b, symbols)) { unified = b; return true; }
+        if (IsAssignable(b, a, symbols)) { unified = a; return true; }
+
+        if (a is ShardType.ImplType implA && b is ShardType.ImplType implB && implA.InterfaceName == implB.InterfaceName)
+        {
+            bool bothMut = implA.IsMutable && implB.IsMutable;
+            bool eitherNull = implA.IsNullable || implB.IsNullable;
+            unified = ShardType.Named(implA.InterfaceName, isNullable: eitherNull, isMutable: bothMut);
+            return true;
+        }
+
+        unified = ShardType.Unknown;
+        return false;
+    }
+
     public static ShardType ResolveElvisType(
         ShardType leftType,
         ShardType rightType,
@@ -215,50 +283,9 @@ internal static class TypeCompatibility
     private static IReadOnlyList<ShardType>? ResolveImplArgsForTargetInterface(
         ShardType.ImplType source,
         string targetInterfaceName,
-        ISymbolTable symbols)
-    {
-        if (!symbols.Implementations.TryGetValue(SymbolTable.ImplKey(source.ImplName, source.InterfaceName), out var implDecl))
-            return null;
-
-        var startType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
-        if (implDecl.TypeParams is { Count: > 0 } implParams && source.TypeArgs is { Count: > 0 } srcArgs && implParams.Count == srcArgs.Count)
-            startType = GenericTypeSubstitution.Substitute(startType, GenericTypeSubstitution.BuildTypeMap(implParams, srcArgs));
-
-        if (startType is not ShardType.NamedType startNamed)
-            return null;
-
-        var queue = new Queue<ShardType.NamedType>();
-        var visited = new HashSet<string>();
-        queue.Enqueue(startNamed);
-
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            if (!visited.Add(current.Name))
-                continue;
-            if (current.Name == targetInterfaceName)
-                return current.TypeArgs;
-
-            if (!symbols.Interfaces.TryGetValue(current.Name, out var ifaceDecl))
-                continue;
-
-            Dictionary<string, ShardType>? map = null;
-            if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca && tp.Count == ca.Count)
-                map = GenericTypeSubstitution.BuildTypeMap(tp, ca);
-
-            foreach (var baseRef in ifaceDecl.BaseInterfaces)
-            {
-                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
-                {
-                    if (map is not null)
-                        baseNamed = (ShardType.NamedType)GenericTypeSubstitution.Substitute(baseNamed, map);
-                    queue.Enqueue(baseNamed);
-                }
-            }
-        }
-
-        return null;
-    }
+        ISymbolTable symbols) =>
+        GenericTypeSubstitution.FindInterfaceInstantiations(source, targetInterfaceName, symbols)
+            .FirstOrDefault()?.TypeArgs;
 
     private static bool IsErrorUnionReturnCompatible(
         ShardType valueType,
