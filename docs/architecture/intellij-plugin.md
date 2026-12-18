@@ -2,9 +2,6 @@
 
 > [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · IntelliJ · [Тесты](tests-and-verification.md)
 
-> [!NOTE]
-> Модуль `Shard.IntelliJ/` находится в рефакторинге на ветке `intellij-refactor` (декомпозиция `ShardParser.kt` на связные модули и очистка дублирования). Итоговые пути новых Kotlin-файлов в `psi/` и смежных пакетах будут обновлены после слияния.
-
 Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, IntelliJ Platform SDK `2026.2.4`, `sinceBuild = "262"`, Kotlin JVM `2.4.0`, `jvmToolchain(25)`). Исходный код расположен в `Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/`.
 
 ## 1. Базовая регистрация языка
@@ -25,22 +22,32 @@ Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, Intell
 
 ## 3. Парсер и PSI (`psi/`)
 
-- [`ShardElementTypes.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardElementTypes.kt) — все `IElementType` узлы (директивы `IMPORT_DECL`/`IMPORT_ITEM`, декларации, инструкции `USE_STMT`/`REVOKE_STMT`/`SELECT_STMT`/`FOR_STMT`/`IF_STMT`/..., выражения `IMPL_EXPR`/`IF_EXPR`/`LAMBDA_EXPR`/`MEMBER_EXPR`/`CALL_EXPR`/`POSTFIX_EXPR`/..., в т. ч. `STRUCT_INIT_EXPR`).
-- [`ShardPsiElements.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardPsiElements.kt):
-  - Типизированные обёртки PSI (`ShardImportDecl`, `ShardImportItem`, `ShardFunDecl`, `ShardImplDecl`, `ShardLibraryDecl`, `ShardInterfaceDecl`, `ShardDataDecl`, `ShardErrorDecl`, `ShardVarDeclStmt`, `ShardForStmt`, `ShardSelectStmt`, `ShardIfExpr`, `ShardImplExpr`, `ShardMemberExpr`, `ShardCallExpr`, `ShardRefExpr`, `ShardLambdaExpr` и др.) + фабрика `createElement(node)`.
-- [`ShardParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParser.kt), [`ShardParserDefinition.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserDefinition.kt) & [`ShardFile.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardFile.kt):
-  - Ручной `PsiParser`, синхронизированный с грамматикой `Shard.Compiler` (поддерживает все формы `import` в начале файла, `#`-квалифицированные ссылки и типы, `if`-выражения, анонимные `Interface<T> { ... }`, обобщённые `use`/`revoke`, `select`, `for-in`/`for-range`/`for(;;)`, `===`/`!==`, `!`/`!!`, `Data::{ ... }`, восстановление после синтаксических ошибок).
+### Узлы и PSI-обёртки
+- [`ShardElementTypes.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardElementTypes.kt) — все `IElementType` узлы (директивы `IMPORT_DECL`/`IMPORT_ITEM`, декларации, инструкции `USE_STMT`/`REVOKE_STMT`/`SELECT_STMT`/`FOR_STMT`/`IF_STMT`/`TEST_STMT`/..., выражения `IMPL_EXPR`/`IF_EXPR`/`LAMBDA_EXPR`/`MEMBER_EXPR`/`CALL_EXPR`/`POSTFIX_EXPR`/`STRUCT_INIT_EXPR`/...).
+- [`ShardPsiElements.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardPsiElements.kt) — базовый класс `ShardPsiElement`, общие интерфейсы (`ShardNamedElement`, `ShardVariableDeclaration`, `ShardFieldContainer`), общий `ShardVariableDeclElement` и фабрика `createShardPsiElement(node)`.
+- [`ShardDeclPsiElements.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardDeclPsiElements.kt) — PSI-обёртки объявлений и типов (`ShardImportDecl`, `ShardImportItem`, `ShardInterfaceDecl`, `ShardLibraryDecl`, `ShardDataDecl`, `ShardErrorDecl`, `ShardErrorVariant`, `ShardImplDecl`, `ShardFunDecl`, `ShardFieldDecl`, `ShardTypeRef`, `ShardFunctionType` и др.).
+- [`ShardStmtExprPsiElements.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardStmtExprPsiElements.kt) — PSI-обёртки инструкций и выражений (`ShardBlock`, `ShardIfStmt`, `ShardForStmt`, `ShardVarDeclStmt`, `ShardUseStmt`, `ShardRevokeStmt`, `ShardSelectStmt`, `ShardTestStmt`, `ShardIfExpr`, `ShardImplExpr`, `ShardMemberExpr`, `ShardCallExpr`, `ShardLambdaExpr`, `ShardStructInitExpr`, `ShardParenExpr` и др.).
+- [`ShardFile.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardFile.kt) & [`ShardParserDefinition.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserDefinition.kt).
+
+### Модульный `PsiParser`
+- [`ShardParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParser.kt) — точка входа `ShardParser` и `ShardParserSession`, связывающая подпарсеры.
+- [`ShardParserContext.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserContext.kt) — обёртка над `PsiBuilder` (lookahead, маркеры, потребление токенов, пропуски переводов строк, восстановление после ошибок).
+- [`ShardParserLookahead.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserLookahead.kt) — предикаты разрешения неоднозначностей (`ForHeaderKind`, generic `<T>` vs `<`, `Impl:Interface`, лямбда vs блок vs анонимная реализация).
+- [`ShardTypeParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardTypeParser.kt) — разбор `TypeRef`, дженериков, `mut`/`?`, функциональных типов и error-union.
+- [`ShardDeclarationParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardDeclarationParser.kt) — разбор `import`, `interface`, `library`, `data`, `error`, `fun`, `Impl:Interface` и их членов.
+- [`ShardStatementParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardStatementParser.kt) — разбор блоков, локальных объявлений, `use`/`revoke`/`select`, `for`/`while`/`if`, `test` и присваиваний.
+- [`ShardExpressionParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardExpressionParser.kt) — разбор выражений по приоритетам, `#`-квалификации, `if`-выражений, `Data::{ ... }`, `Interface { ... }`, лямбд, `!`/`!!` и `===`/`!==`.
 
 ## 4. Подсветка, семантический аннотатор, форматер и редактор
 
 - `highlight/`:
   - [`ShardTextAttributes.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/highlight/ShardTextAttributes.kt) — цветовые ключи (`KEYWORD`, `FUNCTION_DECLARATION`, `FUNCTION_CALL`, `LOCAL_VARIABLE`, `MUTABLE_VARIABLE`, `PARAMETER`, `FIELD`, `PRIMITIVE_TYPE`, `TYPE_NAME` и др.).
   - [`ShardSyntaxHighlighter.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/highlight/ShardSyntaxHighlighter.kt) & [`ShardSyntaxHighlighterFactory.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/highlight/ShardSyntaxHighlighterFactory.kt) — лексическая подсветка.
-  - [`ShardAnnotator.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/highlight/ShardAnnotator.kt) — PSI-аннотатор: подсвечивает объявления и вызовы функций, поля (`with`/`uses`/`data`/`impl`/`library`/`use`), параметры (`fun`/лямбды), переменные (`val`/`var`/`mut`/`for` с учётом порядка объявления в блоке и контекстного `inner`).
+  - [`ShardAnnotator.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/highlight/ShardAnnotator.kt) — PSI-аннотатор: подсвечивает объявления и вызовы функций, поля (`ShardFieldContainer` для `with`/`uses`/`data`/`impl`/`library`/`use`), параметры (`fun`/лямбды), переменные (`val`/`var`/`mut`/`for` с учётом порядка объявления в блоке и контекстного `inner`).
   - [`ShardColorSettingsPage.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/highlight/ShardColorSettingsPage.kt) — страница настроек цветов в IDE.
 - `editor/`:
   - [`ShardBraceMatcher.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/editor/ShardBraceMatcher.kt) — парные скобки `{}`, `()`, `[]` и `${...}`/`{...}` интерполяции.
   - [`ShardCommenter.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/editor/ShardCommenter.kt) — `//` и `/* ... */`.
 - `formatter/`:
-  - [`ShardFormattingModelBuilder.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingModelBuilder.kt) — пробелы вокруг операторов/ключевых слов (в т. ч. `select`, `===`, `!==`, `!!`) и отступы блоков/аргументов.
+  - [`ShardFormattingModelBuilder.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingModelBuilder.kt) & [`ShardFormattingBlocks.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingBlocks.kt) — пробелы вокруг операторов/ключевых слов (в т. ч. `select`, `===`, `!==`, `!!`), правила отступов и иерархия блоков (`ShardRootBlock`, `DELIMITER_PAIRS`).
   - [`ShardCodeStyleSettingsProvider.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardCodeStyleSettingsProvider.kt) & [`ShardLanguageCodeStyleSettingsProvider.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardLanguageCodeStyleSettingsProvider.kt) — настройки отступов (4 пробела).

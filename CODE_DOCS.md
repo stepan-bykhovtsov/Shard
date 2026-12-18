@@ -4,22 +4,20 @@
 
 Этот документ служит точкой входа в архитектурную документацию кодовой базы репозитория **Shard**. Детальное описание подсистем вынесено в каталог [`docs/architecture/`](docs/architecture/).
 
-> [!NOTE]
-> В активной работе находятся ветки рефакторинга (`semantics-refactor`, `codegen-refactor`, `intellij-refactor`, `cli-ci-agents`). После их слияния списки файлов и модулей в `docs/architecture/*.md` будут синхронизированы с финальной структурой кода.
-
 ## Карта проекта
 
 ```text
 Shard/
 ├── Shard.Compiler/        # Библиотека компилятора (.NET 10): Lexing -> Parsing -> Semantics -> CodeGen
-├── Shard.Cli/             # CLI-раннер (AstPrinter + компиляция/запуск C#) и STL (stl/**/*.shard)
+├── Shard.Cli/             # CLI-раннер (AstPrinter + ShardSourceCollector + TempProjectRunner) и STL (stl/**/*.shard)
 ├── Shard.Tests/           # Unit- и интеграционные тесты (xUnit + Roslyn in-memory compilation)
 ├── Shard.IntelliJ/        # Плагин для IntelliJ IDEA (Kotlin, Gradle, IntelliJ Platform SDK)
+├── .github/workflows/     # GitHub Actions CI (.NET 10 build/test/smoke + IntelliJ plugin tests)
 ├── docs/
 │   ├── README.md          # Общий индекс документации
 │   ├── language/          # Пользовательская спецификация языка и стандартных capabilities
 │   └── architecture/      # Документация по модулям и подсистемам кода
-├── AGENTS.md              # Процессы разработки, команды сборки/тестирования и чеклисты для агентов
+├── AGENTS.md              # Процессы разработки, правила git-ветвления/коммитов, команды и чеклисты
 ├── README.md              # Обзор репозитория и быстрый старт
 └── CODE_DOCS.md           # Этот индексный файл
 ```
@@ -32,7 +30,7 @@ Shard/
         ▼  ShardCompiler.Parse(...)
   ShardLexer -> List<Token> -> ShardParser -> CompilationUnit (AST)
         │
-        ▼  SymbolTable.Register(...)
+        ▼  SymbolTable.Register(...) + SymbolTablePreparation.Prepare(...)
   Глобальный реестр: Interfaces, Libraries, Implementations, DataTypes, Errors, Functions, Tests
         │
         ▼  ShardSemanticAnalyzer.Analyze(...)
@@ -42,23 +40,23 @@ Shard/
   C# исходник (namespace ShardApp; в Test-режиме — раннер __ShardTests)
         │
         ├── ShardTestHarness (тесты): Roslyn CSharpCompilation -> Assembly -> Program.Main(...)
-        └── ShardCliRunner (CLI): %TEMP%/shard-cli-build/<guid> -> dotnet run
+        └── ShardCliRunner / TempProjectRunner (CLI): %TEMP%/shard-cli-build/<guid> -> dotnet run
 ```
 
 ## Разделы в `docs/architecture/`
 
-| Документ | Содержание | Статус синхронизации |
-|---|---|---|
-| [Пайплайн, лексер, AST и парсер](docs/architecture/compiler-pipeline-and-ast.md) | Фасад `ShardCompiler` (`CompileOptions`, `CompileMode`), лексер с интерполяцией строк и сжатием переносов, узлы AST, Pratt- и рекурсивные парсеры | `Parsing/` обновляется в `codegen-refactor` |
-| [Семантический анализ и система типов](docs/architecture/semantics-and-type-system.md) | `SymbolTable`, `ShardType`, правила совместимости и дженериков, `CapabilityContainer`, `select`, `mut`/`inner`, `OrElseAnalyzer`, `FlowNarrowing`, `ReturnValidator`, `OverloadResolver` | `Semantics/` обновляется в `semantics-refactor` |
-| [Генерация C# кода и рантайм](docs/architecture/codegen-csharp.md) | `ShardCSharpEmitter`, маппинг имён (`__Impl_*`, `__Lib_*`, `__AnonImpl_*`), понижение выражений (`CSharpExpressionLowerer`), захваты (`CaptureAnalyzer`), `ShardOption<T>`, `ShardResult<T, E>`, `__ShardRuntime`, ambient defaults | `CodeGen/` обновляется в `codegen-refactor` |
-| [CLI-раннер и стандартная библиотека (STL)](docs/architecture/cli-and-stl.md) | `ShardCliRunner` (включая `--ast` и `--test`), `AstPrinter`, загрузка STL (исключение `*.test.shard`), модули `collections`, `string`, `system`, `util`, `reflection`, `testing` | `Shard.Cli/` обновляется в `cli-ci-agents` |
-| [Плагин для IntelliJ IDEA](docs/architecture/intellij-plugin.md) | Архитектура `Shard.IntelliJ`: лексер состояний, PSI-парсер и узлы PSI, `ShardAnnotator`, подсветка, форматер и поддержка редактора | `Shard.IntelliJ/` обновляется в `intellij-refactor` |
-| [Тестирование и верификация](docs/architecture/tests-and-verification.md) | Организация `Shard.Tests` (Unit + Integration), `ShardTestHarness` с проверкой предупреждений как ошибок, а также набор тестов `Shard.IntelliJ` | CI workflow добавляется в `cli-ci-agents` |
+| Документ | Содержание |
+|---|---|
+| [Пайплайн, лексер, AST и парсер](docs/architecture/compiler-pipeline-and-ast.md) | Фасад `ShardCompiler` (`CompileOptions`, `CompileMode`), лексер с интерполяцией строк и сжатием переносов, узлы AST, Pratt- и рекурсивные парсеры (`ExpressionParser.Primary`, `LambdaAndAnonImplParser`) |
+| [Семантический анализ и система типов](docs/architecture/semantics-and-type-system.md) | `SymbolTable` + `SymbolTablePreparation`/`SymbolHierarchyResolver`/`FunctionMangleBuilder`, декомпозированные анализаторы выражений/вызовов/операторов/capabilities, `ForInPlanResolver`, `FlowNarrowing`, `OrElseAnalyzer`, `OverloadResolver` |
+| [Генерация C# кода и рантайм](docs/architecture/codegen-csharp.md) | `ShardCSharpEmitter`, маппинг имён и `TypeMapperExtensions`, `CSharpCallEmitter`, `CSharpControlFlowEmitter`, `CSharpExpressionLowerer`/`CSharpOrElseLowerer`, `CSharpOptionHelper`/`CSharpOptionBridgeEmitter`, `CaptureAnalyzer`, `__ShardRuntime`, ambient defaults |
+| [CLI-раннер и стандартная библиотека (STL)](docs/architecture/cli-and-stl.md) | `ShardCliRunner`, `ShardSourceCollector`, `TempProjectRunner` (UTF-8), модульный `AstPrinter` (`AstFormatHelpers`, `AstDeclarationPrinter`, `AstStatementPrinter`, `AstExpressionPrinter`), модули STL |
+| [Плагин для IntelliJ IDEA](docs/architecture/intellij-plugin.md) | Архитектура `Shard.IntelliJ`: лексер состояний, модульный PSI-парсер (`ShardParserContext`, `ShardParserLookahead`, `ShardTypeParser`, `ShardDeclarationParser`, `ShardStatementParser`, `ShardExpressionParser`), PSI-узлы (`ShardDeclPsiElements`, `ShardStmtExprPsiElements`), `ShardAnnotator`, форматер (`ShardFormattingBlocks`) |
+| [Тестирование и верификация](docs/architecture/tests-and-verification.md) | Организация `Shard.Tests` (Unit + Integration), `ShardTestHarness` с проверкой предупреждений как ошибок, тесты `Shard.IntelliJ` и CI-пайплайн `.github/workflows/ci.yml` |
 
 ## Связанная документация
 
 - [Центр документации (`docs/README.md`)](docs/README.md)
 - [Справочник языка Shard](docs/language/reference.md)
 - [Стандартные capability-интерфейсы (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`)](docs/language/standard-capabilities.md)
-- [Инструкции и процессы репозитория](AGENTS.md)
+- [Инструкции, git-процесс и чеклисты (`AGENTS.md`)](AGENTS.md)

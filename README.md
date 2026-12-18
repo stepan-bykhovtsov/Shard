@@ -26,6 +26,7 @@ Shard/
 ├── Shard.Cli/                 # Консольный раннер, AstPrinter и стандартная библиотека (stl/**/*.shard)
 ├── Shard.Tests/               # Unit- и интеграционные тесты (xUnit + Roslyn in-memory compilation)
 ├── Shard.IntelliJ/            # Плагин для IntelliJ IDEA (лексер, PSI-парсер, аннотатор, форматер)
+├── .github/workflows/         # GitHub Actions CI (.NET 10 + тесты IntelliJ-плагина)
 ├── docs/
 │   ├── README.md              # Индекс документации
 │   ├── language/              # Спецификация языка и стандартных capabilities

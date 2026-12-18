@@ -2,9 +2,6 @@
 
 > [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** Пайплайн и парсер · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
-> [!NOTE]
-> Модуль `Shard.Compiler/Parsing/` находится в рефакторинге на ветке `codegen-refactor` (разбиение крупных методов `ExpressionParser.cs` и вспомогательных парсеров). Итоговые списки файлов/методов этого раздела будут синхронизированы после слияния.
-
 ## 1. Фасад пайплайна (`Shard.Compiler/Pipeline/`)
 
 - [`IShardCompiler`](../../Shard.Compiler/Pipeline/IShardCompiler.cs) / [`ShardCompiler`](../../Shard.Compiler/Pipeline/ShardCompiler.cs):
@@ -76,14 +73,14 @@
 
 ## 4. Парсинг (`Shard.Compiler/Parsing/`)
 
-Парсер построен без генераторов на интерфейсах с взаимным делегированием:
+Парсер построен без генераторов на интерфейсах (`IParser`, `ITokenStream`, `IDeclarationParser`, `IStatementParser`, `IExpressionParser`, `ITypeRefParser`, `IOperatorPrecedenceTable`) с взаимным делегированием:
 - [`TokenStream.cs`](../../Shard.Compiler/Parsing/TokenStream.cs) / [`ITokenStream.cs`](../../Shard.Compiler/Parsing/ITokenStream.cs) — просмотр с lookahead (`Peek(offset)`, `PeekSkippingNewLines`), `Match`, `Consume`, `ExpectEndOfStatement`.
 - [`ShardParser.cs`](../../Shard.Compiler/Parsing/ShardParser.cs) — верхний цикл `ParseCompilationUnit` (разбор секции `import` до любых объявлений).
 - [`DeclarationParser.cs`](../../Shard.Compiler/Parsing/DeclarationParser.cs) — разбор `interface`, `library [interface]`, `data`, `error`, `fun`, `Impl:Interface`, `test`, верхнеуровневого `use`, их членов и списков параметров/ограничений (запрещает `import` после объявлений).
 - [`StatementParser.cs`](../../Shard.Compiler/Parsing/StatementParser.cs) — инструкции, включая локальные `fun`, вложенный `test`, `use` (и с анонимным блоком), `revoke`, `select`, все 3 формы `for` (`for (i = a..b)`, `for ([val] x in col)`, `for (;;)`), `if`/`while`, объявления `val`/`var`/`mut`/`inner`.
-- [`ExpressionParser.cs`](../../Shard.Compiler/Parsing/ExpressionParser.cs) + [`OperatorPrecedenceTable.cs`](../../Shard.Compiler/Parsing/OperatorPrecedenceTable.cs):
+- [`ExpressionParser.cs`](../../Shard.Compiler/Parsing/ExpressionParser.cs), [`ExpressionParser.Primary.cs`](../../Shard.Compiler/Parsing/ExpressionParser.Primary.cs), [`LambdaAndAnonImplParser.cs`](../../Shard.Compiler/Parsing/LambdaAndAnonImplParser.cs) & [`OperatorPrecedenceTable.cs`](../../Shard.Compiler/Parsing/OperatorPrecedenceTable.cs):
   - Pratt-парсер по приоритетам операторов (от `or` / `?:` / `||` / `&&` до `as` / `is` / постфиксных `.` `::` `()` `[]` `{}` `++` `--` `!` `!!`).
-  - Разрешение неоднозначностей `{ ... }`: trailing-лямбда vs анонимная реализация `Interface { ... }` (`LooksLikeAnonImplMemberBlock`) vs блок-выражение vs стрелочная лямбда в ветвях `if` (`LooksLikeArrowLambdaAtBrace`).
-  - `LooksLikeGenericArgs`: отделяет `<T>` от оператора `<` по сбалансированным скобкам и следующему токену.
+  - `ExpressionParser.Primary.cs` — partial-модуль для первичных выражений, интерполированных строк, литералов, `if`-выражений, `Impl:Interface(...)` и `Data::{ ... }`.
+  - `LambdaAndAnonImplParser.cs` — выделенный разбор лямбд, trailing-лямбд и анонимных реализаций (`IsAnonImplBlockStart`, `LooksLikeArrowLambdaAtBrace`, `ParseLambdaExpr`, `ParseAnonImplPostfix`).
 - [`TypeRefParser.cs`](../../Shard.Compiler/Parsing/TypeRefParser.cs) — типы, модификаторы `mut` / `?`, дженерик-аргументы, функциональные типы `(A) -> B`, error-unions `T or E`.
-- [`ParsingHelpers.cs`](../../Shard.Compiler/Parsing/ParsingHelpers.cs) & [`ParseException.cs`](../../Shard.Compiler/Parsing/ParseException.cs) — утилиты разделителей списков и форматирование позиций ошибок.
+- [`ParsingHelpers.cs`](../../Shard.Compiler/Parsing/ParsingHelpers.cs) & [`ParseException.cs`](../../Shard.Compiler/Parsing/ParseException.cs) — общие хелперы разделителей списков, lookahead generic-аргументов и `TypeRef`, а также форматирование позиций ошибок.

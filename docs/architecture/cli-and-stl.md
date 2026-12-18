@@ -2,20 +2,23 @@
 
 > [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · CLI и STL · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
-> [!NOTE]
-> Проект `Shard.Cli/` (`AstPrinter.cs`, `ShardCliRunner.cs`, а также очистка временных/побочных файлов) находится в рефакторинге на ветке `cli-ci-agents`. Итоговые детали модулей CLI будут обновлены после слияния.
-
 ## 1. Консольный раннер (`Shard.Cli/`)
 
-- [`Program.cs`](../../Shard.Cli/Program.cs) — точка входа, делегирует в `ShardCliRunner.Run(args, Console.Out, Console.Error)`.
+- [`Program.cs`](../../Shard.Cli/Program.cs) — настраивает UTF-8 кодировку консоли (`Console.OutputEncoding` / `Console.InputEncoding`) и делегирует запуск в `ShardCliRunner.Run(args, Console.Out, Console.Error)`.
 - [`ShardCliRunner.cs`](../../Shard.Cli/ShardCliRunner.cs):
-  - Разбирает флаги `--ast`, `--test` и путь к цели (по умолчанию `main.shard`).
+  - Разбирает `CliMode` (`Run`, `Ast`, `Test` по флагам `--ast` и `--test`) и путь к цели (по умолчанию [`main.shard`](../../Shard.Cli/main.shard), где объявлен пример с `data User`).
+  - Оркестрирует сбор исходников, компиляцию через `ShardCompiler` (`CompileMode.Run` или `CompileMode.Test`), печать AST или запуск сгенерированного кода.
+- [`ShardSourceCollector.cs`](../../Shard.Cli/ShardSourceCollector.cs):
   - Определяет базовую директорию (`Shard.Cli`, текущая рабочая директория или поиск `Shard.Cli/stl` вверх от бинарника).
-  - **Загрузка STL и разрешение импортов:** автоматически собирает все `*.shard` из `stl/` рекурсивно, **исключая `*.test.shard` в обычном режиме** (и подключая `*.test.shard` в режиме `--test`), вычисляет относительные пути модулей (`stl/collections/list.shard` и т. д.) и при запуске одного `.shard`-файла транзитивно подгружает файлы/папки, указанные в `import`.
-  - Добавляет целевой `.shard`-файл или все `*.shard` из целевой папки, компилирует через `ShardCompiler` (`CompileMode.Run` или `CompileMode.Test`).
-  - В режиме `--ast` печатает токены и дерево AST с помощью [`AstPrinter.cs`](../../Shard.Cli/AstPrinter.cs).
-  - В обычном и `--test` режимах при отсутствии ошибок генерирует C#, создаёт временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>`, запускает `dotnet run`, а затем удаляет временную папку.
-- [`AstPrinter.cs`](../../Shard.Cli/AstPrinter.cs) — человекочитаемая печать всех узлов `CompilationUnit` (декларации, инструкции, выражения, `TypeRef`, `CapabilityRequirement`, `TestDecl`/`TestStmt`).
+  - **Загрузка STL и разрешение импортов:** автоматически собирает все `*.shard` из `stl/` рекурсивно (исключая `*.test.shard` в обычном режиме и подключая их в режиме `--test`), вычисляет относительные пути модулей (`stl/collections/list.shard` и т. д.) и при запуске одного `.shard`-файла транзитивно подгружает файлы/папки, указанные в `import`.
+- [`TempProjectRunner.cs`](../../Shard.Cli/TempProjectRunner.cs):
+  - Создаёт временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>`, включает `__ShardCliConsoleEncodingInitializer` (`[ModuleInitializer]` для корректного вывода UTF-8 символов вроде `✓` на Windows OEM-консолях), запускает `dotnet run` и удаляет временную папку.
+- Модульный дампер AST (`AstPrinter`):
+  - [`AstPrinter.cs`](../../Shard.Cli/AstPrinter.cs) — фасад печати `CompilationUnit` и токенов.
+  - [`AstFormatHelpers.cs`](../../Shard.Cli/AstFormatHelpers.cs) — форматирование модификаторов, отступов и списков параметров/типов (`TypeRef`, `CapabilityRequirement`).
+  - [`AstDeclarationPrinter.cs`](../../Shard.Cli/AstDeclarationPrinter.cs) — печать `InterfaceDecl`, `LibraryDecl`, `ImplementationDecl`, `DataDecl`, `ErrorDecl`, `FunctionDecl`, `TopLevelUseDecl`, `TestDecl`.
+  - [`AstStatementPrinter.cs`](../../Shard.Cli/AstStatementPrinter.cs) — печать всех `Stmt` (включая `LocalFunctionStmt`, `TestStmt`, `UseStmt`, `RevokeStmt`, `SelectStmt`, циклы и ветвления).
+  - [`AstExpressionPrinter.cs`](../../Shard.Cli/AstExpressionPrinter.cs) — печать всех `Expr`.
 
 ---
 
