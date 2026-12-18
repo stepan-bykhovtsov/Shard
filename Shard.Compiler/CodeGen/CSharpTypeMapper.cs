@@ -21,10 +21,14 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public static string GetParameterName(Parameter parameter, int index) =>
         parameter.Name ?? $"arg{index}";
 
-    public static string GetCapabilityParamName(CapabilityRequirement capability)
+    public static string GetCapabilityParamName(CapabilityRequirement capability, ISymbolTable? symbols = null)
     {
-        string raw = ShardType.CapabilityKey(capability.Type);
+        string raw = ShardType.CapabilityKey(capability.Type, symbols);
         string sanitized = raw
+            .Replace("_", "__")
+            .Replace("/", "_s_")
+            .Replace("#", "_h_")
+            .Replace(":", "_c_")
             .Replace("<", "_")
             .Replace(">", "")
             .Replace(", ", "_")
@@ -53,31 +57,74 @@ public sealed class CSharpTypeMapper : ITypeMapper
         return string.Concat(parts);
     }
 
-    public static string FormatMethodCallArgs(FunctionDecl fn, ITypeMapper typeMapper)
+    public static string FormatMethodCallArgs(FunctionDecl fn, ITypeMapper typeMapper, ISymbolTable? symbols = null)
     {
         var args = fn.Parameters
             .Select((p, i) => typeMapper.EscapeIdentifier(GetParameterName(p, i)))
-            .Concat(fn.WithCapabilities.Select(c => typeMapper.EscapeIdentifier(GetCapabilityParamName(c))));
+            .Concat(fn.WithCapabilities.Select(c => typeMapper.EscapeIdentifier(GetCapabilityParamName(c, symbols))));
         return string.Join(", ", args);
     }
 
     public string EscapeIdentifier(string identifier) =>
         CSharpKeywords.Contains(identifier) ? "@" + identifier : identifier;
 
+    public string MapFunctionName(string canonicalName) =>
+        MapCanonicalIdentifier(canonicalName);
+
+    private string MapCanonicalIdentifier(string name)
+    {
+        if (!name.Contains('#') && !name.Contains('/'))
+            return EscapeIdentifier(name);
+
+        var (ns, shortName) = ModulePathHelper.SplitCanonicalName(name);
+        if (string.IsNullOrEmpty(ns))
+            return EscapeIdentifier(shortName);
+
+        string escapedNs = string.Join("_", ns.Split('/').Select(s => s.Replace("_", "__")));
+        string escapedShort = shortName.Replace("_", "__");
+        return $"ns_{escapedNs}___{escapedShort}";
+    }
+
+    private static string MangleImplPart(string part)
+    {
+        if (!part.Contains('#') && !part.Contains('/'))
+            return part;
+
+        var (ns, shortName) = ModulePathHelper.SplitCanonicalName(part);
+        if (string.IsNullOrEmpty(ns))
+            return shortName;
+
+        string escapedNs = string.Join("_", ns.Split('/').Select(s => s.Replace("_", "__")));
+        string escapedShort = shortName.Replace("_", "__");
+        return $"ns_{escapedNs}___{escapedShort}";
+    }
+
     public string GetImplClassName(string implName, string interfaceName) =>
-        $"__Impl_{implName}_{interfaceName}";
+        $"__Impl_{MangleImplPart(implName)}_{MangleImplPart(interfaceName)}";
 
     public string GetLibraryClassName(LibraryDecl lib) =>
-        lib.InterfaceType is not null ? $"__Lib_{lib.Name}_{lib.InterfaceType.Name}" : EscapeIdentifier(lib.Name);
+        lib.InterfaceType is not null
+            ? $"__Lib_{MangleImplPart(lib.Name)}_{MangleImplPart(lib.InterfaceType.Name)}"
+            : MapCanonicalIdentifier(lib.Name);
+
+    public string GetLibraryClassName(LibraryDecl lib, ISymbolTable symbols)
+    {
+        string canonical = symbols.GetCanonicalKey(lib);
+        if (SymbolTable.TryParseImplKey(canonical, out var key))
+            return $"__Lib_{MangleImplPart(key.ImplName)}_{MangleImplPart(key.IfaceName)}";
+        if (!string.IsNullOrEmpty(canonical))
+            return MapCanonicalIdentifier(canonical);
+        return GetLibraryClassName(lib);
+    }
 
     public string MapTypeName(string typeName, ISymbolTable symbols)
     {
-        if (symbols.Implementations.TryGetValue(typeName, out var impl))
-            return GetImplClassName(impl.Name, impl.InterfaceType.Name);
+        if (symbols.Implementations.ContainsKey(typeName) && SymbolTable.TryParseImplKey(typeName, out var implKey))
+            return GetImplClassName(implKey.ImplName, implKey.IfaceName);
 
         return typeName is "int" or "double" or "string" or "bool" or "char" or "void"
             ? typeName
-            : EscapeIdentifier(typeName);
+            : MapCanonicalIdentifier(typeName);
     }
 
     public string MapType(TypeRef? typeRef, ISymbolTable symbols)
@@ -86,11 +133,16 @@ public sealed class CSharpTypeMapper : ITypeMapper
         if (typeRef.ErrorType is { } errRef)
         {
             var valueRef = typeRef with { ErrorType = null };
-            string valCs = valueRef.Name == "void" ? "ShardUnit" : MapType(valueRef, symbols);
+            string valCs = valueRef.Name == "void" ? "ShardUnit" : MapTypeCore(typeRef, symbols, ignoreErrorType: true);
             string errCs = MapType(errRef, symbols);
             return $"ShardResult<{valCs}, {errCs}>";
         }
 
+        return MapTypeCore(typeRef, symbols, ignoreErrorType: false);
+    }
+
+    private string MapTypeCore(TypeRef typeRef, ISymbolTable symbols, bool ignoreErrorType)
+    {
         if (typeRef.IsFunctionType)
         {
             string fnType = MapFunctionType(
@@ -100,16 +152,17 @@ public sealed class CSharpTypeMapper : ITypeMapper
             return typeRef.IsNullable ? fnType + "?" : fnType;
         }
 
-        if (typeRef.Name == "RawArray" && typeRef.TypeArgs is [TypeRefArg rawElemArg])
+        string resolvedName = symbols.ResolveTypeRefName(typeRef);
+        if (symbols.IsRawArrayName(resolvedName) && typeRef.TypeArgs is [TypeRefArg rawElemArg])
         {
             string arrayType = $"{MapType(rawElemArg.Type, symbols)}[]";
             return typeRef.IsNullable ? arrayType + "?" : arrayType;
         }
 
-        if (typeRef.IsNullable && typeRef.TypeArgs.Count == 0 && !symbols.IsKnownType(typeRef.Name))
+        if (typeRef.IsNullable && typeRef.TypeArgs.Count == 0 && !symbols.IsKnownType(resolvedName))
             return $"ShardOption<{EscapeIdentifier(typeRef.Name)}>";
 
-        string baseName = MapTypeName(typeRef.Name, symbols);
+        string baseName = MapTypeName(resolvedName, symbols);
         var refArgs = typeRef.TypeArgs.OfType<TypeRefArg>().ToList();
         if (refArgs.Count > 0)
             baseName = $"{baseName}<{string.Join(", ", refArgs.Select(a => MapType(a.Type, symbols)))}>";
@@ -119,7 +172,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public string MapShardType(ShardType type, ISymbolTable symbols) => type switch
     {
         ShardType.VoidType => "void",
-        ShardType.NamedType { Name: "RawArray", TypeArgs: [var rawElemType] } n
+        ShardType.NamedType { Name: var rawName, TypeArgs: [var rawElemType] } n when symbols.IsRawArrayName(rawName)
             => $"{MapShardType(rawElemType, symbols)}[]{(n.IsNullable ? "?" : "")}",
         ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
             => $"{MapTypeName(n.Name, symbols)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(n.IsNullable ? "?" : "")}",
@@ -129,9 +182,9 @@ public sealed class CSharpTypeMapper : ITypeMapper
         ShardType.ImplType { TypeArgs: { Count: > 0 } args } i
             => $"{GetImplClassName(i.ImplName, i.InterfaceName)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(i.IsNullable ? "?" : "")}",
         ShardType.ImplType i => GetImplClassName(i.ImplName, i.InterfaceName) + (i.IsNullable ? "?" : ""),
-        ShardType.ErrorFamilyType e => EscapeIdentifier(e.Name),
-        ShardType.ErrorVariantType v => $"{EscapeIdentifier(v.ErrorName)}.{EscapeIdentifier(v.VariantName)}",
-        ShardType.ErrorUnionType u => $"ShardResult<{(u.ValueType is ShardType.VoidType ? "ShardUnit" : MapShardType(u.ValueType, symbols))}, {EscapeIdentifier(u.ErrorTypeName)}>",
+        ShardType.ErrorFamilyType e => MapTypeName(e.Name, symbols),
+        ShardType.ErrorVariantType v => $"{MapTypeName(v.ErrorName, symbols)}.{EscapeIdentifier(v.VariantName)}",
+        ShardType.ErrorUnionType u => $"ShardResult<{(u.ValueType is ShardType.VoidType ? "ShardUnit" : MapShardType(u.ValueType, symbols))}, {MapTypeName(u.ErrorTypeName, symbols)}>",
         ShardType.FunctionType f => MapFunctionType(
             f.ParamTypes.Select(p => MapShardType(p, symbols)).ToList(),
             MapShardType(f.ReturnType, symbols),
@@ -157,7 +210,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
         var explicitParams = fn.Parameters
             .Select((p, idx) => $"{MapType(p.Type, symbols)} {EscapeIdentifier(GetParameterName(p, idx))}");
         var capParams = fn.WithCapabilities
-            .Select(cap => $"{MapType(cap.Type, symbols)} {EscapeIdentifier(GetCapabilityParamName(cap))}");
+            .Select(cap => $"{MapType(cap.Type, symbols)} {EscapeIdentifier(GetCapabilityParamName(cap, symbols))}");
         return string.Join(", ", explicitParams.Concat(capParams));
     }
 

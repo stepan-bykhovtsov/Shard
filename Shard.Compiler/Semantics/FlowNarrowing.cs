@@ -71,7 +71,7 @@ internal static class FlowNarrowing
         if (isExpr.TypeOrNull is NullLiteralExpr)
             return CollectNullCheck(id.Name, isExpr.IsNegated, scope);
 
-        if (TryResolveErrorTargetType(isExpr.TypeOrNull, symbols) is { } narrowedType)
+        if (TryResolveErrorTargetType(isExpr.TypeOrNull, scope, symbols) is { } narrowedType)
             return isExpr.IsNegated ? new([], [(id.Name, narrowedType)]) : new([(id.Name, narrowedType)], []);
 
         return NarrowingSet.Empty;
@@ -86,14 +86,42 @@ internal static class FlowNarrowing
         return isNegated ? new([(name, nonNull)], []) : new([], [(name, nonNull)]);
     }
 
-    private static ShardType? TryResolveErrorTargetType(Expr typeOrNull, ISymbolTable symbols) => typeOrNull switch
+    private static ShardType? TryResolveErrorTargetType(Expr typeOrNull, SemanticScope scope, ISymbolTable symbols)
     {
-        MemberAccessExpr { Target: IdentifierExpr errId } ma
-            when symbols.Errors.TryGetValue(errId.Name, out var errDecl)
-                 && errDecl.Variants.Any(v => v.Name == ma.MemberName)
-            => ShardType.ErrorVariant(errId.Name, ma.MemberName),
-        IdentifierExpr typeId when symbols.Errors.ContainsKey(typeId.Name)
-            => ShardType.ErrorType(typeId.Name),
-        _ => null
-    };
+        if (typeOrNull is MemberAccessExpr ma)
+        {
+            string? resolvedErr = ma.Target switch
+            {
+                QualifiedRefExpr qr => scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Error)
+                    ?? symbols.GetResolvedExprSymbol(qr),
+                IdentifierExpr errId => scope.UnitScope?.ResolveSymbol(null, errId.Name, SymbolKindFilter.Error)
+                    ?? (symbols.Errors.ContainsKey(errId.Name) ? errId.Name : null),
+                _ => null
+            };
+            if (resolvedErr is not null
+                && symbols.Errors.TryGetValue(resolvedErr, out var errDecl)
+                && errDecl.Variants.Any(v => v.Name == ma.MemberName))
+            {
+                return ShardType.ErrorVariant(resolvedErr, ma.MemberName);
+            }
+        }
+
+        if (typeOrNull is QualifiedRefExpr qErr)
+        {
+            string? resolvedErr = scope.UnitScope?.ResolveSymbol(qErr.Namespace, qErr.Name, SymbolKindFilter.Error)
+                ?? symbols.GetResolvedExprSymbol(qErr);
+            if (resolvedErr is not null && symbols.Errors.ContainsKey(resolvedErr))
+                return ShardType.ErrorType(resolvedErr);
+        }
+
+        if (typeOrNull is IdentifierExpr typeId)
+        {
+            string? resolvedErr = scope.UnitScope?.ResolveSymbol(null, typeId.Name, SymbolKindFilter.Error)
+                ?? (symbols.Errors.ContainsKey(typeId.Name) ? typeId.Name : null);
+            if (resolvedErr is not null && symbols.Errors.ContainsKey(resolvedErr))
+                return ShardType.ErrorType(resolvedErr);
+        }
+
+        return null;
+    }
 }

@@ -487,4 +487,74 @@ class ShardLexerBehaviorTest {
             nonWhitespaceTypes("x! y!! z != null"),
         )
     }
+
+    @Test
+    fun `import wildcard and hash tokens lex cleanly including incremental states`() {
+        val sample = """
+            import /* header */ stl/*
+            import stl/collections/*
+            import stl/collections/list as stdlist
+            val x = stdlist#Lists::empty<int>() /* real comment */
+        """.trimIndent()
+
+        assertEquals(
+            listOf(
+                ShardTokenTypes.KW_IMPORT,
+                ShardTokenTypes.BLOCK_COMMENT,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.SLASH,
+                ShardTokenTypes.STAR,
+                ShardTokenTypes.KW_IMPORT,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.SLASH,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.SLASH,
+                ShardTokenTypes.STAR,
+                ShardTokenTypes.KW_IMPORT,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.SLASH,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.SLASH,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.KW_AS,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.KW_VAL,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.EQUALS,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.HASH,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.DOUBLE_COLON,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.LESS,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.GREATER,
+                ShardTokenTypes.LPAREN,
+                ShardTokenTypes.RPAREN,
+                ShardTokenTypes.BLOCK_COMMENT,
+            ),
+            nonWhitespaceTypes(sample),
+        )
+
+        val fullLexer = ShardLexer()
+        fullLexer.start(sample)
+        val fullTokens = mutableListOf<Triple<IElementType, Int, Int>>()
+        val statesBeforeToken = mutableListOf<Int>()
+        while (fullLexer.tokenType != null) {
+            statesBeforeToken.add(fullLexer.state)
+            fullTokens.add(Triple(fullLexer.tokenType!!, fullLexer.tokenStart, fullLexer.tokenEnd))
+            fullLexer.advance()
+        }
+
+        val incrementalLexer = ShardLexer()
+        for (i in fullTokens.indices) {
+            incrementalLexer.start(sample, fullTokens[i].second, sample.length, statesBeforeToken[i])
+            val resumed = mutableListOf<Triple<IElementType, Int, Int>>()
+            while (incrementalLexer.tokenType != null) {
+                resumed.add(Triple(incrementalLexer.tokenType!!, incrementalLexer.tokenStart, incrementalLexer.tokenEnd))
+                incrementalLexer.advance()
+            }
+            assertEquals(fullTokens.subList(i, fullTokens.size), resumed)
+        }
+    }
 }

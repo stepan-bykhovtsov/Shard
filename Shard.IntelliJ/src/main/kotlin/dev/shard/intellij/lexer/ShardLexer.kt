@@ -120,18 +120,38 @@ private fun scanOutsideString(
 ): ScanResult {
     val c = buffer[start]
     return when {
-        isShardWhitespace(c) -> ScanResult(TokenType.WHITE_SPACE, scanWhile(buffer, start, endOffset, ::isShardWhitespace), state)
-        c == '/' && start + 1 < endOffset && buffer[start + 1] == '/' -> scanLineComment(buffer, start, endOffset, state)
-        c == '/' && start + 1 < endOffset && buffer[start + 1] == '*' ->
+        isShardWhitespace(c) -> scanWhitespace(buffer, start, endOffset, state)
+        c == '/' && start + 1 < endOffset && buffer[start + 1] == '/' -> scanLineComment(buffer, start, endOffset, state.resetImportState())
+        c == '/' && start + 1 < endOffset && buffer[start + 1] == '*' && !state.inImportPath ->
             scanBlockCommentSegment(buffer, start + 2, endOffset, state.enterBlockComment())
-        c == '"' -> ScanResult(ShardTokenTypes.STRING_START, start + 1, state.enterString())
-        c == '\'' -> scanCharLiteral(buffer, start, endOffset, state)
-        c == '{' -> state.openBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
-        c == '}' -> state.closeBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
-        c.isDigit() -> scanNumber(buffer, start, endOffset, state)
+        c == '"' -> ScanResult(ShardTokenTypes.STRING_START, start + 1, state.resetImportState().enterString())
+        c == '\'' -> scanCharLiteral(buffer, start, endOffset, state.resetImportState())
+        c == '{' -> state.resetImportState().openBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
+        c == '}' -> state.resetImportState().closeBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
+        c.isDigit() -> scanNumber(buffer, start, endOffset, state.resetImportState())
         isIdentifierStart(c) -> scanIdentifierOrKeyword(buffer, start, endOffset, state)
         else -> scanOperatorOrBadCharacter(buffer, start, endOffset, state)
     }
+}
+
+private fun scanWhitespace(
+    buffer: CharSequence,
+    start: Int,
+    endOffset: Int,
+    state: LexerState,
+): ScanResult {
+    var pos = start
+    var hasLineBreak = false
+    while (pos < endOffset && isShardWhitespace(buffer[pos])) {
+        if (isLineBreak(buffer[pos])) hasLineBreak = true
+        pos++
+    }
+    val nextState = when {
+        hasLineBreak -> state.resetImportState()
+        state.inImportPath -> state.resetImportState()
+        else -> state
+    }
+    return ScanResult(TokenType.WHITE_SPACE, pos, nextState)
 }
 
 private fun scanCharLiteral(
@@ -233,7 +253,12 @@ private fun scanIdentifierOrKeyword(
     val identEnd = scanWhile(buffer, start + 1, endOffset, ::isIdentifierPart)
     val lexeme = buffer.subSequence(start, identEnd).toString()
     val tokenType = ShardTokenTypes.KEYWORD_MAP[lexeme] ?: ShardTokenTypes.IDENTIFIER
-    return ScanResult(tokenType, identEnd, state)
+    val nextState = when {
+        tokenType == ShardTokenTypes.KW_IMPORT && state.interpolationDepths.isEmpty() -> LexerState.ExpectingImportPath
+        tokenType == ShardTokenTypes.IDENTIFIER && (state.expectingImportPath || state.inImportPath) -> LexerState.InImportPath
+        else -> state.resetImportState()
+    }
+    return ScanResult(tokenType, identEnd, nextState)
 }
 
 private fun scanOperatorOrBadCharacter(
@@ -246,9 +271,14 @@ private fun scanOperatorOrBadCharacter(
         matchesAt(buffer, start, endOffset, lexeme)
     }
     return if (matched != null) {
-        ScanResult(matched.second, start + matched.first.length, state)
+        val nextState = if (matched.second == ShardTokenTypes.SLASH && state.inImportPath) {
+            LexerState.InImportPath
+        } else {
+            state.resetImportState()
+        }
+        ScanResult(matched.second, start + matched.first.length, nextState)
     } else {
-        ScanResult(TokenType.BAD_CHARACTER, start + 1, state)
+        ScanResult(TokenType.BAD_CHARACTER, start + 1, state.resetImportState())
     }
 }
 

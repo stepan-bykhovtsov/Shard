@@ -6,8 +6,15 @@ public sealed class ShardParser(ITokenStream tokens, IDeclarationParser declarat
 {
     public CompilationUnit ParseCompilationUnit(string filePath = "<input>")
     {
+        var imports = new List<ImportDecl>();
         var decls = new List<TopLevelDecl>();
         tokens.SkipNewLines();
+
+        while (tokens.Check(TokenKind.KwImport))
+        {
+            imports.Add(ParseImportDecl(tokens));
+            tokens.SkipNewLines();
+        }
 
         while (!tokens.Check(TokenKind.EndOfFile))
         {
@@ -15,7 +22,65 @@ public sealed class ShardParser(ITokenStream tokens, IDeclarationParser declarat
             tokens.SkipNewLines();
         }
 
-        return new CompilationUnit(filePath, decls);
+        return new CompilationUnit(filePath, decls, imports);
+    }
+
+    private static ImportDecl ParseImportDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwImport, "Expected 'import'");
+        var segments = new List<string>
+        {
+            tokens.Consume(TokenKind.Identifier, "Expected module or namespace path after 'import'").Lexeme
+        };
+
+        bool isWildcard = false;
+        while (tokens.Match(TokenKind.Slash))
+        {
+            if (tokens.Match(TokenKind.Star))
+            {
+                isWildcard = true;
+                break;
+            }
+
+            segments.Add(tokens.Consume(TokenKind.Identifier, "Expected path segment after '/'").Lexeme);
+        }
+
+        string path = string.Join("/", segments);
+
+        if (isWildcard)
+        {
+            if (tokens.Check(TokenKind.KwAs))
+                throw new ParseException("Wildcard import cannot have an 'as' alias", tokens.Peek());
+            tokens.ExpectEndOfStatement();
+            return new ImportDecl(path, IsWildcard: true);
+        }
+
+        if (tokens.Match(TokenKind.LBrace))
+        {
+            var items = ParsingHelpers.ParseDelimitedSeparatedList(
+                tokens,
+                TokenKind.RBrace,
+                "Expected '}'",
+                ParseImportItem,
+                allowEmpty: false);
+            tokens.ExpectEndOfStatement();
+            return new ImportDecl(path, SelectedFiles: items);
+        }
+
+        string? alias = tokens.Match(TokenKind.KwAs)
+            ? tokens.Consume(TokenKind.Identifier, "Expected alias identifier after 'as'").Lexeme
+            : null;
+        tokens.ExpectEndOfStatement();
+        return new ImportDecl(path, Alias: alias);
+    }
+
+    private static ImportItem ParseImportItem(ITokenStream tokens)
+    {
+        string fileName = tokens.Consume(TokenKind.Identifier, "Expected module file name").Lexeme;
+        string? alias = tokens.Match(TokenKind.KwAs)
+            ? tokens.Consume(TokenKind.Identifier, "Expected alias identifier after 'as'").Lexeme
+            : null;
+        return new ImportItem(fileName, alias);
     }
 }
 

@@ -31,6 +31,13 @@ interface ShardVariableDeclaration : ShardNamedElement {
     val isMutable: Boolean
 }
 
+class ShardImportDecl(node: ASTNode) : ShardPsiElement(node) {
+    val items: List<ShardImportItem>
+        get() = childrenPsi()
+}
+
+class ShardImportItem(node: ASTNode) : ShardPsiElement(node)
+
 class ShardInterfaceDecl(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
     val isLibrary: Boolean
         get() = childByToken(ShardTokenTypes.KW_LIBRARY) != null
@@ -326,8 +333,11 @@ class ShardStringExpr(node: ASTNode) : ShardPsiElement(node)
 class ShardStringInterpolation(node: ASTNode) : ShardPsiElement(node)
 
 class ShardRefExpr(node: ASTNode) : ShardPsiElement(node) {
+    val hasQualifier: Boolean
+        get() = childByToken(ShardTokenTypes.HASH) != null
+
     val identifier: PsiElement?
-        get() = childByToken(ShardTokenTypes.IDENTIFIER)
+        get() = childrenByToken(ShardTokenTypes.IDENTIFIER).lastOrNull()
 
     val referenceName: String?
         get() = identifier?.text
@@ -424,6 +434,8 @@ private fun findContextualInnerKeyword(decl: ShardPsiElement): PsiElement? {
 }
 
 fun createShardPsiElement(node: ASTNode): PsiElement = when (node.elementType) {
+    ShardElementTypes.IMPORT_DECL -> ShardImportDecl(node)
+    ShardElementTypes.IMPORT_ITEM -> ShardImportItem(node)
     ShardElementTypes.INTERFACE_DECL -> ShardInterfaceDecl(node)
     ShardElementTypes.LIBRARY_DECL -> ShardLibraryDecl(node)
     ShardElementTypes.DATA_DECL -> ShardDataDecl(node)

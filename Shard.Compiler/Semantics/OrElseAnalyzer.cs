@@ -149,18 +149,22 @@ internal sealed class OrElseAnalyzer(ISymbolTable symbols, ExpressionTypeAnalyze
         out (OrElseResolution, ShardType) result)
     {
         if (handler is CallExpr { Callee: IdentifierExpr nameId } call
-            && !symbols.Functions.ContainsKey(nameId.Name)
-            && !handlerScope.Methods.ContainsKey(nameId.Name)
-            && symbols.Errors.ContainsKey(nameId.Name))
+            && (handlerScope.UnitScope?.ResolveSymbol(null, nameId.Name, SymbolKindFilter.Function) is null && !symbols.Functions.ContainsKey(nameId.Name))
+            && !handlerScope.Methods.ContainsKey(nameId.Name))
         {
-            foreach (var arg in call.Arguments)
-                expressions.AnalyzeExpr(arg, handlerScope, diagnostics);
+            string? errKey = handlerScope.UnitScope?.ResolveSymbol(null, nameId.Name, SymbolKindFilter.Error)
+                ?? (symbols.Errors.ContainsKey(nameId.Name) ? nameId.Name : null);
+            if (errKey is not null && symbols.Errors.ContainsKey(errKey))
+            {
+                foreach (var arg in call.Arguments)
+                    expressions.AnalyzeExpr(arg, handlerScope, diagnostics);
 
-            diagnostics.Error(fnErrName is null
-                ? $"Cannot wrap error variant '{nameId.Name}' because enclosing function does not return an error union."
-                : $"Error type '{fnErrName}' does not contain variant '{nameId.Name}'.");
-            result = (new OrElseResolution(OrElseResolutionKind.WrapVariant, union.ValueType, union.ErrorTypeName, fnErrName, nameId.Name), union.ValueType);
-            return true;
+                diagnostics.Error(fnErrName is null
+                    ? $"Cannot wrap error variant '{nameId.Name}' because enclosing function does not return an error union."
+                    : $"Error type '{fnErrName}' does not contain variant '{nameId.Name}'.");
+                result = (new OrElseResolution(OrElseResolutionKind.WrapVariant, union.ValueType, union.ErrorTypeName, fnErrName, nameId.Name), union.ValueType);
+                return true;
+            }
         }
 
         result = default;

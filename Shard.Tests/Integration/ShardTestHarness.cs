@@ -37,8 +37,48 @@ internal static class ShardTestHarness
         Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
             .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .Select(File.ReadAllText)
+            .Select(p => StripTopLevelImports(File.ReadAllText(p)))
             .ToList();
+
+    public static IReadOnlyList<SourceFile> LoadStlSourceFiles()
+    {
+        string stlRoot = Directory.GetParent(StlDirectory)!.FullName;
+        return Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
+            .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .Select(p => new SourceFile(Path.GetRelativePath(stlRoot, p).Replace('\\', '/'), File.ReadAllText(p)))
+            .ToList();
+    }
+
+    public static CompilationResult CompileProject(IReadOnlyList<SourceFile> files, bool includeStl = true)
+    {
+        var allFiles = new List<SourceFile>();
+        if (includeStl)
+            allFiles.AddRange(LoadStlSourceFiles());
+        allFiles.AddRange(files);
+        var output = Compiler.Compile(allFiles);
+        return new CompilationResult(output.Units, output.Diagnostics, output.EmittedCode);
+    }
+
+    public static string CompileAndRunProject(IReadOnlyList<SourceFile> files, bool includeStl = true, string? standardInput = null)
+    {
+        var result = CompileProject(files, includeStl);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+        Assert.NotNull(result.EmittedCSharp);
+        var assemblyBytes = CompileCSharpToAssembly(result.EmittedCSharp!);
+        return ExecuteAssemblyMain(assemblyBytes, standardInput);
+    }
+
+    private static string StripTopLevelImports(string source)
+    {
+        var lines = source.Replace("\r\n", "\n").Split('\n');
+        var kept = lines.SkipWhile(line =>
+        {
+            string trimmed = line.TrimStart();
+            return trimmed.Length == 0 || trimmed.StartsWith("import ", StringComparison.Ordinal);
+        });
+        return string.Join("\n", kept);
+    }
 
     public static CompilationResult Compile(IEnumerable<string> sources, bool includeStl = true)
     {

@@ -9,6 +9,8 @@ class ShardElementType(debugName: String) : IElementType(debugName, ShardLanguag
 
 object ShardElementTypes {
     // Declarations & clauses
+    @JvmField val IMPORT_DECL = ShardElementType("IMPORT_DECL")
+    @JvmField val IMPORT_ITEM = ShardElementType("IMPORT_ITEM")
     @JvmField val INTERFACE_DECL = ShardElementType("INTERFACE_DECL")
     @JvmField val LIBRARY_DECL = ShardElementType("LIBRARY_DECL")
     @JvmField val DATA_DECL = ShardElementType("DATA_DECL")

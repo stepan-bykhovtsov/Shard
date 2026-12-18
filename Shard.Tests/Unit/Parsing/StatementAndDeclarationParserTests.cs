@@ -471,4 +471,82 @@ public sealed class StatementAndDeclarationParserTests
         var staticA = Assert.IsType<StaticAccessExpr>(callA.Callee);
         Assert.IsType<ImplRefExpr>(staticA.Target);
     }
+
+    [Fact]
+    public void Parses_AllImportForms_And_NamespaceQualifiedTypesAndExpressions()
+    {
+        const string source = """
+            import stl
+            import stl/*
+            import stl/collections
+            import stl/collections/*
+            import stl/collections {list, set}
+            import stl/collections/list
+            import stl/collections/list as stdlist
+
+            fun demo(stdlist#List<int> xs) -> stl/collections/list#List<int>? {
+                val a = stl/collections/list#Lists::empty<int>()
+                val b = stdlist#Lists::empty<int>()
+                val c = stdlist#Array:List<int>()
+                val u = models/user#User::{ name = "Alice" }
+                val div = 10 / 2
+                return null
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        Assert.NotNull(unit.Imports);
+        Assert.Equal(7, unit.Imports!.Count);
+        Assert.Equal(new ImportDecl("stl"), unit.Imports[0]);
+        Assert.Equal(new ImportDecl("stl", IsWildcard: true), unit.Imports[1]);
+        Assert.Equal(new ImportDecl("stl/collections"), unit.Imports[2]);
+        Assert.Equal(new ImportDecl("stl/collections", IsWildcard: true), unit.Imports[3]);
+        Assert.Equal("stl/collections", unit.Imports[4].Path);
+        Assert.Equal(["list", "set"], unit.Imports[4].SelectedFiles!.Select(f => f.FileName).ToArray());
+        Assert.Equal(new ImportDecl("stl/collections/list"), unit.Imports[5]);
+        Assert.Equal(new ImportDecl("stl/collections/list", Alias: "stdlist"), unit.Imports[6]);
+
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        Assert.Equal("stdlist", fn.Parameters[0].Type.Namespace);
+        Assert.Equal("List", fn.Parameters[0].Type.Name);
+        Assert.Equal("stl/collections/list", fn.ReturnType!.Namespace);
+
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+        var callA = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[0]).Initializer);
+        var saA = Assert.IsType<StaticAccessExpr>(callA.Callee);
+        var qA = Assert.IsType<QualifiedRefExpr>(saA.Target);
+        Assert.Equal("stl/collections/list", qA.Namespace);
+        Assert.Equal("Lists", qA.Name);
+
+        var callB = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[1]).Initializer);
+        var saB = Assert.IsType<StaticAccessExpr>(callB.Callee);
+        var qB = Assert.IsType<QualifiedRefExpr>(saB.Target);
+        Assert.Equal("stdlist", qB.Namespace);
+        Assert.Equal("Lists", qB.Name);
+
+        var callC = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[2]).Initializer);
+        var implC = Assert.IsType<ImplRefExpr>(callC.Callee);
+        Assert.Equal("stdlist", implC.Namespace);
+        Assert.Equal("Array", implC.ImplName);
+        Assert.Equal("List", implC.InterfaceType.Name);
+
+        var initU = Assert.IsType<TypedObjectInitExpr>(Assert.IsType<VarDeclStmt>(stmts[3]).Initializer);
+        var qU = Assert.IsType<QualifiedRefExpr>(initU.TypeTarget);
+        Assert.Equal("models/user", qU.Namespace);
+        Assert.Equal("User", qU.Name);
+
+        var divExpr = Assert.IsType<BinaryExpr>(Assert.IsType<VarDeclStmt>(stmts[4]).Initializer);
+        Assert.Equal("/", divExpr.Operator);
+    }
+
+    [Fact]
+    public void ImportAfterDeclaration_And_WildcardWithAlias_ThrowParseException()
+    {
+        Assert.Throws<ParseException>(() => ParseUnit("""
+            fun f() -> void { }
+            import stl/*
+            """));
+
+        Assert.Throws<ParseException>(() => ParseUnit("import stl/* as s\nfun f() -> void { }"));
+    }
 }

@@ -111,18 +111,33 @@ public interface ISymbolTable
             ? Libraries.GetValueOrDefault(SymbolTable.ImplKey(name, interfaceName))
             : Libraries.GetValueOrDefault(name);
 
-    LibraryDecl? ResolveStaticLibrary(Expr target, Func<string, string?>? lookupSelected = null) => target switch
+    LibraryDecl? ResolveStaticLibrary(Expr target, Func<string, string?>? lookupSelected = null)
     {
-        ImplRefExpr implRef => FindLibrary(implRef.ImplName, implRef.InterfaceType.Name),
-        IdentifierExpr id when lookupSelected?.Invoke(id.Name) is string selectedKey => Libraries.GetValueOrDefault(selectedKey),
-        IdentifierExpr id => FindLibrary(id.Name),
-        _ => null
-    };
+        if (GetResolvedExprSymbol(target) is { } resolvedKey)
+        {
+            if (lookupSelected?.Invoke(resolvedKey) is string selectedFromResolved
+                && Libraries.TryGetValue(selectedFromResolved, out var selLib))
+            {
+                return selLib;
+            }
+
+            if (Libraries.TryGetValue(resolvedKey, out var directLib))
+                return directLib;
+        }
+
+        return target switch
+        {
+            ImplRefExpr implRef => FindLibrary(implRef.ImplName, ResolveTypeRefName(implRef.InterfaceType)),
+            IdentifierExpr id when lookupSelected?.Invoke(id.Name) is string selectedKey => Libraries.GetValueOrDefault(selectedKey),
+            IdentifierExpr id => FindLibrary(id.Name),
+            _ => null
+        };
+    }
 
     FunctionDecl? FindLibraryMethod(LibraryDecl lib, string methodName, HashSet<string>? visited = null)
     {
         visited ??= [];
-        if (!visited.Add(SymbolTable.LibraryKey(lib)))
+        if (!visited.Add(GetCanonicalKey(lib)))
             return null;
 
         if (lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).FirstOrDefault(m => m.Name == methodName) is { } ownMethod)
@@ -130,15 +145,47 @@ public interface ISymbolTable
 
         if (lib.InterfaceType is not null && lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is { } del)
         {
-            if (del.Target is ImplRefExpr targetRef && FindLibrary(targetRef.ImplName, targetRef.InterfaceType.Name) is { } targetLib)
+            if (GetResolvedExprSymbol(del.Target) is { } delKey && Libraries.TryGetValue(delKey, out var resolvedDelLib))
+            {
+                if (FindLibraryMethod(resolvedDelLib, methodName, visited) is { } resolvedDelMethod)
+                    return resolvedDelMethod;
+            }
+            else if (del.Target is ImplRefExpr targetRef
+                && FindLibrary(targetRef.ImplName, ResolveTypeRefName(targetRef.InterfaceType)) is { } targetLib)
             {
                 if (FindLibraryMethod(targetLib, methodName, visited) is { } delMethod)
                     return delMethod;
             }
-            return FindMethod(lib.InterfaceType.Name, methodName);
+            return FindMethod(ResolveTypeRefName(lib.InterfaceType), methodName);
         }
 
         return null;
+    }
+
+    string ResolveTypeRefName(TypeRef typeRef) => typeRef.Name;
+    string GetCanonicalKey(TopLevelDecl decl) => decl switch
+    {
+        InterfaceDecl i => i.Name,
+        LibraryDecl l => SymbolTable.LibraryKey(l),
+        DataDecl d => d.Name,
+        ErrorDecl e => e.Name,
+        FunctionDecl f => f.Name,
+        ImplementationDecl impl => SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name),
+        _ => ""
+    };
+    string? GetResolvedExprSymbol(Expr expr) => null;
+    bool IsRawArrayName(string name) => name is "RawArray" or "stl/collections#RawArray";
+    bool IsRawArraysName(string name) => name is "RawArrays" or "stl/collections#RawArrays";
+    bool IsStringLibraryName(string name) => name is "String" or "stl/string#String";
+    string? FindBuiltinInterfaceKey(string shortName)
+    {
+        string collKey = $"stl/collections#{shortName}";
+        if (Interfaces.ContainsKey(collKey))
+            return collKey;
+        string sysKey = $"stl/system#{shortName}";
+        if (Interfaces.ContainsKey(sysKey))
+            return sysKey;
+        return Interfaces.ContainsKey(shortName) ? shortName : null;
     }
 
     (FieldDecl? Field, VarDeclStmt? VarDecl) FindLibraryField(LibraryDecl lib, string fieldName)

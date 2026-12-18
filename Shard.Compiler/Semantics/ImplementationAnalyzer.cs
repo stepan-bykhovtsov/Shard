@@ -19,11 +19,15 @@ public sealed class ImplementationAnalyzer(
         {
             foreach (var tp in fnTypeParams)
             {
-                if (tp.Constraint is { } c && !symbols.Interfaces.ContainsKey(c.Name))
-                    diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
+                if (tp.Constraint is { } c)
+                {
+                    TypeCompatibility.ValidateTypeRef(c, symbols, diagnostics, scope);
+                    if (!symbols.Interfaces.ContainsKey(symbols.ResolveTypeRefName(c)))
+                        diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
+                }
             }
         }
-        ValidateSignatureTypes(function, diagnostics);
+        ValidateSignatureTypes(function, scope, diagnostics);
         scope.CurrentFunctionReturnType = ShardType.FromTypeRef(function.ReturnType, symbols);
 
         AddParametersToScope(function.Parameters, scope);
@@ -31,12 +35,21 @@ public sealed class ImplementationAnalyzer(
         AnalyzeFunctionBody(function, scope, diagnostics);
     }
 
-    public void AnalyzeImplementation(ImplementationDecl implementation, IDiagnosticSink diagnostics)
+    public void AnalyzeImplementation(ImplementationDecl implementation, IDiagnosticSink diagnostics) =>
+        AnalyzeImplementation(implementation, unitScope: null, diagnostics);
+
+    internal void AnalyzeImplementation(ImplementationDecl implementation, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
     {
-        string interfaceName = implementation.InterfaceType.Name;
+        var implCaps = new CapabilityContainer();
+        AmbientCapabilities.SeedDefaults(implCaps, symbols);
+        var implScope = new SemanticScope(implCaps) { IsInsideImpl = true, UnitScope = unitScope };
+        implScope.AddTypeParams(implementation.TypeParams);
+
+        TypeCompatibility.ValidateTypeRef(implementation.InterfaceType, symbols, diagnostics, implScope);
+        string interfaceName = symbols.ResolveTypeRefName(implementation.InterfaceType);
         if (!symbols.Interfaces.TryGetValue(interfaceName, out var ifaceDecl))
         {
-            diagnostics.Error($"Unknown interface '{interfaceName}'.");
+            diagnostics.Error($"Unknown interface '{implementation.InterfaceType.Name}'.");
             return;
         }
 
@@ -47,26 +60,27 @@ public sealed class ImplementationAnalyzer(
             diagnostics.Error($"Interface '{interfaceName}' expects {expectedIfaceArgs} type argument(s), got {actualIfaceArgs}.");
         }
 
-        var implCaps = new CapabilityContainer();
-        AmbientCapabilities.SeedDefaults(implCaps, symbols);
-        var implScope = new SemanticScope(implCaps) { IsInsideImpl = true };
-        implScope.AddTypeParams(implementation.TypeParams);
         if (implementation.TypeParams is { Count: > 0 } implTypeParams)
         {
             foreach (var tp in implTypeParams)
             {
-                if (tp.Constraint is { } c && !symbols.Interfaces.ContainsKey(c.Name))
-                    diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
+                if (tp.Constraint is { } c)
+                {
+                    TypeCompatibility.ValidateTypeRef(c, symbols, diagnostics, implScope);
+                    if (!symbols.Interfaces.ContainsKey(symbols.ResolveTypeRefName(c)))
+                        diagnostics.Error($"Constraint '{c.Name}' on type parameter '{tp.Name}' must be a known interface.");
+                }
             }
         }
         foreach (var p in implementation.ConstructorParams)
-            TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics);
+            TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics, implScope);
 
         AddParametersToScope(implementation.ConstructorParams, implScope);
         ActivateDeclaredCapabilities(implementation.UsesDependencies, implScope, "uses", diagnostics);
 
+        string implDisplay = symbols.GetCanonicalKey(implementation);
         AnalyzeMembers(
-            SymbolTable.ImplKey(implementation.Name, interfaceName),
+            string.IsNullOrEmpty(implDisplay) ? SymbolTable.ImplKey(implementation.Name, interfaceName) : implDisplay,
             interfaceName,
             implementation.Members,
             implScope,
@@ -119,12 +133,13 @@ public sealed class ImplementationAnalyzer(
     {
         foreach (var cap in capabilities)
         {
-            string capName = cap.Type.Name;
+            TypeCompatibility.ValidateTypeRef(cap.Type, symbols, diagnostics, scope);
+            string capName = symbols.ResolveTypeRefName(cap.Type);
             if (!CapabilityValidation.TryValidateInterface(
                     symbols,
                     capName,
-                    $"Cannot declare library '{capName}' in '{clauseName}' clause.",
-                    $"Unknown capability interface '{capName}' in '{clauseName}' clause.",
+                    $"Cannot declare library '{cap.Type.Name}' in '{clauseName}' clause.",
+                    $"Unknown capability interface '{cap.Type.Name}' in '{clauseName}' clause.",
                     diagnostics))
                 continue;
 
@@ -145,22 +160,22 @@ public sealed class ImplementationAnalyzer(
             if (cap.IsInner || !cap.Type.IsMutable)
                 continue;
 
-            string capName = cap.Type.Name;
+            string capName = symbols.ResolveTypeRefName(cap.Type);
             if (!symbols.Interfaces.ContainsKey(capName) || symbols.IsLibrary(capName))
                 continue;
 
             string capKey = ShardType.CapabilityKey(cap.Type, symbols);
             methodScope.Capabilities.TryUse(symbols, capKey, isMutable: false, diagnostics.Error, diagnostics.Warning);
             if (cap.Alias is not null)
-                methodScope.SetLocal(cap.Alias, ShardType.FromTypeRef(cap.Type with { IsMutable = false }, symbols));
+                methodScope.SetLocal(cap.Alias, ShardType.FromTypeRef(cap.Type, symbols).AsReadOnly());
         }
     }
 
-    private void ValidateSignatureTypes(FunctionDecl function, IDiagnosticSink diagnostics)
+    private void ValidateSignatureTypes(FunctionDecl function, SemanticScope scope, IDiagnosticSink diagnostics)
     {
-        TypeCompatibility.ValidateTypeRef(function.ReturnType, symbols, diagnostics);
+        TypeCompatibility.ValidateTypeRef(function.ReturnType, symbols, diagnostics, scope);
         foreach (var p in function.Parameters)
-            TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics);
+            TypeCompatibility.ValidateTypeRef(p.Type, symbols, diagnostics, scope);
     }
 
     private void AddParametersToScope(IReadOnlyList<Parameter> parameters, SemanticScope scope)
@@ -257,7 +272,7 @@ public sealed class ImplementationAnalyzer(
 
     private void AnalyzeMemberField(MemberFieldDecl mf, SemanticScope memberScope, IDiagnosticSink diagnostics)
     {
-        TypeCompatibility.ValidateTypeRef(mf.Field.Type, symbols, diagnostics);
+        TypeCompatibility.ValidateTypeRef(mf.Field.Type, symbols, diagnostics, memberScope);
         var fieldType = ShardType.FromTypeRef(mf.Field.Type, symbols);
         memberScope.SetLocal(mf.Field.Name, fieldType, isVar: mf.Field.IsVar, isInner: mf.Field.IsInner, isMemberField: true);
 
@@ -271,7 +286,7 @@ public sealed class ImplementationAnalyzer(
 
     private void AnalyzeMemberVar(VarDeclStmt varDecl, SemanticScope memberScope, IDiagnosticSink diagnostics)
     {
-        TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics);
+        TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics, memberScope);
         ShardType fieldType;
         if (varDecl.ExplicitType is null)
         {
@@ -343,10 +358,11 @@ public sealed class ImplementationAnalyzer(
     {
         expressions.AnalyzeShardType(dm.Target, memberScope, diagnostics);
 
-        string delegatedName = dm.InterfaceType.Name;
+        TypeCompatibility.ValidateTypeRef(dm.InterfaceType, symbols, diagnostics, memberScope);
+        string delegatedName = symbols.ResolveTypeRefName(dm.InterfaceType);
         if (!symbols.Interfaces.ContainsKey(delegatedName))
         {
-            diagnostics.Error($"Unknown interface '{delegatedName}' in delegation clause of '{implDisplayName}'.");
+            diagnostics.Error($"Unknown interface '{dm.InterfaceType.Name}' in delegation clause of '{implDisplayName}'.");
             return;
         }
 

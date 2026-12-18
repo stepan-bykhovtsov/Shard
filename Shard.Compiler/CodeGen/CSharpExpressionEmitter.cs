@@ -38,8 +38,9 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             BoolLiteralExpr => "bool",
             NullLiteralExpr => "null",
             StringLiteralExpr or InterpolatedStringExpr => "string",
-            ImplRefExpr implRef => SymbolTable.ImplKey(implRef.ImplName, implRef.InterfaceType.Name),
-            AsExpr asExpr => asExpr.TargetType.Name,
+            ImplRefExpr implRef => symbols.GetResolvedExprSymbol(implRef)
+                ?? SymbolTable.ImplKey(implRef.ImplName, symbols.ResolveTypeRefName(implRef.InterfaceType)),
+            AsExpr asExpr => symbols.ResolveTypeRefName(asExpr.TargetType),
             IsExpr => "bool",
             _ => InferCompoundType(expr, scope, symbols)
         };
@@ -54,25 +55,43 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     }
 
     internal static bool IsBuiltinPanicCall(Expr expr, EmitterScope scope, ISymbolTable symbols) =>
-        expr is CallExpr { Callee: IdentifierExpr { Name: "panic" } }
+        expr is CallExpr { Callee: IdentifierExpr { Name: "panic" } fnId }
         && scope.LookupLocal("panic") is null
         && !scope.Methods.ContainsKey("panic")
+        && symbols.GetResolvedExprSymbol(fnId) is null
         && !symbols.Functions.ContainsKey("panic");
 
     internal static string EmitPanicException(string argCs) =>
         $"new ShardPanicException(((object?)({argCs}))?.ToString() ?? \"panic\")";
 
-    internal static bool IsErrorVariantMemberAccess(MemberAccessExpr ma, EmitterScope scope, ISymbolTable symbols) =>
-        ma.Target is IdentifierExpr errId
-        && scope.LookupLocal(errId.Name) is null
-        && symbols.Errors.ContainsKey(errId.Name);
+    internal static bool IsErrorVariantMemberAccess(MemberAccessExpr ma, EmitterScope scope, ISymbolTable symbols)
+    {
+        if (ma.Target is QualifiedRefExpr qr)
+        {
+            string key = symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name);
+            return symbols.Errors.ContainsKey(key);
+        }
+
+        if (ma.Target is IdentifierExpr errId && scope.LookupLocal(errId.Name) is null)
+        {
+            string key = symbols.GetResolvedExprSymbol(errId) ?? errId.Name;
+            return symbols.Errors.ContainsKey(key);
+        }
+
+        return false;
+    }
 
     internal string EmitIsTypePattern(Expr typeOrNull, ISymbolTable symbols) => typeOrNull switch
     {
         NullLiteralExpr => "null",
-        IdentifierExpr id => typeMapper.MapTypeName(id.Name, symbols),
-        MemberAccessExpr { Target: IdentifierExpr errId } ma
-            => $"{typeMapper.EscapeIdentifier(errId.Name)}.{typeMapper.EscapeIdentifier(ma.MemberName)}",
+        QualifiedRefExpr qr => typeMapper.MapTypeName(
+            symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+            symbols),
+        IdentifierExpr id => typeMapper.MapTypeName(symbols.GetResolvedExprSymbol(id) ?? id.Name, symbols),
+        MemberAccessExpr { Target: QualifiedRefExpr qErr } ma =>
+            $"{typeMapper.MapTypeName(symbols.GetResolvedExprSymbol(qErr) ?? ModulePathHelper.CanonicalName(qErr.Namespace, qErr.Name), symbols)}.{typeMapper.EscapeIdentifier(ma.MemberName)}",
+        MemberAccessExpr { Target: IdentifierExpr errId } ma =>
+            $"{typeMapper.MapTypeName(symbols.GetResolvedExprSymbol(errId) ?? errId.Name, symbols)}.{typeMapper.EscapeIdentifier(ma.MemberName)}",
         _ => EmitCore(typeOrNull, new EmitterScope(), symbols, allowNarrowing: false)
     };
 
@@ -88,12 +107,17 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
 
         if (call.Callee is MemberAccessExpr errMa && IsErrorVariantMemberAccess(errMa, scope, symbols))
         {
-            var errId = (IdentifierExpr)errMa.Target;
-            return $"new {typeMapper.EscapeIdentifier(errId.Name)}.{typeMapper.EscapeIdentifier(errMa.MemberName)}({string.Join(", ", args)})";
+            string errKey = errMa.Target switch
+            {
+                QualifiedRefExpr qr => symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+                IdentifierExpr errId => symbols.GetResolvedExprSymbol(errId) ?? errId.Name,
+                _ => ""
+            };
+            return $"new {typeMapper.MapTypeName(errKey, symbols)}.{typeMapper.EscapeIdentifier(errMa.MemberName)}({string.Join(", ", args)})";
         }
 
         if (call.Callee is IdentifierExpr && symbols.GetExprType(call) is ShardType.ErrorVariantType bareVariant)
-            return $"new {typeMapper.EscapeIdentifier(bareVariant.ErrorName)}.{typeMapper.EscapeIdentifier(bareVariant.VariantName)}({string.Join(", ", args)})";
+            return $"new {typeMapper.MapTypeName(bareVariant.ErrorName, symbols)}.{typeMapper.EscapeIdentifier(bareVariant.VariantName)}({string.Join(", ", args)})";
 
         if (IsBuiltinPanicCall(call, scope, symbols))
             return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__ShardPanic<object>({(args.Count > 0 ? args[0] : "null")})";
@@ -103,18 +127,29 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             var typeArgs = symbols.GetCallTypeArgs(call);
             if (scope.Methods.TryGetValue(fnId.Name, out var methodDecl))
                 return EmitFunctionCall(methodDecl, call.Arguments, args, scope, qualifier: null, typeArgs, symbols);
-            if (symbols.Functions.TryGetValue(fnId.Name, out var fnDecl))
-                return EmitFunctionCall(fnDecl, call.Arguments, args, scope, scope.IsMemberScope ? "global::ShardApp.Program." : null, typeArgs, symbols);
+            string fnKey = symbols.GetResolvedExprSymbol(fnId) ?? fnId.Name;
+            if (symbols.Functions.TryGetValue(fnKey, out var fnDecl))
+                return EmitFunctionCall(fnDecl, call.Arguments, args, scope, scope.IsMemberScope ? "global::ShardApp.Program." : null, typeArgs, symbols, fnKey);
+        }
+
+        if (call.Callee is QualifiedRefExpr qrCallee)
+        {
+            var typeArgs = symbols.GetCallTypeArgs(call);
+            string fnKey = symbols.GetResolvedExprSymbol(qrCallee) ?? ModulePathHelper.CanonicalName(qrCallee.Namespace, qrCallee.Name);
+            if (symbols.Functions.TryGetValue(fnKey, out var fnDecl))
+                return EmitFunctionCall(fnDecl, call.Arguments, args, scope, scope.IsMemberScope ? "global::ShardApp.Program." : null, typeArgs, symbols, fnKey);
         }
 
         if (call.Callee is GenericRefExpr genRef)
         {
             var typeArgs = symbols.GetCallTypeArgs(call)
                 ?? genRef.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
-            if (scope.Methods.TryGetValue(genRef.Name, out var methodDecl))
+            if (genRef.Namespace is null && scope.Methods.TryGetValue(genRef.Name, out var methodDecl))
                 return EmitFunctionCall(methodDecl, call.Arguments, args, scope, qualifier: null, typeArgs, symbols);
-            if (symbols.Functions.TryGetValue(genRef.Name, out var fnDecl))
-                return EmitFunctionCall(fnDecl, call.Arguments, args, scope, scope.IsMemberScope ? "global::ShardApp.Program." : null, typeArgs, symbols);
+            string fnKey = symbols.GetResolvedExprSymbol(genRef)
+                ?? (genRef.Namespace is not null ? ModulePathHelper.CanonicalName(genRef.Namespace, genRef.Name) : genRef.Name);
+            if (symbols.Functions.TryGetValue(fnKey, out var fnDecl))
+                return EmitFunctionCall(fnDecl, call.Arguments, args, scope, scope.IsMemberScope ? "global::ShardApp.Program." : null, typeArgs, symbols, fnKey);
         }
 
         if (call.Callee is MemberAccessExpr ma)
@@ -134,6 +169,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             => EmitLiteral(expr),
         InterpolatedStringExpr interp => EmitInterpolatedString(interp, scope, symbols),
         IdentifierExpr id => ResolveIdentifier(id, scope, symbols, allowNarrowing),
+        QualifiedRefExpr qr => ResolveQualifiedRef(qr, scope, symbols),
         GenericRefExpr genRef => ResolveGenericRef(genRef, scope, symbols),
         ErrorVarExpr => scope.LookupLocal("error")?.CsExpression ?? "error",
         MemberAccessExpr ma => EmitMemberAccess(ma, scope, symbols),
@@ -233,8 +269,13 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     {
         if (IsErrorVariantMemberAccess(ma, scope, symbols))
         {
-            var errId = (IdentifierExpr)ma.Target;
-            return $"new {typeMapper.EscapeIdentifier(errId.Name)}.{typeMapper.EscapeIdentifier(ma.MemberName)}()";
+            string errKey = ma.Target switch
+            {
+                QualifiedRefExpr qr => symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+                IdentifierExpr errId => symbols.GetResolvedExprSymbol(errId) ?? errId.Name,
+                _ => ""
+            };
+            return $"new {typeMapper.MapTypeName(errKey, symbols)}.{typeMapper.EscapeIdentifier(ma.MemberName)}()";
         }
 
         string accessCs = $"{Emit(ma.Target, scope, symbols)}.{typeMapper.EscapeIdentifier(ma.MemberName)}";
@@ -268,7 +309,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     };
 
     internal bool IsRawArrayTarget(Expr target, EmitterScope scope, ISymbolTable symbols) =>
-        (symbols.GetExprType(target)?.AsNonNullable().ToSymbolName() ?? InferType(target, scope, symbols)) == "RawArray";
+        (symbols.GetExprType(target)?.AsNonNullable().ToSymbolName() ?? InferType(target, scope, symbols)) is { } typeName
+        && symbols.IsRawArrayName(typeName);
 
     internal string EmitPostfixWithArgs(PostfixUnaryExpr post, string operandCs, ISymbolTable symbols)
     {
@@ -315,7 +357,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         var targetShardType = symbols.GetExprType(idx.Target);
         if (targetType is not null && scope.TypeParams.FirstOrDefault(tp => tp.Name == targetType)?.Constraint is { } constraint)
         {
-            targetType = constraint.Name;
+            targetType = symbols.ResolveTypeRefName(constraint);
             targetShardType = ShardType.FromTypeRef(constraint, symbols);
         }
         var getMethod = targetType is not null ? symbols.FindMethod(targetType, "get") : null;
@@ -398,9 +440,10 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
 
     private string? InferCompoundType(Expr expr, EmitterScope scope, ISymbolTable symbols) => expr switch
     {
-        IdentifierExpr id => InferIdentifierType(id.Name, scope),
-        GenericRefExpr gen => gen.Name,
-        AnonImplExpr anon => anon.InterfaceType.Name,
+        IdentifierExpr id => InferIdentifierType(id, scope, symbols),
+        QualifiedRefExpr qr => symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+        GenericRefExpr gen => symbols.GetResolvedExprSymbol(gen) ?? gen.Name,
+        AnonImplExpr anon => symbols.ResolveTypeRefName(anon.InterfaceType),
         ErrorVarExpr => scope.LookupLocal("error")?.TypeName,
         MemberAccessExpr ma => InferMemberType(ma, scope, symbols),
         StaticAccessExpr sa => symbols.GetExprType(sa)?.ToSymbolName(),
@@ -414,11 +457,12 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         _ => null
     };
 
-    private static string? InferIdentifierType(string name, EmitterScope scope)
+    private static string? InferIdentifierType(IdentifierExpr id, EmitterScope scope, ISymbolTable symbols)
     {
-        if (scope.LookupLocal(name) is { } binding)
+        if (scope.LookupLocal(id.Name) is { } binding)
             return binding.TypeName;
-        return scope.FindProvider(name) is not null ? name : null;
+        string key = symbols.GetResolvedExprSymbol(id) ?? id.Name;
+        return scope.FindProvider(key) is not null ? key : null;
     }
 
     private string? InferMemberType(MemberAccessExpr ma, EmitterScope scope, ISymbolTable symbols)
@@ -442,8 +486,9 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     {
         string typeCs = init.TypeTarget switch
         {
-            IdentifierExpr id => typeMapper.MapTypeName(id.Name, symbols),
-            GenericRefExpr gen => $"{typeMapper.MapTypeName(gen.Name, symbols)}<{string.Join(", ", gen.TypeArgs.OfType<TypeRefArg>().Select(a => typeMapper.MapType(a.Type, symbols)))}>",
+            IdentifierExpr id => typeMapper.MapTypeName(symbols.GetResolvedExprSymbol(id) ?? id.Name, symbols),
+            QualifiedRefExpr qr => typeMapper.MapTypeName(symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name), symbols),
+            GenericRefExpr gen => $"{typeMapper.MapTypeName(symbols.GetResolvedExprSymbol(gen) ?? gen.Name, symbols)}<{string.Join(", ", gen.TypeArgs.OfType<TypeRefArg>().Select(a => typeMapper.MapType(a.Type, symbols)))}>",
             _ => "object"
         };
         var targetType = symbols.GetExprType(init);
@@ -461,7 +506,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
 
     private string EmitImplConstruction(ImplRefExpr implRef, List<string> args, EmitterScope scope, ISymbolTable symbols)
     {
-        string key = SymbolTable.ImplKey(implRef.ImplName, implRef.InterfaceType.Name);
+        string key = symbols.GetResolvedExprSymbol(implRef)
+            ?? SymbolTable.ImplKey(implRef.ImplName, symbols.ResolveTypeRefName(implRef.InterfaceType));
         var implDecl = symbols.Implementations.GetValueOrDefault(key);
         var rawTypeArgs = implDecl?.TypeParams is { Count: > 0 }
             ? (implRef.TypeArgs ?? implRef.InterfaceType.TypeArgs).OfType<TypeRefArg>().ToList()
@@ -475,7 +521,9 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             AppendCapabilityArgs(implDecl.UsesDependencies, args, scope, symbols, typeMap);
         }
 
-        string className = typeMapper.GetImplClassName(implRef.ImplName, implRef.InterfaceType.Name);
+        string className = SymbolTable.TryParseImplKey(key, out var parsedKey)
+            ? typeMapper.GetImplClassName(parsedKey.ImplName, parsedKey.IfaceName)
+            : typeMapper.GetImplClassName(implRef.ImplName, symbols.ResolveTypeRefName(implRef.InterfaceType));
         string typeArgsSuffix = rawTypeArgs.Count > 0
             ? $"<{string.Join(", ", rawTypeArgs.Select(a => typeMapper.MapType(a.Type, symbols)))}>"
             : "";
@@ -489,7 +537,8 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         EmitterScope scope,
         string? qualifier,
         IReadOnlyList<ShardType>? typeArgs,
-        ISymbolTable symbols)
+        ISymbolTable symbols,
+        string? canonicalFnKey = null)
     {
         var typeMap = fnDecl.TypeParams is { Count: > 0 } && typeArgs is { Count: > 0 }
             ? GenericTypeSubstitution.BuildTypeMap(fnDecl.TypeParams, typeArgs)
@@ -499,7 +548,10 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         string typeArgSuffix = typeArgs is { Count: > 0 }
             ? $"<{string.Join(", ", typeArgs.Select(t => typeMapper.MapShardType(t, symbols)))}>"
             : "";
-        string callCs = $"{qualifier}{typeMapper.EscapeIdentifier(fnDecl.Name)}{typeArgSuffix}({string.Join(", ", convertedArgs)})";
+        string csFnName = canonicalFnKey is not null
+            ? typeMapper.MapFunctionName(canonicalFnKey)
+            : typeMapper.EscapeIdentifier(fnDecl.Name);
+        string callCs = $"{qualifier}{csFnName}{typeArgSuffix}({string.Join(", ", convertedArgs)})";
         return typeMap is { Count: > 0 }
             ? MaybeUnwrapOption(callCs, fnDecl.ReturnType, typeMap, symbols)
             : callCs;
@@ -517,7 +569,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         if (targetType == "string")
             return _stringEmitter.EmitInstanceCall(targetCs, ma.MemberName, args);
 
-        if (targetType == "RawArray")
+        if (targetType is not null && symbols.IsRawArrayName(targetType))
             return EmitRawArrayCall(ma.Target, targetCs, ma.MemberName, rawArgs, args, symbols);
 
         return EmitResolvedMemberCall(ma.Target, targetCs, ma.MemberName, rawArgs, args, scope, symbols);
@@ -569,7 +621,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     {
         if (targetType is not null && scope.TypeParams.FirstOrDefault(tp => tp.Name == targetType)?.Constraint is { } constraint)
         {
-            targetType = constraint.Name;
+            targetType = symbols.ResolveTypeRefName(constraint);
             targetShardType = ShardType.FromTypeRef(constraint, symbols);
         }
 
@@ -601,7 +653,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     }
 
     internal static bool IsTypeParamNullableRef(TypeRef? typeRef, ISymbolTable symbols) =>
-        typeRef is { IsNullable: true, TypeArgs.Count: 0 } && !symbols.IsKnownType(typeRef.Name);
+        typeRef is { IsNullable: true, TypeArgs.Count: 0 } && !symbols.IsKnownType(symbols.ResolveTypeRefName(typeRef));
 
     internal static bool IsTypeParamNullableShard(ShardType? type, ISymbolTable symbols) =>
         type is ShardType.NamedType { IsNullable: true, TypeArgs: null or { Count: 0 } } n && !symbols.IsKnownType(n.Name);
@@ -705,29 +757,37 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     private string EmitStaticAccess(StaticAccessExpr sa, EmitterScope scope, ISymbolTable symbols)
     {
         if (symbols.ResolveStaticLibrary(sa.Target, scope.LookupSelectedLibrary) is { } lib)
-            return $"{typeMapper.GetLibraryClassName(lib)}.{typeMapper.EscapeIdentifier(sa.MemberName)}";
+            return $"{typeMapper.GetLibraryClassName(lib, symbols)}.{typeMapper.EscapeIdentifier(sa.MemberName)}";
 
         return $"{Emit(sa.Target, scope, symbols)}.{typeMapper.EscapeIdentifier(sa.MemberName)}";
     }
 
     private string EmitStaticCall(StaticAccessExpr sa, IReadOnlyList<Expr> rawArgs, List<string> args, EmitterScope scope, ISymbolTable symbols)
     {
-        if (sa.Target is IdentifierExpr { Name: "String" })
+        string? targetResolved = symbols.GetResolvedExprSymbol(sa.Target)
+            ?? sa.Target switch
+            {
+                IdentifierExpr id => id.Name,
+                QualifiedRefExpr qr => ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+                _ => null
+            };
+
+        if (targetResolved is not null && symbols.IsStringLibraryName(targetResolved))
             return _stringEmitter.EmitStaticCall(sa.MemberName, args);
 
-        if (sa.Target is IdentifierExpr { Name: "RawArrays" })
+        if (targetResolved is not null && symbols.IsRawArraysName(targetResolved))
             return EmitRawArraysCall(sa, args, symbols);
 
         if (symbols.ResolveStaticLibrary(sa.Target, scope.LookupSelectedLibrary) is { } lib)
         {
             var method = symbols.FindLibraryMethod(lib, sa.MemberName);
-            return EmitStaticMethodCall(typeMapper.GetLibraryClassName(lib), sa, method, rawArgs, args, scope, symbols);
+            return EmitStaticMethodCall(typeMapper.GetLibraryClassName(lib, symbols), sa, method, rawArgs, args, scope, symbols);
         }
 
-        if (sa.Target is IdentifierExpr ifaceId && symbols.Interfaces.TryGetValue(ifaceId.Name, out var libIface) && libIface.IsLibrary)
+        if (targetResolved is not null && symbols.Interfaces.TryGetValue(targetResolved, out var libIface) && libIface.IsLibrary)
         {
-            var method = symbols.FindMethod(libIface.Name, sa.MemberName);
-            return EmitStaticMethodCall(typeMapper.EscapeIdentifier(ifaceId.Name), sa, method, rawArgs, args, scope, symbols);
+            var method = symbols.FindMethod(targetResolved, sa.MemberName);
+            return EmitStaticMethodCall(typeMapper.MapTypeName(targetResolved, symbols), sa, method, rawArgs, args, scope, symbols);
         }
 
         return $"{Emit(sa.Target, scope, symbols)}.{typeMapper.EscapeIdentifier(sa.MemberName)}({string.Join(", ", args)})";
@@ -788,7 +848,9 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     private string ResolveGenericRef(GenericRefExpr genRef, EmitterScope scope, ISymbolTable symbols)
     {
         var typeArgs = genRef.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
-        string capKey = ShardType.Named(genRef.Name, typeArgs: typeArgs).ToCapabilityKey();
+        string baseName = symbols.GetResolvedExprSymbol(genRef)
+            ?? (genRef.Namespace is not null ? ModulePathHelper.CanonicalName(genRef.Namespace, genRef.Name) : genRef.Name);
+        string capKey = ShardType.Named(baseName, typeArgs: typeArgs).ToCapabilityKey();
         if (scope.FindProvider(capKey) is { } cap)
             return cap.CsVar;
 
@@ -804,7 +866,7 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
     {
         foreach (var cap in requirements)
         {
-            var capType = ShardType.FromTypeRef(cap.Type with { IsMutable = false, IsNullable = false }, symbols);
+            var capType = ShardType.FromTypeRef(cap.Type, symbols).AsReadOnly().AsNonNullable();
             if (typeMap is { Count: > 0 })
                 capType = GenericTypeSubstitution.Substitute(capType, typeMap);
             string capKey = capType.ToCapabilityKey();
@@ -815,11 +877,12 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
                 continue;
             }
 
-            if (capType is ShardType.NamedType { Name: "Eq", TypeArgs: [ShardType innerArg] }
+            if (capType is ShardType.NamedType { Name: var eqName, TypeArgs: [ShardType innerArg] }
+                && ModulePathHelper.ShortName(eqName) == "Eq"
                 && innerArg.IsNullableType
                 && innerArg.AsNonNullable() is ShardType.NamedType innerNamed)
             {
-                string baseKey = $"Eq<{innerNamed.ToCapabilityKey()}>";
+                string baseKey = $"{eqName}<{innerNamed.ToCapabilityKey()}>";
                 string capVar = ResolveCapabilityVar(baseKey, scope);
                 string nonNullCs = typeMapper.MapShardType(innerNamed, symbols);
                 if (innerNamed.Name is "int" or "double" or "bool" or "char" || CSharpTypeMapper.IsValueTypeName(innerNamed.Name))
@@ -844,22 +907,38 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
         _ => value.ToString()
     };
 
+    private string ResolveQualifiedRef(QualifiedRefExpr qr, EmitterScope scope, ISymbolTable symbols)
+    {
+        string key = symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name);
+        if (scope.FindProvider(key) is { } cap)
+            return cap.CsVar;
+
+        if (symbols.Errors.TryGetValue(key, out var errDecl) && errDecl.Variants.Count == 0)
+            return $"new {typeMapper.MapTypeName(key, symbols)}()";
+
+        if (symbols.Interfaces.ContainsKey(key))
+            throw new InvalidOperationException($"Capability '{key}' is not available in the current scope.");
+
+        return typeMapper.MapTypeName(key, symbols);
+    }
+
     private string ResolveIdentifier(IdentifierExpr id, EmitterScope scope, ISymbolTable symbols, bool allowNarrowing)
     {
         if (scope.LookupLocal(id.Name) is { } binding)
             return allowNarrowing ? ApplyNarrowing(id, binding.CsExpression, symbols) : binding.CsExpression;
 
-        if (scope.FindProvider(id.Name) is { } cap)
+        string key = symbols.GetResolvedExprSymbol(id) ?? id.Name;
+        if (scope.FindProvider(key) is { } cap)
             return cap.CsVar;
 
-        if (symbols.Errors.TryGetValue(id.Name, out var errDecl) && errDecl.Variants.Count == 0)
-            return $"new {typeMapper.EscapeIdentifier(errDecl.Name)}()";
+        if (symbols.Errors.TryGetValue(key, out var errDecl) && errDecl.Variants.Count == 0)
+            return $"new {typeMapper.MapTypeName(key, symbols)}()";
 
         if (symbols.GetExprType(id) is ShardType.ErrorVariantType bareVariant)
-            return $"new {typeMapper.EscapeIdentifier(bareVariant.ErrorName)}.{typeMapper.EscapeIdentifier(bareVariant.VariantName)}()";
+            return $"new {typeMapper.MapTypeName(bareVariant.ErrorName, symbols)}.{typeMapper.EscapeIdentifier(bareVariant.VariantName)}()";
 
-        if (symbols.Interfaces.ContainsKey(id.Name))
-            throw new InvalidOperationException($"Capability '{id.Name}' is not available in the current scope.");
+        if (symbols.Interfaces.ContainsKey(key))
+            throw new InvalidOperationException($"Capability '{key}' is not available in the current scope.");
 
         return typeMapper.EscapeIdentifier(id.Name);
     }
@@ -870,21 +949,27 @@ public sealed class CSharpExpressionEmitter(ITypeMapper typeMapper) : IExpressio
             ShardType.NamedType n when !n.IsNullable && (CSharpTypeMapper.IsValueTypeName(n.Name) || !symbols.IsKnownType(n.Name)) => $"({csExpr}).Value",
             ShardType.NamedType n when !n.IsNullable => $"{csExpr}!",
             ShardType.ImplType i when !i.IsNullable => $"{csExpr}!",
-            ShardType.ErrorVariantType ev => $"(({typeMapper.EscapeIdentifier(ev.ErrorName)}.{typeMapper.EscapeIdentifier(ev.VariantName)}){csExpr})",
+            ShardType.ErrorVariantType ev => $"(({typeMapper.MapTypeName(ev.ErrorName, symbols)}.{typeMapper.EscapeIdentifier(ev.VariantName)}){csExpr})",
             _ => csExpr
         };
 
     private string? InferCallType(CallExpr call, EmitterScope scope, ISymbolTable symbols) => call.Callee switch
     {
-        IdentifierExpr id when scope.Methods.TryGetValue(id.Name, out var m) => m.ReturnType?.Name ?? "void",
-        IdentifierExpr id when symbols.Functions.TryGetValue(id.Name, out var fn) => fn.ReturnType?.Name ?? "void",
+        IdentifierExpr id when scope.Methods.TryGetValue(id.Name, out var m)
+            => m.ReturnType is not null ? symbols.ResolveTypeRefName(m.ReturnType) : "void",
+        IdentifierExpr id when symbols.Functions.TryGetValue(symbols.GetResolvedExprSymbol(id) ?? id.Name, out var fn)
+            => fn.ReturnType is not null ? symbols.ResolveTypeRefName(fn.ReturnType) : "void",
+        QualifiedRefExpr qr when symbols.Functions.TryGetValue(symbols.GetResolvedExprSymbol(qr) ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name), out var qfn)
+            => qfn.ReturnType is not null ? symbols.ResolveTypeRefName(qfn.ReturnType) : "void",
         MemberAccessExpr ma => InferType(ma.Target, scope, symbols) is string targetType
             ? symbols.FindMethod(targetType, ma.MemberName) is { } method
-                ? method.ReturnType?.Name ?? "void"
+                ? (method.ReturnType is not null ? symbols.ResolveTypeRefName(method.ReturnType) : "void")
                 : null
             : null,
         StaticAccessExpr sa when symbols.ResolveStaticLibrary(sa.Target, scope.LookupSelectedLibrary) is { } lib
-            => symbols.FindLibraryMethod(lib, sa.MemberName)?.ReturnType?.Name ?? "void",
+            => symbols.FindLibraryMethod(lib, sa.MemberName)?.ReturnType is { } libRet
+                ? symbols.ResolveTypeRefName(libRet)
+                : "void",
         _ => InferType(call.Callee, scope, symbols)
     };
 

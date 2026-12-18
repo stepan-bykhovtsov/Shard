@@ -255,4 +255,22 @@ public sealed class ShardLexerTests
             [TokenKind.KwError, TokenKind.KwOr, TokenKind.Identifier, TokenKind.Identifier, TokenKind.EndOfFile],
             tokens.Select(t => t.Kind).ToArray());
     }
+
+    [Fact]
+    public void ImportWildcardAndHash_AreTokenizedWithoutSwallowingCodeAsBlockComment()
+    {
+        const string source = """
+            import stl/*
+            import stl/collections/* // recursive
+            import /* comment */ app/*
+            val x = stl/collections/list#Lists
+            """;
+
+        var tokens = CreateLexer(source).Tokenize();
+
+        Assert.Contains(tokens, t => t.Kind == TokenKind.KwImport);
+        Assert.Equal(3, tokens.Count(t => t.Kind == TokenKind.Star));
+        Assert.Contains(tokens, t => t.Kind == TokenKind.Hash);
+        Assert.Contains(tokens, t => t.Kind == TokenKind.Identifier && t.Lexeme == "Lists");
+    }
 }

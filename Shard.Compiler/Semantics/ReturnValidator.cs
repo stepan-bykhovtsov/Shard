@@ -122,7 +122,7 @@ internal static class ReturnValidator
         else
             ValidateArguments($"error variant '{errorDecl.Name}.{variant.Name}'", variant.Fields, call.Arguments, argTypes, symbols, diagnostics);
 
-        variantType = new ShardType.ErrorVariantType(errorDecl.Name, variant.Name);
+        variantType = new ShardType.ErrorVariantType(errorDeclNameOrKey(errorDecl, symbols), variant.Name);
         (symbols as SymbolTable)?.RecordExprType(call, variantType);
         return true;
     }
@@ -146,8 +146,14 @@ internal static class ReturnValidator
         if (variant.Fields.Count > 0)
             diagnostics.Error($"Error variant '{errorDecl.Name}.{variant.Name}' requires {variant.Fields.Count} argument(s).");
 
-        variantType = new ShardType.ErrorVariantType(errorDecl.Name, variant.Name);
+        variantType = new ShardType.ErrorVariantType(errorDeclNameOrKey(errorDecl, symbols), variant.Name);
         (symbols as SymbolTable)?.RecordExprType(bareId, variantType);
         return true;
+    }
+
+    private static string errorDeclNameOrKey(ErrorDecl errorDecl, ISymbolTable symbols)
+    {
+        string key = symbols.GetCanonicalKey(errorDecl);
+        return string.IsNullOrEmpty(key) ? errorDecl.Name : key;
     }
 }

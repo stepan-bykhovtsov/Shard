@@ -25,6 +25,7 @@ public sealed class SemanticScope
     internal ShardType? ErrorVarType { get; set; }
     internal bool IsInsideImpl { get; set; }
     internal bool IsInsideMutableMethod { get; set; }
+    internal UnitImportScope? UnitScope { get; set; }
 
     public SemanticScope(ICapabilityContainer capabilities)
     {
@@ -42,6 +43,7 @@ public sealed class SemanticScope
         ErrorVarType = parent.ErrorVarType;
         IsInsideImpl = parent.IsInsideImpl;
         IsInsideMutableMethod = parent.IsInsideMutableMethod;
+        UnitScope = parent.UnitScope;
         foreach (var kv in parent._typeParams)
             _typeParams[kv.Key] = kv.Value;
     }

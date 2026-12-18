@@ -26,6 +26,9 @@ public sealed class DeclarationParser(
         if (tokens.Check(TokenKind.KwFun))
             return ParseFunctionDecl(tokens, requireBody: true);
 
+        if (tokens.Check(TokenKind.KwImport))
+            throw new ParseException("Import directives must appear at the top of the file before declarations", tokens.Peek());
+
         if (IsImplementationDeclStart(tokens))
             return ParseImplementationDecl(tokens);
 
@@ -224,10 +227,10 @@ public sealed class DeclarationParser(
 
     private static bool IsDelegateMemberStart(ITokenStream tokens)
     {
-        if (!tokens.Check(TokenKind.Identifier))
+        int offset = 0;
+        if (!ParsingHelpers.TrySkipQualifiedName(tokens, ref offset))
             return false;
 
-        int offset = 1;
         if (tokens.Peek(offset).Kind == TokenKind.Less)
         {
             if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))

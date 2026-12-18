@@ -44,7 +44,7 @@ internal static class TypeCompatibility
         return IsAssignable(valueType, expectedReturn, symbols);
     }
 
-    public static void ValidateTypeRef(TypeRef? typeRef, ISymbolTable symbols, IDiagnosticSink diagnostics)
+    public static void ValidateTypeRef(TypeRef? typeRef, ISymbolTable symbols, IDiagnosticSink diagnostics, SemanticScope? scope = null)
     {
         if (typeRef is null)
             return;
@@ -58,12 +58,23 @@ internal static class TypeCompatibility
         if (typeRef.IsFunctionType)
         {
             foreach (var p in typeRef.FunctionParamTypes!)
-                ValidateTypeRef(p, symbols, diagnostics);
-            ValidateTypeRef(typeRef.FunctionReturnType, symbols, diagnostics);
+                ValidateTypeRef(p, symbols, diagnostics, scope);
+            ValidateTypeRef(typeRef.FunctionReturnType, symbols, diagnostics, scope);
+        }
+        else if (scope?.UnitScope is { } unitScope)
+        {
+            if (typeRef.Namespace is not null || (typeRef.Name is not ("int" or "double" or "string" or "bool" or "char" or "void" or "RawArray") && scope.LookupTypeParam(typeRef.Name) is null))
+            {
+                var resolved = unitScope.ResolveTypeRefName(typeRef, scope, null, diagnostics);
+                if (resolved is not null)
+                    (symbols as SymbolTable)?.RecordResolvedTypeRef(typeRef, resolved);
+                else if (typeRef.Namespace is null)
+                    diagnostics.Error($"Unknown type '{typeRef.Name}'.");
+            }
         }
 
         foreach (var arg in typeRef.TypeArgs.OfType<TypeRefArg>())
-            ValidateTypeRef(arg.Type, symbols, diagnostics);
+            ValidateTypeRef(arg.Type, symbols, diagnostics, scope);
 
         if (typeRef.ErrorType is not { } errRef)
             return;
@@ -74,7 +85,18 @@ internal static class TypeCompatibility
         if (errRef.IsNullable)
             diagnostics.Error($"Error type '{errRef.Name}?' in 'or' cannot be nullable.");
 
-        if (!symbols.Errors.ContainsKey(errRef.Name))
+        string errName = symbols.ResolveTypeRefName(errRef);
+        if (scope?.UnitScope is { } errUnitScope)
+        {
+            var resolvedErr = errUnitScope.ResolveTypeRefName(errRef, scope, null, diagnostics);
+            if (resolvedErr is not null)
+            {
+                (symbols as SymbolTable)?.RecordResolvedTypeRef(errRef, resolvedErr);
+                errName = resolvedErr;
+            }
+        }
+
+        if (!symbols.Errors.ContainsKey(errName))
             diagnostics.Error($"Unknown error type '{errRef.Name}' in '{typeRef.Name} or {errRef.Name}'.");
     }
 

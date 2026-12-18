@@ -63,7 +63,8 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
     private void EmitInterface(StringBuilder sb, InterfaceDecl iface, ISymbolTable symbols)
     {
-        if (iface.Name is "RawArray" or "RawArrays")
+        string canonical = symbols.GetCanonicalKey(iface);
+        if (symbols.IsRawArrayName(canonical) || symbols.IsRawArraysName(canonical))
             return;
 
         string typeParams = CSharpTypeMapper.FormatTypeParams(iface.TypeParams);
@@ -72,7 +73,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
             ? " : " + string.Join(", ", iface.BaseInterfaces.Select(b => _typeMapper.MapType(b, symbols)))
             : "";
 
-        sb.AppendLine($"public interface {_typeMapper.EscapeIdentifier(iface.Name)}{typeParams}{bases}{constraints}");
+        sb.AppendLine($"public interface {_typeMapper.MapTypeName(canonical, symbols)}{typeParams}{bases}{constraints}");
         sb.AppendLine("{");
 
         foreach (var member in iface.Members)
@@ -84,9 +85,10 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
     private void EmitDataDecl(StringBuilder sb, DataDecl data, ISymbolTable symbols)
     {
+        string canonical = symbols.GetCanonicalKey(data);
         string typeParams = CSharpTypeMapper.FormatTypeParams(data.TypeParams);
         string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(data.TypeParams, symbols) : "";
-        sb.AppendLine($"public sealed class {_typeMapper.EscapeIdentifier(data.Name)}{typeParams}{constraints}");
+        sb.AppendLine($"public sealed class {_typeMapper.MapTypeName(canonical, symbols)}{typeParams}{constraints}");
         sb.AppendLine("{");
         var dataScope = new EmitterScope();
         dataScope.SeedAmbient(symbols);
@@ -96,7 +98,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
             string csName = _typeMapper.EscapeIdentifier(field.Name);
             string initExpr = field.Initializer is not null
                 ? _exprEmitter.Emit(field.Initializer, dataScope, symbols)
-                : _typeMapper.DefaultValueFor(field.Type.Name);
+                : _typeMapper.DefaultValueFor(symbols.ResolveTypeRefName(field.Type));
             sb.AppendLine($"    public {csType} {csName} {{ get; set; }} = {initExpr};");
         }
         sb.AppendLine("}");
@@ -105,7 +107,8 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
 
     private void EmitErrorDecl(StringBuilder sb, ErrorDecl err, ISymbolTable symbols)
     {
-        string errName = _typeMapper.EscapeIdentifier(err.Name);
+        string canonical = symbols.GetCanonicalKey(err);
+        string errName = _typeMapper.MapTypeName(canonical, symbols);
         if (err.Variants.Count == 0)
         {
             sb.AppendLine($"public sealed record {errName};");
@@ -142,7 +145,8 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
     private string FormatVariantFieldType(TypeRef typeRef, ISymbolTable symbols)
     {
         string mapped = _typeMapper.MapType(typeRef, symbols);
-        if (typeRef.ErrorType is null && !IsPrimitiveTypeName(typeRef.Name))
+        string resolved = symbols.ResolveTypeRefName(typeRef);
+        if (typeRef.ErrorType is null && !IsPrimitiveTypeName(resolved))
             return $"global::ShardApp.{mapped}";
         return mapped;
     }
@@ -175,7 +179,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         if (methods.Count > 0 && methods.All(m => m.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } }))
             return;
 
-        string libName = _typeMapper.GetLibraryClassName(lib);
+        string libName = _typeMapper.GetLibraryClassName(lib, symbols);
         sb.AppendLine($"public static class {libName}");
         sb.AppendLine("{");
 
@@ -189,18 +193,20 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 {
                     string csType = _typeMapper.MapType(mf.Field.Type, symbols);
                     string csName = _typeMapper.EscapeIdentifier(mf.Field.Name);
+                    string resolvedType = symbols.ResolveTypeRefName(mf.Field.Type);
                     string initExpr = mf.Field.Initializer is not null
                         ? _exprEmitter.Emit(mf.Field.Initializer, libScope, symbols)
-                        : _typeMapper.DefaultValueFor(mf.Field.Type.Name);
+                        : _typeMapper.DefaultValueFor(resolvedType);
                     sb.AppendLine($"    public static readonly {csType} {csName} = {initExpr};");
-                    libScope.Locals[mf.Field.Name] = new LocalBinding(mf.Field.Type.Name, csName);
+                    libScope.Locals[mf.Field.Name] = new LocalBinding(resolvedType, csName);
                     break;
                 }
                 case MemberVarDecl mv:
                 {
                     var vd = mv.VarDecl;
-                    string? typeName = vd.ExplicitType?.Name
-                        ?? (vd.Initializer is not null ? _exprEmitter.InferType(vd.Initializer, libScope, symbols) : null);
+                    string? typeName = vd.ExplicitType is not null
+                        ? symbols.ResolveTypeRefName(vd.ExplicitType)
+                        : (vd.Initializer is not null ? _exprEmitter.InferType(vd.Initializer, libScope, symbols) : null);
                     if (typeName is null)
                         throw new InvalidOperationException($"Cannot infer type for library member '{vd.Name}' in '{lib.Name}'");
                     string csType = vd.ExplicitType is not null
@@ -226,8 +232,9 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
             && lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is { Target: var delTarget }
             && symbols.ResolveStaticLibrary(delTarget) is { } targetLib)
         {
-            string targetLibCs = _typeMapper.GetLibraryClassName(targetLib);
-            foreach (var ifaceMethod in symbols.GetAllInterfaceMethods(ifaceType.Name))
+            string targetLibCs = _typeMapper.GetLibraryClassName(targetLib, symbols);
+            string resolvedIfaceName = symbols.ResolveTypeRefName(ifaceType);
+            foreach (var ifaceMethod in symbols.GetAllInterfaceMethods(resolvedIfaceName))
             {
                 if (libScope.Methods.ContainsKey(ifaceMethod.Name))
                     continue;
@@ -236,7 +243,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
                 string typeParams = CSharpTypeMapper.FormatTypeParams(ifaceMethod.TypeParams);
                 string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(ifaceMethod.TypeParams, symbols) : "";
                 string methodParams = _typeMapper.FormatMethodParams(ifaceMethod, symbols);
-                string callArgs = CSharpTypeMapper.FormatMethodCallArgs(ifaceMethod, _typeMapper);
+                string callArgs = CSharpTypeMapper.FormatMethodCallArgs(ifaceMethod, _typeMapper, symbols);
                 string targetCall = $"{targetLibCs}.{_typeMapper.EscapeIdentifier(ifaceMethod.Name)}{typeParams}({callArgs})";
                 string body = retType == "void" ? $"{targetCall};" : $"return {targetCall};";
                 sb.AppendLine($"    public static {retType} {_typeMapper.EscapeIdentifier(ifaceMethod.Name)}{typeParams}({methodParams}){constraints} {{ {body} }}");
@@ -252,36 +259,47 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         sb.AppendLine("public static class Program");
         sb.AppendLine("{");
 
-        if (symbols.Functions.TryGetValue("main", out var mainFn))
+        var mainFn = symbols.Functions.GetValueOrDefault("main")
+            ?? symbols.Functions.FirstOrDefault(kv => ModulePathHelper.ShortName(kv.Key) == "main").Value;
+        if (mainFn is not null)
             EmitEntryPoint(sb, mainFn, symbols);
 
         var rootScope = new EmitterScope();
         rootScope.SeedAmbient(symbols);
-        foreach (var fn in symbols.Functions.Values)
-            _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true);
+        foreach (var (fnKey, fn) in symbols.Functions)
+        {
+            string csFnName = _typeMapper.MapFunctionName(fnKey);
+            if (_statementEmitter is CSharpStatementEmitter concreteStmt)
+                concreteStmt.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true, overrideName: csFnName);
+            else
+                _statementEmitter.EmitFunction(sb, fn, rootScope, symbols, _implementationEmitter, context, indent: 1, isStatic: true, isPublic: true);
+        }
 
         sb.AppendLine("}");
     }
 
-    private static void EmitEntryPoint(StringBuilder sb, FunctionDecl mainFn, ISymbolTable symbols)
+    private void EmitEntryPoint(StringBuilder sb, FunctionDecl mainFn, ISymbolTable symbols)
     {
         var args = mainFn.Parameters.Select(p => ResolveMainArg(p.Type, symbols))
             .Concat(mainFn.WithCapabilities.Select(c => ResolveMainArg(c.Type, symbols)));
         string argList = string.Join(", ", args);
         bool returnsInt = mainFn.ReturnType?.Name == "int";
+        string mainCallName = _typeMapper.MapFunctionName(symbols.GetCanonicalKey(mainFn));
 
         sb.AppendLine(returnsInt ? "    public static int Main(string[] args)" : "    public static void Main(string[] args)");
         sb.AppendLine("    {");
-        sb.AppendLine(returnsInt ? $"        return main({argList});" : $"        main({argList});");
+        sb.AppendLine(returnsInt ? $"        return {mainCallName}({argList});" : $"        {mainCallName}({argList});");
         sb.AppendLine("    }");
         sb.AppendLine();
     }
 
     private static string ResolveMainArg(TypeRef type, ISymbolTable symbols)
     {
-        if (type.Name == "System") return "new __RuntimeSystem()";
-        if (type.Name is "Console" or "ConsoleInput" or "ConsoleOutput") return "new __RuntimeConsole()";
-        if (type.Name == "Clock") return "new __RuntimeClock()";
+        string resolved = symbols.ResolveTypeRefName(type);
+        string shortName = ModulePathHelper.ShortName(resolved);
+        if (shortName == "System") return "new __RuntimeSystem()";
+        if (shortName is "Console" or "ConsoleInput" or "ConsoleOutput") return "new __RuntimeConsole()";
+        if (shortName == "Clock") return "new __RuntimeClock()";
 
         string capKey = ShardType.CapabilityKey(type, symbols);
         if (symbols.UsedAmbientKeys.Contains(capKey))

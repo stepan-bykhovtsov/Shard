@@ -122,7 +122,9 @@ internal static class ParsingHelpers
 
         if (next == TokenKind.Identifier)
         {
-            int typeEnd = offset + 2;
+            int typeEnd = offset + 1;
+            if (!TrySkipQualifiedName(tokens, ref typeEnd))
+                return false;
             if (tokens.Peek(typeEnd).Kind == TokenKind.Less && TryFindClosingGenericBracket(tokens, typeEnd, out int closing))
                 typeEnd = closing + 1;
             if (tokens.Peek(typeEnd).Kind == TokenKind.Question)
@@ -131,6 +133,52 @@ internal static class ParsingHelpers
         }
 
         return false;
+    }
+
+    public static bool LooksLikeQualifiedPrefix(ITokenStream tokens, int startOffset = 0)
+    {
+        int offset = startOffset;
+        if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+            return false;
+
+        offset++;
+        while (tokens.Peek(offset).Kind == TokenKind.Slash && tokens.Peek(offset + 1).Kind == TokenKind.Identifier)
+            offset += 2;
+
+        return tokens.Peek(offset).Kind == TokenKind.Hash && tokens.Peek(offset + 1).Kind == TokenKind.Identifier;
+    }
+
+    public static bool TrySkipQualifiedName(ITokenStream tokens, ref int offset)
+    {
+        if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+            return false;
+
+        if (LooksLikeQualifiedPrefix(tokens, offset))
+        {
+            offset++;
+            while (tokens.Peek(offset).Kind == TokenKind.Slash && tokens.Peek(offset + 1).Kind == TokenKind.Identifier)
+                offset += 2;
+
+            // Consume '#' and final identifier
+            offset += 2;
+            return true;
+        }
+
+        offset++;
+        return true;
+    }
+
+    public static string ParseNamespacePrefix(ITokenStream tokens)
+    {
+        var segments = new List<string>
+        {
+            tokens.Consume(TokenKind.Identifier, "Expected namespace segment").Lexeme
+        };
+        while (tokens.Match(TokenKind.Slash))
+            segments.Add(tokens.Consume(TokenKind.Identifier, "Expected namespace segment after '/'").Lexeme);
+
+        tokens.Consume(TokenKind.Hash, "Expected '#'");
+        return string.Join("/", segments);
     }
 
     private static bool TryStepGenericDepth(TokenKind kind, ref int depth)
@@ -148,6 +196,7 @@ internal static class ParsingHelpers
         }
 
         return kind is TokenKind.Identifier or TokenKind.IntLiteral
-            or TokenKind.Comma or TokenKind.Question or TokenKind.KwMut or TokenKind.KwOr;
+            or TokenKind.Comma or TokenKind.Question or TokenKind.KwMut or TokenKind.KwOr
+            or TokenKind.Slash or TokenKind.Hash;
     }
 }

@@ -85,6 +85,9 @@ class ShardAnnotator : Annotator {
     }
 
     private fun annotateRefExpr(ref: ShardRefExpr, holder: AnnotationHolder) {
+        if (ref.hasQualifier) {
+            return
+        }
         val parent = ref.parent
         if (parent is ShardCallExpr && parent.callee === ref) {
             return

@@ -11,9 +11,33 @@ public sealed class AstPrinter
     {
         var sb = new StringBuilder();
         sb.AppendLine($"CompilationUnit ({unit.FilePath})");
+        if (unit.Imports is { Count: > 0 } imports)
+        {
+            foreach (var imp in imports)
+                PrintImport(sb, imp, 1);
+        }
         foreach (var decl in unit.Declarations)
             PrintNode(sb, decl, 1);
         return sb.ToString();
+    }
+
+    private static void PrintImport(StringBuilder sb, ImportDecl imp, int indent)
+    {
+        if (imp.IsWildcard)
+        {
+            Line(sb, indent, $"Import {imp.Path}/*");
+            return;
+        }
+
+        if (imp.SelectedFiles is { Count: > 0 } files)
+        {
+            var items = string.Join(", ", files.Select(f => f.Alias is not null ? $"{f.FileName} as {f.Alias}" : f.FileName));
+            Line(sb, indent, $"Import {imp.Path} {{{items}}}");
+            return;
+        }
+
+        var aliasPart = imp.Alias is not null ? $" as {imp.Alias}" : "";
+        Line(sb, indent, $"Import {imp.Path}{aliasPart}");
     }
 
     private static void PrintNode(StringBuilder sb, AstNode node, int indent)
@@ -314,7 +338,7 @@ public sealed class AstPrinter
     {
         switch (expr)
         {
-            case IdentifierExpr or ErrorVarExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
+            case IdentifierExpr or QualifiedRefExpr or ErrorVarExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
                 PrintSimpleLiteralOrId(sb, expr, indent);
                 break;
             case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr:
@@ -334,6 +358,7 @@ public sealed class AstPrinter
         switch (expr)
         {
             case IdentifierExpr id: Line(sb, indent, $"Id({id.Name})"); break;
+            case QualifiedRefExpr q: Line(sb, indent, $"QualifiedId({q.Namespace}#{q.Name})"); break;
             case ErrorVarExpr: Line(sb, indent, "ErrorVar"); break;
             case IntLiteralExpr num: Line(sb, indent, $"Int({num.Value})"); break;
             case DoubleLiteralExpr dbl: Line(sb, indent, $"Double({dbl.Value.ToString(CultureInfo.InvariantCulture)})"); break;
@@ -356,10 +381,12 @@ public sealed class AstPrinter
                 PrintChildren(sb, arr.Elements, indent + 1);
                 break;
             case GenericRefExpr gen:
-                Line(sb, indent, $"Generic {gen.Name}<{string.Join(", ", gen.TypeArgs.Select(FormatTypeArg))}>");
+                var genPrefix = gen.Namespace is not null ? $"{gen.Namespace}#" : "";
+                Line(sb, indent, $"Generic {genPrefix}{gen.Name}<{string.Join(", ", gen.TypeArgs.Select(FormatTypeArg))}>");
                 break;
             case ImplRefExpr implRef:
-                Line(sb, indent, $"ImplRef {implRef.ImplName}:{FormatType(implRef.InterfaceType)}");
+                var implPrefix = implRef.Namespace is not null ? $"{implRef.Namespace}#" : "";
+                Line(sb, indent, $"ImplRef {implPrefix}{implRef.ImplName}:{FormatType(implRef.InterfaceType)}");
                 break;
             case AnonImplExpr anonImpl:
                 Line(sb, indent, $"AnonImpl {FormatType(anonImpl.InterfaceType)}");
@@ -516,10 +543,11 @@ public sealed class AstPrinter
             return t.ErrorType is not null ? $"{fnCore} or {FormatType(t.ErrorType)}" : fnCore;
         }
         var mut = t.IsMutable ? "mut " : "";
+        var ns = t.Namespace is not null ? $"{t.Namespace}#" : "";
         var args = t.TypeArgs.Count > 0 ? $"<{string.Join(", ", t.TypeArgs.Select(FormatTypeArg))}>" : "";
         var nul = t.IsNullable ? "?" : "";
         var err = t.ErrorType is not null ? $" or {FormatType(t.ErrorType)}" : "";
-        return $"{mut}{t.Name}{args}{nul}{err}";
+        return $"{mut}{ns}{t.Name}{args}{nul}{err}";
     }
 
     private static string FormatTypeArg(TypeArg arg) => arg switch

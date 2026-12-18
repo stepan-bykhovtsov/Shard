@@ -161,4 +161,30 @@ class ShardFormattingAndCodeStyleTest : BasePlatformTestCase() {
             "fun main() {\n    /*val x = 1*/\n}\n",
         )
     }
+
+    fun testReformatPreservesNamespaceImportAndHashQualificationSpacing() {
+        val unformatted = """
+            import   stl/collections/*
+            import stl/collections/list   as   stdlist
+
+            fun main() {
+            val list = stdlist # Lists::empty<int>()
+            }
+        """.trimIndent()
+
+        val expected = """
+            import stl/collections/*
+            import stl/collections/list as stdlist
+
+            fun main() {
+                val list = stdlist#Lists::empty<int>()
+            }
+        """.trimIndent()
+
+        myFixture.configureByText(ShardFileType, unformatted)
+        WriteCommandAction.runWriteCommandAction(project) {
+            CodeStyleManager.getInstance(project).reformat(myFixture.file)
+        }
+        myFixture.checkResult(expected)
+    }
 }

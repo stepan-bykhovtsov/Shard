@@ -1,4 +1,6 @@
-﻿interface Random {
+﻿import stl/system/clock
+
+interface Random {
     mut fun nextIntBetween(int from, int to) -> int
 }
 

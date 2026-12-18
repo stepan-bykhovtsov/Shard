@@ -21,6 +21,13 @@ class ShardParser : PsiParser {
 private class ShardParserImpl(private val builder: PsiBuilder) {
 
     fun parseFile() {
+        while (builder.tokenType == ShardTokenTypes.KW_IMPORT || builder.tokenType == ShardTokenTypes.SEMICOLON) {
+            if (builder.tokenType == ShardTokenTypes.SEMICOLON) {
+                builder.advanceLexer()
+            } else {
+                parseImportDecl()
+            }
+        }
         while (!builder.eof()) {
             val before = builder.currentOffset
             parseTopLevelItem()
@@ -33,6 +40,10 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
 
     private fun parseTopLevelItem() {
         when (builder.tokenType) {
+            ShardTokenTypes.KW_IMPORT -> {
+                builder.error("Import directives must appear at the top of the file before any declarations")
+                parseImportDecl()
+            }
             ShardTokenTypes.KW_INTERFACE -> parseInterfaceDecl()
             ShardTokenTypes.KW_LIBRARY -> {
                 if (builder.lookAhead(1) == ShardTokenTypes.KW_INTERFACE) {
@@ -60,6 +71,67 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
                 }
             }
         }
+    }
+
+    // import <seg>(/<seg>)* [/* | { item [, item]* } | as <alias>]
+    private fun parseImportDecl() {
+        val mark = builder.mark()
+        expect(ShardTokenTypes.KW_IMPORT, "Expected 'import'")
+        expect(ShardTokenTypes.IDENTIFIER, "Expected module or namespace name in import")
+        var isWildcard = false
+        while (builder.tokenType == ShardTokenTypes.SLASH) {
+            builder.advanceLexer()
+            if (builder.tokenType == ShardTokenTypes.STAR) {
+                builder.advanceLexer()
+                isWildcard = true
+                break
+            }
+            expect(ShardTokenTypes.IDENTIFIER, "Expected path segment in import")
+        }
+        if (isWildcard) {
+            if (builder.tokenType == ShardTokenTypes.KW_AS) {
+                builder.error("Wildcard import cannot have an alias")
+                builder.advanceLexer()
+                if (builder.tokenType == ShardTokenTypes.IDENTIFIER) {
+                    builder.advanceLexer()
+                }
+            }
+            mark.done(ShardElementTypes.IMPORT_DECL)
+            return
+        }
+        if (builder.tokenType == ShardTokenTypes.LBRACE) {
+            builder.advanceLexer()
+            while (!builder.eof() && builder.tokenType != ShardTokenTypes.RBRACE) {
+                val before = builder.currentOffset
+                if (builder.tokenType == ShardTokenTypes.COMMA || builder.tokenType == ShardTokenTypes.SEMICOLON) {
+                    builder.advanceLexer()
+                    continue
+                }
+                parseImportItem()
+                if (builder.tokenType == ShardTokenTypes.COMMA) {
+                    builder.advanceLexer()
+                }
+                if (builder.currentOffset == before) {
+                    builder.error("Expected file name in import list")
+                    builder.advanceLexer()
+                }
+            }
+            expect(ShardTokenTypes.RBRACE, "Expected '}'")
+        } else if (builder.tokenType == ShardTokenTypes.KW_AS) {
+            builder.advanceLexer()
+            expect(ShardTokenTypes.IDENTIFIER, "Expected alias name after 'as'")
+        }
+        mark.done(ShardElementTypes.IMPORT_DECL)
+    }
+
+    private fun parseImportItem() {
+        val mark = builder.mark()
+        expect(ShardTokenTypes.IDENTIFIER, "Expected file name in import list")
+        if (builder.tokenType == ShardTokenTypes.KW_AS) {
+            builder.advanceLexer()
+            expect(ShardTokenTypes.IDENTIFIER, "Expected alias name after 'as'")
+        }
+        mark.done(ShardElementTypes.IMPORT_ITEM)
     }
 
     // [library] interface Name[<T[: Constraint]>] [: Base1, Base2] [{ ... }]
@@ -195,6 +267,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             parseTypeParamList()
         }
         expect(ShardTokenTypes.COLON, "Expected ':'")
+        consumeOptionalNamespacePrefix()
         expect(ShardTokenTypes.IDENTIFIER, "Expected interface name")
         if (builder.tokenType == ShardTokenTypes.LESS) {
             parseTypeArgList()
@@ -226,7 +299,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             ShardTokenTypes.SEMICOLON -> builder.advanceLexer()
             ShardTokenTypes.IDENTIFIER -> {
                 when {
-                    builder.lookAhead(1) == ShardTokenTypes.KW_BY -> parseByClause()
+                    looksLikeDelegateBy() -> parseByClause()
                     builder.lookAhead(1) == ShardTokenTypes.EQUALS -> parseAssignFieldDecl()
                     isInnerModifierInDeclAhead() || hasTypeBeforeVarName() -> parseFieldDecl()
                     else -> parseFieldDecl()
@@ -242,8 +315,12 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
 
     private fun parseByClause() {
         val mark = builder.mark()
-        if (builder.tokenType == ShardTokenTypes.IDENTIFIER && builder.lookAhead(1) == ShardTokenTypes.KW_BY) {
-            builder.advanceLexer()
+        if (builder.tokenType != ShardTokenTypes.KW_BY) {
+            consumeOptionalNamespacePrefix()
+            expect(ShardTokenTypes.IDENTIFIER, "Expected interface name before 'by'")
+            if (builder.tokenType == ShardTokenTypes.LESS) {
+                parseTypeArgList()
+            }
         }
         expect(ShardTokenTypes.KW_BY, "Expected 'by'")
         parseExpr()
@@ -485,6 +562,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         if (builder.tokenType == ShardTokenTypes.KW_MUT) {
             builder.advanceLexer()
         }
+        consumeOptionalNamespacePrefix()
         expect(ShardTokenTypes.IDENTIFIER, "Expected type name")
         if (builder.tokenType == ShardTokenTypes.LESS) {
             parseTypeArgList()
@@ -1184,13 +1262,15 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
 
     private fun parseIdentifierOrImplExpr() {
         val mark = builder.mark()
-        builder.advanceLexer()
+        consumeOptionalNamespacePrefix()
+        expect(ShardTokenTypes.IDENTIFIER, "Expected identifier")
         if (builder.tokenType == ShardTokenTypes.LESS && looksLikeTypeArgListForExpr()) {
             parseTypeArgList()
         }
         if (builder.tokenType == ShardTokenTypes.COLON && builder.lookAhead(1) == ShardTokenTypes.IDENTIFIER) {
             builder.advanceLexer()
-            builder.advanceLexer()
+            consumeOptionalNamespacePrefix()
+            expect(ShardTokenTypes.IDENTIFIER, "Expected interface name")
             if (builder.tokenType == ShardTokenTypes.LESS && looksLikeTypeArgListForExpr()) {
                 parseTypeArgList()
             }
@@ -1469,9 +1549,32 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         return ok
     }
 
+    private fun looksLikeDelegateBy(): Boolean {
+        if (builder.tokenType != ShardTokenTypes.IDENTIFIER) return false
+        val mark = builder.mark()
+        trySkipOptionalNamespacePrefix()
+        if (builder.tokenType != ShardTokenTypes.IDENTIFIER) {
+            mark.rollbackTo()
+            return false
+        }
+        builder.advanceLexer()
+        if (builder.tokenType == ShardTokenTypes.LESS && !skipBalancedAngles(allowColon = false)) {
+            mark.rollbackTo()
+            return false
+        }
+        val ok = builder.tokenType == ShardTokenTypes.KW_BY
+        mark.rollbackTo()
+        return ok
+    }
+
     private fun looksLikeUseInterfaceImpl(): Boolean {
         if (builder.tokenType != ShardTokenTypes.IDENTIFIER) return false
         val mark = builder.mark()
+        trySkipOptionalNamespacePrefix()
+        if (builder.tokenType != ShardTokenTypes.IDENTIFIER) {
+            mark.rollbackTo()
+            return false
+        }
         builder.advanceLexer()
         if (builder.tokenType == ShardTokenTypes.LESS && !skipBalancedAngles(allowColon = false)) {
             mark.rollbackTo()
@@ -1549,6 +1652,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         if (builder.tokenType == ShardTokenTypes.KW_MUT) {
             builder.advanceLexer()
         }
+        trySkipOptionalNamespacePrefix()
         if (builder.tokenType != ShardTokenTypes.IDENTIFIER) return false
         builder.advanceLexer()
         if (builder.tokenType == ShardTokenTypes.LESS) {
@@ -1582,6 +1686,8 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
                     }
                 }
                 ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.SLASH,
+                ShardTokenTypes.HASH,
                 ShardTokenTypes.COMMA,
                 ShardTokenTypes.QUESTION,
                 ShardTokenTypes.KW_MUT,
@@ -1725,6 +1831,40 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
                 return false
             }
         }
+    }
+
+    private fun looksLikeNamespacePrefix(): Boolean {
+        if (builder.tokenType != ShardTokenTypes.IDENTIFIER) return false
+        var offset = 1
+        while (builder.lookAhead(offset) == ShardTokenTypes.SLASH &&
+            builder.lookAhead(offset + 1) == ShardTokenTypes.IDENTIFIER
+        ) {
+            offset += 2
+        }
+        return builder.lookAhead(offset) == ShardTokenTypes.HASH
+    }
+
+    private fun consumeOptionalNamespacePrefix() {
+        if (!looksLikeNamespacePrefix()) return
+        builder.advanceLexer()
+        while (builder.tokenType == ShardTokenTypes.SLASH) {
+            builder.advanceLexer()
+            expect(ShardTokenTypes.IDENTIFIER, "Expected namespace segment")
+        }
+        expect(ShardTokenTypes.HASH, "Expected '#'")
+    }
+
+    private fun trySkipOptionalNamespacePrefix(): Boolean {
+        if (!looksLikeNamespacePrefix()) return false
+        builder.advanceLexer()
+        while (builder.tokenType == ShardTokenTypes.SLASH) {
+            builder.advanceLexer()
+            builder.advanceLexer()
+        }
+        if (builder.tokenType == ShardTokenTypes.HASH) {
+            builder.advanceLexer()
+        }
+        return true
     }
 
     private fun expect(tokenType: IElementType, message: String): Boolean {

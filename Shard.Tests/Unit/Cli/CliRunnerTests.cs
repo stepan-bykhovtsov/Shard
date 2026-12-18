@@ -82,4 +82,46 @@ public sealed class CliRunnerTests : IDisposable
         Assert.Contains("public static void main()", stdout.ToString());
         Assert.False(Directory.Exists(Path.Combine(_tempDir, "build")));
     }
+
+    [Fact]
+    public void Run_ProjectDirectoryWithNamespacesAndImports_CompilesAndExecutes()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDir, "app"));
+        Directory.CreateDirectory(Path.Combine(_tempDir, "models"));
+
+        File.WriteAllText(Path.Combine(_tempDir, "app", "greeter.shard"), """
+            import models/user
+
+            fun greet(User u) -> string = "Hi " + u.name
+            """);
+
+        File.WriteAllText(Path.Combine(_tempDir, "models", "user.shard"), """
+            data User {
+                string name
+            }
+            """);
+
+        string mainFile = Path.Combine(_tempDir, "main.shard");
+        File.WriteAllText(mainFile, """
+            import stl/system/*
+            import app/greeter
+            import models/user as m
+
+            fun main(System sys) -> void {
+                use sys.console
+                val u = m#User::{ name = "Shard" }
+                Console.writeLine(greet(u))
+            }
+            """);
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int exitCode = ShardCliRunner.Run([mainFile], stdout, stderr, _tempDir);
+
+        Assert.Equal("", stderr.ToString());
+        Assert.Equal(0, exitCode);
+        Assert.Equal(string.Empty, stderr.ToString());
+        Assert.Contains("Hi Shard", stdout.ToString());
+    }
 }

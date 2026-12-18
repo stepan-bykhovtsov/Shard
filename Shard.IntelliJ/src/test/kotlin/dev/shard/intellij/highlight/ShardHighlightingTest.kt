@@ -112,6 +112,7 @@ class ShardHighlightingTest {
             add(ShardTokenTypes.LBRACKET)
             add(ShardTokenTypes.RBRACKET)
             add(ShardTokenTypes.DOT)
+            add(ShardTokenTypes.HASH)
             add(ShardTokenTypes.COMMA)
             add(ShardTokenTypes.SEMICOLON)
             addAll(ShardTokenTypes.KEYWORDS.types)

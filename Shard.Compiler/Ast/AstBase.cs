@@ -2,7 +2,18 @@ namespace Shard.Compiler.Ast;
 
 public abstract record AstNode;
 
-public sealed record CompilationUnit(string FilePath, List<TopLevelDecl> Declarations) : AstNode;
+public sealed record ImportItem(string FileName, string? Alias = null) : AstNode;
+
+public sealed record ImportDecl(
+    string Path,
+    bool IsWildcard = false,
+    List<ImportItem>? SelectedFiles = null,
+    string? Alias = null) : AstNode;
+
+public sealed record CompilationUnit(
+    string FilePath,
+    List<TopLevelDecl> Declarations,
+    List<ImportDecl>? Imports = null) : AstNode;
 
 public abstract record TypeArg : AstNode;
 public sealed record TypeRefArg(TypeRef Type) : TypeArg;
@@ -15,7 +26,8 @@ public sealed record TypeRef(
     bool IsMutable = false,
     TypeRef? ErrorType = null,
     List<TypeRef>? FunctionParamTypes = null,
-    TypeRef? FunctionReturnType = null) : AstNode
+    TypeRef? FunctionReturnType = null,
+    string? Namespace = null) : AstNode
 {
     public bool IsFunctionType => FunctionParamTypes is not null && FunctionReturnType is not null;
 

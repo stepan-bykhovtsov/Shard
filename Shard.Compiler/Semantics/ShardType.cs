@@ -151,32 +151,45 @@ public abstract record ShardType
     public static ShardType FromTypeRef(TypeRef? typeRef) =>
         FromTypeRef(typeRef, null);
 
-    public static ShardType FromTypeRef(TypeRef? typeRef, ISymbolTable? symbols)
+    public static ShardType FromTypeRef(TypeRef? typeRef, ISymbolTable? symbols) =>
+        FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: false);
+
+    private static ShardType FromTypeRefCore(
+        TypeRef? typeRef,
+        ISymbolTable? symbols,
+        bool ignoreErrorType,
+        bool stripOuterModifiers)
     {
         if (typeRef is null)
             return Void;
 
-        if (typeRef.ErrorType is { } errRef)
+        if (!ignoreErrorType && typeRef.ErrorType is { } errRef)
         {
-            var valueType = FromTypeRef(typeRef with { ErrorType = null }, symbols);
-            return ErrorUnion(valueType, errRef.Name);
+            var valueType = FromTypeRefCore(typeRef, symbols, ignoreErrorType: true, stripOuterModifiers: false);
+            string errName = symbols?.ResolveTypeRefName(errRef) ?? errRef.Name;
+            return ErrorUnion(valueType, errName);
         }
+
+        bool isNullable = !stripOuterModifiers && typeRef.IsNullable;
+        bool isMutable = !stripOuterModifiers && typeRef.IsMutable;
 
         if (typeRef.IsFunctionType)
         {
             var paramTypes = typeRef.FunctionParamTypes!.Select(p => FromTypeRef(p, symbols)).ToList();
             var retType = FromTypeRef(typeRef.FunctionReturnType, symbols);
-            return new FunctionType(paramTypes, retType, typeRef.IsNullable);
+            return new FunctionType(paramTypes, retType, isNullable);
         }
 
-        if (SymbolTable.TryParseImplKey(typeRef.Name, out var key))
-            return Impl(key.ImplName, key.IfaceName, typeRef.IsNullable, typeRef.IsMutable);
+        string resolvedName = symbols?.ResolveTypeRefName(typeRef) ?? typeRef.Name;
 
-        if (symbols is not null && !typeRef.IsNullable && symbols.Errors.ContainsKey(typeRef.Name))
-            return ErrorType(typeRef.Name);
+        if (SymbolTable.TryParseImplKey(resolvedName, out var key))
+            return Impl(key.ImplName, key.IfaceName, isNullable, isMutable);
+
+        if (symbols is not null && !isNullable && symbols.Errors.ContainsKey(resolvedName))
+            return ErrorType(resolvedName);
 
         var typeArgs = typeRef.TypeArgs.OfType<TypeRefArg>().Select(a => FromTypeRef(a.Type, symbols)).ToList();
-        return Named(typeRef.Name, typeRef.IsNullable, typeRef.IsMutable, typeArgs.Count > 0 ? typeArgs : null);
+        return Named(resolvedName, isNullable, isMutable, typeArgs.Count > 0 ? typeArgs : null);
     }
 
     public static ShardType FromExternalName(string? name)
@@ -285,7 +298,7 @@ public abstract record ShardType
     }
 
     public static string CapabilityKey(TypeRef typeRef, ISymbolTable? symbols = null) =>
-        FromTypeRef(typeRef with { IsMutable = false, IsNullable = false }, symbols).ToCapabilityKey();
+        FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: true).ToCapabilityKey();
 
     private static string FormatImplKey(string implName, string interfaceName, bool isNullable)
     {

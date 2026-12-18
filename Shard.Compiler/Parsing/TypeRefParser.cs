@@ -23,10 +23,13 @@ public sealed class TypeRefParser : ITypeRefParser
             return ParseParenthesizedOrFunctionTypeRef(tokens);
 
         bool isMut = tokens.Match(TokenKind.KwMut);
+        string? ns = ParsingHelpers.LooksLikeQualifiedPrefix(tokens)
+            ? ParsingHelpers.ParseNamespacePrefix(tokens)
+            : null;
         string name = tokens.Consume(TokenKind.Identifier, "Expected type name").Lexeme;
         var typeArgs = tokens.Match(TokenKind.Less) ? ParseTypeArgs(tokens) : [];
         bool isNullable = tokens.Match(TokenKind.Question);
-        return new TypeRef(name, typeArgs, isNullable, isMut);
+        return new TypeRef(name, typeArgs, isNullable, isMut, Namespace: ns);
     }
 
     private TypeRef ParseParenthesizedOrFunctionTypeRef(ITokenStream tokens)

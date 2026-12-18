@@ -42,7 +42,7 @@ public sealed class StatementAnalyzer(
         if (varDecl.IsInner)
             diagnostics.Error($"Modifier 'inner' is not allowed on local variable '{varDecl.Name}'; it is only allowed on fields inside an implementation or anonymous 'use' block.");
 
-        TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics);
+        TypeCompatibility.ValidateTypeRef(varDecl.ExplicitType, symbols, diagnostics, scope);
 
         if (varDecl.ExplicitType is null)
         {
@@ -120,7 +120,8 @@ public sealed class StatementAnalyzer(
         if (targetType is not ShardType.UnknownType && !targetType.IsMutableType)
             diagnostics.Error($"Cannot modify element of read-only '{targetType.DisplayName}'.");
 
-        if (targetType.AsNonNullable() is ShardType.NamedType { Name: "RawArray", TypeArgs: [var rawElem] })
+        if (targetType.AsNonNullable() is ShardType.NamedType { Name: var rawName, TypeArgs: [var rawElem] }
+            && symbols.IsRawArrayName(rawName))
         {
             var rawValType = op == "="
                 ? expressions.AnalyzeShardTypeWithExpected(valueExpr, rawElem, scope, diagnostics)
@@ -331,7 +332,8 @@ public sealed class StatementAnalyzer(
         if (collType.IsNullableType)
             return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Cannot iterate over nullable value '{collType.DisplayName}'.");
 
-        if (collType is ShardType.NamedType { Name: "RawArray", TypeArgs: [var innerType] })
+        if (collType is ShardType.NamedType { Name: var rawCollName, TypeArgs: [var innerType] }
+            && symbols.IsRawArrayName(rawCollName))
             return new(ForInKind.CSharpForeach, innerType);
 
         if (collType is ShardType.NamedType { Name: "string" })
@@ -433,7 +435,7 @@ public sealed class StatementAnalyzer(
         ISymbolTable symbols)
     {
         if (lookupTypeParam(rawTypeName) is { Constraint: { } constraintRef })
-            return (constraintRef.Name, ShardType.FromTypeRef(constraintRef, symbols));
+            return (symbols.ResolveTypeRefName(constraintRef), ShardType.FromTypeRef(constraintRef, symbols));
         return (rawTypeName, targetType);
     }
 
@@ -507,9 +509,21 @@ public sealed class StatementAnalyzer(
 
     private void AnalyzeRevokeStmt(RevokeStmt revoke, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        string targetIfaceName = revoke.TargetName;
+        if (revoke.TargetType is not null)
+        {
+            TypeCompatibility.ValidateTypeRef(revoke.TargetType, symbols, diagnostics, scope);
+            targetIfaceName = symbols.ResolveTypeRefName(revoke.TargetType);
+        }
+        else if (scope.UnitScope is { } unitScope)
+        {
+            targetIfaceName = unitScope.ResolveSymbol(null, revoke.TargetName, SymbolKindFilter.Interface, diagnostics)
+                ?? revoke.TargetName;
+        }
+
         if (!CapabilityValidation.TryValidateInterface(
                 symbols,
-                revoke.TargetName,
+                targetIfaceName,
                 $"Cannot revoke library '{revoke.TargetName}'.",
                 $"Cannot revoke unknown capability '{revoke.TargetName}'.",
                 diagnostics))
@@ -517,7 +531,7 @@ public sealed class StatementAnalyzer(
 
         string capKey = revoke.TargetType is not null
             ? ShardType.CapabilityKey(revoke.TargetType, symbols)
-            : revoke.TargetName;
+            : targetIfaceName;
         scope.Capabilities.TryRevoke(capKey, diagnostics.Error);
     }
 
@@ -527,34 +541,81 @@ public sealed class StatementAnalyzer(
         {
             case ImplRefExpr implRef:
             {
-                string libKey = SymbolTable.ImplKey(implRef.ImplName, implRef.InterfaceType.Name);
-                if (symbols.FindLibrary(implRef.ImplName, implRef.InterfaceType.Name) is not null)
+                string? resolvedLibKey = scope.UnitScope?.ResolveImplKey(
+                    implRef.Namespace,
+                    implRef.ImplName,
+                    implRef.InterfaceType,
+                    isLibrary: true,
+                    scope,
+                    diagnostics);
+
+                if (resolvedLibKey is null && (implRef.Namespace is null || implRef.InterfaceType.Namespace is not null))
+                    TypeCompatibility.ValidateTypeRef(implRef.InterfaceType, symbols, diagnostics, scope);
+
+                string resolvedIfaceName = symbols.ResolveTypeRefName(implRef.InterfaceType);
+                string libKey = resolvedLibKey ?? SymbolTable.ImplKey(implRef.ImplName, resolvedIfaceName);
+
+                if (resolvedLibKey is not null && symbols.Libraries.ContainsKey(resolvedLibKey))
                 {
                     if (implRef.TypeArgs is { Count: > 0 } || implRef.InterfaceType.TypeArgs.Count > 0)
                         diagnostics.Error($"Library '{libKey}' cannot take generic type arguments in 'select'.");
                     (symbols as SymbolTable)?.RecordExprType(implRef, ShardType.Named(libKey));
-                    scope.SelectLibrary(implRef.InterfaceType.Name, libKey);
+                    (symbols as SymbolTable)?.RecordResolvedExprSymbol(implRef, libKey);
+                    string actualIface = symbols.ResolveTypeRefName(symbols.Libraries[resolvedLibKey].InterfaceType!);
+                    scope.SelectLibrary(actualIface, libKey);
                 }
-                else if (symbols.Implementations.ContainsKey(libKey))
+                else if (symbols.FindLibrary(implRef.ImplName, resolvedIfaceName) is not null)
                 {
-                    diagnostics.Error($"'{libKey}' is an interface implementation, not a library; 'select' expects a 'library' implementing a 'library interface'.");
-                }
-                else if (symbols.Interfaces.TryGetValue(implRef.InterfaceType.Name, out var iface) && !iface.IsLibrary)
-                {
-                    diagnostics.Error($"Cannot 'select' non-library interface '{iface.Name}'.");
+                    if (implRef.TypeArgs is { Count: > 0 } || implRef.InterfaceType.TypeArgs.Count > 0)
+                        diagnostics.Error($"Library '{libKey}' cannot take generic type arguments in 'select'.");
+                    (symbols as SymbolTable)?.RecordExprType(implRef, ShardType.Named(libKey));
+                    (symbols as SymbolTable)?.RecordResolvedExprSymbol(implRef, libKey);
+                    scope.SelectLibrary(resolvedIfaceName, libKey);
                 }
                 else
                 {
-                    diagnostics.Error($"Unknown library '{libKey}'.");
+                    string? implMatchKey = scope.UnitScope?.ResolveImplKey(
+                        implRef.Namespace,
+                        implRef.ImplName,
+                        implRef.InterfaceType,
+                        isLibrary: false,
+                        scope,
+                        null) ?? libKey;
+                    if (symbols.Implementations.ContainsKey(implMatchKey))
+                    {
+                        diagnostics.Error($"'{implMatchKey}' is an interface implementation, not a library; 'select' expects a 'library' implementing a 'library interface'.");
+                    }
+                    else if (symbols.Interfaces.TryGetValue(resolvedIfaceName, out var iface) && !iface.IsLibrary)
+                    {
+                        diagnostics.Error($"Cannot 'select' non-library interface '{iface.Name}'.");
+                    }
+                    else
+                    {
+                        diagnostics.Error($"Unknown library '{libKey}'.");
+                    }
                 }
                 break;
             }
 
-            case IdentifierExpr id when symbols.Interfaces.TryGetValue(id.Name, out var iface) && iface.IsLibrary:
+            case QualifiedRefExpr qr:
+            {
+                string? symKey = scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Any, diagnostics);
+                if (symKey is not null && symbols.Interfaces.TryGetValue(symKey, out var iface) && iface.IsLibrary)
+                    diagnostics.Error($"Cannot 'select' library interface '{qr.Name}' directly; specify a library implementation like '<Name>:{qr.Name}'.");
+                else if (symKey is not null && symbols.Libraries.ContainsKey(symKey))
+                    diagnostics.Error($"Library '{qr.Name}' does not implement a 'library interface' and cannot be used with 'select'.");
+                else
+                    diagnostics.Error("'select' expects a '<Name>:<LibraryInterface>' library.");
+                break;
+            }
+
+            case IdentifierExpr id when (scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Interface) ?? id.Name) is var ifaceKey
+                && symbols.Interfaces.TryGetValue(ifaceKey, out var iface) && iface.IsLibrary:
                 diagnostics.Error($"Cannot 'select' library interface '{id.Name}' directly; specify a library implementation like '<Name>:{id.Name}'.");
                 break;
 
-            case IdentifierExpr id when symbols.FindLibrary(id.Name) is not null:
+            case IdentifierExpr id when (scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Library) ?? id.Name) is var libKey
+                && symbols.FindLibrary(libKey) is not null:
                 diagnostics.Error($"Library '{id.Name}' does not implement a 'library interface' and cannot be used with 'select'.");
                 break;
 
@@ -581,7 +642,8 @@ public sealed class StatementAnalyzer(
         var ifaceType = target switch
         {
             IdentifierExpr id => new TypeRef(id.Name, []),
-            GenericRefExpr gen => new TypeRef(gen.Name, gen.TypeArgs),
+            QualifiedRefExpr qr => new TypeRef(qr.Name, [], Namespace: qr.Namespace),
+            GenericRefExpr gen => new TypeRef(gen.Name, gen.TypeArgs, Namespace: gen.Namespace),
             _ => null
         };
         if (ifaceType is null)
@@ -602,6 +664,7 @@ public sealed class StatementAnalyzer(
         if (capKey is null)
             return;
 
+        (symbols as SymbolTable)?.RecordResolvedExprSymbol(target, capKey);
         scope.Capabilities.TryUse(symbols, capKey, isMutable: true, diagnostics.Error, diagnostics.Warning);
     }
 
@@ -615,12 +678,13 @@ public sealed class StatementAnalyzer(
         string? libraryMessage = null,
         string? unknownMessage = null)
     {
-        string ifaceName = ifaceType.Name;
+        TypeCompatibility.ValidateTypeRef(ifaceType, symbols, diagnostics, scope);
+        string ifaceName = symbols.ResolveTypeRefName(ifaceType);
         if (!CapabilityValidation.TryValidateInterface(
                 symbols,
                 ifaceName,
-                libraryMessage ?? $"Cannot instantiate library interface '{ifaceName}'.",
-                unknownMessage ?? $"Unknown interface '{ifaceName}'.",
+                libraryMessage ?? $"Cannot instantiate library interface '{ifaceType.Name}'.",
+                unknownMessage ?? $"Unknown interface '{ifaceType.Name}'.",
                 diagnostics))
         {
             return null;

@@ -128,4 +128,30 @@ public sealed class AstPrinterTests
         Assert.Contains("ErrorVar", printed);
         Assert.DoesNotContain("[Unknown:", printed);
     }
+
+    [Fact]
+    public void Print_CoversImportsAndQualifiedNamespaceNodes()
+    {
+        const string source = """
+            import stl/*
+            import stl/collections {list, set}
+            import stl/collections/list as stdlist
+
+            fun demo(stdlist#List<int> xs) -> void {
+                val ys = stl/collections/list#Lists::empty<int>()
+            }
+            """;
+
+        var tokens = new ShardLexer(source, "ns.shard").Tokenize();
+        var unit = new ShardParserFactory().Create(tokens).ParseCompilationUnit("ns.shard");
+
+        string printed = new AstPrinter().Print(unit);
+
+        Assert.Contains("Import stl/*", printed);
+        Assert.Contains("Import stl/collections {list, set}", printed);
+        Assert.Contains("Import stl/collections/list as stdlist", printed);
+        Assert.Contains("Fun demo(stdlist#List<int> xs) -> void", printed);
+        Assert.Contains("QualifiedId(stl/collections/list#Lists)", printed);
+        Assert.DoesNotContain("[Unknown:", printed);
+    }
 }

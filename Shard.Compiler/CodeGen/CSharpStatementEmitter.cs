@@ -29,7 +29,20 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         EmissionContext context,
         int indent,
         bool isStatic,
-        bool isPublic)
+        bool isPublic) =>
+        EmitFunction(output, fn, parentScope, symbols, implEmitter, context, indent, isStatic, isPublic, overrideName: null);
+
+    internal void EmitFunction(
+        StringBuilder output,
+        FunctionDecl fn,
+        EmitterScope parentScope,
+        ISymbolTable symbols,
+        IImplementationEmitter implEmitter,
+        EmissionContext context,
+        int indent,
+        bool isStatic,
+        bool isPublic,
+        string? overrideName)
     {
         var scope = BuildFunctionScope(fn, parentScope, symbols);
         string ret = _typeMapper.MapType(fn.ReturnType, symbols);
@@ -37,9 +50,10 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         string constraints = _typeMapper is CSharpTypeMapper tm ? tm.FormatTypeConstraints(fn.TypeParams, symbols) : "";
         string ps = _typeMapper.FormatMethodParams(fn, symbols);
         string mods = $"{(isPublic ? "public " : "")}{(isStatic ? "static " : "")}";
+        string csFnName = overrideName ?? _typeMapper.EscapeIdentifier(fn.Name);
 
         AppendIndent(output, indent);
-        output.AppendLine($"{mods}{ret} {_typeMapper.EscapeIdentifier(fn.Name)}{typeParams}({ps}){constraints}");
+        output.AppendLine($"{mods}{ret} {csFnName}{typeParams}({ps}){constraints}");
         EmitFunctionBody(output, fn, ret, scope, symbols, implEmitter, context, indent);
         output.AppendLine();
     }
@@ -102,7 +116,14 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             case SelectStmt selectStmt:
             {
                 if (selectStmt.Target is ImplRefExpr selectRef)
-                    scope.SelectLibrary(selectRef.InterfaceType.Name, SymbolTable.ImplKey(selectRef.ImplName, selectRef.InterfaceType.Name));
+                {
+                    string libKey = symbols.GetResolvedExprSymbol(selectRef)
+                        ?? SymbolTable.ImplKey(selectRef.ImplName, symbols.ResolveTypeRefName(selectRef.InterfaceType));
+                    string ifaceKey = symbols.Libraries.TryGetValue(libKey, out var lib) && lib.InterfaceType is not null
+                        ? symbols.ResolveTypeRefName(lib.InterfaceType)
+                        : symbols.ResolveTypeRefName(selectRef.InterfaceType);
+                    scope.SelectLibrary(ifaceKey, libKey);
+                }
                 break;
             }
             case VarDeclStmt varDecl:
@@ -144,15 +165,15 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         {
             var p = fn.Parameters[i];
             if (p.Name is not null)
-                scope.Locals[p.Name] = new LocalBinding(p.Type.Name, _typeMapper.EscapeIdentifier(p.Name), ShardType.FromTypeRef(p.Type, symbols));
+                scope.Locals[p.Name] = new LocalBinding(symbols.ResolveTypeRefName(p.Type), _typeMapper.EscapeIdentifier(p.Name), ShardType.FromTypeRef(p.Type, symbols));
         }
 
         foreach (var cap in fn.WithCapabilities)
         {
-            string csParamName = _typeMapper.EscapeIdentifier(CSharpTypeMapper.GetCapabilityParamName(cap));
+            string csParamName = _typeMapper.EscapeIdentifier(CSharpTypeMapper.GetCapabilityParamName(cap, symbols));
             scope.SetCapability(symbols, ShardType.CapabilityKey(cap.Type, symbols), csParamName);
             if (cap.Alias is not null)
-                scope.Locals[cap.Alias] = new LocalBinding(cap.Type.Name, csParamName, ShardType.FromTypeRef(cap.Type, symbols));
+                scope.Locals[cap.Alias] = new LocalBinding(symbols.ResolveTypeRefName(cap.Type), csParamName, ShardType.FromTypeRef(cap.Type, symbols));
         }
 
         return scope;
@@ -230,7 +251,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         int indent)
     {
         string retPrefix = ret == "void" ? "" : "return ";
-        string args = CSharpTypeMapper.FormatMethodCallArgs(fn, _typeMapper);
+        string args = CSharpTypeMapper.FormatMethodCallArgs(fn, _typeMapper, symbols);
         AppendIndent(output, indent);
         output.AppendLine("{");
         var target = _lowerer.Lower(db.Target, output, scope, symbols, context, indent + 1);
@@ -249,8 +270,9 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         int indent)
     {
         string typeStr = varDecl.ExplicitType is not null ? _typeMapper.MapType(varDecl.ExplicitType, symbols) : "var";
-        string? inferred = varDecl.ExplicitType?.Name
-            ?? (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
+        string? inferred = varDecl.ExplicitType is not null
+            ? symbols.ResolveTypeRefName(varDecl.ExplicitType)
+            : (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
 
         string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
         if (inferred is not null)
@@ -668,15 +690,17 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
     {
         if (useStmt.AnonymousImplMembers is not null)
         {
-            string iface = useStmt.Target switch
-            {
-                IdentifierExpr id => id.Name,
-                GenericRefExpr gen => ShardType.Named(
-                    gen.Name,
-                    typeArgs: gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList())
-                    .ToCapabilityKey(),
-                _ => throw new InvalidOperationException($"Unsupported anonymous capability target '{useStmt.Target}'.")
-            };
+            string iface = symbols.GetResolvedExprSymbol(useStmt.Target)
+                ?? useStmt.Target switch
+                {
+                    IdentifierExpr id => id.Name,
+                    QualifiedRefExpr qr => ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+                    GenericRefExpr gen => ShardType.Named(
+                        gen.Namespace is not null ? ModulePathHelper.CanonicalName(gen.Namespace, gen.Name) : gen.Name,
+                        typeArgs: gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList())
+                        .ToCapabilityKey(),
+                    _ => throw new InvalidOperationException($"Unsupported anonymous capability target '{useStmt.Target}'.")
+                };
             string init = implEmitter.EmitAnonymous(iface, useStmt.AnonymousImplMembers, scope, symbols, context);
             return (iface, init);
         }
@@ -735,8 +759,9 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
     private string EmitVarDeclInline(VarDeclStmt varDecl, EmitterScope scope, ISymbolTable symbols)
     {
         string typeStr = varDecl.ExplicitType is not null ? _typeMapper.MapType(varDecl.ExplicitType, symbols) : "var";
-        string? inferred = varDecl.ExplicitType?.Name
-            ?? (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
+        string? inferred = varDecl.ExplicitType is not null
+            ? symbols.ResolveTypeRefName(varDecl.ExplicitType)
+            : (varDecl.Initializer is not null ? _exprEmitter.InferType(varDecl.Initializer, scope, symbols) : null);
 
         string csName = _typeMapper.EscapeIdentifier(varDecl.Name);
         if (inferred is not null)

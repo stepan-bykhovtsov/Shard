@@ -1,4 +1,6 @@
-﻿library String {
+﻿import stl/collections/array
+
+library String {
     fun empty() -> string = "DONE BY COMPILER"
     fun charRepeated(char c, int times) -> string = "DONE BY COMPILER"
     fun fromChar(char c) -> string = "DONE BY COMPILER"

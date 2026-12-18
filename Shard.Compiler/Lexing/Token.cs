@@ -18,6 +18,7 @@ public enum TokenKind
     StringEnd,
 
     KwAs,
+    KwImport,
     KwError,
     KwOr,
     KwInterface,
@@ -55,6 +56,7 @@ public enum TokenKind
     RBracket,
     Colon,
     DoubleColon,
+    Hash,
     Semicolon,
     Comma,
     Dot,

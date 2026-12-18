@@ -162,15 +162,19 @@ public sealed class StatementParser : IStatementParser
     {
         tokens.Advance();
         Expr target;
-        if (tokens.Check(TokenKind.Identifier)
-            && tokens.Peek(1).Kind == TokenKind.Less
-            && ParsingHelpers.TryFindClosingGenericBracket(tokens, 1, out int closingOffset)
+        int lookahead = 0;
+        if (ParsingHelpers.TrySkipQualifiedName(tokens, ref lookahead)
+            && tokens.Peek(lookahead).Kind == TokenKind.Less
+            && ParsingHelpers.TryFindClosingGenericBracket(tokens, lookahead, out int closingOffset)
             && tokens.Peek(closingOffset + 1).Kind == TokenKind.LBrace)
         {
+            string? ns = ParsingHelpers.LooksLikeQualifiedPrefix(tokens)
+                ? ParsingHelpers.ParseNamespacePrefix(tokens)
+                : null;
             string name = tokens.Advance().Lexeme;
             tokens.Advance(); // '<'
             var typeArgs = _typeParser.ParseTypeArgs(tokens);
-            target = new GenericRefExpr(name, typeArgs);
+            target = new GenericRefExpr(name, typeArgs, ns);
         }
         else
         {
@@ -339,10 +343,9 @@ public sealed class StatementParser : IStatementParser
         if (tokens.Peek(offset).Kind == TokenKind.KwMut)
             offset++;
 
-        if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+        if (!ParsingHelpers.TrySkipQualifiedName(tokens, ref offset))
             return false;
 
-        offset++;
         if (tokens.Peek(offset).Kind == TokenKind.Less)
         {
             if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))

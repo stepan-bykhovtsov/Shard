@@ -107,14 +107,17 @@ public sealed class CSharpCodeGenAndPipelineTests
     [Fact]
     public void EndToEnd_SystemAndUtilStl_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly()
     {
+        string stlRoot = Directory.GetParent(Shard.Tests.Integration.ShardTestHarness.StlDirectory)!.FullName;
         var stlFiles = Directory.GetFiles(Shard.Tests.Integration.ShardTestHarness.StlDirectory, "*.shard", SearchOption.AllDirectories)
             .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)
                 && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .Select(p => new SourceFile(p, File.ReadAllText(p)))
+            .Select(p => new SourceFile(Path.GetRelativePath(stlRoot, p), File.ReadAllText(p)))
             .ToList();
 
         const string program = """
+            import stl/*
+
             interface Logger {
                 fun log(string msg) with ConsoleOutput -> void
             }

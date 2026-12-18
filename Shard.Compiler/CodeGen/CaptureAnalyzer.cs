@@ -231,17 +231,32 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
         {
             case IdentifierExpr id:
                 if (!excluded.Contains(id.Name))
+                {
                     ids.Add(id.Name);
+                    if (symbols.GetResolvedExprSymbol(id) is { } resolvedId
+                        && symbols.Interfaces.ContainsKey(resolvedId))
+                    {
+                        ids.Add(resolvedId);
+                    }
+                }
+                break;
+            case QualifiedRefExpr qr:
+                if (symbols.GetResolvedExprSymbol(qr) is { } resolvedQr
+                    && symbols.Interfaces.ContainsKey(resolvedQr))
+                {
+                    ids.Add(resolvedQr);
+                }
                 break;
             case GenericRefExpr gen:
                 var resolved = gen.TypeArgs.OfType<TypeRefArg>().Select(a => ShardType.FromTypeRef(a.Type, symbols)).ToList();
-                ids.Add(ShardType.Named(gen.Name, typeArgs: resolved).ToCapabilityKey());
+                string genName = symbols.GetResolvedExprSymbol(gen) ?? gen.Name;
+                ids.Add(ShardType.Named(genName, typeArgs: resolved).ToCapabilityKey());
                 break;
             case MemberAccessExpr ma:
                 CollectExprIds(ma.Target, ids, excluded, symbols);
                 break;
             case StaticAccessExpr sa:
-                if (sa.Target is not IdentifierExpr and not ImplRefExpr)
+                if (sa.Target is not IdentifierExpr and not QualifiedRefExpr and not ImplRefExpr)
                     CollectExprIds(sa.Target, ids, excluded, symbols);
                 break;
             case IndexExpr idx:

@@ -1,4 +1,9 @@
-﻿data user {
+﻿import stl/system
+import stl/collections/list
+
+import stl/*
+
+data user {
     var string name
     var int age
 }

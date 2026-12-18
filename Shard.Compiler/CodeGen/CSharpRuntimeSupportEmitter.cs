@@ -11,17 +11,17 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
     {
         EmitErrorAndPanicSupport(output);
 
-        if (symbols.Interfaces.ContainsKey("Eq"))
-            EmitNullableEqAdapters(output);
+        if (symbols.FindBuiltinInterfaceKey("Eq") is { } eqKey)
+            EmitNullableEqAdapters(output, typeMapper.MapTypeName(eqKey, symbols));
 
-        if (symbols.Interfaces.ContainsKey("Console"))
-            EmitConsoleShim(output);
+        if (symbols.FindBuiltinInterfaceKey("Console") is { } consoleKey)
+            EmitConsoleShim(output, typeMapper.MapTypeName(consoleKey, symbols));
 
-        if (symbols.Interfaces.ContainsKey("Clock"))
-            EmitClockShim(output);
+        if (symbols.FindBuiltinInterfaceKey("Clock") is { } clockKey)
+            EmitClockShim(output, typeMapper.MapTypeName(clockKey, symbols));
 
-        if (symbols.Interfaces.ContainsKey("System"))
-            EmitSystemShim(output, symbols);
+        if (symbols.FindBuiltinInterfaceKey("System") is { } systemKey)
+            EmitSystemShim(output, systemKey, symbols);
 
         CSharpAmbientDefaultsEmitter.Emit(output, symbols, typeMapper);
     }
@@ -122,23 +122,23 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
                           """);
 
-    private static void EmitNullableEqAdapters(StringBuilder output) =>
-        output.AppendLine("""
-                          internal sealed class __NullableEqVal<T>(Eq<T> inner) : Eq<T?> where T : struct
+    private static void EmitNullableEqAdapters(StringBuilder output, string eqType) =>
+        output.AppendLine($$"""
+                          internal sealed class __NullableEqVal<T>({{eqType}}<T> inner) : {{eqType}}<T?> where T : struct
                           {
                               public bool eq(T? a, T? b) => __ShardRuntime.__EqNullableVal(a, b, inner.eq);
                           }
 
-                          internal sealed class __NullableEqRef<T>(Eq<T> inner) : Eq<T?> where T : class
+                          internal sealed class __NullableEqRef<T>({{eqType}}<T> inner) : {{eqType}}<T?> where T : class
                           {
                               public bool eq(T? a, T? b) => __ShardRuntime.__EqNullableRef(a, b, inner.eq);
                           }
 
                           """);
 
-    private static void EmitConsoleShim(StringBuilder output) =>
-        output.AppendLine("""
-                          internal sealed class __RuntimeConsole : Console
+    private static void EmitConsoleShim(StringBuilder output, string consoleType) =>
+        output.AppendLine($$"""
+                          internal sealed class __RuntimeConsole : {{consoleType}}
                           {
                               public string readLine() => global::System.Console.ReadLine() ?? "";
                               public void writeLine(string str) => global::System.Console.WriteLine(str);
@@ -146,29 +146,30 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
                           """);
 
-    private static void EmitClockShim(StringBuilder output) =>
-        output.AppendLine("""
-                          internal sealed class __RuntimeClock : Clock
+    private static void EmitClockShim(StringBuilder output, string clockType) =>
+        output.AppendLine($$"""
+                          internal sealed class __RuntimeClock : {{clockType}}
                           {
                               public int now() => unchecked((int)global::System.DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                           }
 
                           """);
 
-    private void EmitSystemShim(StringBuilder output, ISymbolTable symbols)
+    private void EmitSystemShim(StringBuilder output, string systemKey, ISymbolTable symbols)
     {
-        output.AppendLine("internal sealed class __RuntimeSystem : System");
+        output.AppendLine($"internal sealed class __RuntimeSystem : {typeMapper.MapTypeName(systemKey, symbols)}");
         output.AppendLine("{");
-        foreach (var f in symbols.GetAllInterfaceFields("System"))
+        foreach (var f in symbols.GetAllInterfaceFields(systemKey))
         {
-            string? ctorExpr = f.Type.Name switch
+            string shortType = ModulePathHelper.ShortName(symbols.ResolveTypeRefName(f.Type));
+            string? ctorExpr = shortType switch
             {
                 "Console" => "new __RuntimeConsole()",
                 "Clock" => "new __RuntimeClock()",
                 _ => null
             };
             if (ctorExpr is not null)
-                output.AppendLine($"    public {f.Type.Name} {typeMapper.EscapeIdentifier(f.Name)} {{ get; }} = {ctorExpr};");
+                output.AppendLine($"    public {typeMapper.MapType(f.Type, symbols)} {typeMapper.EscapeIdentifier(f.Name)} {{ get; }} = {ctorExpr};");
         }
         output.AppendLine("}");
         output.AppendLine();

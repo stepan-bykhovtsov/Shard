@@ -11,40 +11,40 @@ internal static class AmbientCapabilities
 
     public static IEnumerable<string> EnumerateAmbientKeys(ISymbolTable symbols)
     {
-        if (symbols.Interfaces.ContainsKey("Eq"))
+        if (symbols.FindBuiltinInterfaceKey("Eq") is { } eqName)
         {
             foreach (var p in PrimitiveTypes)
-                yield return $"Eq<{p}>";
-            foreach (var d in symbols.DataTypes.Values.Where(d => d.TypeParams is null or { Count: 0 }))
-                yield return $"Eq<{d.Name}>";
-            foreach (var e in symbols.Errors.Values)
-                yield return $"Eq<{e.Name}>";
+                yield return $"{eqName}<{p}>";
+            foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+                yield return $"{eqName}<{kv.Key}>";
+            foreach (var kv in symbols.Errors)
+                yield return $"{eqName}<{kv.Key}>";
         }
 
-        if (symbols.Interfaces.ContainsKey("Hash"))
+        if (symbols.FindBuiltinInterfaceKey("Hash") is { } hashName)
         {
             foreach (var p in PrimitiveTypes)
-                yield return $"Hash<{p}>";
-            foreach (var d in symbols.DataTypes.Values.Where(d => d.TypeParams is null or { Count: 0 }))
-                yield return $"Hash<{d.Name}>";
-            foreach (var e in symbols.Errors.Values)
-                yield return $"Hash<{e.Name}>";
+                yield return $"{hashName}<{p}>";
+            foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+                yield return $"{hashName}<{kv.Key}>";
+            foreach (var kv in symbols.Errors)
+                yield return $"{hashName}<{kv.Key}>";
         }
 
-        if (symbols.Interfaces.ContainsKey("Ord"))
+        if (symbols.FindBuiltinInterfaceKey("Ord") is { } ordName)
         {
             foreach (var p in OrderedPrimitiveTypes)
-                yield return $"Ord<{p}>";
+                yield return $"{ordName}<{p}>";
         }
 
-        if (symbols.Interfaces.ContainsKey("Display"))
+        if (symbols.FindBuiltinInterfaceKey("Display") is { } displayName)
         {
             foreach (var p in PrimitiveTypes)
-                yield return $"Display<{p}>";
-            foreach (var d in symbols.DataTypes.Values.Where(d => d.TypeParams is null or { Count: 0 }))
-                yield return $"Display<{d.Name}>";
-            foreach (var e in symbols.Errors.Values)
-                yield return $"Display<{e.Name}>";
+                yield return $"{displayName}<{p}>";
+            foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+                yield return $"{displayName}<{kv.Key}>";
+            foreach (var kv in symbols.Errors)
+                yield return $"{displayName}<{kv.Key}>";
         }
     }
 
@@ -57,7 +57,8 @@ internal static class AmbientCapabilities
     public static bool TryResolveSynthesizableGenericDataKey(string capabilityKey, ISymbolTable symbols)
     {
         var (capName, capArgs) = SymbolTable.ParseGenericKey(capabilityKey);
-        if (capName is not ("Eq" or "Hash" or "Display") || capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
+        string shortCap = ModulePathHelper.ShortName(capName);
+        if (shortCap is not ("Eq" or "Hash" or "Display") || capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
             return false;
 
         var (dataName, dataArgs) = SymbolTable.ParseGenericKey(capArgs[0]);
@@ -78,6 +79,9 @@ internal static class AmbientCapabilities
     public static string DefaultSingletonClassName(string capabilityKey)
     {
         string sanitized = capabilityKey
+            .Replace("_", "__")
+            .Replace("/", "_s_")
+            .Replace("#", "_h_")
             .Replace("<", "_")
             .Replace(">", "")
             .Replace(", ", "_")

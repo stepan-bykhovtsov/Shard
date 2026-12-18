@@ -31,13 +31,15 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
     {
         (_symbols as SymbolTable)?.ClearSemanticResolutions();
         var diagnostics = new DiagnosticSink();
+        (_symbols as SymbolTable)?.PrepareUnitsForAnalysis(units, diagnostics);
         var seenErrors = new HashSet<string>();
 
         foreach (var unit in units)
         {
             string fileName = Path.GetFileName(unit.FilePath);
+            var unitScope = (_symbols as SymbolTable)?.GetUnitScope(unit);
             foreach (var decl in unit.Declarations)
-                AnalyzeDeclaration(decl, fileName, seenErrors, diagnostics);
+                AnalyzeDeclaration(decl, fileName, unitScope, seenErrors, diagnostics);
         }
 
         return diagnostics.Items;
@@ -46,50 +48,64 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
     private void AnalyzeDeclaration(
         TopLevelDecl decl,
         string fileName,
+        UnitImportScope? unitScope,
         HashSet<string> seenErrors,
         DiagnosticSink diagnostics)
     {
         switch (decl)
         {
             case InterfaceDecl iface:
-                AnalyzeInterfaceDecl(iface, diagnostics.ForContext($"{fileName} -> interface {iface.Name}"));
+                AnalyzeInterfaceDecl(iface, unitScope, diagnostics.ForContext($"{fileName} -> interface {iface.Name}"));
                 break;
 
             case LibraryDecl lib:
-                AnalyzeLibraryDecl(lib, diagnostics.ForContext($"{fileName} -> library {SymbolTable.LibraryKey(lib)}"));
+                AnalyzeLibraryDecl(lib, unitScope, diagnostics.ForContext($"{fileName} -> library {SymbolTable.LibraryKey(lib)}"));
                 break;
 
             case DataDecl data:
-                AnalyzeDataDecl(data, diagnostics.ForContext($"{fileName} -> data {data.Name}"));
+                AnalyzeDataDecl(data, unitScope, diagnostics.ForContext($"{fileName} -> data {data.Name}"));
                 break;
 
             case ErrorDecl err:
-                AnalyzeErrorDecl(err, seenErrors, diagnostics.ForContext($"{fileName} -> error {err.Name}"));
+                AnalyzeErrorDecl(err, unitScope, seenErrors, diagnostics.ForContext($"{fileName} -> error {err.Name}"));
                 break;
 
             case FunctionDecl fn:
                 var fnCaps = new CapabilityContainer();
                 AmbientCapabilities.SeedDefaults(fnCaps, _symbols);
+                var fnScope = new SemanticScope(fnCaps) { UnitScope = unitScope };
                 _implementations.AnalyzeFunction(
                     fn,
-                    new SemanticScope(fnCaps),
+                    fnScope,
                     diagnostics.ForContext($"{fileName} -> {fn.Name}"));
                 break;
 
             case ImplementationDecl impl:
-                _implementations.AnalyzeImplementation(
-                    impl,
-                    diagnostics.ForContext($"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}"));
+                if (_implementations is ImplementationAnalyzer concreteImpl)
+                {
+                    concreteImpl.AnalyzeImplementation(
+                        impl,
+                        unitScope,
+                        diagnostics.ForContext($"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}"));
+                }
+                else
+                {
+                    _implementations.AnalyzeImplementation(
+                        impl,
+                        diagnostics.ForContext($"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}"));
+                }
                 break;
         }
     }
 
-    private void AnalyzeLibraryDecl(LibraryDecl lib, IDiagnosticSink diagnostics)
+    private void AnalyzeLibraryDecl(LibraryDecl lib, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
     {
         string libDisplayName = SymbolTable.LibraryKey(lib);
+        string? resolvedLibIfaceName = null;
         if (lib.InterfaceType is { } ifaceType)
         {
-            if (!_symbols.Interfaces.TryGetValue(ifaceType.Name, out var ifaceDecl))
+            resolvedLibIfaceName = _symbols.ResolveTypeRefName(ifaceType);
+            if (!_symbols.Interfaces.TryGetValue(resolvedLibIfaceName, out var ifaceDecl))
                 diagnostics.Error($"Unknown library interface '{ifaceType.Name}'.");
             else if (!ifaceDecl.IsLibrary)
                 diagnostics.Error($"Library '{libDisplayName}' cannot implement non-library interface '{ifaceType.Name}'.");
@@ -97,7 +113,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
 
         var libCaps = new CapabilityContainer();
         AmbientCapabilities.SeedDefaults(libCaps, _symbols);
-        var libScope = new SemanticScope(libCaps);
+        var libScope = new SemanticScope(libCaps) { UnitScope = unitScope };
         var implementedMethods = new HashSet<string>();
         bool delegatesAll = false;
 
@@ -112,7 +128,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                         diagnostics.Error($"Mutable 'var' field '{mf.Field.Name}' is not allowed in library '{libDisplayName}'.");
                     if (mf.Field.Type.IsMutable)
                         diagnostics.Error($"Mutable modifier 'mut' is not allowed on field '{mf.Field.Name}' in library '{libDisplayName}'.");
-                    TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics);
+                    TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics, libScope);
                     var libFieldType = ShardType.FromTypeRef(mf.Field.Type, _symbols);
                     if (mf.Field.Initializer is not null)
                     {
@@ -148,22 +164,45 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     {
                         diagnostics.Error($"Library '{libDisplayName}' cannot use 'by' delegation without implementing a 'library interface'.");
                     }
-                    else if (da.Target is not ImplRefExpr targetRef
-                        || _symbols.FindLibrary(targetRef.ImplName, targetRef.InterfaceType.Name) is not { } targetLib)
-                    {
-                        diagnostics.Error($"Library delegation 'by' in '{libDisplayName}' requires a valid '<Name>:<LibraryInterface>' library.");
-                    }
-                    else if (targetRef.InterfaceType.Name != lib.InterfaceType.Name)
-                    {
-                        diagnostics.Error($"Library delegation 'by' in '{libDisplayName}' expects a library implementing '{lib.InterfaceType.Name}', got '{targetRef.ImplName}:{targetRef.InterfaceType.Name}'.");
-                    }
-                    else if (targetLib.Name == lib.Name && targetLib.InterfaceType?.Name == lib.InterfaceType.Name)
-                    {
-                        diagnostics.Error($"Library '{libDisplayName}' cannot delegate to itself.");
-                    }
                     else
                     {
-                        delegatesAll = true;
+                        LibraryDecl? targetLib = null;
+                        if (da.Target is ImplRefExpr targetRef)
+                        {
+                            string? targetKey = unitScope?.ResolveImplKey(
+                                targetRef.Namespace,
+                                targetRef.ImplName,
+                                targetRef.InterfaceType,
+                                isLibrary: true,
+                                libScope,
+                                diagnostics);
+                            if (targetKey is not null)
+                            {
+                                (_symbols as SymbolTable)?.RecordResolvedExprSymbol(targetRef, targetKey);
+                                _symbols.Libraries.TryGetValue(targetKey, out targetLib);
+                            }
+                            else
+                            {
+                                targetLib = _symbols.FindLibrary(targetRef.ImplName, _symbols.ResolveTypeRefName(targetRef.InterfaceType));
+                            }
+                        }
+
+                        if (targetLib is null)
+                        {
+                            diagnostics.Error($"Library delegation 'by' in '{libDisplayName}' requires a valid '<Name>:<LibraryInterface>' library.");
+                        }
+                        else if (resolvedLibIfaceName is not null && _symbols.ResolveTypeRefName(targetLib.InterfaceType!) != resolvedLibIfaceName)
+                        {
+                            diagnostics.Error($"Library delegation 'by' in '{libDisplayName}' expects a library implementing '{lib.InterfaceType.Name}', got '{targetLib.Name}:{targetLib.InterfaceType!.Name}'.");
+                        }
+                        else if (ReferenceEquals(targetLib, lib))
+                        {
+                            diagnostics.Error($"Library '{libDisplayName}' cannot delegate to itself.");
+                        }
+                        else
+                        {
+                            delegatesAll = true;
+                        }
                     }
                     break;
             }
@@ -177,9 +216,9 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
             _implementations.AnalyzeFunction(mm.Method, libScope, diagnostics);
         }
 
-        if (lib.InterfaceType is { } reqIface && _symbols.Interfaces.ContainsKey(reqIface.Name) && !delegatesAll)
+        if (lib.InterfaceType is { } reqIface && resolvedLibIfaceName is not null && _symbols.Interfaces.ContainsKey(resolvedLibIfaceName) && !delegatesAll)
         {
-            foreach (var reqMethod in _symbols.GetAllInterfaceMethods(reqIface.Name))
+            foreach (var reqMethod in _symbols.GetAllInterfaceMethods(resolvedLibIfaceName))
             {
                 if (!implementedMethods.Contains(reqMethod.Name))
                     diagnostics.Error($"Library '{libDisplayName}' does not implement method '{reqMethod.Name}' of library interface '{reqIface.Name}'.");
@@ -187,9 +226,14 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         }
     }
 
-    private void AnalyzeInterfaceDecl(InterfaceDecl iface, IDiagnosticSink diagnostics)
+    private void AnalyzeInterfaceDecl(InterfaceDecl iface, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
     {
-        ValidateTypeParameters(iface.TypeParams, diagnostics);
+        var ifaceScope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
+        ifaceScope.AddTypeParams(iface.TypeParams);
+        ValidateTypeParameters(iface.TypeParams, ifaceScope, diagnostics);
+        foreach (var baseRef in iface.BaseInterfaces)
+            TypeCompatibility.ValidateTypeRef(baseRef, _symbols, diagnostics, ifaceScope);
+
         foreach (var member in iface.Members)
         {
             switch (member)
@@ -201,7 +245,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                         diagnostics.Error($"Mutable members ('var'/'mut') are not allowed in library interface '{iface.Name}'.");
                     if (mf.Field.Initializer is not null)
                         diagnostics.Error($"Interface field '{mf.Field.Name}' in '{iface.Name}' cannot have an initializer.");
-                    TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics);
+                    TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics, ifaceScope);
                     break;
                 case MemberVarDecl mv:
                     if (mv.VarDecl.IsInner)
@@ -210,24 +254,33 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                         diagnostics.Error($"Mutable members ('var'/'mut') are not allowed in library interface '{iface.Name}'.");
                     diagnostics.Error($"Field '{mv.VarDecl.Name}' in interface '{iface.Name}' must have an explicit type.");
                     break;
-                case MemberMethodDecl mm when iface.IsLibrary && mm.Method.IsMutable:
-                    diagnostics.Error($"Mutable method 'mut fun {mm.Method.Name}' is not allowed in library interface '{iface.Name}'.");
+                case MemberMethodDecl mm:
+                    if (iface.IsLibrary && mm.Method.IsMutable)
+                        diagnostics.Error($"Mutable method 'mut fun {mm.Method.Name}' is not allowed in library interface '{iface.Name}'.");
+                    var methodScope = ifaceScope.CreateChild();
+                    methodScope.AddTypeParams(mm.Method.TypeParams);
+                    ValidateTypeParameters(mm.Method.TypeParams, methodScope, diagnostics);
+                    TypeCompatibility.ValidateTypeRef(mm.Method.ReturnType, _symbols, diagnostics, methodScope);
+                    foreach (var p in mm.Method.Parameters)
+                        TypeCompatibility.ValidateTypeRef(p.Type, _symbols, diagnostics, methodScope);
+                    foreach (var c in mm.Method.WithCapabilities)
+                        TypeCompatibility.ValidateTypeRef(c.Type, _symbols, diagnostics, methodScope);
                     break;
             }
         }
     }
 
-    private void AnalyzeDataDecl(DataDecl data, IDiagnosticSink diagnostics)
+    private void AnalyzeDataDecl(DataDecl data, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
     {
-        ValidateTypeParameters(data.TypeParams, diagnostics);
-        var dataScope = new SemanticScope(new CapabilityContainer());
+        var dataScope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
         dataScope.AddTypeParams(data.TypeParams);
+        ValidateTypeParameters(data.TypeParams, dataScope, diagnostics);
 
         foreach (var field in data.Fields)
         {
             if (field.IsInner)
                 diagnostics.Error($"Modifier 'inner' is not allowed on field '{field.Name}' in data type '{data.Name}'.");
-            TypeCompatibility.ValidateTypeRef(field.Type, _symbols, diagnostics);
+            TypeCompatibility.ValidateTypeRef(field.Type, _symbols, diagnostics, dataScope);
             if (field.Initializer is not null)
             {
                 var fieldType = ShardType.FromTypeRef(field.Type, _symbols);
@@ -238,38 +291,46 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         }
     }
 
-    private void ValidateTypeParameters(IReadOnlyList<TypeParameter>? typeParams, IDiagnosticSink diagnostics)
+    private void ValidateTypeParameters(IReadOnlyList<TypeParameter>? typeParams, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         if (typeParams is null)
             return;
 
         foreach (var tp in typeParams)
         {
-            if (tp.Constraint is { } constraint && !_symbols.Interfaces.ContainsKey(constraint.Name))
-                diagnostics.Error($"Constraint '{constraint.Name}' on type parameter '{tp.Name}' must be a known interface.");
+            if (tp.Constraint is { } constraint)
+            {
+                TypeCompatibility.ValidateTypeRef(constraint, _symbols, diagnostics, scope);
+                if (!_symbols.Interfaces.ContainsKey(_symbols.ResolveTypeRefName(constraint)))
+                    diagnostics.Error($"Constraint '{constraint.Name}' on type parameter '{tp.Name}' must be a known interface.");
+            }
         }
     }
 
-    private void AnalyzeErrorDecl(ErrorDecl err, HashSet<string> seenErrors, IDiagnosticSink diagnostics)
+    private void AnalyzeErrorDecl(ErrorDecl err, UnitImportScope? unitScope, HashSet<string> seenErrors, IDiagnosticSink diagnostics)
     {
-        if (!seenErrors.Add(err.Name))
+        string canonicalErr = _symbols.GetCanonicalKey(err);
+        if (!seenErrors.Add(canonicalErr))
             diagnostics.Error($"Duplicate error declaration '{err.Name}'.");
 
+        var errScope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
         var seenVariants = new HashSet<string>();
         foreach (var variant in err.Variants)
         {
             if (!seenVariants.Add(variant.Name))
                 diagnostics.Error($"Duplicate variant '{variant.Name}' in error '{err.Name}'.");
 
-            ValidateVariantFields(err.Name, variant, diagnostics);
+            ValidateVariantFields(err.Name, variant, errScope, diagnostics);
         }
     }
 
-    private void ValidateVariantFields(string errorName, ErrorVariantDecl variant, IDiagnosticSink diagnostics)
+    private void ValidateVariantFields(string errorName, ErrorVariantDecl variant, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         foreach (var field in variant.Fields)
         {
-            if (field.Type.ErrorType is not null || field.Type.Name == "void" || !_symbols.IsKnownType(field.Type.Name))
+            TypeCompatibility.ValidateTypeRef(field.Type, _symbols, diagnostics, scope);
+            string resolvedTypeName = _symbols.ResolveTypeRefName(field.Type);
+            if (field.Type.ErrorType is not null || resolvedTypeName == "void" || !_symbols.IsKnownType(resolvedTypeName))
             {
                 diagnostics.Error(
                     $"Unknown or invalid type '{field.Type.Name}' for field '{field.Name ?? "<unnamed>"}' in error variant '{errorName}.{variant.Name}'.");

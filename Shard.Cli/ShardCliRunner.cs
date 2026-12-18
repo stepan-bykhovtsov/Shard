@@ -48,41 +48,165 @@ public static class ShardCliRunner
         string stlDir = Path.Combine(baseDir, "stl");
         string targetPath = Path.IsPathRooted(targetArg) ? targetArg : Path.Combine(baseDir, targetArg);
 
-        var files = new List<string>();
+        var diskToLogical = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(stlDir))
         {
-            files.AddRange(Directory.GetFiles(stlDir, "*.shard", SearchOption.AllDirectories)
-                .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)));
+            foreach (var p in Directory.GetFiles(stlDir, "*.shard", SearchOption.AllDirectories)
+                         .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)))
+            {
+                diskToLogical[Path.GetFullPath(p)] = NormalizeLogicalPath(Path.GetRelativePath(baseDir, p));
+            }
         }
 
-        if (!TryAddTargetFiles(files, targetPath))
+        if (!TryAddTargetFiles(diskToLogical, baseDir, targetPath))
         {
             stderr.WriteLine($"Файл или папка не найдены: {targetPath}");
             return null;
         }
 
-        return files
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(f => new SourceFile(f, File.ReadAllText(f)))
+        string projectRoot = DetermineProjectRoot(baseDir, targetPath);
+        if (File.Exists(targetPath))
+            DiscoverReferencedFiles(diskToLogical, projectRoot);
+
+        return diskToLogical
+            .OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new SourceFile(kv.Value, File.ReadAllText(kv.Key)))
             .ToList();
     }
 
-    private static bool TryAddTargetFiles(List<string> files, string targetPath)
+    private static string DetermineProjectRoot(string baseDir, string targetPath)
     {
-        if (File.Exists(targetPath))
+        if (Directory.Exists(targetPath))
+            return IsUnderDirectory(baseDir, targetPath) ? baseDir : targetPath;
+
+        string targetDir = Path.GetDirectoryName(Path.GetFullPath(targetPath)) ?? baseDir;
+        return IsUnderDirectory(baseDir, targetPath) ? baseDir : targetDir;
+    }
+
+    private static bool TryAddTargetFiles(Dictionary<string, string> diskToLogical, string baseDir, string targetPath)
+    {
+        string fullTarget = Path.GetFullPath(targetPath);
+        if (File.Exists(fullTarget))
         {
-            files.Add(targetPath);
+            string logical = IsUnderDirectory(baseDir, fullTarget)
+                ? Path.GetRelativePath(baseDir, fullTarget)
+                : Path.GetFileName(fullTarget);
+            diskToLogical[fullTarget] = NormalizeLogicalPath(logical);
             return true;
         }
 
-        if (Directory.Exists(targetPath))
+        if (Directory.Exists(fullTarget))
         {
-            files.AddRange(Directory.GetFiles(targetPath, "*.shard", SearchOption.AllDirectories));
+            string root = IsUnderDirectory(baseDir, fullTarget) ? baseDir : fullTarget;
+            foreach (var p in Directory.GetFiles(fullTarget, "*.shard", SearchOption.AllDirectories)
+                         .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)))
+            {
+                diskToLogical[Path.GetFullPath(p)] = NormalizeLogicalPath(Path.GetRelativePath(root, p));
+            }
             return true;
         }
 
         return false;
     }
+
+    private static void DiscoverReferencedFiles(Dictionary<string, string> diskToLogical, string projectRoot)
+    {
+        var compiler = new ShardCompiler();
+        var processed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        while (true)
+        {
+            var pending = diskToLogical
+                .Where(kv => processed.Add(kv.Key))
+                .ToList();
+            if (pending.Count == 0)
+                break;
+
+            foreach (var (diskPath, logicalPath) in pending)
+            {
+                IReadOnlyList<Shard.Compiler.Ast.CompilationUnit> units;
+                try
+                {
+                    units = compiler.Parse([new SourceFile(logicalPath, File.ReadAllText(diskPath))]);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                foreach (var unit in units)
+                {
+                    if (unit.Imports is null)
+                        continue;
+
+                    foreach (var imp in unit.Imports)
+                        AddImportDiskFiles(diskToLogical, projectRoot, imp);
+                }
+            }
+        }
+    }
+
+    private static void AddImportDiskFiles(
+        Dictionary<string, string> diskToLogical,
+        string projectRoot,
+        Shard.Compiler.Ast.ImportDecl imp)
+    {
+        string rel = imp.Path.Replace('/', Path.DirectorySeparatorChar);
+        if (imp.IsWildcard)
+        {
+            string dir = Path.Combine(projectRoot, rel);
+            if (Directory.Exists(dir))
+            {
+                foreach (var p in Directory.GetFiles(dir, "*.shard", SearchOption.AllDirectories)
+                             .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)))
+                {
+                    string full = Path.GetFullPath(p);
+                    diskToLogical.TryAdd(full, NormalizeLogicalPath(Path.GetRelativePath(projectRoot, full)));
+                }
+            }
+            return;
+        }
+
+        if (imp.SelectedFiles is { Count: > 0 } selected)
+        {
+            foreach (var item in selected)
+            {
+                string file = Path.Combine(projectRoot, rel, item.FileName + ".shard");
+                if (File.Exists(file))
+                {
+                    string full = Path.GetFullPath(file);
+                    diskToLogical.TryAdd(full, NormalizeLogicalPath(Path.GetRelativePath(projectRoot, full)));
+                }
+            }
+            return;
+        }
+
+        string singleFile = Path.Combine(projectRoot, rel + ".shard");
+        if (File.Exists(singleFile))
+        {
+            string full = Path.GetFullPath(singleFile);
+            diskToLogical.TryAdd(full, NormalizeLogicalPath(Path.GetRelativePath(projectRoot, full)));
+        }
+
+        string nsDir = Path.Combine(projectRoot, rel);
+        if (Directory.Exists(nsDir))
+        {
+            foreach (var p in Directory.GetFiles(nsDir, "*.shard", SearchOption.TopDirectoryOnly)
+                         .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)))
+            {
+                string full = Path.GetFullPath(p);
+                diskToLogical.TryAdd(full, NormalizeLogicalPath(Path.GetRelativePath(projectRoot, full)));
+            }
+        }
+    }
+
+    private static bool IsUnderDirectory(string rootDir, string candidatePath)
+    {
+        string rel = Path.GetRelativePath(Path.GetFullPath(rootDir), Path.GetFullPath(candidatePath));
+        return !Path.IsPathRooted(rel) && rel != ".." && !rel.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    private static string NormalizeLogicalPath(string path) => path.Replace('\\', '/');
 
     private static int RunAstMode(IReadOnlyList<SourceFile> sources, IShardCompiler compiler, TextWriter stdout)
     {
@@ -188,6 +312,9 @@ public static class ShardCliRunner
         {
             if (Directory.Exists(Path.Combine(dir.FullName, "stl")))
                 return dir.FullName;
+            string cliDir = Path.Combine(dir.FullName, "Shard.Cli");
+            if (Directory.Exists(Path.Combine(cliDir, "stl")))
+                return cliDir;
             dir = dir.Parent;
         }
 

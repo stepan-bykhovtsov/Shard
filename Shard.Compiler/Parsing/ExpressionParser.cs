@@ -265,14 +265,15 @@ public sealed class ExpressionParser(
         var ifaceType = target switch
         {
             IdentifierExpr id => new TypeRef(id.Name, []),
-            GenericRefExpr gen => new TypeRef(gen.Name, gen.TypeArgs),
+            QualifiedRefExpr qr => new TypeRef(qr.Name, [], Namespace: qr.Namespace),
+            GenericRefExpr gen => new TypeRef(gen.Name, gen.TypeArgs, Namespace: gen.Namespace),
             _ => throw new InvalidOperationException($"Invalid anonymous implementation target '{target}'.")
         };
         return new AnonImplExpr(ifaceType, statements.ParseMemberBlock(tokens));
     }
 
     private static bool IsAnonImplBlockStart(ITokenStream tokens, Expr target, bool allowTrailingLambda) =>
-        allowTrailingLambda && target is IdentifierExpr or GenericRefExpr && LooksLikeAnonImplMemberBlock(tokens);
+        allowTrailingLambda && target is IdentifierExpr or QualifiedRefExpr or GenericRefExpr && LooksLikeAnonImplMemberBlock(tokens);
 
     private static bool LooksLikeAnonImplMemberBlock(ITokenStream tokens)
     {
@@ -351,7 +352,7 @@ public sealed class ExpressionParser(
             TokenKind.KwReturn => ParseReturnExpr(tokens, statements),
             TokenKind.KwIf => ParseIfExpr(tokens, statements),
             TokenKind.KwError => ConsumeErrorVar(tokens),
-            TokenKind.Identifier => ParseIdentifierPrimary(tokens, tokens.Advance().Lexeme),
+            TokenKind.Identifier => ParseIdentifierOrQualifiedPrimary(tokens),
             TokenKind.LParen => ParseParenthesizedExpr(tokens, statements),
             TokenKind.LBracket => ParseArrayLiteral(tokens, statements),
             TokenKind.LBrace => ParseLambdaExpr(tokens, statements),
@@ -464,21 +465,30 @@ public sealed class ExpressionParser(
         return inner;
     }
 
-    private Expr ParseIdentifierPrimary(ITokenStream tokens, string name)
+    private Expr ParseIdentifierOrQualifiedPrimary(ITokenStream tokens)
+    {
+        string? ns = ParsingHelpers.LooksLikeQualifiedPrefix(tokens)
+            ? ParsingHelpers.ParseNamespacePrefix(tokens)
+            : null;
+        string name = tokens.Consume(TokenKind.Identifier, "Expected identifier").Lexeme;
+        return ParseIdentifierPrimary(tokens, name, ns);
+    }
+
+    private Expr ParseIdentifierPrimary(ITokenStream tokens, string name, string? ns = null)
     {
         if (tokens.Match(TokenKind.Colon))
-            return new ImplRefExpr(name, typeParser.ParsePrimaryTypeRef(tokens));
+            return new ImplRefExpr(name, typeParser.ParsePrimaryTypeRef(tokens), Namespace: ns);
 
         if (LooksLikeGenericArgs(tokens))
         {
             tokens.Advance();
             var typeArgs = typeParser.ParseTypeArgs(tokens);
             if (tokens.Match(TokenKind.Colon))
-                return new ImplRefExpr(name, typeParser.ParsePrimaryTypeRef(tokens), typeArgs);
-            return new GenericRefExpr(name, typeArgs);
+                return new ImplRefExpr(name, typeParser.ParsePrimaryTypeRef(tokens), typeArgs, Namespace: ns);
+            return new GenericRefExpr(name, typeArgs, ns);
         }
 
-        return new IdentifierExpr(name);
+        return ns is not null ? new QualifiedRefExpr(ns, name) : new IdentifierExpr(name);
     }
 
     private ArrayLiteralExpr ParseArrayLiteral(ITokenStream tokens, IStatementParser statements)
@@ -639,9 +649,8 @@ public sealed class ExpressionParser(
 
         if (tokens.Peek(offset).Kind == TokenKind.KwMut)
             offset++;
-        if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+        if (!ParsingHelpers.TrySkipQualifiedName(tokens, ref offset))
             return false;
-        offset++;
         if (tokens.Peek(offset).Kind == TokenKind.Less)
         {
             if (!ParsingHelpers.TryFindClosingGenericBracket(tokens, offset, out int closingOffset))

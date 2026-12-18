@@ -21,6 +21,12 @@ public interface ITypeMapper
     string GetLibraryClassName(LibraryDecl lib) =>
         lib.InterfaceType is not null ? $"__Lib_{lib.Name}_{lib.InterfaceType.Name}" : EscapeIdentifier(lib.Name);
 
+    string GetLibraryClassName(LibraryDecl lib, ISymbolTable symbols) =>
+        GetLibraryClassName(lib);
+
+    string MapFunctionName(string canonicalName) =>
+        EscapeIdentifier(canonicalName);
+
     /// <summary>
     /// Maps a Shard type name (primitive, interface, data, or <c>Impl:Interface</c> key) to its C# type name.
     /// </summary>

@@ -39,7 +39,7 @@ class ShardHighlightingLexer : LexerBase() {
     override fun advance() {
         val raw = delegate.tokenType
         if (raw != null && raw != TokenType.WHITE_SPACE && raw !in ShardTokenTypes.COMMENTS) {
-            prevWasMemberAccess = raw == ShardTokenTypes.DOT || raw == ShardTokenTypes.DOUBLE_COLON
+            prevWasMemberAccess = raw == ShardTokenTypes.DOT || raw == ShardTokenTypes.DOUBLE_COLON || raw == ShardTokenTypes.HASH
         }
         delegate.advance()
     }

@@ -100,6 +100,7 @@ public sealed class ShardLexer : ILexer
         [']'] = TokenKind.RBracket,
         [';'] = TokenKind.Semicolon,
         [','] = TokenKind.Comma,
+        ['#'] = TokenKind.Hash,
         ['*'] = TokenKind.Star,
         ['/'] = TokenKind.Slash,
         ['%'] = TokenKind.Percent,
@@ -108,6 +109,8 @@ public sealed class ShardLexer : ILexer
     private readonly LexerCursor _cursor;
     private readonly Stack<int> _interpolationBraceDepths = new();
     private bool _inStringText;
+    private bool _expectingImportPath;
+    private bool _inImportPath;
 
     public ShardLexer(string source, string fileName = "<input>")
     {
@@ -134,28 +137,68 @@ public sealed class ShardLexer : ILexer
     private void ReadNextToken(List<Token> tokens)
     {
         char c = _cursor.Peek();
-        if (TryConsumeTrivia(c, tokens) || TryConsumeStringOrBrace(c, tokens))
+        if (TryConsumeTrivia(c, tokens))
             return;
+
+        if (TryConsumeStringOrBrace(c, tokens))
+        {
+            _expectingImportPath = false;
+            _inImportPath = false;
+            return;
+        }
 
         if (char.IsDigit(c))
         {
+            _expectingImportPath = false;
+            _inImportPath = false;
             tokens.Add(ReadNumber());
             return;
         }
 
-        tokens.Add(IsIdentifierStart(c) ? ReadIdentifierOrKeyword() : ReadOperatorOrPunctuation());
+        var token = IsIdentifierStart(c) ? ReadIdentifierOrKeyword() : ReadOperatorOrPunctuation();
+        UpdateImportPathState(token.Kind);
+        tokens.Add(token);
+    }
+
+    private void UpdateImportPathState(TokenKind kind)
+    {
+        if (kind == TokenKind.KwImport)
+        {
+            _expectingImportPath = true;
+            _inImportPath = false;
+        }
+        else if (kind == TokenKind.Identifier)
+        {
+            if (_expectingImportPath)
+            {
+                _expectingImportPath = false;
+                _inImportPath = true;
+            }
+        }
+        else if (kind == TokenKind.Slash)
+        {
+            _expectingImportPath = false;
+        }
+        else
+        {
+            _expectingImportPath = false;
+            _inImportPath = false;
+        }
     }
 
     private bool TryConsumeTrivia(char c, List<Token> tokens)
     {
         if (c is ' ' or '\t' or '\r')
         {
+            _inImportPath = false;
             _cursor.Advance();
             return true;
         }
 
         if (c == '\n')
         {
+            _expectingImportPath = false;
+            _inImportPath = false;
             ConsumeNewLine(tokens);
             return true;
         }
@@ -177,6 +220,9 @@ public sealed class ShardLexer : ILexer
 
         if (next == '*')
         {
+            if (_inImportPath)
+                return false;
+
             SkipBlockComment();
             return true;
         }

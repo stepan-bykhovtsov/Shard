@@ -407,4 +407,48 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
         val file = parseShard(code)
         assertNoPsiErrors(file)
     }
+
+    fun testParsesAllImportFormsAndHashQualifiedReferencesWithoutErrors() {
+        val code = """
+            import stl
+            import stl/*
+            import stl/collections
+            import stl/collections/*
+            import stl/collections {list, set}
+            import stl/collections/list
+            import stl/collections/list as stdlist
+
+            LocalBoxImpl:models/box#Box<int>(models/user#User owner) {
+                models/audit#Audit by owner.audit
+            }
+
+            fun run(models/user#User user) -> void {
+                val x = 1
+                val fromOther = other#x
+                val list = stl/collections/list#Lists::empty<int>()
+                val list2 = stdlist#Lists::empty<int>()
+                val boxed = models/box#BoxImpl:models/box#Box(user)
+                val obj = models/user#User::{ name = "Alice" }
+                val ok = obj is models/user#User
+                val cast = obj as models/user#User
+                use stl/system#Console {
+                    fun writeLine(string text) -> void {}
+                }
+                select alpha/ops#Impl:Calc
+                revoke stl/system#Console
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+
+        val imports = PsiTreeUtil.getChildrenOfTypeAsList(file, ShardImportDecl::class.java)
+        assertEquals(7, imports.size)
+
+        val infos: List<HighlightInfo> = myFixture.doHighlighting()
+            .filter { it.severity == HighlightSeverity.INFORMATION && it.forcedTextAttributesKey != null }
+        val xLocalHighlights = infos.filter { it.text == "x" && it.forcedTextAttributesKey == ShardTextAttributes.LOCAL_VARIABLE }
+        // Only `val x = 1` should be highlighted as LOCAL_VARIABLE, NOT `other#x`.
+        assertEquals(1, xLocalHighlights.size)
+    }
 }

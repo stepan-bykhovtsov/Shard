@@ -25,6 +25,7 @@ object ShardTokenTypes {
     @JvmField val STRING_END = ShardTokenType("STRING_END")
 
     @JvmField val KW_AS = ShardTokenType("KW_AS")
+    @JvmField val KW_IMPORT = ShardTokenType("KW_IMPORT")
     @JvmField val KW_INTERFACE = ShardTokenType("KW_INTERFACE")
     @JvmField val KW_LIBRARY = ShardTokenType("KW_LIBRARY")
     @JvmField val KW_DATA = ShardTokenType("KW_DATA")
@@ -63,6 +64,7 @@ object ShardTokenTypes {
 
     @JvmField val COLON = ShardTokenType("COLON")
     @JvmField val DOUBLE_COLON = ShardTokenType("DOUBLE_COLON")
+    @JvmField val HASH = ShardTokenType("HASH")
     @JvmField val SEMICOLON = ShardTokenType("SEMICOLON")
     @JvmField val COMMA = ShardTokenType("COMMA")
     @JvmField val DOT = ShardTokenType("DOT")
@@ -97,6 +99,7 @@ object ShardTokenTypes {
 
     val KEYWORD_MAP: Map<String, IElementType> = mapOf(
         "as" to KW_AS,
+        "import" to KW_IMPORT,
         "interface" to KW_INTERFACE,
         "library" to KW_LIBRARY,
         "data" to KW_DATA,
@@ -156,6 +159,7 @@ object ShardTokenTypes {
         "||" to OR_OR,
         "." to DOT,
         ":" to COLON,
+        "#" to HASH,
         ";" to SEMICOLON,
         "," to COMMA,
         "?" to QUESTION,

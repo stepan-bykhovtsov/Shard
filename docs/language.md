@@ -495,6 +495,8 @@ fun countChars(string s) -> int {
 
 ## 9. Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)
 
+Стандартная библиотека организована в пространстве имён `stl/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import stl/*`, `import stl/system/*` или `import stl/collections/list as stdlist`).
+
 ### Система и утилиты (`stl/system/`, `stl/util/`)
 - `Clock` (`fun now() -> int`)
 - `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
@@ -534,6 +536,35 @@ fun countChars(string s) -> int {
   - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
   - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
   - Разбиение: `split(string separator) -> RawArray<string>`, `splitChar(char separator) -> RawArray<string>`, `splitLines() -> RawArray<string>`
+
+---
+
+## 9a. Пространства имён (папка как namespace), модули и `import`
+
+Физический относительный путь файла от корня проекта задаёт его `namespace`: файлы в корне проекта находятся в корневом namespace (`""`), а файл `stl/collections/list.shard` принадлежит namespace `stl/collections` (и модулю файла `stl/collections/list`).
+
+- **Видимость в пределах одного namespace:** все файлы, лежащие в одной папке (одном namespace), автоматически видят объявления друг друга без `import`. Дублирование имён в одном namespace запрещено; разные namespace могут объявлять одноимённые символы независимо.
+- **Расположение `import`:** директивы `import` допускаются только в начале файла, до любых объявлений (`data`, `interface`, `error`, `library`, `fun`, `Impl:Iface`).
+- **Конфликты имён:** если два неквалифицированных импорта вносят одноимённый символ, неквалифицированное обращение к нему вызывает ошибку неоднозначности; для разрешения конфликта используется квалификация через `#` (`namespace#Symbol` или `alias#Symbol`).
+
+### Формы `import` и `#`-квалификация
+
+```shard
+import stl                              // Только namespace stl (нерекурсивно)
+import stl/*                            // Рекурсивно stl и все вложенные namespaces
+import stl/collections                  // Весь namespace stl/collections
+import stl/collections/*                // stl/collections и все под-namespaces рекурсивно
+import stl/collections {list, set}      // Конкретные файлы list.shard, set.shard
+import stl/collections/list             // Один файл-модуль
+import stl/collections/list as stdlist  // Алиас: обращение через stdlist#...
+
+// Прямое указание namespace/модуля или алиаса через `#` (в выражениях и типах):
+val list = stl/collections/list#Lists::empty<int>()
+val list2 = stdlist#Lists::empty<int>()
+fun make(stdlist#List<int> items, models/user#User owner) -> void { }
+```
+
+Квалификатор `ns#` / `alias#` поддерживается во всех контекстах имён и типов: вызовы (`ns#fn()`), статический доступ (`ns#Lib::method()`), конструкторы `data` (`ns#User::{ ... }`), именованные и анонимные реализации (`ns#Impl:Iface()`, `ns#Iface { ... }`), `is` / `as`, `use` / `revoke` / `select` и типы (`ns#Type<T>`).
 
 ---
 

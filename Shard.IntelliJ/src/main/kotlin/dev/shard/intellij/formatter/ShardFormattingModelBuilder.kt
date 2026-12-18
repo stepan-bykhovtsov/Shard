@@ -66,6 +66,7 @@ private val BINARY_SPACED_OPERATORS = TokenSet.create(
 )
 
 private val DECLARATION_KEYWORDS = TokenSet.create(
+    ShardTokenTypes.KW_IMPORT,
     ShardTokenTypes.KW_FUN,
     ShardTokenTypes.KW_VAL,
     ShardTokenTypes.KW_VAR,
@@ -103,6 +104,7 @@ private fun createSpacingBuilder(settings: CodeStyleSettings): SpacingBuilder =
         .after(ShardTokenTypes.SEMICOLON).spaces(1)
         .around(ShardTokenTypes.DOT).spaces(0)
         .around(ShardTokenTypes.DOUBLE_COLON).spaces(0)
+        .around(ShardTokenTypes.HASH).spaces(0)
         .before(ShardTokenTypes.LBRACE).spaces(1)
         .around(BINARY_SPACED_OPERATORS).spaces(1)
         .after(DECLARATION_KEYWORDS).spaces(1)

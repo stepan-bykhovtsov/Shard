@@ -21,29 +21,32 @@ internal static class CSharpAmbientDefaultsEmitter
         if (capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
             return;
 
+        string shortCap = ModulePathHelper.ShortName(capName);
+        string csCapType = typeMapper.MapTypeName(capName, symbols);
         string targetTypeText = capArgs[0];
         string className = AmbientCapabilities.DefaultSingletonClassName(key);
         string csTargetType = MapKeyTypeToCSharp(targetTypeText, symbols, typeMapper);
 
-        switch (capName)
+        switch (shortCap)
         {
             case "Eq":
-                EmitEqSingleton(sb, className, targetTypeText, csTargetType, symbols, typeMapper);
+                EmitEqSingleton(sb, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper);
                 break;
             case "Hash":
-                EmitHashSingleton(sb, className, targetTypeText, csTargetType, symbols, typeMapper);
+                EmitHashSingleton(sb, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper);
                 break;
             case "Ord":
-                EmitOrdSingleton(sb, className, targetTypeText, csTargetType, symbols);
+                EmitOrdSingleton(sb, capName, csCapType, className, targetTypeText, csTargetType, symbols);
                 break;
             case "Display":
-                EmitDisplaySingleton(sb, className, targetTypeText, csTargetType, symbols, typeMapper);
+                EmitDisplaySingleton(sb, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper);
                 break;
         }
     }
 
     private static void EmitEqSingleton(
         StringBuilder sb,
+        string csCapType,
         string className,
         string targetTypeText,
         string csTargetType,
@@ -52,7 +55,7 @@ internal static class CSharpAmbientDefaultsEmitter
     {
         string body = BuildEqBody(targetTypeText, symbols, typeMapper);
         sb.AppendLine($$"""
-                          internal sealed class {{className}} : Eq<{{csTargetType}}>
+                          internal sealed class {{className}} : {{csCapType}}<{{csTargetType}}>
                           {
                               public static readonly {{className}} Instance = new();
                               public bool eq({{csTargetType}} a, {{csTargetType}} b) => {{body}};
@@ -96,6 +99,7 @@ internal static class CSharpAmbientDefaultsEmitter
 
     private static void EmitHashSingleton(
         StringBuilder sb,
+        string csCapType,
         string className,
         string targetTypeText,
         string csTargetType,
@@ -104,7 +108,7 @@ internal static class CSharpAmbientDefaultsEmitter
     {
         string body = BuildHashBody(targetTypeText, csTargetType, symbols, typeMapper);
         sb.AppendLine($$"""
-                          internal sealed class {{className}} : Hash<{{csTargetType}}>
+                          internal sealed class {{className}} : {{csCapType}}<{{csTargetType}}>
                           {
                               public static readonly {{className}} Instance = new();
                               public int hash({{csTargetType}} value) => {{body}};
@@ -137,9 +141,16 @@ internal static class CSharpAmbientDefaultsEmitter
         return $"global::System.Collections.Generic.EqualityComparer<{csTargetType}>.Default.GetHashCode(value!)";
     }
 
-    private static void EmitOrdSingleton(StringBuilder sb, string className, string targetTypeText, string csTargetType, ISymbolTable symbols)
+    private static void EmitOrdSingleton(
+        StringBuilder sb,
+        string capName,
+        string csCapType,
+        string className,
+        string targetTypeText,
+        string csTargetType,
+        ISymbolTable symbols)
     {
-        var compareParam = symbols.FindMethod("Ord", "compare")?.Parameters.FirstOrDefault()?.Type;
+        var compareParam = symbols.FindMethod(capName, "compare")?.Parameters.FirstOrDefault()?.Type;
         bool optionParams = compareParam is not null && CSharpExpressionEmitter.IsTypeParamNullableRef(compareParam, symbols);
         string paramType = optionParams ? $"ShardOption<{csTargetType}>" : csTargetType;
         string compareNonNull = targetTypeText == "string"
@@ -151,7 +162,7 @@ internal static class CSharpAmbientDefaultsEmitter
                 ? "string.CompareOrdinal(a, b)"
                 : "a.CompareTo(b)";
         sb.AppendLine($$"""
-                          internal sealed class {{className}} : Ord<{{csTargetType}}>
+                          internal sealed class {{className}} : {{csCapType}}<{{csTargetType}}>
                           {
                               public static readonly {{className}} Instance = new();
                               public int compare({{paramType}} a, {{paramType}} b) => {{body}};
@@ -162,6 +173,7 @@ internal static class CSharpAmbientDefaultsEmitter
 
     private static void EmitDisplaySingleton(
         StringBuilder sb,
+        string csCapType,
         string className,
         string targetTypeText,
         string csTargetType,
@@ -177,7 +189,7 @@ internal static class CSharpAmbientDefaultsEmitter
             _ => BuildObjectDisplayBody(targetTypeText, symbols, typeMapper)
         };
         sb.AppendLine($$"""
-                          internal sealed class {{className}} : Display<{{csTargetType}}>
+                          internal sealed class {{className}} : {{csCapType}}<{{csTargetType}}>
                           {
                               public static readonly {{className}} Instance = new();
                               public string display({{csTargetType}} value) => {{body}};
@@ -192,7 +204,7 @@ internal static class CSharpAmbientDefaultsEmitter
         if (symbols.DataTypes.TryGetValue(baseName, out var dataDecl))
         {
             var fieldParts = dataDecl.Fields.Select(f => $"{f.Name}={{value.{typeMapper.EscapeIdentifier(f.Name)}}}");
-            return $"value is null ? \"null\" : $\"{baseName}::{{{{ {string.Join(", ", fieldParts)} }}}}\"";
+            return $"value is null ? \"null\" : $\"{dataDecl.Name}::{{{{ {string.Join(", ", fieldParts)} }}}}\"";
         }
         return "value?.ToString() ?? \"null\"";
     }

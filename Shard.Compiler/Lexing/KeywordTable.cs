@@ -5,6 +5,7 @@ internal static class KeywordTable
     private static readonly Dictionary<string, TokenKind> Keywords = new()
     {
         ["as"] = TokenKind.KwAs,
+        ["import"] = TokenKind.KwImport,
         ["error"] = TokenKind.KwError,
         ["or"] = TokenKind.KwOr,
         ["interface"] = TokenKind.KwInterface,
