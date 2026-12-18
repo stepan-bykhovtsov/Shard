@@ -135,6 +135,11 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
    - Nullable generic type parameter `T?` внутри дженерик-типов/функций отображается на `ShardOption<T>` (`Some(null)` допустим для `T = string?`/`int?`, в отличие от `None`).
    - Контекстные зависимости (`use` / `revoke` / `with` / `uses` / `select`) строго ограничены лексическим блоком; ambient-дефолты (`Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`) эмитятся через `CSharpAmbientDefaultsEmitter` только если реально использовались.
 
+5. **Структура директорий и namespaces (лимит файлов в папке)**
+   - В одной директории должно быть **не более 10 файлов** (не считая вложенных подпапок).
+   - **Ориентир — порядка 5–6 файлов** в папке, однако **ключевая цель — связность (cohesion) и логичность разбиения**, а не механическое дробление.
+   - Имена C# `namespace` и Kotlin `package` должны соответствовать пути директории (например: `Shard.Compiler.Semantics.Types`, `Shard.Compiler.CodeGen.Expressions`, `Shard.Cli.AstPrinting`, `dev.shard.intellij.psi.parser`).
+
 ---
 
 ## 4. Чеклист при изменении языка или компилятора
@@ -142,12 +147,12 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 Если вы добавляете или меняете синтаксическую конструкцию, правило семантики или конструкцию STL, пройдите все слои:
 
 1. **Лексика (`Shard.Compiler/Lexing/`)**: `Token.cs`, `KeywordTable.cs`, `ShardLexer.cs`.
-2. **AST (`Shard.Compiler/Ast/`) + принтер**: `AstBase.cs`, `Declarations.cs`, `Statements.cs`, `Expressions.cs` и `Shard.Cli/AstPrinter.cs`.
-3. **Парсер (`Shard.Compiler/Parsing/`)**: `DeclarationParser.cs`, `StatementParser.cs`, `ExpressionParser.cs`, `TypeRefParser.cs`, `OperatorPrecedenceTable.cs`.
-4. **Семантика (`Shard.Compiler/Semantics/`)**: `SymbolTable.cs`, `SemanticScope.cs`, `ShardSemanticAnalyzer.cs`, `StatementAnalyzer.cs`, `ExpressionTypeAnalyzer.cs`, `TypeCompatibility.cs`, `GenericTypeSubstitution.cs`, `CapabilityContainer.cs`, `OrElseAnalyzer.cs`, `FlowNarrowing.cs`, `ReturnValidator.cs`.
-5. **Кодогенерация (`Shard.Compiler/CodeGen/`)**: `ShardCSharpEmitter.cs`, `CSharpStatementEmitter.cs`, `CSharpExpressionLowerer.cs`, `CSharpExpressionEmitter.cs`, `CSharpImplementationEmitter.cs`, `CaptureAnalyzer.cs`, `CSharpTypeMapper.cs`, `CSharpRuntimeSupportEmitter.cs`, `CSharpAmbientDefaultsEmitter.cs`.
+2. **AST (`Shard.Compiler/Ast/`) + принтер**: `AstBase.cs`, `Declarations.cs`, `Statements.cs`, `Expressions.cs` и `Shard.Cli/AstPrinting/AstPrinter.cs`.
+3. **Парсер (`Shard.Compiler/Parsing/`)**: `ShardParser.cs`, `TokenStream.cs`, `Structure/` (`DeclarationParser.cs`, `StatementParser.cs`, `TypeRefParser.cs`), `Expressions/` (`ExpressionParser.cs`, `OperatorPrecedenceTable.cs`).
+4. **Семантика (`Shard.Compiler/Semantics/`)**: `ShardSemanticAnalyzer.cs`, `SemanticScope.cs`, `FlowNarrowing.cs`, `Symbols/` (`SymbolTable.cs`), `Types/` (`TypeCompatibility.cs`, `GenericTypeSubstitution.cs`), `Capabilities/` (`CapabilityContainer.cs`), `Calls/`, `Expressions/` (`ExpressionTypeAnalyzer.cs`, `OrElseAnalyzer.cs`), `Statements/` (`StatementAnalyzer.cs`, `ReturnValidator.cs`).
+5. **Кодогенерация (`Shard.Compiler/CodeGen/`)**: `ShardCSharpEmitter.cs`, `CSharpRuntimeSupportEmitter.cs`, `CSharpAmbientDefaultsEmitter.cs`, `Types/` (`CSharpTypeMapper.cs`), `Expressions/` (`CSharpExpressionLowerer.cs`, `CSharpExpressionEmitter.cs`), `Statements/` (`CSharpStatementEmitter.cs`, `CSharpImplementationEmitter.cs`, `CaptureAnalyzer.cs`).
 6. **STL и спецификация**: `Shard.Cli/stl/**/*.shard`, [docs/language/reference.md](docs/language/reference.md), [docs/language/standard-capabilities.md](docs/language/standard-capabilities.md).
-7. **IntelliJ-плагин (`Shard.IntelliJ/`)**: синхронизируйте `ShardTokenTypes.kt`, `ShardLexer.kt`/`LexerState.kt`, `ShardElementTypes.kt`, `ShardPsiElements.kt`, `ShardParser.kt`, `ShardAnnotator.kt`, `ShardFormattingModelBuilder.kt` и тесты в `Shard.IntelliJ/src/test/`.
+7. **IntelliJ-плагин (`Shard.IntelliJ/`)**: синхронизируйте `ShardTokenTypes.kt`, `ShardLexer.kt`/`LexerState.kt`, `psi/` (`ShardElementTypes.kt`, `ShardPsiElements.kt`), `psi/parser/` (`ShardParser.kt` и подпарсеры), `ShardAnnotator.kt`, `ShardFormattingModelBuilder.kt` и тесты в `Shard.IntelliJ/src/test/`.
 8. **Документация кода**: при изменении архитектуры или добавлении новых модулей обновляйте [CODE_DOCS.md](CODE_DOCS.md) и соответствующие файлы в `docs/architecture/` (индекс: [docs/README.md](docs/README.md)).
 
 ---

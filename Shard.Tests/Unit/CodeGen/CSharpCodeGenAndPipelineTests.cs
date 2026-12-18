@@ -1,8 +1,11 @@
 using Shard.Compiler.CodeGen;
+using Shard.Compiler.CodeGen.Expressions;
+using Shard.Compiler.CodeGen.Types;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Tests.Unit.CodeGen;
 

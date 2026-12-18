@@ -1,4 +1,10 @@
 using Shard.Compiler.Ast;
+using Shard.Compiler.Semantics.Calls;
+using Shard.Compiler.Semantics.Capabilities;
+using Shard.Compiler.Semantics.Expressions;
+using Shard.Compiler.Semantics.Statements;
+using Shard.Compiler.Semantics.Symbols;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.Semantics;
 

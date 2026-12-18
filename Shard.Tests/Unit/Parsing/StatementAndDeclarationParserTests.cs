@@ -2,6 +2,8 @@ using Shard.Compiler;
 using Shard.Compiler.Ast;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
+using Shard.Compiler.Parsing.Expressions;
+using Shard.Compiler.Parsing.Structure;
 
 namespace Shard.Tests.Unit.Parsing;
 

@@ -1,4 +1,5 @@
 using Shard.Cli;
+using Shard.Cli.AstPrinting;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 

@@ -3,6 +3,7 @@ using Shard.Compiler.CodeGen;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Compiler.Pipeline;
 

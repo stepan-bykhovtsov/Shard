@@ -14,11 +14,11 @@
 - [`TempProjectRunner.cs`](../../Shard.Cli/TempProjectRunner.cs):
   - Создаёт временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>`, включает `__ShardCliConsoleEncodingInitializer` (`[ModuleInitializer]` для корректного вывода UTF-8 символов вроде `✓` на Windows OEM-консолях), запускает `dotnet run` и удаляет временную папку.
 - Модульный дампер AST (`AstPrinter`):
-  - [`AstPrinter.cs`](../../Shard.Cli/AstPrinter.cs) — фасад печати `CompilationUnit` и токенов.
-  - [`AstFormatHelpers.cs`](../../Shard.Cli/AstFormatHelpers.cs) — форматирование модификаторов, отступов и списков параметров/типов (`TypeRef`, `CapabilityRequirement`).
-  - [`AstDeclarationPrinter.cs`](../../Shard.Cli/AstDeclarationPrinter.cs) — печать `InterfaceDecl`, `LibraryDecl`, `ImplementationDecl`, `DataDecl`, `ErrorDecl`, `FunctionDecl`, `TopLevelUseDecl`, `TestDecl`.
-  - [`AstStatementPrinter.cs`](../../Shard.Cli/AstStatementPrinter.cs) — печать всех `Stmt` (включая `LocalFunctionStmt`, `TestStmt`, `UseStmt`, `RevokeStmt`, `SelectStmt`, циклы и ветвления).
-  - [`AstExpressionPrinter.cs`](../../Shard.Cli/AstExpressionPrinter.cs) — печать всех `Expr`.
+  - [`AstPrinter.cs`](../../Shard.Cli/AstPrinting/AstPrinter.cs) — фасад печати `CompilationUnit` и токенов.
+  - [`AstFormatHelpers.cs`](../../Shard.Cli/AstPrinting/AstFormatHelpers.cs) — форматирование модификаторов, отступов и списков параметров/типов (`TypeRef`, `CapabilityRequirement`).
+  - [`AstDeclarationPrinter.cs`](../../Shard.Cli/AstPrinting/AstDeclarationPrinter.cs) — печать `InterfaceDecl`, `LibraryDecl`, `ImplementationDecl`, `DataDecl`, `ErrorDecl`, `FunctionDecl`, `TopLevelUseDecl`, `TestDecl`.
+  - [`AstStatementPrinter.cs`](../../Shard.Cli/AstPrinting/AstStatementPrinter.cs) — печать всех `Stmt` (включая `LocalFunctionStmt`, `TestStmt`, `UseStmt`, `RevokeStmt`, `SelectStmt`, циклы и ветвления).
+  - [`AstExpressionPrinter.cs`](../../Shard.Cli/AstPrinting/AstExpressionPrinter.cs) — печать всех `Expr`.
 
 ---
 

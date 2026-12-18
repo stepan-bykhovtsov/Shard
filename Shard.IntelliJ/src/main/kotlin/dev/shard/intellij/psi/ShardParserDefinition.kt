@@ -13,6 +13,7 @@ import com.intellij.psi.tree.TokenSet
 import dev.shard.intellij.ShardLanguage
 import dev.shard.intellij.lexer.ShardLexer
 import dev.shard.intellij.lexer.ShardTokenTypes
+import dev.shard.intellij.psi.parser.ShardParser
 
 class ShardParserDefinition : ParserDefinition {
 

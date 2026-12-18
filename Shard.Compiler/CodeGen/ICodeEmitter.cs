@@ -2,6 +2,7 @@ using System.Text;
 using Shard.Compiler.Ast;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Compiler.CodeGen;
 

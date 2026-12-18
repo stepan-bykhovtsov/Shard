@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Shard.Compiler.Ast;
 using Shard.Compiler.Pipeline;
+using Shard.Compiler.Semantics;
 
 namespace Shard.Tests.Integration;
 

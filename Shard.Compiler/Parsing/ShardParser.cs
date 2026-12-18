@@ -1,4 +1,6 @@
 using Shard.Compiler.Ast;
+using Shard.Compiler.Parsing.Expressions;
+using Shard.Compiler.Parsing.Structure;
 
 namespace Shard.Compiler.Parsing;
 

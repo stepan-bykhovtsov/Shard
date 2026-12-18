@@ -1,6 +1,7 @@
-using Shard.Compiler;
+using Shard.Cli.AstPrinting;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
+using Shard.Compiler;
 
 namespace Shard.Cli;
 

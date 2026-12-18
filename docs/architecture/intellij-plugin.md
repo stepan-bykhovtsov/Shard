@@ -30,13 +30,13 @@ Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, Intell
 - [`ShardFile.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardFile.kt) & [`ShardParserDefinition.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserDefinition.kt).
 
 ### Модульный `PsiParser`
-- [`ShardParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParser.kt) — точка входа `ShardParser` и `ShardParserSession`, связывающая подпарсеры.
-- [`ShardParserContext.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserContext.kt) — обёртка над `PsiBuilder` (lookahead, маркеры, потребление токенов, пропуски переводов строк, восстановление после ошибок).
-- [`ShardParserLookahead.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardParserLookahead.kt) — предикаты разрешения неоднозначностей (`ForHeaderKind`, generic `<T>` vs `<`, `Impl:Interface`, лямбда vs блок vs анонимная реализация).
-- [`ShardTypeParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardTypeParser.kt) — разбор `TypeRef`, дженериков, `mut`/`?`, функциональных типов и error-union.
-- [`ShardDeclarationParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardDeclarationParser.kt) — разбор `import`, `interface`, `library`, `data`, `error`, `fun`, `Impl:Interface` и их членов.
-- [`ShardStatementParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardStatementParser.kt) — разбор блоков, локальных объявлений, `use`/`revoke`/`select`, `for`/`while`/`if`, `test` и присваиваний.
-- [`ShardExpressionParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/ShardExpressionParser.kt) — разбор выражений по приоритетам, `#`-квалификации, `if`-выражений, `Data::{ ... }`, `Interface { ... }`, лямбд, `!`/`!!` и `===`/`!==`.
+- [`ShardParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardParser.kt) — точка входа `ShardParser` и `ShardParserSession`, связывающая подпарсеры.
+- [`ShardParserContext.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardParserContext.kt) — обёртка над `PsiBuilder` (lookahead, маркеры, потребление токенов, пропуски переводов строк, восстановление после ошибок).
+- [`ShardParserLookahead.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardParserLookahead.kt) — предикаты разрешения неоднозначностей (`ForHeaderKind`, generic `<T>` vs `<`, `Impl:Interface`, лямбда vs блок vs анонимная реализация).
+- [`ShardTypeParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardTypeParser.kt) — разбор `TypeRef`, дженериков, `mut`/`?`, функциональных типов и error-union.
+- [`ShardDeclarationParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardDeclarationParser.kt) — разбор `import`, `interface`, `library`, `data`, `error`, `fun`, `Impl:Interface` и их членов.
+- [`ShardStatementParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardStatementParser.kt) — разбор блоков, локальных объявлений, `use`/`revoke`/`select`, `for`/`while`/`if`, `test` и присваиваний.
+- [`ShardExpressionParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardExpressionParser.kt) — разбор выражений по приоритетам, `#`-квалификации, `if`-выражений, `Data::{ ... }`, `Interface { ... }`, лямбд, `!`/`!!` и `===`/`!==`.
 
 ## 4. Подсветка, семантический аннотатор, форматер и редактор
 

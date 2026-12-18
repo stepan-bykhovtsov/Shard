@@ -1,3 +1,5 @@
+using Shard.Compiler.Semantics;
+
 namespace Shard.Tests.Integration;
 
 [Collection("ConsoleCapture")]

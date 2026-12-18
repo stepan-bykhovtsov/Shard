@@ -1,7 +1,14 @@
 using System.Text;
 using Shard.Compiler.Ast;
+using Shard.Compiler.CodeGen.Expressions;
+using Shard.Compiler.CodeGen.Statements;
+using Shard.Compiler.CodeGen.Types;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Calls;
+using Shard.Compiler.Semantics.Capabilities;
+using Shard.Compiler.Semantics.Symbols;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.CodeGen;
 
