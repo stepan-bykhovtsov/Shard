@@ -242,7 +242,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 }
             }
 
-            interface IndexedCollection<T> : Collection<T>, Indexed<T> { }
+            interface IndexedCollection<T> : Collection<T>, Indexed<T, int> { }
 
             TinyArr<T>:IndexedCollection<T> {
                 mut RawArray<T?> dataArr = RawArrays::alloc<T>(2)
@@ -252,7 +252,12 @@ public sealed class CapabilityPolicyAndOptionTests
                     dataArr.set(0, item)
                 }
 
-                fun get(int index) -> T? {
+                fun get(int index) -> T {
+                    if (index < 0 || index >= count) panic("oob")
+                    return dataArr.get(index)!
+                }
+
+                fun getOrNull(int index) -> T? {
                     if (index < 0 || index >= count) return null
                     return dataArr.get(index)
                 }
@@ -264,7 +269,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 }
                 fun contains(T item) with Eq<T> -> bool {
                     for (var i = 0; i < count; i++) {
-                        val elem = get(i)
+                        val elem = getOrNull(i)
                         if (elem != null && elem == item) return true
                     }
                     return false
@@ -300,7 +305,7 @@ public sealed class CapabilityPolicyAndOptionTests
 
                 mut var arr = TinyArr<int>:IndexedCollection<int>()
                 arr.putFirst(10)
-                Console.writeLine("{arr.get(0) == null}")
+                Console.writeLine("{arr.getOrNull(0) == null}")
             }
             """;
 
@@ -352,5 +357,533 @@ public sealed class CapabilityPolicyAndOptionTests
         var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
         string output = ShardTestHarness.ExecuteAssemblyMain(asm);
         Assert.Equal("10\n20\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_DataUser_WithMutableElementList_AllowsFieldMutation_AndRejectsReadOnlyMutation()
+    {
+        const string badSource = """
+            data User {
+                string name
+                var int age
+            }
+
+            fun inspect(List<User> users) -> void {
+                val u = users.first() ?: panic("empty")
+                u.age = 99
+            }
+
+            fun inspectBadMut(List<User> users) -> void {
+                mut val u = users.first() ?: panic("empty")
+            }
+            """;
+
+        var badResult = ShardTestHarness.CompileSingle(badSource);
+        Assert.Contains(badResult.Diagnostics, d =>
+            d.Severity == DiagnosticSeverity.Error && d.Message.Contains("read-only 'User'"));
+        Assert.Contains(badResult.Diagnostics, d =>
+            d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Cannot initialize 'mut' variable 'u'"));
+
+        const string badImplCast = """
+            data User {
+                string name
+                var int age
+            }
+
+            fun bad(mut List<User> dst) -> void { }
+
+            fun main() -> void {
+                mut var m = Array<mut User>:List<mut User>()
+                bad(m)
+            }
+            """;
+
+        var badCastResult = ShardTestHarness.CompileSingle(badImplCast);
+        Assert.Contains(badCastResult.Diagnostics, d =>
+            d.Severity == DiagnosticSeverity.Error && d.Message.Contains("mut List<User>"));
+
+        const string goodSource = """
+            data User {
+                string name
+                var int age
+            }
+
+            fun countAdults(Collection<User> users) -> int {
+                var int count = 0
+                mut var it = users.iterator()
+                while (it.hasNext()) {
+                    val u = it.next()
+                    if (u.age >= 18) count++
+                }
+                return count
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                mut var users = Lists::empty<mut User>()
+                users.add(User::{ name = "Alice", age = 17 })
+                users.add(User::{ name = "Bob", age = 25 })
+
+                mut val alice = users.first() ?: panic("empty")
+                alice.age = 18
+
+                mut val second = users.get(1)
+                second.age += 1
+
+                Console.writeLine("{alice.name}:{alice.age}")
+                Console.writeLine("{second.name}:{second.age}")
+                Console.writeLine("{users.contains(User::{ name = "Alice", age = 18 })}")
+                Console.writeLine("{countAdults(users)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(goodSource);
+        Assert.Equal("Alice:18\nBob:26\nTrue\n2\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_IndexedOperators_ArbitraryKey_Bang_BangBang_And_OrdNullable()
+    {
+        const string source = """
+            error MyErr {
+                Boom
+            }
+
+            data Item {
+                string name
+                var int qty
+            }
+
+            interface StrIntDict : Indexed<int, string> {
+                mut fun set(string key, int valArg) -> void
+            }
+
+            SimpleDict:StrIntDict {
+                mut RawArray<string?> _keys = RawArrays::alloc<string>(4)
+                mut RawArray<int?> _vals = RawArrays::alloc<int>(4)
+                var int count = 0
+
+                fun find(string key) -> int {
+                    for (var i = 0; i < count; i++) {
+                        if (_keys[i] == key) return i
+                    }
+                    return -1
+                }
+
+                fun get(string key) -> int {
+                    val idx = find(key)
+                    if (idx < 0) panic("missing key")
+                    return _vals[idx]!
+                }
+
+                fun getOrNull(string key) -> int? {
+                    val idx = find(key)
+                    if (idx < 0) return null
+                    return _vals[idx]
+                }
+
+                mut fun set(string key, int valArg) -> void {
+                    val idx = find(key)
+                    if (idx >= 0) {
+                        _vals[idx] = valArg
+                        return
+                    }
+                    _keys[count] = key
+                    _vals[count] = valArg
+                    count++
+                }
+            }
+
+            fun parsePositive(int x) -> int or MyErr {
+                if (x <= 0) return MyErr.Boom
+                return x * 10
+            }
+
+            fun unwrapGeneric<T>(bool present, T v) -> T {
+                val OptBox<T> box = SimpleBox<T>:OptBox<T>()
+                if (present) return box.opt(v)!
+                T? missing = null
+                return missing!
+            }
+
+            interface OptBox<T> {
+                fun opt(T v) -> T?
+            }
+
+            SimpleBox<T>:OptBox<T> {
+                fun opt(T v) -> T? = v
+            }
+
+            fun compareNullable(int? a, int? b) with Ord<int> -> int = Ord<int>.compare(a, b)
+
+            data Counter {
+                var int calls = 0
+            }
+
+            fun nextZero(mut Counter c) -> int {
+                c.calls++
+                return 0
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut var counter = Counter::{ calls = 0 }
+                mut var list = Lists::empty<int>()
+                list.add(10)
+                list.add(20)
+                list[0] = 5
+                list[0] += 3
+                val old = list[nextZero(counter)]++
+                list[1]--
+                Console.writeLine("{old}:{list[0]}:{list[1]}:{counter.calls}")
+
+                mut var users = Lists::empty<mut Item>()
+                users.add(Item::{ name = "Bolt", qty = 1 })
+                users[0].qty = 7
+                Console.writeLine("{users[0].name}:{users[0].qty}")
+
+                mut var dict = SimpleDict:StrIntDict()
+                dict["apples"] = 4
+                dict["apples"] += 6
+                dict["apples"]++
+                Console.writeLine("{dict["apples"]}:{dict.getOrNull("missing") == null}:{list.getOrNull(99) == null}")
+
+                val ok = parsePositive(3)!!
+                Console.writeLine("{ok}")
+
+                Console.writeLine("{unwrapGeneric<int>(true, 99)}")
+                Console.writeLine("{compareNullable(null, 1) < 0}:{compareNullable(5, 5) == 0}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("8:9:19:1\nBolt:7\n11:True:True\n30\n99\nTrue:True\n", output);
+
+        const string nullPanicSource = """
+            fun main() -> void {
+                mut var list = Lists::empty<int>()
+                val x = list.getOrNull(99)!
+            }
+            """;
+        var nullEx = ShardTestHarness.CompileAndRunMainExpectingException(nullPanicSource);
+        Assert.NotNull(nullEx);
+        Assert.Equal("unexpected null", nullEx!.Message);
+
+        const string errPanicSource = """
+            error BoomErr { Failed }
+            fun fail() -> int or BoomErr = BoomErr.Failed
+            fun main() -> void {
+                val x = fail()!!
+            }
+            """;
+        var errEx = ShardTestHarness.CompileAndRunMainExpectingException(errPanicSource);
+        Assert.NotNull(errEx);
+        Assert.Equal("unexpected error", errEx!.Message);
+    }
+
+    [Fact]
+    public void IndexMutation_And_BangValidation_RejectsInvalidUsages()
+    {
+        const string source = """
+            error MyErr { Fail }
+            fun getErr() -> int or MyErr = MyErr.Fail
+
+            fun bad(List<int> roList, List<string> strList, int notNullable) -> void {
+                roList[0] = 1
+                roList[0] += 1
+                roList[0]++
+                val a = notNullable!
+                val b = notNullable!!
+                val c = getErr()!
+            }
+            """;
+
+        var result = ShardTestHarness.CompileSingle(source);
+        var errors = result.Diagnostics.Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error).ToList();
+        Assert.Contains(errors, d => d.Message.Contains("read-only"));
+        Assert.Contains(errors, d => d.Message.Contains("'++'"));
+        Assert.Contains(errors, d => d.Message.Contains("requires a nullable"));
+        Assert.Contains(errors, d => d.Message.Contains("requires an error union"));
+        Assert.Contains(errors, d => d.Message.Contains("postfix '!'"));
+    }
+
+    [Fact]
+    public void EndToEnd_NullableElementList_IntAndString_PreservesNullElementsVsEmptySlots()
+    {
+        const string source = """
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut var ints = Lists::empty<int?>()
+                ints.add(10)
+                ints.add(null)
+                ints.add(30)
+
+                Console.writeLine("{ints[0] == 10}:{ints[1] == null}:{ints[2] == 30}")
+                Console.writeLine("{ints.getOrNull(1) == null}:{ints.getOrNull(99) == null}")
+                Console.writeLine("{ints.contains(null)}:{ints.contains(30)}:{ints.contains(99)}")
+
+                var int sum = 0
+                var int nullCount = 0
+                mut var it = ints.iterator()
+                while (it.hasNext()) {
+                    val item = it.next()
+                    if (item == null) nullCount++
+                    else sum += item!
+                }
+                Console.writeLine("{sum}:{nullCount}")
+
+                ints.removeAt(1)
+                Console.writeLine("{ints.size()}:{ints.contains(null)}")
+
+                mut var strs = Lists::empty<string?>()
+                strs.add("hi")
+                strs.add(null)
+                Console.writeLine("{strs[1] == null}:{strs.contains(null)}:{strs.contains("hi")}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("True:True:True\nTrue:True\nTrue:True:False\n40:1\n2:False\nTrue:True:True\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_IfExpr_Ternary_Blocks_SmartCast_Interfaces_And_GenericOption()
+    {
+        const string source = """
+            interface Greeter {
+                fun greet() -> string
+            }
+            HiGreeter:Greeter { fun greet() -> string = "hi" }
+            ByeGreeter:Greeter { fun greet() -> string = "bye" }
+
+            fun classify(int n) -> string =
+                if (n < 0) "neg"
+                else if (n == 0) "zero"
+                else "pos"
+
+            fun pickOrNull<T>(bool keep, T v) -> T? =
+                if (keep) {
+                    val copied = v
+                    copied
+                } else {
+                    val ignored = v
+                    null
+                }
+
+            fun positiveOrPanic(int x) -> int =
+                if (x > 0) x else panic("must be positive")
+
+            fun describeNullable(string? s) -> int =
+                if (s is not null) s.length() else -1
+
+            fun makeGreeter(bool hi) -> Greeter =
+                if (hi) HiGreeter:Greeter() else ByeGreeter:Greeter()
+
+            fun nullableFromTernary(bool some) -> int? =
+                if (some) 42 else null
+
+            fun main(System sys) -> void {
+                use sys.console
+                Console.writeLine("{classify(-5)}:{classify(0)}:{classify(7)}")
+                Console.writeLine("{describeNullable("hello")}:{describeNullable(null)}")
+                Console.writeLine("{makeGreeter(true).greet()}:{makeGreeter(false).greet()}")
+                Console.writeLine("{nullableFromTernary(true) ?: -1}:{nullableFromTernary(false) == null}")
+                Console.writeLine("{pickOrNull<int>(true, 9) ?: -1}:{pickOrNull<int>(false, 9) == null}")
+                Console.writeLine("{positiveOrPanic(12)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("neg:zero:pos\n5:-1\nhi:bye\n42:True\n9:True\n12\n", output);
+
+        const string badSource = """
+            fun bad(int? condOpt, bool flag) -> void {
+                val a = if (condOpt) 1 else 2
+                val b = if (flag) 1 else "str"
+            }
+            """;
+        var badResult = ShardTestHarness.CompileSingle(badSource);
+        var errors = badResult.Diagnostics.Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error).ToList();
+        Assert.Contains(errors, d => d.Message.Contains("cannot be nullable"));
+        Assert.Contains(errors, d => d.Message.Contains("Incompatible branch types"));
+
+        Assert.Throws<Shard.Compiler.ParseException>(() =>
+            ShardTestHarness.CompileSingle("fun bad() -> int = if (true) 1"));
+    }
+
+    [Fact]
+    public void EndToEnd_ForEach_Over_List_Set_Map_And_Iterator()
+    {
+        const string source = """
+            data User {
+                var string name
+                var int age
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut val nums = Lists::empty<int>()
+                nums.add(1)
+                nums.add(2)
+                nums.add(3)
+                nums.add(4)
+                var sum = 0
+                for (n in nums) {
+                    if (n == 2) continue
+                    sum += n
+                    if (n == 3) break
+                }
+
+                mut val users = Lists::empty<mut User>()
+                users.add(User::{ name = "Alice", age = 18 })
+                for (u in users) {
+                    u.age += 1
+                }
+
+                mut val set = Sets::empty<string>()
+                set.add("go")
+                set.add("shard")
+                var setChars = 0
+                for (val tag in set) {
+                    setChars += tag.length()
+                }
+
+                mut val map = Maps::empty<string, int>()
+                map["a"] = 10
+                map["b"] = 20
+                var mapSum = 0
+                for (entry in map) {
+                    mapSum += entry.value
+                }
+                var keyChars = 0
+                for (k in map.keys()) keyChars += k.length()
+                var valSum = 0
+                for (v in map.values()) valSum += v
+
+                mut val directIt = nums.iterator()
+                var directSum = 0
+                for (item in directIt) directSum += item
+
+                Console.writeLine("{sum}:{users[0].age}:{setChars}:{mapSum}:{keyChars}:{valSum}:{directSum}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("4:19:7:30:2:30:10\n", output);
+
+        const string badSource = """
+            fun bad(int n, Iterator<int> roIter, List<int>? optList) -> void {
+                for (x in n) { }
+                for (y in roIter) { }
+                for (z in optList) { }
+            }
+            """;
+        var badResult = ShardTestHarness.CompileSingle(badSource);
+        var errors = badResult.Diagnostics.Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error).ToList();
+        Assert.Contains(errors, d => d.Message.Contains("not iterable"));
+        Assert.Contains(errors, d => d.Message.Contains("must be") || d.Message.Contains("read-only"));
+        Assert.Contains(errors, d => d.Message.Contains("nullable"));
+    }
+
+    [Fact]
+    public void EndToEnd_LibraryCompositeKey_SelectScoping_And_LibraryImmutabilityErrors()
+    {
+        const string source = """
+            library interface Math {
+                fun baseOffset() -> int
+                fun max(int a, int b) -> int
+            }
+
+            library interface Extra {
+                fun tag() -> string
+            }
+
+            library Base:Math {
+                val factor = 10
+                fun baseOffset() -> int = factor
+                fun max(int a, int b) -> int = if (a > b) a else b
+            }
+
+            library Fast:Math {
+                by Base:Math
+                fun max(int a, int b) -> int = if (a > b) a * 2 else b * 2
+            }
+
+            library Fast:Extra {
+                val prefix = "ok"
+                fun tag() -> string = prefix
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                val direct = Fast:Math::max(2, 5)
+                val fieldDirect = Base:Math::factor
+                val extra = Fast:Extra::tag()
+
+                select Base:Math
+                val outer = Math::max(2, 5)
+                var inner = 0
+                {
+                    select Fast:Math
+                    inner = Math::max(2, 5) + Math::baseOffset()
+                }
+                val restored = Math::max(2, 5)
+                Console.writeLine("{direct}:{fieldDirect}:{Fast:Extra::prefix}:{extra}:{outer}:{inner}:{restored}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("10:10:ok:ok:5:20:5\n", output);
+
+        const string badSource = """
+            library interface Math {
+                fun add(int a, int b) -> int
+                mut fun badIfaceMut() -> void
+            }
+
+            library Base:Math {
+                var int a = 1
+                var b = 2
+                mut val c = 3
+                mut var d = 4
+                mut List<int> mutList = Lists::empty<int>()
+                fun add(int x, int y) -> int = x + y
+                mut fun badLibMut() -> void { }
+            }
+
+            library Standalone {
+                fun ping() -> int = 1
+            }
+
+            fun testErrors() -> void {
+                val err1 = Base::add(1, 2)
+                val err2 = Math::add(1, 2)
+                select Standalone
+                select Math
+                select Missing:Math
+            }
+            """;
+
+        var badResult = ShardTestHarness.CompileSingle(badSource);
+        var errors = badResult.Diagnostics
+            .Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error)
+            .Select(d => d.Message)
+            .ToList();
+
+        Assert.Contains(errors, m => m.Contains("mut fun badIfaceMut"));
+        Assert.Contains(errors, m => m.Contains("'var' field 'a'"));
+        Assert.Contains(errors, m => m.Contains("'var' member 'b'"));
+        Assert.Contains(errors, m => m.Contains("'mut' is not allowed on member 'c'"));
+        Assert.Contains(errors, m => m.Contains("'var' member 'd'"));
+        Assert.Contains(errors, m => m.Contains("'mut' is not allowed on field 'mutList'"));
+        Assert.Contains(errors, m => m.Contains("mut fun badLibMut"));
+        Assert.Contains(errors, m => m.Contains("Base"));
+        Assert.Contains(errors, m => m.Contains("Cannot call method 'add' directly on library interface 'Math'"));
+        Assert.Contains(errors, m => m.Contains("Library 'Standalone' does not implement a 'library interface'"));
+        Assert.Contains(errors, m => m.Contains("Cannot 'select' library interface 'Math' directly"));
+        Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:Math'"));
     }
 }

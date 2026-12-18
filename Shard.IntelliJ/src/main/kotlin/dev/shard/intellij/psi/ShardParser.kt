@@ -588,6 +588,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             ShardTokenTypes.KW_FOR -> parseForStmt()
             ShardTokenTypes.KW_USE -> parseUseStmt()
             ShardTokenTypes.KW_REVOKE -> parseRevokeStmt()
+            ShardTokenTypes.KW_SELECT -> parseSelectStmt()
             ShardTokenTypes.KW_RETURN -> parseReturnStmt()
             ShardTokenTypes.KW_BREAK -> parseSimpleStmt(ShardElementTypes.BREAK_STMT)
             ShardTokenTypes.KW_CONTINUE -> parseSimpleStmt(ShardElementTypes.CONTINUE_STMT)
@@ -772,6 +773,17 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
         expect(ShardTokenTypes.KW_REVOKE, "Expected 'revoke'")
         parseTypeRef(allowOrUnion = false)
         mark.done(ShardElementTypes.REVOKE_STMT)
+    }
+
+    private fun parseSelectStmt() {
+        val mark = builder.mark()
+        expect(ShardTokenTypes.KW_SELECT, "Expected 'select'")
+        if (!builder.eof() && builder.tokenType != ShardTokenTypes.RBRACE && builder.tokenType != ShardTokenTypes.SEMICOLON) {
+            parseExpr()
+        } else {
+            builder.error("Expected library selection")
+        }
+        mark.done(ShardElementTypes.SELECT_STMT)
     }
 
     private fun parseReturnStmt() {
@@ -1037,7 +1049,10 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
                     mark.done(ShardElementTypes.INDEX_EXPR)
                     mark = mark.precede()
                 }
-                ShardTokenTypes.PLUS_PLUS, ShardTokenTypes.MINUS_MINUS -> {
+                ShardTokenTypes.PLUS_PLUS,
+                ShardTokenTypes.MINUS_MINUS,
+                ShardTokenTypes.BANG,
+                ShardTokenTypes.BANG_BANG -> {
                     builder.advanceLexer()
                     mark.done(ShardElementTypes.POSTFIX_EXPR)
                     mark = mark.precede()
@@ -1126,6 +1141,7 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
             ShardTokenTypes.LBRACKET -> parseArrayExpr()
             ShardTokenTypes.LPAREN -> parseParenExpr()
             ShardTokenTypes.LBRACE -> parseLambdaExpr()
+            ShardTokenTypes.KW_IF -> parseIfExpr()
             ShardTokenTypes.IDENTIFIER -> parseIdentifierOrImplExpr()
             else -> {
                 builder.error("Expected expression")
@@ -1139,6 +1155,30 @@ private class ShardParserImpl(private val builder: PsiBuilder) {
                     builder.advanceLexer()
                 }
             }
+        }
+    }
+
+    private fun parseIfExpr() {
+        val mark = builder.mark()
+        expect(ShardTokenTypes.KW_IF, "Expected 'if'")
+        expect(ShardTokenTypes.LPAREN, "Expected '('")
+        parseExpr()
+        if (builder.tokenType == ShardTokenTypes.RPAREN) {
+            builder.advanceLexer()
+        } else {
+            builder.error("Expected ')'")
+        }
+        parseIfExprBranch()
+        expect(ShardTokenTypes.KW_ELSE, "Expected 'else' in 'if' expression")
+        parseIfExprBranch()
+        mark.done(ShardElementTypes.IF_EXPR)
+    }
+
+    private fun parseIfExprBranch() {
+        if (builder.tokenType == ShardTokenTypes.LBRACE) {
+            parseLambdaExpr()
+        } else {
+            parseExpr()
         }
     }
 

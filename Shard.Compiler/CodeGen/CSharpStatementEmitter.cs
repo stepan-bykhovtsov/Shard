@@ -99,6 +99,12 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
                 scope.RevokeCapability(capKey);
                 break;
             }
+            case SelectStmt selectStmt:
+            {
+                if (selectStmt.Target is ImplRefExpr selectRef)
+                    scope.SelectLibrary(selectRef.InterfaceType.Name, SymbolTable.ImplKey(selectRef.ImplName, selectRef.InterfaceType.Name));
+                break;
+            }
             case VarDeclStmt varDecl:
                 EmitVarDeclStmt(output, varDecl, scope, symbols, context, indent);
                 break;
@@ -282,6 +288,12 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         EmissionContext context,
         int indent)
     {
+        if (assign.Target is IndexExpr idx)
+        {
+            EmitIndexAssignStmt(output, idx, assign.Operator, assign.Value, scope, symbols, context, indent);
+            return;
+        }
+
         string targetCs = assign.Target is IdentifierExpr
             ? _concreteExprEmitter.EmitUnnarrowed(assign.Target, scope, symbols)
             : _lowerer.Lower(assign.Target, output, scope, symbols, context, indent).CsExpr;
@@ -291,6 +303,57 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
                 : _lowerer.Lower(assign.Value, output, scope, symbols, context, indent).CsExpr;
         AppendIndent(output, indent);
         output.AppendLine($"{targetCs} {assign.Operator} {valueCs};");
+    }
+
+    private void EmitIndexAssignStmt(
+        StringBuilder output,
+        IndexExpr idx,
+        string op,
+        Expr valueExpr,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        var target = _lowerer.Lower(idx.Target, output, scope, symbols, context, indent);
+        var index = _lowerer.Lower(idx.Index, output, scope, symbols, context, indent);
+
+        if (_concreteExprEmitter.IsRawArrayTarget(idx.Target, scope, symbols))
+        {
+            string rawValueCs = valueExpr is NullLiteralExpr
+                && symbols.GetExprType(idx.Target)?.AsNonNullable() is ShardType.NamedType { TypeArgs: [var elemType] }
+                && CSharpExpressionEmitter.IsTypeParamNullableShard(elemType, symbols)
+                    ? $"{_typeMapper.MapShardType(elemType, symbols)}.None"
+                    : _lowerer.Lower(valueExpr, output, scope, symbols, context, indent).CsExpr;
+            AppendIndent(output, indent);
+            output.AppendLine($"({target.CsExpr})[{index.CsExpr}] {op} {rawValueCs};");
+            return;
+        }
+
+        if (op == "=")
+        {
+            var value = _lowerer.Lower(valueExpr, output, scope, symbols, context, indent);
+            string setCall = _concreteExprEmitter.EmitIndexSetCall(idx, target.CsExpr, index.CsExpr, value.CsExpr, valueExpr, scope, symbols);
+            AppendIndent(output, indent);
+            output.AppendLine($"{setCall};");
+            return;
+        }
+
+        string targetVar = context.NextTempVar("idxTarget");
+        string keyVar = context.NextTempVar("idxKey");
+        string curVar = context.NextTempVar("idxCur");
+        AppendIndent(output, indent);
+        output.AppendLine($"var {targetVar} = {target.CsExpr};");
+        AppendIndent(output, indent);
+        output.AppendLine($"var {keyVar} = {index.CsExpr};");
+        AppendIndent(output, indent);
+        output.AppendLine($"var {curVar} = {_concreteExprEmitter.EmitIndexUnwrappedGet(idx, targetVar, keyVar, scope, symbols)};");
+        var rhs = _lowerer.Lower(valueExpr, output, scope, symbols, context, indent);
+        string binOp = op[..^1];
+        string updatedExpr = $"({curVar} {binOp} ({rhs.CsExpr}))";
+        string compoundSet = _concreteExprEmitter.EmitIndexSetCall(idx, targetVar, keyVar, updatedExpr, null, scope, symbols);
+        AppendIndent(output, indent);
+        output.AppendLine($"{compoundSet};");
     }
 
     private void EmitExprStmt(
@@ -304,6 +367,13 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         if (CSharpExpressionEmitter.IsBuiltinPanicCall(exprStmt.Expression, scope, symbols))
         {
             _lowerer.EmitPanicStmt((CallExpr)exprStmt.Expression, output, scope, symbols, context, indent);
+            return;
+        }
+
+        if (exprStmt.Expression is PostfixUnaryExpr { Operator: "++" or "--", Operand: IndexExpr postIdx } postExpr
+            && !_concreteExprEmitter.IsRawArrayTarget(postIdx.Target, scope, symbols))
+        {
+            _lowerer.EmitPostfixIndexStmt(postExpr, output, scope, symbols, context, indent);
             return;
         }
 
@@ -471,15 +541,42 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         int indent)
     {
         var col = _lowerer.Lower(forIn.Collection, output, scope, symbols, context, indent);
+        var collType = symbols.GetExprType(forIn.Collection);
+        var plan = StatementAnalyzer.ResolveForInPlan(
+            collType,
+            name => scope.TypeParams.FirstOrDefault(tp => tp.Name == name),
+            symbols);
+
         var loopScope = new EmitterScope(scope);
         string csVar = _typeMapper.EscapeIdentifier(forIn.VarName);
-        string elemTypeName = symbols.GetExprType(forIn.Collection) switch
+        string elemTypeName = plan.ElementType.ToSymbolName() ?? "unknown";
+        var localFullType = plan.ElementType is ShardType.UnknownType ? null : plan.ElementType;
+        loopScope.Locals[forIn.VarName] = new LocalBinding(elemTypeName, csVar, localFullType);
+
+        if (plan.Kind is StatementAnalyzer.ForInKind.IteratorCall or StatementAnalyzer.ForInKind.DirectIterator
+            && plan.IteratorType is { } iterType)
         {
-            ShardType.NamedType { Name: "string" } => "char",
-            ShardType.NamedType { Name: "RawArray", TypeArgs: [var inner] } => inner.ToSymbolName() ?? "unknown",
-            _ => "unknown"
-        };
-        loopScope.Locals[forIn.VarName] = new LocalBinding(elemTypeName, csVar);
+            string iterVar = context.NextTempVar("iter");
+            string initExpr = plan.Kind == StatementAnalyzer.ForInKind.IteratorCall
+                ? _concreteExprEmitter.FormatZeroArgMemberCall($"({col.CsExpr})", collType, "iterator", scope, symbols)
+                : col.CsExpr;
+            string hasNextExpr = _concreteExprEmitter.FormatZeroArgMemberCall(iterVar, iterType, "hasNext", loopScope, symbols);
+            string nextExpr = _concreteExprEmitter.FormatZeroArgMemberCall(iterVar, iterType, "next", loopScope, symbols);
+
+            AppendIndent(output, indent);
+            output.AppendLine($"var {iterVar} = {initExpr};");
+            AppendIndent(output, indent);
+            output.AppendLine($"while ({hasNextExpr})");
+            AppendIndent(output, indent);
+            output.AppendLine("{");
+            AppendIndent(output, indent + 1);
+            output.AppendLine($"var {csVar} = {nextExpr};");
+            EmitWhileBodyStatements(output, forIn.Body, loopScope, symbols, implEmitter, context, indent + 1);
+            AppendIndent(output, indent);
+            output.AppendLine("}");
+            return;
+        }
+
         AppendIndent(output, indent);
         output.AppendLine($"foreach (var {csVar} in {col.CsExpr})");
         EmitScopedChildStmt(output, forIn.Body, loopScope, symbols, implEmitter, context, indent);

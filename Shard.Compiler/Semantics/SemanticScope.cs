@@ -15,6 +15,7 @@ public sealed class SemanticScope
     private readonly Dictionary<string, bool> _isInnerBindings = new();
     private readonly Dictionary<string, bool> _isMemberField = new();
     private readonly Dictionary<string, TypeParameter> _typeParams = new();
+    private readonly Dictionary<string, string> _selectedLibraries = new();
 
     public Dictionary<string, string> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; }
@@ -54,6 +55,12 @@ public sealed class SemanticScope
 
     internal TypeParameter? LookupTypeParam(string name) =>
         _typeParams.GetValueOrDefault(name) ?? _parent?.LookupTypeParam(name);
+
+    internal void SelectLibrary(string interfaceName, string libraryKey) =>
+        _selectedLibraries[interfaceName] = libraryKey;
+
+    internal string? LookupSelectedLibrary(string interfaceName) =>
+        _selectedLibraries.GetValueOrDefault(interfaceName) ?? _parent?.LookupSelectedLibrary(interfaceName);
 
     public SemanticScope CreateChild() => new(this);
 

@@ -268,6 +268,8 @@ class ShardBlock(node: ASTNode) : ShardPsiElement(node)
 
 class ShardIfStmt(node: ASTNode) : ShardPsiElement(node)
 
+class ShardIfExpr(node: ASTNode) : ShardPsiElement(node)
+
 class ShardWhileStmt(node: ASTNode) : ShardPsiElement(node)
 
 class ShardForStmt(node: ASTNode) : ShardPsiElement(node) {
@@ -309,6 +311,8 @@ class ShardRevokeStmt(node: ASTNode) : ShardPsiElement(node) {
     val targetIdentifier: PsiElement?
         get() = childByToken(ShardTokenTypes.IDENTIFIER)
 }
+
+class ShardSelectStmt(node: ASTNode) : ShardPsiElement(node)
 
 class ShardReturnStmt(node: ASTNode) : ShardPsiElement(node)
 class ShardBreakStmt(node: ASTNode) : ShardPsiElement(node)
@@ -447,6 +451,7 @@ fun createShardPsiElement(node: ASTNode): PsiElement = when (node.elementType) {
     ShardElementTypes.VAR_DECL_STMT -> ShardVarDeclStmt(node)
     ShardElementTypes.USE_STMT -> ShardUseStmt(node)
     ShardElementTypes.REVOKE_STMT -> ShardRevokeStmt(node)
+    ShardElementTypes.SELECT_STMT -> ShardSelectStmt(node)
     ShardElementTypes.RETURN_STMT -> ShardReturnStmt(node)
     ShardElementTypes.BREAK_STMT -> ShardBreakStmt(node)
     ShardElementTypes.CONTINUE_STMT -> ShardContinueStmt(node)
@@ -473,6 +478,8 @@ fun createShardPsiElement(node: ASTNode): PsiElement = when (node.elementType) {
     ShardElementTypes.IS_EXPR -> ShardIsExpr(node)
     ShardElementTypes.AS_EXPR -> ShardAsExpr(node)
     ShardElementTypes.OR_EXPR -> ShardOrExpr(node)
+    ShardElementTypes.IF_EXPR -> ShardIfExpr(node)
+    ShardElementTypes.PAREN_EXPR -> ShardParenExpr(node)
     ShardElementTypes.PAREN_EXPR -> ShardParenExpr(node)
     else -> ASTWrapperPsiElement(node)
 }

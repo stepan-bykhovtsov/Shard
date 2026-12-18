@@ -108,7 +108,8 @@ public sealed class CSharpCodeGenAndPipelineTests
     public void EndToEnd_SystemAndUtilStl_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly()
     {
         var stlFiles = Directory.GetFiles(Shard.Tests.Integration.ShardTestHarness.StlDirectory, "*.shard", SearchOption.AllDirectories)
-            .Where(p => !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase))
+            .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)
+                && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(p => new SourceFile(p, File.ReadAllText(p)))
             .ToList();

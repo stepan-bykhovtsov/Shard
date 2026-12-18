@@ -21,6 +21,7 @@ internal sealed class CSharpExpressionLowerer(
     {
         OrElseExpr orElse => LowerOrElse(orElse, preamble, scope, symbols, context, indent),
         BlockExpr blockExpr => LowerBlockExpr(blockExpr, preamble, scope, symbols, context, indent),
+        IfExpr ifExpr => LowerIfExpr(ifExpr, preamble, scope, symbols, context, indent),
         BinaryExpr bin => LowerBinaryExpr(bin, preamble, scope, symbols, context, indent),
         ReturnExpr retExpr => LowerReturnExpr(retExpr, preamble, scope, symbols, context, indent),
         CallExpr call => LowerCallExpr(call, preamble, scope, symbols, context, indent),
@@ -41,6 +42,7 @@ internal sealed class CSharpExpressionLowerer(
         IndexExpr idx => LowerIndexExpr(idx, preamble, scope, symbols, context, indent),
         InterpolatedStringExpr interp => LowerInterpolatedString(interp, preamble, scope, symbols, context, indent),
         UnaryExpr un => LowerUnary(un, preamble, scope, symbols, context, indent),
+        PostfixUnaryExpr post => LowerPostfixUnary(post, preamble, scope, symbols, context, indent),
         AsExpr asExpr => LowerAsExpr(asExpr, preamble, scope, symbols, context, indent),
         IsExpr isExpr => LowerIsExpr(isExpr, preamble, scope, symbols, context, indent),
         _ => new LoweredExpr(exprEmitter.Emit(expr, scope, symbols))
@@ -267,12 +269,13 @@ internal sealed class CSharpExpressionLowerer(
         ISymbolTable symbols,
         StringBuilder preamble,
         EmissionContext context,
-        int indent)
+        int indent,
+        ShardType? targetType = null)
     {
         var blockScope = new EmitterScope(parentScope);
         stmtEmitter.EmitStatementsList(preamble, blockExpr.Statements, blockScope, symbols, context, indent);
         if (blockExpr.ResultExpr is not null)
-            EmitResultExpr(blockExpr.ResultExpr, valVar, blockScope, symbols, preamble, context, indent);
+            EmitResultExpr(blockExpr.ResultExpr, valVar, blockScope, symbols, preamble, context, indent, targetType);
     }
 
     private void EmitResultExpr(
@@ -282,11 +285,18 @@ internal sealed class CSharpExpressionLowerer(
         ISymbolTable symbols,
         StringBuilder preamble,
         EmissionContext context,
-        int indent)
+        int indent,
+        ShardType? targetType = null)
     {
         if (CSharpExpressionEmitter.IsBuiltinPanicCall(resultExpr, scope, symbols))
         {
             EmitPanicStmt((CallExpr)resultExpr, preamble, scope, symbols, context, indent);
+            return;
+        }
+
+        if (resultExpr is NullLiteralExpr && valVar is not null && targetType is not null && CSharpExpressionEmitter.IsTypeParamNullableShard(targetType, symbols))
+        {
+            AppendLine(preamble, indent, $"{valVar} = {typeMapper.MapShardType(targetType, symbols)}.None;");
             return;
         }
 
@@ -345,6 +355,58 @@ internal sealed class CSharpExpressionLowerer(
         AppendLine(preamble, indent, "}");
 
         return valVar is not null ? new LoweredExpr(valVar) : new LoweredExpr("", IsVoidOrNever: true);
+    }
+
+    private LoweredExpr LowerIfExpr(
+        IfExpr ifExpr,
+        StringBuilder preamble,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        var cond = Lower(ifExpr.Condition, preamble, scope, symbols, context, indent);
+        var resultType = symbols.GetExprType(ifExpr) ?? ShardType.Unknown;
+        bool hasValue = resultType is not ShardType.VoidType and not ShardType.NeverType and not ShardType.UnknownType;
+        string? valVar = hasValue ? context.NextTempVar("if") : null;
+        if (valVar is not null)
+            AppendLine(preamble, indent, $"{typeMapper.MapShardType(resultType, symbols)} {valVar};");
+
+        AppendLine(preamble, indent, $"if ({cond.CsExpr})");
+        AppendLine(preamble, indent, "{");
+        EmitIfBranch(ifExpr.ThenBranch, valVar, resultType, scope, symbols, preamble, context, indent + 1);
+        AppendLine(preamble, indent, "}");
+        AppendLine(preamble, indent, "else");
+        AppendLine(preamble, indent, "{");
+        EmitIfBranch(ifExpr.ElseBranch, valVar, resultType, scope, symbols, preamble, context, indent + 1);
+        AppendLine(preamble, indent, "}");
+
+        return valVar is not null ? new LoweredExpr(valVar) : new LoweredExpr("", IsVoidOrNever: true);
+    }
+
+    private void EmitIfBranch(
+        Expr branch,
+        string? valVar,
+        ShardType targetType,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        StringBuilder preamble,
+        EmissionContext context,
+        int indent)
+    {
+        if (branch is NullLiteralExpr && valVar is not null && CSharpExpressionEmitter.IsTypeParamNullableShard(targetType, symbols))
+        {
+            AppendLine(preamble, indent, $"{valVar} = {typeMapper.MapShardType(targetType, symbols)}.None;");
+            return;
+        }
+
+        if (branch is BlockExpr blockExpr)
+        {
+            EmitBlockExprContent(blockExpr, valVar, scope, symbols, preamble, context, indent, targetType);
+            return;
+        }
+
+        EmitResultExpr(branch, valVar, scope, symbols, preamble, context, indent, targetType);
     }
 
     private LoweredExpr LowerBinaryExpr(
@@ -500,6 +562,51 @@ internal sealed class CSharpExpressionLowerer(
         return new LoweredExpr($"{target.CsExpr}.{typeMapper.EscapeIdentifier(ma.MemberName)}");
     }
 
+    internal void EmitPostfixIndexStmt(
+        PostfixUnaryExpr post,
+        StringBuilder output,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        LowerPostfixUnary(post, output, scope, symbols, context, indent, suppressResult: true);
+    }
+
+    private LoweredExpr LowerPostfixUnary(
+        PostfixUnaryExpr post,
+        StringBuilder preamble,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent,
+        bool suppressResult = false)
+    {
+        if (post.Operator is "++" or "--" && post.Operand is IndexExpr idx)
+        {
+            var target = Lower(idx.Target, preamble, scope, symbols, context, indent);
+            var index = Lower(idx.Index, preamble, scope, symbols, context, indent);
+            if (exprEmitter.IsRawArrayTarget(idx.Target, scope, symbols))
+                return new LoweredExpr($"({target.CsExpr})[{index.CsExpr}]{post.Operator}");
+
+            string targetVar = context.NextTempVar("idxTarget");
+            string keyVar = context.NextTempVar("idxKey");
+            string oldVar = context.NextTempVar("idxOld");
+            AppendLine(preamble, indent, $"var {targetVar} = {target.CsExpr};");
+            AppendLine(preamble, indent, $"var {keyVar} = {index.CsExpr};");
+            AppendLine(preamble, indent, $"var {oldVar} = {exprEmitter.EmitIndexUnwrappedGet(idx, targetVar, keyVar, scope, symbols)};");
+            string stepOp = post.Operator == "++" ? "+" : "-";
+            string setCall = exprEmitter.EmitIndexSetCall(idx, targetVar, keyVar, $"({oldVar} {stepOp} 1)", null, scope, symbols);
+            AppendLine(preamble, indent, $"{setCall};");
+            return new LoweredExpr(oldVar, IsVoidOrNever: suppressResult);
+        }
+
+        var operand = post.Operand is IdentifierExpr
+            ? new LoweredExpr(exprEmitter.EmitUnnarrowed(post.Operand, scope, symbols))
+            : Lower(post.Operand, preamble, scope, symbols, context, indent);
+        return new LoweredExpr(exprEmitter.EmitPostfixWithArgs(post, operand.CsExpr, symbols));
+    }
+
     private LoweredExpr LowerIndexExpr(
         IndexExpr idx,
         StringBuilder preamble,
@@ -510,7 +617,7 @@ internal sealed class CSharpExpressionLowerer(
     {
         var target = Lower(idx.Target, preamble, scope, symbols, context, indent);
         var index = Lower(idx.Index, preamble, scope, symbols, context, indent);
-        return new LoweredExpr($"{target.CsExpr}[{index.CsExpr}]");
+        return new LoweredExpr(exprEmitter.EmitIndexWithArgs(idx, target.CsExpr, index.CsExpr, scope, symbols));
     }
 
     private LoweredExpr LowerInterpolatedString(
@@ -607,6 +714,7 @@ internal sealed class CSharpExpressionLowerer(
         InterpolatedStringExpr interp => interp.Parts.OfType<ExprPart>().Any(p => UsesErrorVar(p.Expression)),
         ArrayLiteralExpr arr => arr.Elements.Any(UsesErrorVar),
         TypedObjectInitExpr init => init.Fields.Any(f => UsesErrorVar(f.Value)),
+        IfExpr ifE => UsesErrorVar(ifE.Condition) || UsesErrorVar(ifE.ThenBranch) || UsesErrorVar(ifE.ElseBranch),
         _ => false
     };
 

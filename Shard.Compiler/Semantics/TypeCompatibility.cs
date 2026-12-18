@@ -127,20 +127,29 @@ internal static class TypeCompatibility
         if (!(source.Name == target.Name || symbols.CanCastUp(source.Name, target.Name)))
             return false;
 
-        if (source.TypeArgs is { Count: > 0 } && target.TypeArgs is { Count: > 0 })
-        {
-            if (source.TypeArgs.Count != target.TypeArgs.Count)
-                return false;
+        if (source.TypeArgs is { Count: > 0 } sArgs && target.TypeArgs is { Count: > 0 } tArgs)
+            return AreTypeArgsAssignable(sArgs, tArgs, target.IsMutable, symbols);
 
-            for (int i = 0; i < source.TypeArgs.Count; i++)
-            {
-                var sArg = source.TypeArgs[i];
-                var tArg = target.TypeArgs[i];
-                if (target.IsMutable && sArg.IsMutableType != tArg.IsMutableType)
-                    return false;
-                if (!IsAssignable(sArg, tArg, symbols))
-                    return false;
-            }
+        return true;
+    }
+
+    private static bool AreTypeArgsAssignable(
+        IReadOnlyList<ShardType> sourceArgs,
+        IReadOnlyList<ShardType> targetArgs,
+        bool targetIsMutable,
+        ISymbolTable symbols)
+    {
+        if (sourceArgs.Count != targetArgs.Count)
+            return false;
+
+        for (int i = 0; i < sourceArgs.Count; i++)
+        {
+            var sArg = sourceArgs[i];
+            var tArg = targetArgs[i];
+            if (targetIsMutable && sArg.IsMutableType != tArg.IsMutableType)
+                return false;
+            if (!IsAssignable(sArg, tArg, symbols))
+                return false;
         }
 
         return true;
@@ -168,7 +177,65 @@ internal static class TypeCompatibility
         if (source.IsNullable && !target.IsNullable)
             return false;
 
-        return symbols.CanCastUp(SymbolTable.ImplKey(source.ImplName, source.InterfaceName), target.Name);
+        if (!symbols.CanCastUp(SymbolTable.ImplKey(source.ImplName, source.InterfaceName), target.Name))
+            return false;
+
+        if (target.TypeArgs is { Count: > 0 } targetArgs)
+        {
+            var resolvedSourceArgs = ResolveImplArgsForTargetInterface(source, target.Name, symbols);
+            if (resolvedSourceArgs is not null)
+                return AreTypeArgsAssignable(resolvedSourceArgs, targetArgs, target.IsMutable, symbols);
+        }
+
+        return true;
+    }
+
+    private static IReadOnlyList<ShardType>? ResolveImplArgsForTargetInterface(
+        ShardType.ImplType source,
+        string targetInterfaceName,
+        ISymbolTable symbols)
+    {
+        if (!symbols.Implementations.TryGetValue(SymbolTable.ImplKey(source.ImplName, source.InterfaceName), out var implDecl))
+            return null;
+
+        var startType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
+        if (implDecl.TypeParams is { Count: > 0 } implParams && source.TypeArgs is { Count: > 0 } srcArgs && implParams.Count == srcArgs.Count)
+            startType = GenericTypeSubstitution.Substitute(startType, GenericTypeSubstitution.BuildTypeMap(implParams, srcArgs));
+
+        if (startType is not ShardType.NamedType startNamed)
+            return null;
+
+        var queue = new Queue<ShardType.NamedType>();
+        var visited = new HashSet<string>();
+        queue.Enqueue(startNamed);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!visited.Add(current.Name))
+                continue;
+            if (current.Name == targetInterfaceName)
+                return current.TypeArgs;
+
+            if (!symbols.Interfaces.TryGetValue(current.Name, out var ifaceDecl))
+                continue;
+
+            Dictionary<string, ShardType>? map = null;
+            if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca && tp.Count == ca.Count)
+                map = GenericTypeSubstitution.BuildTypeMap(tp, ca);
+
+            foreach (var baseRef in ifaceDecl.BaseInterfaces)
+            {
+                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
+                {
+                    if (map is not null)
+                        baseNamed = (ShardType.NamedType)GenericTypeSubstitution.Substitute(baseNamed, map);
+                    queue.Enqueue(baseNamed);
+                }
+            }
+        }
+
+        return null;
     }
 
     private static bool IsErrorUnionReturnCompatible(

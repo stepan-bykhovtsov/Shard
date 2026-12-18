@@ -217,7 +217,8 @@ public sealed class ExpressionParser(
             TokenKind.LBracket => ParseIndexPostfix(tokens, statements, expr),
             TokenKind.LBrace when IsAnonImplBlockStart(tokens, expr, allowTrailingLambda) => ParseAnonImplPostfix(tokens, statements, expr),
             TokenKind.LBrace when allowTrailingLambda => ParseTrailingLambdaPostfix(tokens, statements, expr),
-            TokenKind.PlusPlus or TokenKind.MinusMinus => new PostfixUnaryExpr(expr, tokens.Advance().Lexeme),
+            TokenKind.PlusPlus or TokenKind.MinusMinus or TokenKind.Bang or TokenKind.BangBang
+                => new PostfixUnaryExpr(expr, tokens.Advance().Lexeme),
             _ => null
         };
 
@@ -348,6 +349,7 @@ public sealed class ExpressionParser(
         return tokens.Peek().Kind switch
         {
             TokenKind.KwReturn => ParseReturnExpr(tokens, statements),
+            TokenKind.KwIf => ParseIfExpr(tokens, statements),
             TokenKind.KwError => ConsumeErrorVar(tokens),
             TokenKind.Identifier => ParseIdentifierPrimary(tokens, tokens.Advance().Lexeme),
             TokenKind.LParen => ParseParenthesizedExpr(tokens, statements),
@@ -413,6 +415,43 @@ public sealed class ExpressionParser(
         tokens.Advance();
         Expr? val = tokens.IsExprTerminator() ? null : ParseExpression(tokens, statements);
         return new ReturnExpr(val);
+    }
+
+    private IfExpr ParseIfExpr(ITokenStream tokens, IStatementParser statements)
+    {
+        tokens.Advance();
+        tokens.Consume(TokenKind.LParen, "Expected '(' after 'if'");
+        tokens.SkipNewLines();
+        var cond = ParseExpression(tokens, statements);
+        tokens.SkipNewLines();
+        tokens.Consume(TokenKind.RParen, "Expected ')' after 'if' condition");
+        tokens.SkipNewLines();
+        var thenBranch = ParseIfExprBranch(tokens, statements);
+        tokens.SkipNewLines();
+        tokens.Consume(TokenKind.KwElse, "Expected 'else' in 'if' expression");
+        tokens.SkipNewLines();
+        var elseBranch = ParseIfExprBranch(tokens, statements);
+        return new IfExpr(cond, thenBranch, elseBranch);
+    }
+
+    private Expr ParseIfExprBranch(ITokenStream tokens, IStatementParser statements)
+    {
+        if (tokens.Check(TokenKind.LBrace))
+            return LooksLikeArrowLambdaAtBrace(tokens)
+                ? ParseLambdaExpr(tokens, statements)
+                : ParseBlockExpr(tokens, statements);
+
+        return ParseExpression(tokens, statements);
+    }
+
+    private static bool LooksLikeArrowLambdaAtBrace(ITokenStream tokens)
+    {
+        int offset = 1;
+        while (tokens.Peek(offset).Kind == TokenKind.NewLine)
+            offset++;
+        if (tokens.Peek(offset).Kind == TokenKind.Arrow)
+            return true;
+        return LooksLikeLambdaParameters(tokens, offset);
     }
 
     private Expr ParseParenthesizedExpr(ITokenStream tokens, IStatementParser statements)
@@ -534,9 +573,8 @@ public sealed class ExpressionParser(
         return tokens.Peek(offset).Kind == TokenKind.Identifier;
     }
 
-    private static bool LooksLikeLambdaParameters(ITokenStream tokens)
+    private static bool LooksLikeLambdaParameters(ITokenStream tokens, int offset = 0)
     {
-        int offset = 0;
         while (true)
         {
             int saved = offset;

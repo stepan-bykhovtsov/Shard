@@ -5,6 +5,7 @@ namespace Shard.Compiler.Semantics;
 public sealed class SymbolTable : ISymbolTable
 {
     private readonly Dictionary<(string ImplName, string IfaceName), ImplementationDecl> _implementationsByKey = new();
+    private readonly Dictionary<(string LibName, string IfaceName), LibraryDecl> _librariesByKey = new();
 
     public Dictionary<string, InterfaceDecl> Interfaces { get; } = new();
     public Dictionary<string, LibraryDecl> Libraries { get; } = new();
@@ -37,6 +38,9 @@ public sealed class SymbolTable : ISymbolTable
     private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
 
     public static string ImplKey(string implName, string interfaceName) => $"{implName}:{interfaceName}";
+
+    public static string LibraryKey(LibraryDecl lib) =>
+        lib.InterfaceType is not null ? ImplKey(lib.Name, lib.InterfaceType.Name) : lib.Name;
 
     internal static bool TryParseImplKey(string typeName, out (string ImplName, string IfaceName) key)
     {
@@ -89,7 +93,9 @@ public sealed class SymbolTable : ISymbolTable
                     Interfaces[iface.Name] = iface;
                     break;
                 case LibraryDecl lib:
-                    Libraries[lib.Name] = lib;
+                    Libraries[LibraryKey(lib)] = lib;
+                    if (lib.InterfaceType is { } libIface)
+                        _librariesByKey[(lib.Name, libIface.Name)] = lib;
                     break;
                 case DataDecl data:
                     DataTypes[data.Name] = data;
@@ -116,7 +122,9 @@ public sealed class SymbolTable : ISymbolTable
         || TryFindImplementation(typeName, out _);
 
     public bool IsLibrary(string name) =>
-        Libraries.ContainsKey(name) || (Interfaces.TryGetValue(name, out var iface) && iface.IsLibrary);
+        Libraries.ContainsKey(name)
+        || (TryParseImplKey(name, out var libKey) && _librariesByKey.ContainsKey(libKey))
+        || (Interfaces.TryGetValue(name, out var iface) && iface.IsLibrary);
 
     public string? GetImplementationInterface(string typeName) =>
         TryFindImplementation(typeName, out var impl) && impl is not null ? impl.InterfaceType.Name : null;

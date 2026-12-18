@@ -21,7 +21,7 @@ interface Hash<T> {
 }
 
 interface Ord<T> {
-    fun compare(T a, T b) -> int
+    fun compare(T? a, T? b) -> int
 }
 
 interface Display<T> {
@@ -32,6 +32,7 @@ interface Collection<T> : Iterable<T>, Sized {
     fun contains(T item) with Eq<T> -> bool
 }
 
-interface Indexed<T> {
-    fun get(int index) -> T?
+interface Indexed<T, K> {
+    fun get(K index) -> T
+    fun getOrNull(K index) -> T?
 }

@@ -76,6 +76,7 @@ public sealed class ShardLexer : ILexer
         ("==", TokenKind.EqualsEquals),
         ("!==", TokenKind.BangEqualsEquals),
         ("!=", TokenKind.BangEquals),
+        ("!!", TokenKind.BangBang),
         ("<=", TokenKind.LessEquals),
         (">=", TokenKind.GreaterEquals),
         ("&&", TokenKind.AndAnd),

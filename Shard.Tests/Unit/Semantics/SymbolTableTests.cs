@@ -81,7 +81,8 @@ public sealed class SymbolTableTests
         Assert.True(table.IsKnownType("Impl:Sub"));
         Assert.True(table.IsKnownType("Person"));
         Assert.True(table.IsLibrary("Math"));
-        Assert.True(table.IsLibrary("Fast"));
+        Assert.True(table.IsLibrary("Fast:Math"));
+        Assert.False(table.IsLibrary("Fast"));
         Assert.Equal("Sub", table.GetImplementationInterface("Impl:Sub"));
 
         Assert.Equal("int", table.ResolveMemberType("Impl:Sub", "id"));

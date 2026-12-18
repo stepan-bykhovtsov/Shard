@@ -196,6 +196,10 @@ public sealed class AstPrinter
             case RevokeStmt revoke:
                 Line(sb, indent, $"Revoke {(revoke.TargetType is not null ? FormatType(revoke.TargetType) : revoke.TargetName)}");
                 break;
+            case SelectStmt selectStmt:
+                Line(sb, indent, "Select");
+                PrintNode(sb, selectStmt.Target, indent + 1);
+                break;
             case AssignStmt assign:
                 Line(sb, indent, $"Assign '{assign.Operator}'");
                 PrintNode(sb, assign.Target, indent + 1);
@@ -313,7 +317,7 @@ public sealed class AstPrinter
             case IdentifierExpr or ErrorVarExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
                 PrintSimpleLiteralOrId(sb, expr, indent);
                 break;
-            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr:
+            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr:
                 PrintAggregateOrRefExpr(sb, expr, indent);
                 break;
             case MemberAccessExpr or StaticAccessExpr or TypedObjectInitExpr or IndexExpr or CallExpr or LambdaExpr:
@@ -362,6 +366,10 @@ public sealed class AstPrinter
                 break;
             case BlockExpr blockExpr:
                 PrintBlockExpr(sb, blockExpr, indent);
+                break;
+            case IfExpr ifExpr:
+                Line(sb, indent, "IfExpr");
+                PrintChildren(sb, [ifExpr.Condition, ifExpr.ThenBranch, ifExpr.ElseBranch], indent + 1);
                 break;
         }
     }

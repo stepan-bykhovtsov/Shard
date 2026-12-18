@@ -34,7 +34,7 @@ internal static class CSharpAmbientDefaultsEmitter
                 EmitHashSingleton(sb, className, targetTypeText, csTargetType, symbols, typeMapper);
                 break;
             case "Ord":
-                EmitOrdSingleton(sb, className, targetTypeText, csTargetType);
+                EmitOrdSingleton(sb, className, targetTypeText, csTargetType, symbols);
                 break;
             case "Display":
                 EmitDisplaySingleton(sb, className, targetTypeText, csTargetType, symbols, typeMapper);
@@ -137,16 +137,24 @@ internal static class CSharpAmbientDefaultsEmitter
         return $"global::System.Collections.Generic.EqualityComparer<{csTargetType}>.Default.GetHashCode(value!)";
     }
 
-    private static void EmitOrdSingleton(StringBuilder sb, string className, string targetTypeText, string csTargetType)
+    private static void EmitOrdSingleton(StringBuilder sb, string className, string targetTypeText, string csTargetType, ISymbolTable symbols)
     {
-        string body = targetTypeText == "string"
-            ? "string.CompareOrdinal(a, b)"
-            : "a.CompareTo(b)";
+        var compareParam = symbols.FindMethod("Ord", "compare")?.Parameters.FirstOrDefault()?.Type;
+        bool optionParams = compareParam is not null && CSharpExpressionEmitter.IsTypeParamNullableRef(compareParam, symbols);
+        string paramType = optionParams ? $"ShardOption<{csTargetType}>" : csTargetType;
+        string compareNonNull = targetTypeText == "string"
+            ? "string.CompareOrdinal(a.Value, b.Value)"
+            : "a.Value.CompareTo(b.Value)";
+        string body = optionParams
+            ? $"!a.HasValue ? (!b.HasValue ? 0 : -1) : (!b.HasValue ? 1 : {compareNonNull})"
+            : targetTypeText == "string"
+                ? "string.CompareOrdinal(a, b)"
+                : "a.CompareTo(b)";
         sb.AppendLine($$"""
                           internal sealed class {{className}} : Ord<{{csTargetType}}>
                           {
                               public static readonly {{className}} Instance = new();
-                              public int compare({{csTargetType}} a, {{csTargetType}} b) => {{body}};
+                              public int compare({{paramType}} a, {{paramType}} b) => {{body}};
                           }
 
                           """);

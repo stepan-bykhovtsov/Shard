@@ -28,6 +28,7 @@ public enum TokenKind
     KwWith,
     KwUse,
     KwRevoke,
+    KwSelect,
     KwBy,
     KwVal,
     KwVar,
@@ -82,6 +83,7 @@ public enum TokenKind
     Slash,
     Percent,
     Bang,
+    BangBang,
     AndAnd,
     OrOr
 }

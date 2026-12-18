@@ -1,7 +1,7 @@
 ﻿from pathlib import Path
 
 
-def collect_c_and_h_files(output_file="result.md", recursive=True):
+def collect_shard_files(output_file="result.md", recursive=True):
     current_dir = Path.cwd()
     pattern = "**/*" if recursive else "*"
 
@@ -9,12 +9,14 @@ def collect_c_and_h_files(output_file="result.md", recursive=True):
         [
             p
             for p in current_dir.glob(pattern)
-            if p.is_file() and p.suffix.lower() in [".c", ".h", ".shard"]
+            if p.is_file()
+            and p.suffix.lower() in [".shard"]
+            and "bin" not in p.relative_to(current_dir).parts
         ]
     )
 
     if not files:
-        print("Файлы с расширениями .c и .h не найдены.")
+        print("Файлы с расширениями .shard не найдены.")
         return
 
     # Записываем результат (без BOM)
@@ -36,7 +38,7 @@ def collect_c_and_h_files(output_file="result.md", recursive=True):
                     content = f.read()
 
                 out.write(f"`{display_name}`\n")
-                out.write("```c\n")
+                out.write("```shard\n")
                 out.write(content)
                 if not content.endswith("\n"):
                     out.write("\n")
@@ -53,4 +55,4 @@ def collect_c_and_h_files(output_file="result.md", recursive=True):
 
 
 if __name__ == "__main__":
-    collect_c_and_h_files(output_file="result.md", recursive=True)
+    collect_shard_files(output_file="result.md", recursive=True)

@@ -1,266 +1,26 @@
 ---
 
-`bin\Debug\net10.0\huge_sample.shard`
-```c
-
-// ==================== system definitions ====================
-
-interface ConsoleInput {
-    fun readLine() -> string
-}
-
-interface ConsoleOutput {
-    fun writeLine(string) -> void
-}
-
-interface Console : ConsoleInput, ConsoleOutput
-
-interface Clock {
-    fun now() -> int
-}
-
-interface Random {
-    fun nextIntBetween(int from, int to) -> int
-}
-
-interface System {
-    Console console
-    Clock clock
-}
-
-// ==================== libraries ====================
-
-library interface Math {
-    fun floor(double) -> int
-    fun sqrt(double) -> double
-}
-
-library Stable:Math {
-    fun floor(double x) -> int { ... }
-    fun sqrt(double x) -> double { ... }
-}
-
-library Fast:Math {
-    by Stable:Math                          // всё берём из Stable...
-    fun sqrt(double x) -> double { ... }    // ...кроме быстрого приближения sqrt
-}
-
-// Совмещённый синтаксис: неявно создаёт library interface Scoring и Default:Scoring
-library Scoring {
-    fun throwPoints(ArrayOf<5, int> throw) -> int {
-        var countOf = ArrayOf<6, int>()
-        for (i = 1..5) {
-            countOf[throw[i]]++
-        }
-        val sorted = countOf.sortedDescending()
-        val top1 = sorted[1]
-        val top2 = sorted[2]
-
-        if (top1 == 5) return 7
-        if (top1 == 4) return 6
-        if (top1 == 3 && top2 == 2) return 5
-        if (top1 == 3) return 4
-        if (top1 == 2 && top2 == 2) return 3
-        if (top1 == 2) return 2
-        return 1
-    }
-
-    // Среднее значений, которые встречаются больше одного раза; 0.0, если повторов нет.
-    // average() на пустом массиве возвращает double? — ошибку в виде null
-    fun averageOfRepeated(ArrayOf<5, int> throw) -> double {
-        return throw.filter { v -> throw.count(v) > 1 }.average() ?: 0.0
-    }
-
-    fun throwScore(int points, double avg) -> int {
-        return points * 50 + Math::floor(avg * 10)
-    }
-}
-
-library Report {
-    fun winners(ArrayOf<player> players) -> ArrayOf<player> {
-        val maxScore = players.maxOf { it.totalScore }
-        return players.filter { it.totalScore == maxScore }
-    }
-
-    // Эффект указан в сигнатуре функции, сама библиотека ничего не требует.
-    // ConsoleOutput берётся из контекста вызывающего
-    fun printWinners(ArrayOf<player> players) with ConsoleOutput {
-        val names = winners(players).map { it.name }.joinWith(", ")
-        ConsoleOutput.writeLine("Winners: {names}")
-    }
-}
-
-// ==================== domain ====================
-
-data player {
-    string name
-    int totalScore
-    int sevenPointThrows
-}
-
-interface Game {
-    fun run() -> void?
-}
-
-interface GameConfig {
-    int turnsCount
-    int minPlayers
-}
-
-interface ThrowGenerator {
-    fun generateThrow() -> ArrayOf<5, int>
-}
-
-// ==================== implementations ====================
-
-// Random создаётся один раз при конструировании, а не на каждый бросок
-Clocked:ThrowGenerator uses Clock {
-    val rand = Seeded:Random(Clock.now())
-
-    fun generateThrow() -> ArrayOf<5, int> {
-        var throw = ArrayOf<5, int>()
-        for (i = 1..5) {
-            throw[i] = rand.nextIntBetween(1, 6)
-        }
-        return throw
-    }
-}
-
-// Для тестов: заранее заданная последовательность бросков
-Fixed:ThrowGenerator(ArrayOf<ArrayOf<5, int>> throws) {
-    var next = 1
-
-    fun generateThrow() -> ArrayOf<5, int> {
-        val t = throws[next]
-        next++
-        return t
-    }
-}
-
-Hard:GameConfig(int turns) {
-    turnsCount = turns
-    minPlayers = 3
-}
-
-// Game не знает про Clock: генератор приходит уже готовым из контекста
-Interactive:Game uses Console, GameConfig, ThrowGenerator {
-    fun run() -> void? {
-        Console.writeLine("How many players?")
-        val playersCount = int::parse(Console.readLine())
-            ?: return null("Players count must be a number")
-
-        if (playersCount < GameConfig.minPlayers) {
-            return null("Not enough players: need at least {GameConfig.minPlayers}")
-        }
-
-        var players = ArrayOf<player>(playersCount)
-        for (i = 1..playersCount) {
-            Console.writeLine("Player {i} name: ")
-            players[i] = player::{
-                name = Console.readLine(),
-                totalScore = 0,
-                sevenPointThrows = 0
-            }
-        }
-
-        for (turn = 1..GameConfig.turnsCount) {
-            for (i = 1..playersCount) {
-                Console.writeLine("Turn {turn}. {players[i].name}, press Enter to throw.")
-                Console.readLine()
-
-                val throw = ThrowGenerator.generateThrow()
-                val points = Scoring::throwPoints(throw)
-                val avg = Scoring::averageOfRepeated(throw)
-                Console.writeLine("  {throw.joinWith(" ")} -> {points} points")
-
-                // data — значения, поэтому меняем через индекс, а не через переменную цикла
-                players[i].totalScore += Scoring::throwScore(points, avg)
-                if (points == 7) {
-                    players[i].sevenPointThrows++
-                }
-            }
-        }
-
-        for (i = 1..playersCount) {
-            if (players[i].sevenPointThrows > 0) {
-                players[i].totalScore += 100
-            }
-        }
-
-        Report::printWinners(players)   // ConsoleOutput берётся из Console в контексте
-    }
-}
-
-// ==================== entry point ====================
-
-fun main(System sys) -> void {
-    use sys.console     // кладёт Console, а с ним ConsoleInput и ConsoleOutput
-    use sys.clock
-
-    use GameConfig {
-        turnsCount = 10
-        minPlayers = 2
-    }
-    // или: use Hard:GameConfig(15)
-
-    use Clocked:ThrowGenerator()    // захватывает Clock при конструировании
-
-    val result = Interactive:Game().run()
-    if (result is null) {
-        Console.writeLine("Game aborted: {result.message}")   // заглушка модели ошибок
-    }
-}
-
-// ==================== tests ====================
-
-Scripted:ConsoleInput(ArrayOf<string> lines) {
-    var next = 1
-
-    fun readLine() -> string {
-        val line = lines[next]
-        next++
-        return line
-    }
-}
-
-Mixed:Console(ConsoleInput input, ConsoleOutput output) {
-    ConsoleInput by input
-    ConsoleOutput by output
-}
-
-// Сценарии тестирования будут перенесены на будущий фреймворк тестирования Shard.
-```
-
-`bin\Debug\net10.0\main.shard`
-```c
-fun main(System sys) {
-    use sys.console
-    mut var list = Lists::empty<int>()
-    list.add(1)
-    list.add(2)
-    list.add(3)
-    for (var i = 0; i < list.size(); i++) {
-        Console.writeLine(String::fromInt(list.get(i) ?: panic("index out of bounds")))
-    }
-}
-```
-
 `main.shard`
-```c
+```shard
+data user {
+    var string name
+    var int age
+}
+
 fun main(System sys) {
     use sys.console
-    mut var list = Lists::empty<int>()
-    list.add(1)
-    list.add(2)
-    list.add(3)
-    for (var i = 0; i < list.size(); i++) {
-        Console.writeLine(String::fromInt(list.get(i) ?: panic("index out of bounds")))
+    mut var list = Sets::empty<mut user>()
+    list.add(user::{name = "Alice", age = 18})
+    list.add(user::{name = "Bob", age = 38})
+    
+    for (user in list) {
+        Console.writeLine("User {user.name}, age: {user.age}")
     }
 }
 ```
 
 `stl\collections\array.shard`
-```c
+```shard
 interface RawArray<T> {
     fun length() -> int
     fun get(int index) -> T
@@ -283,7 +43,7 @@ library interface RawArrays {
 ```
 
 `stl\collections\collections.shard`
-```c
+```shard
 interface Iterator<T> {
     fun hasNext() -> bool
     mut fun next() -> T
@@ -307,7 +67,7 @@ interface Hash<T> {
 }
 
 interface Ord<T> {
-    fun compare(T a, T b) -> int
+    fun compare(T? a, T? b) -> int
 }
 
 interface Display<T> {
@@ -318,14 +78,15 @@ interface Collection<T> : Iterable<T>, Sized {
     fun contains(T item) with Eq<T> -> bool
 }
 
-interface Indexed<T> {
-    fun get(int index) -> T?
+interface Indexed<T, K> {
+    fun get(K index) -> T
+    fun getOrNull(K index) -> T?
 }
 ```
 
 `stl\collections\list.shard`
-```c
-interface List<T> : Collection<T>, Indexed<T> {
+```shard
+interface List<T> : Collection<T>, Indexed<T, int> {
     fun first() -> T?
     fun last() -> T?
     fun slice(int from, int to) -> List<T> // if out of bounds or negative length, output list is empty
@@ -337,33 +98,43 @@ interface List<T> : Collection<T>, Indexed<T> {
 }
 
 Array<T>:List<T> {
-    var size = 0
+    var _size = 0
     mut var RawArray<T?> _data = RawArrays::alloc<T>(4)
     
-    fun size() -> int = size
-    fun isEmpty() -> bool = size == 0
+    fun size() -> int = _size
+    fun isEmpty() -> bool = _size == 0
     
-    fun get(int index) -> T? {
-        if (index < 0 || index >= size) {
-            return null
+    fun get(int index) -> T {
+        if (index < 0 || index >= _size) {
+            panic("Index was out of bounds!")
         }
-        return _data.get(index) ?: panic("unreachable state")
+        return _data.get(index) ?: panic("Unreachable state")
     }
     
+    fun getOrNull(int index) -> T? {
+        if (index < 0 || index >= _size) {
+            return null
+        }
+        return _data.get(index)
+    }
+
     fun iterator() -> mut Iterator<T> = Iterator<T> {
         var int index = 0
-        fun hasNext() -> bool = index < size
-        mut fun next() -> T = _data.get(index++) ?: panic("unreachable state") // If next is called when index >= allocated, panic is thrown. So it should be called.
+        fun hasNext() -> bool = index < _size
+        mut fun next() -> T {
+            if (index >= _size) panic("Iterator out of bounds!")
+            return _data.get(index++) ?: panic("Unreachable state")
+        }
     }
     
     fun first() -> T? {
-        if (size == 0) return null
+        if (_size == 0) return null
         return _data.get(0)
     }
     
     fun last() -> T? {
-        if (size == 0) return null
-        return _data.get(size - 1)
+        if (_size == 0) return null
+        return _data.get(_size - 1)
     }
     
     mut fun extend() {
@@ -371,56 +142,70 @@ Array<T>:List<T> {
         mut var newData = RawArrays::alloc<T>(newAlloc)
         RawArrays::copy(_data, 0, newData, 0, _data.length())
         _data = newData
-        // free(_data)
     }
     
-    fun slice(int from, int to) -> List<T> = panic("Not implemented") // if out of bounds or negative length, output list is empty
+    fun slice(int from, int to) -> List<T> {
+        mut var result = Lists::empty<T>()
+        if (from < 0 || to > _size || from >= to) {
+            return result
+        }
+        for (var int i = from; i < to; i++) {
+            result.add(get(i))
+        }
+        return result
+    }
+    
     mut fun add(T item) {
-        if (size == _data.length()) {
+        if (_size == _data.length()) {
             extend()
         }
-        _data.set(size, item)
-        size++
+        _data.set(_size, item)
+        _size++
     }
     
     mut fun set(int index, T item) {
-        if (index < 0 || index >= size) {
+        if (index < 0 || index >= _size) {
             panic("Index out of bounds!")
         }
         _data.set(index, item)
     }
-    
+
     mut fun removeAt(int index) {
-        if (index < 0 || index >= size) {
+        if (index < 0 || index >= _size) {
             panic("Index out of bounds!")
         }
-        for (var int i = index; i < size - 1; i++) {
-            _data.set(i, _data.get(i+1))
+        for (var int i = index; i < _size - 1; i++) {
+            _data.set(i, _data.get(i + 1))
         }
-        size--
+        _size--
+        _data.set(_size, null)
     }
-    
+
     mut fun clear() {
-        size = 0
+        for (var int i = 0; i < _size; i++) {
+            _data.set(i, null)
+        }
+        _size = 0
     }
     
     mut fun insertBefore(int index, T item) {
-        if (index < 0 || index > size) {
+        if (index < 0 || index > _size) {
             panic("Index out of bounds!")
         }
-        if (size == _data.length()) {
+        if (_size == _data.length()) {
             extend()
         }
-        for (var int i = size; i > index; i--) {
-            _data.set(i+1, _data.get(i))
+        for (var int i = _size; i > index; i--) {
+            _data.set(i, _data.get(i - 1))
         }
         _data.set(index, item)
-        size++
+        _size++
     }
-    
+
     fun contains(T item) with Eq<T> -> bool {
-        for (var i = 0; i < size; i++) {
-            if (item == _data[i]) {
+        for (var i = 0; i < _size; i++) {
+            val current = _data.get(i) ?: panic("Unreachable state")
+            if (item == current) {
                 return true
             }
         }
@@ -433,8 +218,405 @@ library Lists {
 }
 ```
 
+`stl\collections\map.shard`
+```shard
+data MapEntry<K, V> {
+    K key
+    V value
+}
+
+interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K> {
+    fun containsKey(K key) -> bool
+    fun containsValue(V value) with Eq<V> -> bool
+    mut fun set(K key, V value) -> void
+    mut fun put(K key, V value) -> V?
+    mut fun remove(K key) -> V?
+    mut fun clear() -> void
+    fun keys() -> Iterable<K>
+    fun values() -> Iterable<V>
+}
+
+// _states: 0 = empty, 1 = occupied, 2 = tombstone
+HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
+    var _size = 0
+    var _used = 0
+    mut var RawArray<K?> _keys = RawArrays::alloc<K>(8)
+    mut var RawArray<V?> _values = RawArrays::alloc<V>(8)
+    mut var RawArray<int> _states = RawArrays::filled<int>(8, 0)
+
+    fun size() -> int = _size
+    fun isEmpty() -> bool = _size == 0
+
+    fun bucketIndex(K key, int cap) -> int {
+        var idx = Hash<K>.hash(key) % cap
+        if (idx < 0) idx += cap
+        return idx
+    }
+
+    fun findSlot(K key) -> int {
+        val cap = _keys.length()
+        var idx = bucketIndex(key, cap)
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) return -1
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (Eq<K>.eq(existing, key)) return idx
+            }
+            idx = (idx + 1) % cap
+        }
+        return -1
+    }
+
+    mut fun rehash(int newCap) {
+        val oldCap = _keys.length()
+        val oldKeys = _keys
+        val oldValues = _values
+        val oldStates = _states
+
+        _keys = RawArrays::alloc<K>(newCap)
+        _values = RawArrays::alloc<V>(newCap)
+        _states = RawArrays::filled<int>(newCap, 0)
+        _size = 0
+        _used = 0
+
+        for (var int i = 0; i < oldCap; i++) {
+            if (oldStates.get(i) == 1) {
+                val k = oldKeys.get(i) ?: panic("Unreachable state")
+                val v = oldValues.get(i) ?: panic("Unreachable state")
+                put(k, v)
+            }
+        }
+    }
+
+    fun get(K key) -> V {
+        val idx = findSlot(key)
+        if (idx == -1) panic("Key not found in map!")
+        return _values.get(idx) ?: panic("Unreachable state")
+    }
+
+    fun getOrNull(K key) -> V? {
+        val idx = findSlot(key)
+        if (idx == -1) return null
+        return _values.get(idx)
+    }
+
+    fun containsKey(K key) -> bool {
+        return findSlot(key) != -1
+    }
+
+    fun containsValue(V value) with Eq<V> -> bool {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            if (_states.get(i) == 1) {
+                val existing = _values.get(i) ?: panic("Unreachable state")
+                if (Eq<V>.eq(existing, value)) return true
+            }
+        }
+        return false
+    }
+
+    mut fun set(K key, V value) {
+        put(key, value)
+    }
+
+    mut fun put(K key, V value) -> V? {
+        val cap = _keys.length()
+        if ((_used + 1) * 4 >= cap * 3) {
+            var int nextCap = cap
+            if (_size * 2 >= cap) {
+                nextCap = cap * 2
+            }
+            rehash(nextCap)
+        }
+
+        val currentCap = _keys.length()
+        var idx = bucketIndex(key, currentCap)
+        var firstTombstone = -1
+
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) {
+                var target = idx
+                if (firstTombstone != -1) {
+                    target = firstTombstone
+                }
+                if (_states.get(target) == 0) {
+                    _used++
+                }
+                _keys.set(target, key)
+                _values.set(target, value)
+                _states.set(target, 1)
+                _size++
+                return null
+            }
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (Eq<K>.eq(existing, key)) {
+                    val prev = _values.get(idx)
+                    _values.set(idx, value)
+                    return prev
+                }
+            } else if (firstTombstone == -1) {
+                firstTombstone = idx
+            }
+            idx = (idx + 1) % currentCap
+        }
+        return null
+    }
+
+    mut fun remove(K key) -> V? {
+        val idx = findSlot(key)
+        if (idx == -1) return null
+        val prev = _values.get(idx)
+        _keys.set(idx, null)
+        _values.set(idx, null)
+        _states.set(idx, 2)
+        _size--
+        return prev
+    }
+
+    mut fun clear() {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            _keys.set(i, null)
+            _values.set(i, null)
+            _states.set(i, 0)
+        }
+        _size = 0
+        _used = 0
+    }
+
+    fun iterator() -> mut Iterator<MapEntry<K, V>> = Iterator<MapEntry<K, V>> {
+        var int cursor = 0
+
+        fun hasNext() -> bool {
+            val cap = _keys.length()
+            var scan = cursor
+            while (scan < cap && _states.get(scan) != 1) {
+                scan++
+            }
+            return scan < cap
+        }
+
+        mut fun next() -> MapEntry<K, V> {
+            val cap = _keys.length()
+            while (cursor < cap && _states.get(cursor) != 1) {
+                cursor++
+            }
+            if (cursor >= cap) panic("Iterator out of bounds!")
+            val k = _keys.get(cursor) ?: panic("Unreachable state")
+            val v = _values.get(cursor) ?: panic("Unreachable state")
+            cursor++
+            return MapEntry<K, V>::{ key = k, value = v }
+        }
+    }
+
+    fun keys() -> Iterable<K> = Iterable<K> {
+        fun iterator() -> mut Iterator<K> = Iterator<K> {
+            var int cursor = 0
+
+            fun hasNext() -> bool {
+                val cap = _keys.length()
+                var scan = cursor
+                while (scan < cap && _states.get(scan) != 1) {
+                    scan++
+                }
+                return scan < cap
+            }
+
+            mut fun next() -> K {
+                val cap = _keys.length()
+                while (cursor < cap && _states.get(cursor) != 1) {
+                    cursor++
+                }
+                if (cursor >= cap) panic("Iterator out of bounds!")
+                val k = _keys.get(cursor) ?: panic("Unreachable state")
+                cursor++
+                return k
+            }
+        }
+    }
+
+    fun values() -> Iterable<V> = Iterable<V> {
+        fun iterator() -> mut Iterator<V> = Iterator<V> {
+            var int cursor = 0
+
+            fun hasNext() -> bool {
+                val cap = _keys.length()
+                var scan = cursor
+                while (scan < cap && _states.get(scan) != 1) {
+                    scan++
+                }
+                return scan < cap
+            }
+
+            mut fun next() -> V {
+                val cap = _keys.length()
+                while (cursor < cap && _states.get(cursor) != 1) {
+                    cursor++
+                }
+                if (cursor >= cap) panic("Iterator out of bounds!")
+                val v = _values.get(cursor) ?: panic("Unreachable state")
+                cursor++
+                return v
+            }
+        }
+    }
+}
+
+library Maps {
+    fun empty<K, V>() with Hash<K>, Eq<K> -> mut Map<K, V> = HashMap<K, V>:Map<K, V>()
+}
+```
+
+`stl\collections\set.shard`
+```shard
+interface Set<T> : Collection<T> {
+    mut fun add(T item) -> bool
+    mut fun remove(T item) -> bool
+    mut fun clear() -> void
+}
+
+// _states: 0 = empty, 1 = occupied, 2 = tombstone
+HashSet<T>:Set<T> uses Hash<T>, Eq<T> {
+    var _size = 0
+    var _used = 0
+    mut var RawArray<T?> _keys = RawArrays::alloc<T>(8)
+    mut var RawArray<int> _states = RawArrays::filled<int>(8, 0)
+
+    fun size() -> int = _size
+    fun isEmpty() -> bool = _size == 0
+
+    fun bucketIndex(T item, int cap) -> int {
+        var idx = Hash<T>.hash(item) % cap
+        if (idx < 0) idx += cap
+        return idx
+    }
+
+    fun findSlot(T item) -> int {
+        val cap = _keys.length()
+        var idx = bucketIndex(item, cap)
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) return -1
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (existing == item) return idx
+            }
+            idx = (idx + 1) % cap
+        }
+        return -1
+    }
+
+    mut fun rehash(int newCap) {
+        val oldCap = _keys.length()
+        val oldKeys = _keys
+        val oldStates = _states
+
+        _keys = RawArrays::alloc<T>(newCap)
+        _states = RawArrays::filled<int>(newCap, 0)
+        _size = 0
+        _used = 0
+
+        for (var int i = 0; i < oldCap; i++) {
+            if (oldStates.get(i) == 1) {
+                val item = oldKeys.get(i) ?: panic("Unreachable state")
+                add(item)
+            }
+        }
+    }
+
+    fun contains(T item) with Eq<T> -> bool {
+        return findSlot(item) != -1
+    }
+
+    mut fun add(T item) -> bool {
+        val cap = _keys.length()
+        if ((_used + 1) * 4 >= cap * 3) {
+            val nextCap = if (_size * 2 >= cap) cap * 2 else cap
+            rehash(nextCap)
+        }
+
+        val currentCap = _keys.length()
+        var idx = bucketIndex(item, currentCap)
+        var firstTombstone = -1
+
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) {
+                val target = if (firstTombstone != -1) firstTombstone else idx
+                if (_states.get(target) == 0) _used++
+                _keys.set(target, item)
+                _states.set(target, 1)
+                _size++
+                return true
+            }
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (existing == item) return false
+            } else if (firstTombstone == -1) {
+                firstTombstone = idx
+            }
+            idx = (idx + 1) % currentCap
+        }
+        return false
+    }
+
+    mut fun remove(T item) -> bool {
+        val idx = findSlot(item)
+        if (idx == -1) return false
+        _keys.set(idx, null)
+        _states.set(idx, 2)
+        _size--
+        return true
+    }
+
+    mut fun clear() {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            _keys.set(i, null)
+            _states.set(i, 0)
+        }
+        _size = 0
+        _used = 0
+    }
+
+    fun iterator() -> mut Iterator<T> = Iterator<T> {
+        var int cursor = 0
+        val cap = _keys.length()
+
+        mut fun advance() {
+            while (cursor < cap && _states.get(cursor) != 1) {
+                cursor++
+            }
+        }
+
+        fun hasNext() -> bool {
+            var scan = cursor
+            while (scan < cap && _states.get(scan) != 1) {
+                scan++
+            }
+            return scan < cap
+        }
+
+        mut fun next() -> T {
+            advance()
+            if (cursor >= cap) panic("Iterator out of bounds!")
+            val value = _keys.get(cursor) ?: panic("Unreachable state")
+            cursor++
+            return value
+        }
+    }
+}
+
+library Sets {
+    fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = HashSet<T>:Set<T>()
+}
+```
+
 `stl\string\string.shard`
-```c
+```shard
 library String {
     fun empty() -> string = "DONE BY COMPILER"
     fun charRepeated(char c, int times) -> string = "DONE BY COMPILER"
@@ -501,14 +683,14 @@ interface string {
 ```
 
 `stl\system\clock.shard`
-```c
+```shard
 interface Clock {
     fun now() -> int
 }
 ```
 
 `stl\system\console.shard`
-```c
+```shard
 interface ConsoleInput {
     fun readLine() -> string
 }
@@ -521,7 +703,7 @@ interface Console : ConsoleInput, ConsoleOutput
 ```
 
 `stl\system\system.shard`
-```c
+```shard
 interface System {
     Console console
     Clock clock
@@ -529,18 +711,18 @@ interface System {
 ```
 
 `stl\util\random.shard`
-```c
+```shard
 interface Random {
     mut fun nextIntBetween(int from, int to) -> int
 }
 
 Seeded:Random(int seed) {
     var int state = seed
-
+    
     mut fun nextRaw() -> int {
-        if (state <= 0) {
-            state = (state % 2147483646) + 2147483646
-            if (state <= 0) state = 1
+        if (state <= 0 || state >= 2147483647) {
+            state = state % 2147483647
+            if (state <= 0) state += 2147483646
         }
         val hi = state / 44488
         val lo = state % 44488

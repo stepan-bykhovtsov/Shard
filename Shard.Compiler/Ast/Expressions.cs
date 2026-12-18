@@ -40,3 +40,4 @@ public sealed record ReturnExpr(Expr? Value) : Expr;
 public sealed record AsExpr(Expr Target, TypeRef TargetType) : Expr;
 public sealed record OrElseExpr(Expr Target, Expr Handler) : Expr;
 public sealed record BlockExpr(List<Stmt> Statements, Expr? ResultExpr) : Expr;
+public sealed record IfExpr(Expr Condition, Expr ThenBranch, Expr ElseBranch) : Expr;

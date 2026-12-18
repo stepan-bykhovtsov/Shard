@@ -211,7 +211,7 @@ public sealed class SemanticAnalyzerUnitTests
             Proxy:Greeter(Greeter inner) {
                 by inner
             }
-            fun demo(Greeter g) -> void {
+            fun demo(Greeter g, RawArray<int> items) -> void {
                 if (true) g.hello()
                 else g.bye()
                 var i = 0
@@ -221,7 +221,7 @@ public sealed class SemanticAnalyzerUnitTests
                     break
                 }
                 for (var j = 0; j < 2; j++) { }
-                for (item in g) { }
+                for (item in items) { }
             }
             """);
 

@@ -106,6 +106,53 @@ public interface ISymbolTable
     /// </summary>
     FunctionDecl? FindMethod(string typeName, string methodName);
 
+    LibraryDecl? FindLibrary(string name, string? interfaceName = null) =>
+        interfaceName is not null
+            ? Libraries.GetValueOrDefault(SymbolTable.ImplKey(name, interfaceName))
+            : Libraries.GetValueOrDefault(name);
+
+    LibraryDecl? ResolveStaticLibrary(Expr target, Func<string, string?>? lookupSelected = null) => target switch
+    {
+        ImplRefExpr implRef => FindLibrary(implRef.ImplName, implRef.InterfaceType.Name),
+        IdentifierExpr id when lookupSelected?.Invoke(id.Name) is string selectedKey => Libraries.GetValueOrDefault(selectedKey),
+        IdentifierExpr id => FindLibrary(id.Name),
+        _ => null
+    };
+
+    FunctionDecl? FindLibraryMethod(LibraryDecl lib, string methodName, HashSet<string>? visited = null)
+    {
+        visited ??= [];
+        if (!visited.Add(SymbolTable.LibraryKey(lib)))
+            return null;
+
+        if (lib.Members.OfType<MemberMethodDecl>().Select(m => m.Method).FirstOrDefault(m => m.Name == methodName) is { } ownMethod)
+            return ownMethod;
+
+        if (lib.InterfaceType is not null && lib.Members.OfType<DelegateAllDecl>().FirstOrDefault() is { } del)
+        {
+            if (del.Target is ImplRefExpr targetRef && FindLibrary(targetRef.ImplName, targetRef.InterfaceType.Name) is { } targetLib)
+            {
+                if (FindLibraryMethod(targetLib, methodName, visited) is { } delMethod)
+                    return delMethod;
+            }
+            return FindMethod(lib.InterfaceType.Name, methodName);
+        }
+
+        return null;
+    }
+
+    (FieldDecl? Field, VarDeclStmt? VarDecl) FindLibraryField(LibraryDecl lib, string fieldName)
+    {
+        foreach (var member in lib.Members)
+        {
+            if (member is MemberFieldDecl mf && mf.Field.Name == fieldName)
+                return (mf.Field, null);
+            if (member is MemberVarDecl mv && mv.VarDecl.Name == fieldName)
+                return (null, mv.VarDecl);
+        }
+        return default;
+    }
+
     /// <summary>
     /// Resolves the Shard type name of member <paramref name="memberName"/> (field type or method return type, defaulting to <c>"void"</c>)
     /// on <paramref name="typeName"/>, or <see langword="null"/> if not found.

@@ -35,6 +35,7 @@ internal static class ShardTestHarness
 
     public static IReadOnlyList<string> LoadStlSources() =>
         Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
+            .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(File.ReadAllText)
             .ToList();

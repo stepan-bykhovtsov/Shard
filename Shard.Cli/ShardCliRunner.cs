@@ -50,7 +50,10 @@ public static class ShardCliRunner
 
         var files = new List<string>();
         if (Directory.Exists(stlDir))
-            files.AddRange(Directory.GetFiles(stlDir, "*.shard", SearchOption.AllDirectories));
+        {
+            files.AddRange(Directory.GetFiles(stlDir, "*.shard", SearchOption.AllDirectories)
+                .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)));
+        }
 
         if (!TryAddTargetFiles(files, targetPath))
         {

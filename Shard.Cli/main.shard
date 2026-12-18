@@ -1,10 +1,15 @@
-﻿fun main(System sys) {
+﻿data user {
+    var string name
+    var int age
+}
+
+fun main(System sys) {
     use sys.console
-    mut var list = Lists::empty<int>()
-    list.add(1)
-    list.add(2)
-    list.add(3)
-    for (var i = 0; i < list.size(); i++) {
-        Console.writeLine(String::fromInt(list.get(i) ?: panic("index out of bounds")))
+    mut var list = Sets::empty<mut user>()
+    list.add(user::{name = "Alice", age = 18})
+    list.add(user::{name = "Bob", age = 38})
+    
+    for (user in list) {
+        Console.writeLine("User {user.name}, age: {user.age}")
     }
 }

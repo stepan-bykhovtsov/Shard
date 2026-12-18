@@ -64,10 +64,11 @@ fun nullableDemo(string? maybeText) -> string {
 <выражениеNullable> ?: <fallback> // Оператор Элвиса (тип: T или T?)
 <выражениеNullable> ?: return [expr]
 <выражениеNullable> ?: panic(<сообщение>)
+<выражениеNullable>!                       // Раскрытие T? -> T (если null — panic("unexpected null"))
 if (<имя> is [not] null) { ... }  // Smart-cast: внутри ветки <имя> имеет тип T
 ```
 - Неявное преобразование `T -> T?` разрешено; присваивание `null` или `T?` в не-nullable `T` запрещено семантикой (`void?` запрещён).
-- Прямой доступ к членам, вызов методов или арифметика над `T?` запрещены до сужения типа (`is [not] null`) или распаковки (`?:`).
+- Прямой доступ к членам, вызов методов или арифметика над `T?` запрещены до сужения типа (`is [not] null`) или распаковки (`?:`, `!`).
 - Поддерживается flow-narrowing для локальных идентификаторов через `&&` / `||` и ранний выход (`if (x is null) return ...` сужает `x` до `T` в оставшейся части блока). При переприсваивании nullable-значения smart-cast сбрасывается.
 
 ### Примеры
@@ -237,14 +238,15 @@ Mixed:Console(ConsoleInput input, ConsoleOutput output) {
 
 ### Синтаксис
 ```shard
-<Интерфейс> { <членыАнонимнойРеализации> }
+<Интерфейс>[<АргументыТипа>] { <членыАнонимнойРеализации> }
 use <выражениеРеализации>
-use <Интерфейс> { <членыАнонимнойРеализации> }
-revoke <Интерфейс>
+use <Интерфейс>[<АргументыТипа>] { <членыАнонимнойРеализации> }
+revoke <Интерфейс>[<АргументыТипа>]
 ```
 - Анонимная реализация `<Интерфейс> { ... }` (в т.ч. generic `<Интерфейс><T> { ... }`) является полноценным выражением, возвращающим свежий `mut`-экземпляр интерфейса с захватом внешних локальных переменных, полей, типовых параметров и активных capabilities (например `fun iterator() -> mut Iterator<T> = Iterator<T> { ... }`).
-- `use` регистрирует переданный экземпляр реализации по ключу её интерфейса (или заменяет существующую с тем же ключом). Если передан `mut`-экземпляр (включая свежий конструктор или `Interface { ... }` / `use Interface { ... }`), capability регистрируется как `mut` и удовлетворяет как `with mut Cap`, так и `with Cap`; read-only экземпляр удовлетворяет только `with Cap`.
-- `revoke` удаляет capability из контейнера в текущем блоке (нельзя отозвать часть композитного интерфейса отдельно — нужно отзывать сам композит).
+- `use` регистрирует переданный экземпляр реализации по ключу её интерфейса, включая параметры типа (`Eq<string>`, `Eq<int>`), либо заменяет существующую с тем же ключом. Если передан `mut`-экземпляр (включая свежий конструктор или `Interface { ... }` / `use Interface { ... }`), capability регистрируется как `mut` и удовлетворяет как `with mut Cap`, так и `with Cap`; read-only экземпляр удовлетворяет только `with Cap`.
+- `revoke` удаляет capability из контейнера в текущем блоке (поддерживаются типизированные ключи вроде `revoke Eq<int>`; нельзя отозвать часть композитного интерфейса отдельно — нужно отзывать сам композит).
+- **Равенство и идентичность (`==`/`!=` и `===`/`!==`):** `a == b` (когда ни один из операндов не `null`) транслируется в `Eq<T>.eq(a, b)` из активного контекста (`Eq<T>` предзагружен как ambient default для примитивов, `data` и `error`, а для `interface`/`Impl` требует явного `use`/`with Eq<...>`). Для сравнения ссылок на идентичность без `Eq<T>` используются `===` и `!==` (запрещены для примитивов значения). Подробнее — в [standard-capabilities.md](file:///c:/Code/Personal/Shard/docs/standard-capabilities.md).
 - Любые изменения `use` / `revoke` ограничены лексическим блоком `{ ... }`.
 
 ### Примеры
@@ -308,16 +310,21 @@ library interface <ИмяИф>[<...>] {
 }
 
 library <Имя>[: <ИмяИф>] {
-    [val|var] [<Тип>] <поле> [= <значение>]
+    [val] [<Тип>] <поле> [= <значение>]
     [by <ДругаяБиблиотека>]
     fun <метод>[<...>](...) [with ...] [-> <ТипВозврата>] ...
 }
 
 // Вызов статического метода библиотеки:
-<ИмяБиблиотеки>::<метод>[<АргументыТипа>](...)
+<ИмяБиблиотеки>[::<ИмяИф>] ... // точнее: <Имя>::<метод> или <Имя>:<ИмяИф>::<метод>
+select <Имя>:<ИмяИф>              // выбор реализации в лексическом блоке
+<ИмяИф>::<метод>[<АргументыТипа>](...)
 ```
-- Обычные методы библиотек вызываются через конкретную `library` (`FastMath::mul(3, 4)`), делегирование `by BaseMath` проксирует нереализованные методы интерфейса.
-- Встроенные компиляторные `library interface` (такие как `RawArrays`) вызываются напрямую по имени (`RawArrays::alloc<int>(4)`).
+- Полное имя библиотеки с интерфейсом — `<Имя>:<ИмяИф>` (аналогично `Impl:Interface`, поэтому не нужно дублировать суффикс вроде `FastMath:MathOps`). Две библиотеки `Fast:MathOps` и `Fast:StringOps` не конфликтуют между собой.
+- Обычные методы таких библиотек вызываются по полному имени (`Fast:MathOps::mul(3, 4)`), а после `select Fast:MathOps` в текущем лексическом блоке можно писать коротко `MathOps::mul(3, 4)`. Вложенный `select` перекрывает выбор только внутри своего блока `{ ... }`.
+- Делегирование `by Base:MathOps` проксирует нереализованные методы интерфейса.
+- Самостоятельные библиотеки без интерфейса (`library Lists`) и встроенные компиляторные `library interface` (`RawArrays`) вызываются напрямую по имени (`Lists::empty<int>()`, `RawArrays::alloc<int>(4)`).
+- Библиотека и `library interface` не могут иметь изменяемых членов (`var`, `mut var`, `mut val`, `mut <Тип>`, `mut fun`, а также `val` с выведенным `mut`-типом).
 
 ```shard
 library interface MathOps {
@@ -325,14 +332,20 @@ library interface MathOps {
     fun mul(int a, int b) -> int
 }
 
-library BaseMath:MathOps {
+library Base:MathOps {
     fun add(int a, int b) -> int = a + b
     fun mul(int a, int b) -> int = a * b
 }
 
-library FastMath:MathOps {
-    by BaseMath
+library Fast:MathOps {
+    by Base:MathOps
     fun mul(int a, int b) -> int = a * b + 1
+}
+
+fun calc() -> int {
+    val direct = Fast:MathOps::mul(3, 4)
+    select Fast:MathOps
+    return direct + MathOps::add(1, 2) + MathOps::mul(3, 4)
 }
 ```
 
@@ -401,11 +414,12 @@ fun <имя>(...) -> <T>? or <E>
 <вызов> or error                         // Прямой проброс при совпадении типа ошибки E
 <вызов> or <выражениеТипаT>              // Fallback-значение
 <вызов> or { <инструкции>; <результат> } // Блочный fallback (или выход через return/panic)
+<вызов>!!                                // Раскрытие (T or E) -> T (при ошибке — panic("unexpected error"))
 <вызов> or null                          // Преобразование T or E в T?
 <вызов> or return [<значение>]           // Явный ранний выход
 <вызов> or panic(<сообщение>)            // Эскалация в ShardPanicException
 ```
-- Значение типа `T or E` нельзя использовать напрямую как `T` без обработки через `or`.
+- Значение типа `T or E` нельзя использовать напрямую как `T` без обработки через `or` или принудительной распаковки `!!`.
 - Внутри функции `-> T or E` оператор `return` автоматически заворачивает значения `T` в `Ok` и ошибки/голые варианты `E` в `Err`; для `void or E` пустой `return` и выход в конце функции возвращают успех `ShardUnit`.
 - Имена `ErrorType` и вариантов находятся в разных пространствах имён, поэтому вариант может называться так же, как оборачиваемый тип (`IoError(IoError inner)`).
 
@@ -449,12 +463,13 @@ fun readPort(string path) -> int or ReadPortError {
 ### Синтаксис
 ```shard
 if (<условие>) <инструкция> [else <инструкция>]
+if (<условие>) <выражение_или_блок> else <выражение_или_блок>   // Тернарный if как выражение
 while (<условие>) <инструкция>
 for (<переменная> = <начало>..<конец>) <инструкция>
-for (<переменная> in <коллекция>) <инструкция>   // работает для RawArray<T> и string (char)
+for ([val] <переменная> in <коллекция>) <инструкция>   // работает для RawArray<T>, string (char), Iterable<T> и mut Iterator<T>
 for (<инициализация>; <условие>; <шаг>) <инструкция>
 ```
-*(Оператор диапазона `..` допустим только внутри `for (i = a..b)`.)*
+*(Оператор диапазона `..` допустим только внутри `for (i = a..b)`. В выражении `if (...) ... else ...` ветка `else` обязательна, обе ветки поддерживают блоки `{ ...; result }`, цепочки `else if`, `return`/`panic` и smart-cast по условию.)*
 
 ### Примеры
 ```shard
@@ -488,17 +503,22 @@ fun countChars(string s) -> int {
 
 В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
 
-### Сырые массивы (`stl/collections/array.shard`)
-- `interface RawArray<T>`:
-  - `fun length() -> int`
-  - `fun get(int index) -> T`
-  - `mut fun set(int index, T value) -> void`
-- `library interface RawArrays`:
-  - `fun alloc<T>(int size) -> mut RawArray<T?>`
-  - `fun filled<T>(int size, T value) -> mut RawArray<T>`
-  - `fun copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
+### Операторы индексации (`target[key]`)
+- **Чтение `target[key]`:** поддерживается для `RawArray<T>` и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
+- **Запись и составное присваивание (`target[key] = val`, `+=`, `-=`, `++`, `--`):** поддерживаются для `mut RawArray<T>` и любых `mut`-объектов с 2-аргументным методом `mut fun set(K, V)` (для `+=`, `-=`, `++`, `--` требуется также `get`). Цель и индекс вычисляются ровно один раз; для `+=`/`-=`/`++`/`--` над nullable результатом `get` (например `T?`) выполняется unwrap с `panic("unexpected null")` при `null`.
 
-*(Высокоуровневые коллекции, такие как `List<T>`, находятся в процессе проектирования в `stl/collections/list.shard`.)*
+### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
+- **Массивы (`stl/collections/array.shard`):**
+  - `interface RawArray<T>`: `length() -> int`, `get(int index) -> T`, `mut fun set(int index, T value) -> void`
+  - `library interface RawArrays`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
+- **Базовые интерфейсы (`stl/collections/collections.shard`):**
+  - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size() -> int`, `isEmpty() -> bool`)
+  - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`)
+  - `Indexed<T, K>` (`get(K index) -> T`, `getOrNull(K index) -> T?`)
+  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>` (см. [standard-capabilities.md](file:///c:/Code/Personal/Shard/docs/standard-capabilities.md))
+- **Списки (`stl/collections/list.shard`):**
+  - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`)
+  - Реализация `Array<T>:List<T>` и `library Lists` (`empty<T>() -> mut List<T>`)
 
 ### Строки (`stl/string/string.shard`)
 - **`library String`** (статические методы):

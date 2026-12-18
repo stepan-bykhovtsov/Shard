@@ -1,0 +1,141 @@
+﻿interface Set<T> : Collection<T> {
+    mut fun add(T item) -> bool
+    mut fun remove(T item) -> bool
+    mut fun clear() -> void
+}
+
+// _states: 0 = empty, 1 = occupied, 2 = tombstone
+HashSet<T>:Set<T> uses Hash<T>, Eq<T> {
+    var _size = 0
+    var _used = 0
+    mut var RawArray<T?> _keys = RawArrays::alloc<T>(8)
+    mut var RawArray<int> _states = RawArrays::filled<int>(8, 0)
+
+    fun size() -> int = _size
+    fun isEmpty() -> bool = _size == 0
+
+    fun bucketIndex(T item, int cap) -> int {
+        var idx = Hash<T>.hash(item) % cap
+        if (idx < 0) idx += cap
+        return idx
+    }
+
+    fun findSlot(T item) -> int {
+        val cap = _keys.length()
+        var idx = bucketIndex(item, cap)
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) return -1
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (existing == item) return idx
+            }
+            idx = (idx + 1) % cap
+        }
+        return -1
+    }
+
+    mut fun rehash(int newCap) {
+        val oldCap = _keys.length()
+        val oldKeys = _keys
+        val oldStates = _states
+
+        _keys = RawArrays::alloc<T>(newCap)
+        _states = RawArrays::filled<int>(newCap, 0)
+        _size = 0
+        _used = 0
+
+        for (var int i = 0; i < oldCap; i++) {
+            if (oldStates.get(i) == 1) {
+                val item = oldKeys.get(i) ?: panic("Unreachable state")
+                add(item)
+            }
+        }
+    }
+
+    fun contains(T item) with Eq<T> -> bool {
+        return findSlot(item) != -1
+    }
+
+    mut fun add(T item) -> bool {
+        val cap = _keys.length()
+        if ((_used + 1) * 4 >= cap * 3) {
+            val nextCap = if (_size * 2 >= cap) cap * 2 else cap
+            rehash(nextCap)
+        }
+
+        val currentCap = _keys.length()
+        var idx = bucketIndex(item, currentCap)
+        var firstTombstone = -1
+
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) {
+                val target = if (firstTombstone != -1) firstTombstone else idx
+                if (_states.get(target) == 0) _used++
+                _keys.set(target, item)
+                _states.set(target, 1)
+                _size++
+                return true
+            }
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (existing == item) return false
+            } else if (firstTombstone == -1) {
+                firstTombstone = idx
+            }
+            idx = (idx + 1) % currentCap
+        }
+        return false
+    }
+
+    mut fun remove(T item) -> bool {
+        val idx = findSlot(item)
+        if (idx == -1) return false
+        _keys.set(idx, null)
+        _states.set(idx, 2)
+        _size--
+        return true
+    }
+
+    mut fun clear() {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            _keys.set(i, null)
+            _states.set(i, 0)
+        }
+        _size = 0
+        _used = 0
+    }
+
+    fun iterator() -> mut Iterator<T> = Iterator<T> {
+        var int cursor = 0
+        val cap = _keys.length()
+
+        mut fun advance() {
+            while (cursor < cap && _states.get(cursor) != 1) {
+                cursor++
+            }
+        }
+
+        fun hasNext() -> bool {
+            var scan = cursor
+            while (scan < cap && _states.get(scan) != 1) {
+                scan++
+            }
+            return scan < cap
+        }
+
+        mut fun next() -> T {
+            advance()
+            if (cursor >= cap) panic("Iterator out of bounds!")
+            val value = _keys.get(cursor) ?: panic("Unreachable state")
+            cursor++
+            return value
+        }
+    }
+}
+
+library Sets {
+    fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = HashSet<T>:Set<T>()
+}

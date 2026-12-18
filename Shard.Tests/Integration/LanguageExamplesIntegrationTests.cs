@@ -968,20 +968,21 @@ public sealed class LanguageExamplesIntegrationTests
                 fun mul(int a, int b) -> int
             }
 
-            library BaseMath:MathOps {
+            library Base:MathOps {
                 fun add(int a, int b) -> int = a + b
                 fun mul(int a, int b) -> int = a * b
             }
 
-            library FastMath:MathOps {
-                by BaseMath
+            library Fast:MathOps {
+                by Base:MathOps
                 fun mul(int a, int b) -> int = a * b + 1
             }
 
             library Reporter {
                 fun logSum(int a, int b) with ConsoleOutput -> void {
-                    val s = FastMath::add(a, b)
-                    ConsoleOutput.writeLine("sum={s},mul={FastMath::mul(a, b)}")
+                    val s = Fast:MathOps::add(a, b)
+                    select Fast:MathOps
+                    ConsoleOutput.writeLine("sum={s},mul={MathOps::mul(a, b)}")
                 }
             }
 
@@ -1052,7 +1053,7 @@ public sealed class LanguageExamplesIntegrationTests
                 fun emit(string msg) with ConsoleOutput -> void
             }
 
-            library ConsoleEmit:EmitLib {
+            library Console:EmitLib {
                 fun emit(string msg) with ConsoleOutput out -> void {
                     out.writeLine(msg)
                 }
@@ -1083,7 +1084,7 @@ public sealed class LanguageExamplesIntegrationTests
                 }
                 val direct = Holder<int>:Box<int>(7).read()
                 val explicitId = identity<int>(42)
-                ConsoleEmit::emit("{cfg.name}:{cfg.retries}:{c}:{letters}:{CounterLib::addBase(5)}:{direct}:{explicitId}")
+                Console:EmitLib::emit("{cfg.name}:{cfg.retries}:{c}:{letters}:{CounterLib::addBase(5)}:{direct}:{explicitId}")
             }
             """;
 

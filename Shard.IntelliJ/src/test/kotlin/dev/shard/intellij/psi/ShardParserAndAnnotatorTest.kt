@@ -382,6 +382,26 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                 fun hasNext() -> bool = index < 1
                 mut fun next() -> T = item
             }
+
+            fun unwrapAndIndex(mut List<int> list) -> int {
+                list[0] += 5
+                list[0]++
+                val v = list[0]!
+                val res = readSomething()!!
+                val picked = if (v > 0) {
+                    val shifted = v + 1
+                    shifted
+                } else if (res == 0) {
+                    10
+                } else 20
+                return picked
+            }
+
+            fun selectAndStaticAccess() -> int {
+                select Fast:MathOps
+                val a = Fast:MathOps::mul(2, 3)
+                return MathOps::mul(4, 5) + a
+            }
         """.trimIndent()
 
         val file = parseShard(code)

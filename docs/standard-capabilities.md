@@ -21,7 +21,7 @@
 
 ## 2. Политики значений / Ambient capabilities (спецификация к реализации)
 
-> **Статус:** реализовано в `Shard.Compiler` (ключи `TypeRef` с type-аргументами в `CapabilityContainer`, ambient-инициализация, `revoke Eq<T>`, понижение `==`/`!=` и `===`/`!==`, `ShardOption<T>` для generic `T?`).
+> **Статус:** реализовано в `Shard.Compiler` (ключи `TypeRef` с type-аргументами в `CapabilityContainer`, ambient-инициализация, `revoke Eq<T>`, понижение `==`/`!=` и `===`/`!==`, `ShardOption<T>` для generic `T?`, адаптеры `Eq<T?>` поверх `Eq<T>`).
 
 ### Принцип работы
 1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), а также структурный `Eq<T>` / `Hash<T>` для `data` и `error`.
@@ -41,7 +41,7 @@ interface Hash<T> {
 }
 
 interface Ord<T> {
-    fun compare(T a, T b) -> int
+    fun compare(T? a, T? b) -> int
 }
 
 interface Display<T> {
@@ -53,7 +53,7 @@ interface Display<T> {
 - **`a == b`** (когда ни один из операндов не является литералом `null`):
   - Ищет в текущем контексте capability `Eq<T>` и транслируется в `Eq<T>.eq(a, b)`.
   - **`a != b`** транслируется в `!Eq<T>.eq(a, b)`.
-  - Для `T? == T?`: проверяет `null` по правилам nullable, а при двух не-`null` значениях вызывает `Eq<T>.eq(a, b)`.
+  - Для `T? == T?` и `Eq<T?>` (например, в `List<int?>.contains(...)`): при отсутствии явного `use Eq<T?>` автоматически используется активный `Eq<T>`, проверяя `null` по правилам nullable и вызывая `Eq<T>.eq(a, b)` для не-`null` значений.
   - Для `interface` / `Impl`: встроенного `Eq` нет — `Console == otherConsole` без явного `use Eq<Console>` (или `with Eq<Console>`) запрещён.
   - Для `data` и `error`: дефолтный `Eq<T>` синтезируется компилятором структурно по полям.
 - **`a === b` и `a !== b`** (ссылочная идентичность):
@@ -66,5 +66,5 @@ interface Display<T> {
   - `List<T>.sort() with Ord<T> -> void`
   - Позволяет создавать `List<T>` для *любых* типов (включая `interface` и функции без `Eq`) и подменять `Eq<T>`/`Ord<T>` в локальном блоке вызова.
 - **Хеш-структуры (`uses` на реализации):**
-  - `HashSet<T>:Set<T> uses Eq<T>, Hash<T>` и `HashMap<K, V>:Map<K, V> uses Eq<K>, Hash<K>`
+  - `Hash<T>:Set<T> uses Eq<T>, Hash<T>` и `Hash<K, V>:Map<K, V> uses Eq<K>, Hash<K>`
   - Фиксируют `Eq<K>` и `Hash<K>` при создании экземпляра, чтобы инвариант хеширования не нарушился между `put` и `get`. (`Eq<T>`, `Hash<T>`, `Ord<T>` и `Display<T>` объявлены как независимые атомарные интерфейсы, поэтому `Hash<T>` и `Ord<T>` можно использовать одновременно без конфликта в `CapabilityContainer`.)

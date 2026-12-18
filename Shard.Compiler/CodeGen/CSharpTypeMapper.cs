@@ -67,6 +67,9 @@ public sealed class CSharpTypeMapper : ITypeMapper
     public string GetImplClassName(string implName, string interfaceName) =>
         $"__Impl_{implName}_{interfaceName}";
 
+    public string GetLibraryClassName(LibraryDecl lib) =>
+        lib.InterfaceType is not null ? $"__Lib_{lib.Name}_{lib.InterfaceType.Name}" : EscapeIdentifier(lib.Name);
+
     public string MapTypeName(string typeName, ISymbolTable symbols)
     {
         if (symbols.Implementations.TryGetValue(typeName, out var impl))

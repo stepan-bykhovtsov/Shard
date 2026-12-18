@@ -32,6 +32,13 @@ public sealed class EmitterScope(EmitterScope? parent = null)
         parent is not null ? new(parent.Methods) : new();
     public List<EmittedCapabilityEntry> Capabilities { get; } =
         parent is not null ? new(parent.Capabilities) : new();
+    private readonly Dictionary<string, string> _selectedLibraries = new();
+
+    public void SelectLibrary(string interfaceName, string libraryKey) =>
+        _selectedLibraries[interfaceName] = libraryKey;
+
+    public string? LookupSelectedLibrary(string interfaceName) =>
+        _selectedLibraries.GetValueOrDefault(interfaceName) ?? parent?.LookupSelectedLibrary(interfaceName);
 
     public LocalBinding? LookupLocal(string name) =>
         Locals.TryGetValue(name, out var binding) ? binding : parent?.LookupLocal(name);

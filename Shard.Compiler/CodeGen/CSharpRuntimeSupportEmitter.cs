@@ -11,6 +11,9 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
     {
         EmitErrorAndPanicSupport(output);
 
+        if (symbols.Interfaces.ContainsKey("Eq"))
+            EmitNullableEqAdapters(output);
+
         if (symbols.Interfaces.ContainsKey("Console"))
             EmitConsoleShim(output);
 
@@ -42,7 +45,7 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                               }
 
                               public static ShardOption<T> None => default;
-                              public static ShardOption<T> Some(T value) => value is null ? default : new(true, value);
+                              public static ShardOption<T> Some(T value) => new(true, value);
                               public static implicit operator ShardOption<T>(T value) => Some(value);
                           }
 
@@ -103,6 +106,32 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
                               public static bool __EqNullableOption<T>(ShardOption<T> a, ShardOption<T> b, global::System.Func<T, T, bool> eq) =>
                                   (!a.HasValue && !b.HasValue) || (a.HasValue && b.HasValue && eq(a.Value, b.Value));
+
+                              public static T __UnwrapNotNullVal<T>(T? value) where T : struct =>
+                                  value ?? throw new ShardPanicException("unexpected null");
+
+                              public static T __UnwrapNotNullRef<T>(T? value) where T : class =>
+                                  value ?? throw new ShardPanicException("unexpected null");
+
+                              public static T __UnwrapNotNullOption<T>(ShardOption<T> opt) =>
+                                  opt.HasValue ? opt.Value : throw new ShardPanicException("unexpected null");
+
+                              public static T __UnwrapOk<T, E>(ShardResult<T, E> result) =>
+                                  result.IsOk ? result.Value : throw new ShardPanicException("unexpected error");
+                          }
+
+                          """);
+
+    private static void EmitNullableEqAdapters(StringBuilder output) =>
+        output.AppendLine("""
+                          internal sealed class __NullableEqVal<T>(Eq<T> inner) : Eq<T?> where T : struct
+                          {
+                              public bool eq(T? a, T? b) => __ShardRuntime.__EqNullableVal(a, b, inner.eq);
+                          }
+
+                          internal sealed class __NullableEqRef<T>(Eq<T> inner) : Eq<T?> where T : class
+                          {
+                              public bool eq(T? a, T? b) => __ShardRuntime.__EqNullableRef(a, b, inner.eq);
                           }
 
                           """);

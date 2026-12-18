@@ -1,0 +1,248 @@
+﻿data MapEntry<K, V> {
+    K key
+    V value
+}
+
+interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K> {
+    fun containsKey(K key) -> bool
+    fun containsValue(V value) with Eq<V> -> bool
+    mut fun set(K key, V value) -> void
+    mut fun put(K key, V value) -> V?
+    mut fun remove(K key) -> V?
+    mut fun clear() -> void
+    fun keys() -> Iterable<K>
+    fun values() -> Iterable<V>
+}
+
+// _states: 0 = empty, 1 = occupied, 2 = tombstone
+HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
+    var _size = 0
+    var _used = 0
+    mut var RawArray<K?> _keys = RawArrays::alloc<K>(8)
+    mut var RawArray<V?> _values = RawArrays::alloc<V>(8)
+    mut var RawArray<int> _states = RawArrays::filled<int>(8, 0)
+
+    fun size() -> int = _size
+    fun isEmpty() -> bool = _size == 0
+
+    fun bucketIndex(K key, int cap) -> int {
+        var idx = Hash<K>.hash(key) % cap
+        if (idx < 0) idx += cap
+        return idx
+    }
+
+    fun findSlot(K key) -> int {
+        val cap = _keys.length()
+        var idx = bucketIndex(key, cap)
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) return -1
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (Eq<K>.eq(existing, key)) return idx
+            }
+            idx = (idx + 1) % cap
+        }
+        return -1
+    }
+
+    mut fun rehash(int newCap) {
+        val oldCap = _keys.length()
+        val oldKeys = _keys
+        val oldValues = _values
+        val oldStates = _states
+
+        _keys = RawArrays::alloc<K>(newCap)
+        _values = RawArrays::alloc<V>(newCap)
+        _states = RawArrays::filled<int>(newCap, 0)
+        _size = 0
+        _used = 0
+
+        for (var int i = 0; i < oldCap; i++) {
+            if (oldStates.get(i) == 1) {
+                val k = oldKeys.get(i) ?: panic("Unreachable state")
+                val v = oldValues.get(i) ?: panic("Unreachable state")
+                put(k, v)
+            }
+        }
+    }
+
+    fun get(K key) -> V {
+        val idx = findSlot(key)
+        if (idx == -1) panic("Key not found in map!")
+        return _values.get(idx) ?: panic("Unreachable state")
+    }
+
+    fun getOrNull(K key) -> V? {
+        val idx = findSlot(key)
+        if (idx == -1) return null
+        return _values.get(idx)
+    }
+
+    fun containsKey(K key) -> bool {
+        return findSlot(key) != -1
+    }
+
+    fun containsValue(V value) with Eq<V> -> bool {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            if (_states.get(i) == 1) {
+                val existing = _values.get(i) ?: panic("Unreachable state")
+                if (Eq<V>.eq(existing, value)) return true
+            }
+        }
+        return false
+    }
+
+    mut fun set(K key, V value) {
+        put(key, value)
+    }
+
+    mut fun put(K key, V value) -> V? {
+        val cap = _keys.length()
+        if ((_used + 1) * 4 >= cap * 3) {
+            var int nextCap = cap
+            if (_size * 2 >= cap) {
+                nextCap = cap * 2
+            }
+            rehash(nextCap)
+        }
+
+        val currentCap = _keys.length()
+        var idx = bucketIndex(key, currentCap)
+        var firstTombstone = -1
+
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) {
+                var target = idx
+                if (firstTombstone != -1) {
+                    target = firstTombstone
+                }
+                if (_states.get(target) == 0) {
+                    _used++
+                }
+                _keys.set(target, key)
+                _values.set(target, value)
+                _states.set(target, 1)
+                _size++
+                return null
+            }
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (Eq<K>.eq(existing, key)) {
+                    val prev = _values.get(idx)
+                    _values.set(idx, value)
+                    return prev
+                }
+            } else if (firstTombstone == -1) {
+                firstTombstone = idx
+            }
+            idx = (idx + 1) % currentCap
+        }
+        return null
+    }
+
+    mut fun remove(K key) -> V? {
+        val idx = findSlot(key)
+        if (idx == -1) return null
+        val prev = _values.get(idx)
+        _keys.set(idx, null)
+        _values.set(idx, null)
+        _states.set(idx, 2)
+        _size--
+        return prev
+    }
+
+    mut fun clear() {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            _keys.set(i, null)
+            _values.set(i, null)
+            _states.set(i, 0)
+        }
+        _size = 0
+        _used = 0
+    }
+
+    fun iterator() -> mut Iterator<MapEntry<K, V>> = Iterator<MapEntry<K, V>> {
+        var int cursor = 0
+
+        fun hasNext() -> bool {
+            val cap = _keys.length()
+            var scan = cursor
+            while (scan < cap && _states.get(scan) != 1) {
+                scan++
+            }
+            return scan < cap
+        }
+
+        mut fun next() -> MapEntry<K, V> {
+            val cap = _keys.length()
+            while (cursor < cap && _states.get(cursor) != 1) {
+                cursor++
+            }
+            if (cursor >= cap) panic("Iterator out of bounds!")
+            val k = _keys.get(cursor) ?: panic("Unreachable state")
+            val v = _values.get(cursor) ?: panic("Unreachable state")
+            cursor++
+            return MapEntry<K, V>::{ key = k, value = v }
+        }
+    }
+
+    fun keys() -> Iterable<K> = Iterable<K> {
+        fun iterator() -> mut Iterator<K> = Iterator<K> {
+            var int cursor = 0
+
+            fun hasNext() -> bool {
+                val cap = _keys.length()
+                var scan = cursor
+                while (scan < cap && _states.get(scan) != 1) {
+                    scan++
+                }
+                return scan < cap
+            }
+
+            mut fun next() -> K {
+                val cap = _keys.length()
+                while (cursor < cap && _states.get(cursor) != 1) {
+                    cursor++
+                }
+                if (cursor >= cap) panic("Iterator out of bounds!")
+                val k = _keys.get(cursor) ?: panic("Unreachable state")
+                cursor++
+                return k
+            }
+        }
+    }
+
+    fun values() -> Iterable<V> = Iterable<V> {
+        fun iterator() -> mut Iterator<V> = Iterator<V> {
+            var int cursor = 0
+
+            fun hasNext() -> bool {
+                val cap = _keys.length()
+                var scan = cursor
+                while (scan < cap && _states.get(scan) != 1) {
+                    scan++
+                }
+                return scan < cap
+            }
+
+            mut fun next() -> V {
+                val cap = _keys.length()
+                while (cursor < cap && _states.get(cursor) != 1) {
+                    cursor++
+                }
+                if (cursor >= cap) panic("Iterator out of bounds!")
+                val v = _values.get(cursor) ?: panic("Unreachable state")
+                cursor++
+                return v
+            }
+        }
+    }
+}
+
+library Maps {
+    fun empty<K, V>() with Hash<K>, Eq<K> -> mut Map<K, V> = HashMap<K, V>:Map<K, V>()
+}

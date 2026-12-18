@@ -33,6 +33,7 @@ object ShardTokenTypes {
     @JvmField val KW_WITH = ShardTokenType("KW_WITH")
     @JvmField val KW_USE = ShardTokenType("KW_USE")
     @JvmField val KW_REVOKE = ShardTokenType("KW_REVOKE")
+    @JvmField val KW_SELECT = ShardTokenType("KW_SELECT")
     @JvmField val KW_BY = ShardTokenType("KW_BY")
     @JvmField val KW_VAL = ShardTokenType("KW_VAL")
     @JvmField val KW_VAR = ShardTokenType("KW_VAR")
@@ -90,6 +91,7 @@ object ShardTokenTypes {
     @JvmField val SLASH = ShardTokenType("SLASH")
     @JvmField val PERCENT = ShardTokenType("PERCENT")
     @JvmField val BANG = ShardTokenType("BANG")
+    @JvmField val BANG_BANG = ShardTokenType("BANG_BANG")
     @JvmField val AND_AND = ShardTokenType("AND_AND")
     @JvmField val OR_OR = ShardTokenType("OR_OR")
 
@@ -103,6 +105,7 @@ object ShardTokenTypes {
         "with" to KW_WITH,
         "use" to KW_USE,
         "revoke" to KW_REVOKE,
+        "select" to KW_SELECT,
         "by" to KW_BY,
         "val" to KW_VAL,
         "var" to KW_VAR,
@@ -146,6 +149,7 @@ object ShardTokenTypes {
         "!==" to BANG_EQUALS_EQUALS,
         "==" to EQUALS_EQUALS,
         "!=" to BANG_EQUALS,
+        "!!" to BANG_BANG,
         "<=" to LESS_EQUALS,
         ">=" to GREATER_EQUALS,
         "&&" to AND_AND,

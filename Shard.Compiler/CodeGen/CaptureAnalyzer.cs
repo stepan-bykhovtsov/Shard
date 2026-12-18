@@ -241,7 +241,8 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
                 CollectExprIds(ma.Target, ids, excluded, symbols);
                 break;
             case StaticAccessExpr sa:
-                CollectExprIds(sa.Target, ids, excluded, symbols);
+                if (sa.Target is not IdentifierExpr and not ImplRefExpr)
+                    CollectExprIds(sa.Target, ids, excluded, symbols);
                 break;
             case IndexExpr idx:
                 CollectExprIds(idx.Target, ids, excluded, symbols);
@@ -328,6 +329,11 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
             case AnonImplExpr anon:
                 foreach (var member in anon.Members)
                     CollectMemberIds(member, ids, excluded, symbols);
+                break;
+            case IfExpr ifExpr:
+                CollectExprIds(ifExpr.Condition, ids, excluded, symbols);
+                CollectExprIds(ifExpr.ThenBranch, ids, excluded, symbols);
+                CollectExprIds(ifExpr.ElseBranch, ids, excluded, symbols);
                 break;
         }
     }

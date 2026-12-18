@@ -112,4 +112,91 @@ internal static class GenericTypeSubstitution
             }
         }
     }
+
+    public static Dictionary<string, ShardType>? BuildMemberTypeMap(
+        ShardType? targetType,
+        ISymbolTable symbols,
+        string? declaringMethodName = null)
+    {
+        ShardType.NamedType? startNamed = null;
+        Dictionary<string, ShardType>? fallbackMap = null;
+
+        if (targetType is ShardType.NamedType named)
+        {
+            if (named.TypeArgs is { Count: > 0 } dataArgs
+                && symbols.DataTypes.TryGetValue(named.Name, out var dataDecl)
+                && dataDecl.TypeParams is { Count: > 0 } dataParams)
+            {
+                return BuildTypeMap(dataParams, dataArgs);
+            }
+
+            startNamed = named;
+        }
+        else if (targetType is ShardType.ImplType { ImplName: var implName, InterfaceName: var implIfaceName, TypeArgs: var implArgs }
+            && symbols.Implementations.TryGetValue(SymbolTable.ImplKey(implName, implIfaceName), out var implDecl))
+        {
+            Dictionary<string, ShardType>? implMap = null;
+            if (implDecl.TypeParams is { Count: > 0 } implParams && implArgs is { Count: > 0 })
+                implMap = BuildTypeMap(implParams, implArgs);
+
+            if (declaringMethodName is not null
+                && implDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName))
+            {
+                return implMap;
+            }
+
+            fallbackMap = implMap;
+            var ifaceType = ShardType.FromTypeRef(implDecl.InterfaceType, symbols);
+            if (implMap is not null)
+                ifaceType = Substitute(ifaceType, implMap);
+            startNamed = ifaceType as ShardType.NamedType;
+        }
+
+        if (startNamed is null)
+            return fallbackMap;
+
+        var queue = new Queue<ShardType.NamedType>();
+        var visited = new HashSet<string>();
+        queue.Enqueue(startNamed);
+        Dictionary<string, ShardType>? merged = fallbackMap is not null ? new(fallbackMap) : null;
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            if (!visited.Add(current.Name) || !symbols.Interfaces.TryGetValue(current.Name, out var ifaceDecl))
+                continue;
+
+            Dictionary<string, ShardType>? localMap = null;
+            if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca)
+            {
+                localMap = BuildTypeMap(tp, ca);
+                if (declaringMethodName is not null
+                    && ifaceDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName))
+                {
+                    return localMap;
+                }
+
+                merged ??= new();
+                foreach (var (k, v) in localMap)
+                    merged.TryAdd(k, v);
+            }
+            else if (declaringMethodName is not null
+                && ifaceDecl.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == declaringMethodName))
+            {
+                return null;
+            }
+
+            foreach (var baseRef in ifaceDecl.BaseInterfaces)
+            {
+                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
+                {
+                    if (localMap is not null)
+                        baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
+                    queue.Enqueue(baseNamed);
+                }
+            }
+        }
+
+        return merged;
+    }
 }

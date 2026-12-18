@@ -43,7 +43,7 @@ public sealed class StatementParser : IStatementParser
             TokenKind.KwWhile => ParseWhileStmt(tokens),
             TokenKind.KwFor => ParseForStmt(tokens),
             TokenKind.KwUse => ParseUseStmt(tokens),
-            TokenKind.Ellipsis or TokenKind.KwRevoke or TokenKind.KwReturn or TokenKind.KwBreak or TokenKind.KwContinue
+            TokenKind.Ellipsis or TokenKind.KwRevoke or TokenKind.KwSelect or TokenKind.KwReturn or TokenKind.KwBreak or TokenKind.KwContinue
                 => ParseTerminatedDirectiveOrJump(tokens),
             _ => ParseTerminatedSimpleStatement(tokens)
         };
@@ -92,6 +92,7 @@ public sealed class StatementParser : IStatementParser
         {
             TokenKind.Ellipsis => new PlaceholderStmt(),
             TokenKind.KwRevoke => ParseRevokeStmt(tokens),
+            TokenKind.KwSelect => ParseSelectStmt(tokens),
             TokenKind.KwReturn => new ReturnStmt(tokens.IsStatementTerminator() ? null : _exprParser.ParseExpression(tokens, this)),
             TokenKind.KwBreak => new BreakStmt(),
             TokenKind.KwContinue => new ContinueStmt(),
@@ -153,6 +154,9 @@ public sealed class StatementParser : IStatementParser
         var targetType = _typeParser.ParsePrimaryTypeRef(tokens);
         return new RevokeStmt(targetType.Name, targetType);
     }
+
+    private SelectStmt ParseSelectStmt(ITokenStream tokens) =>
+        new(_exprParser.ParseExpression(tokens, this, allowTrailingLambda: false));
 
     private UseStmt ParseUseStmt(ITokenStream tokens)
     {
@@ -239,6 +243,13 @@ public sealed class StatementParser : IStatementParser
 
     private Stmt ParseForInOrRangeStmt(ITokenStream tokens)
     {
+        if (tokens.Check(TokenKind.KwVal)
+            && tokens.Peek(1).Kind == TokenKind.Identifier
+            && tokens.Peek(2).Kind == TokenKind.KwIn)
+        {
+            tokens.Advance();
+        }
+
         string varName = tokens.Consume(TokenKind.Identifier, "Expected loop variable name").Lexeme;
         if (tokens.Match(TokenKind.KwIn))
         {

@@ -349,4 +349,126 @@ public sealed class StatementAndDeclarationParserTests
         var call = Assert.IsType<CallExpr>(Assert.IsType<ExprStmt>(lambdaStmts[0]).Expression);
         Assert.IsType<LambdaExpr>(Assert.Single(call.Arguments));
     }
+
+    [Fact]
+    public void Parses_PostfixBang_BangBang_And_CompoundIndexOps()
+    {
+        const string source = """
+            fun demo(mut List<int> list) -> int {
+                val a = list[0]!
+                val b = open()!!
+                list[0] = 1
+                list[0] += 2
+                list[0]++
+                return a + b
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        var aDecl = Assert.IsType<VarDeclStmt>(stmts[0]);
+        var bang = Assert.IsType<PostfixUnaryExpr>(aDecl.Initializer);
+        Assert.Equal("!", bang.Operator);
+        Assert.IsType<IndexExpr>(bang.Operand);
+
+        var bDecl = Assert.IsType<VarDeclStmt>(stmts[1]);
+        var bangBang = Assert.IsType<PostfixUnaryExpr>(bDecl.Initializer);
+        Assert.Equal("!!", bangBang.Operator);
+
+        var setAssign = Assert.IsType<AssignStmt>(stmts[2]);
+        Assert.Equal("=", setAssign.Operator);
+        Assert.IsType<IndexExpr>(setAssign.Target);
+
+        var addAssign = Assert.IsType<AssignStmt>(stmts[3]);
+        Assert.Equal("+=", addAssign.Operator);
+        Assert.IsType<IndexExpr>(addAssign.Target);
+
+        var postInc = Assert.IsType<PostfixUnaryExpr>(Assert.IsType<ExprStmt>(stmts[4]).Expression);
+        Assert.Equal("++", postInc.Operator);
+        Assert.IsType<IndexExpr>(postInc.Operand);
+    }
+
+    [Fact]
+    public void Parses_IfExpr_WithExpressions_Blocks_And_ChainedElseIf()
+    {
+        const string source = """
+            fun pick(int x) -> int {
+                val a = if (x > 0) 10 else 20
+                val b = if (x < 0) {
+                    val t = x * 2
+                    t
+                } else if (x == 0) 0 else 1
+                return if (a > b) a else b
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        var aDecl = Assert.IsType<VarDeclStmt>(stmts[0]);
+        Assert.IsType<IfExpr>(aDecl.Initializer);
+
+        var bDecl = Assert.IsType<VarDeclStmt>(stmts[1]);
+        var outerIf = Assert.IsType<IfExpr>(bDecl.Initializer);
+        Assert.IsType<BlockExpr>(outerIf.ThenBranch);
+        Assert.IsType<IfExpr>(outerIf.ElseBranch);
+
+        var retStmt = Assert.IsType<ReturnStmt>(stmts[2]);
+        Assert.IsType<IfExpr>(retStmt.Value);
+    }
+
+    [Fact]
+    public void Parses_ForIn_WithAndWithoutVal()
+    {
+        const string source = """
+            fun walk(List<int> items) -> int {
+                var sum = 0
+                for (x in items) sum += x
+                for (val y in items) {
+                    sum += y
+                }
+                return sum
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        var first = Assert.IsType<ForInStmt>(stmts[1]);
+        Assert.Equal("x", first.VarName);
+
+        var second = Assert.IsType<ForInStmt>(stmts[2]);
+        Assert.Equal("y", second.VarName);
+    }
+
+    [Fact]
+    public void Parses_SelectStmt_And_LibInterfaceStaticAccess()
+    {
+        const string source = """
+            fun demo() -> int {
+                select Fast:Math
+                val a = Fast:Math::max(1, 2)
+                val b = Math::max(3, 4)
+                return a + b
+            }
+            """;
+
+        var unit = ParseUnit(source);
+        var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
+        var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
+
+        var selectStmt = Assert.IsType<SelectStmt>(stmts[0]);
+        var target = Assert.IsType<ImplRefExpr>(selectStmt.Target);
+        Assert.Equal("Fast", target.ImplName);
+        Assert.Equal("Math", target.InterfaceType.Name);
+
+        var declA = Assert.IsType<VarDeclStmt>(stmts[1]);
+        var callA = Assert.IsType<CallExpr>(declA.Initializer);
+        var staticA = Assert.IsType<StaticAccessExpr>(callA.Callee);
+        Assert.IsType<ImplRefExpr>(staticA.Target);
+    }
 }

@@ -4,11 +4,11 @@
 
 Seeded:Random(int seed) {
     var int state = seed
-
+    
     mut fun nextRaw() -> int {
-        if (state <= 0) {
-            state = (state % 2147483646) + 2147483646
-            if (state <= 0) state = 1
+        if (state <= 0 || state >= 2147483647) {
+            state = state % 2147483647
+            if (state <= 0) state += 2147483646
         }
         val hi = state / 44488
         val lo = state % 44488

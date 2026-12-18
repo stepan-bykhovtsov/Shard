@@ -56,7 +56,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                 break;
 
             case LibraryDecl lib:
-                AnalyzeLibraryDecl(lib, diagnostics.ForContext($"{fileName} -> library {lib.Name}"));
+                AnalyzeLibraryDecl(lib, diagnostics.ForContext($"{fileName} -> library {SymbolTable.LibraryKey(lib)}"));
                 break;
 
             case DataDecl data:
@@ -86,15 +86,18 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
 
     private void AnalyzeLibraryDecl(LibraryDecl lib, IDiagnosticSink diagnostics)
     {
+        string libDisplayName = SymbolTable.LibraryKey(lib);
         if (lib.InterfaceType is { } ifaceType)
         {
             if (!_symbols.Interfaces.TryGetValue(ifaceType.Name, out var ifaceDecl))
                 diagnostics.Error($"Unknown library interface '{ifaceType.Name}'.");
             else if (!ifaceDecl.IsLibrary)
-                diagnostics.Error($"Library '{lib.Name}' cannot implement non-library interface '{ifaceType.Name}'.");
+                diagnostics.Error($"Library '{libDisplayName}' cannot implement non-library interface '{ifaceType.Name}'.");
         }
 
-        var libScope = new SemanticScope(new CapabilityContainer());
+        var libCaps = new CapabilityContainer();
+        AmbientCapabilities.SeedDefaults(libCaps, _symbols);
+        var libScope = new SemanticScope(libCaps);
         var implementedMethods = new HashSet<string>();
         bool delegatesAll = false;
 
@@ -104,36 +107,64 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
             {
                 case MemberFieldDecl mf:
                     if (mf.Field.IsInner)
-                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mf.Field.Name}' in library '{lib.Name}'.");
+                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mf.Field.Name}' in library '{libDisplayName}'.");
+                    if (mf.Field.IsVar)
+                        diagnostics.Error($"Mutable 'var' field '{mf.Field.Name}' is not allowed in library '{libDisplayName}'.");
+                    if (mf.Field.Type.IsMutable)
+                        diagnostics.Error($"Mutable modifier 'mut' is not allowed on field '{mf.Field.Name}' in library '{libDisplayName}'.");
                     TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics);
                     var libFieldType = ShardType.FromTypeRef(mf.Field.Type, _symbols);
                     if (mf.Field.Initializer is not null)
                     {
                         var initType = _expressions.AnalyzeExprWithExpected(mf.Field.Initializer, libFieldType, libScope, diagnostics);
                         if (!TypeCompatibility.IsAssignable(initType, libFieldType, _symbols))
-                            diagnostics.Error($"Cannot initialize field '{mf.Field.Name}' in library '{lib.Name}' with value of type '{initType.DisplayName}'.");
+                            diagnostics.Error($"Cannot initialize field '{mf.Field.Name}' in library '{libDisplayName}' with value of type '{initType.DisplayName}'.");
                     }
-                    libScope.SetLocal(mf.Field.Name, libFieldType, isVar: mf.Field.IsVar);
+                    libScope.SetLocal(mf.Field.Name, libFieldType, isVar: false);
                     break;
 
                 case MemberVarDecl mv:
                     if (mv.VarDecl.IsInner)
-                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mv.VarDecl.Name}' in library '{lib.Name}'.");
-                    _statements.AnalyzeStatement(mv.VarDecl, libScope, diagnostics);
+                        diagnostics.Error($"Modifier 'inner' is not allowed on field '{mv.VarDecl.Name}' in library '{libDisplayName}'.");
+                    if (mv.VarDecl.IsVar)
+                        diagnostics.Error($"Mutable 'var' member '{mv.VarDecl.Name}' is not allowed in library '{libDisplayName}'.");
+                    if (mv.VarDecl.IsMutable || (mv.VarDecl.ExplicitType?.IsMutable ?? false))
+                        diagnostics.Error($"Mutable modifier 'mut' is not allowed on member '{mv.VarDecl.Name}' in library '{libDisplayName}'.");
+                    var safeDecl = mv.VarDecl with { IsVar = false, IsMutable = false };
+                    _statements.AnalyzeStatement(safeDecl, libScope, diagnostics);
+                    if (libScope.LookupDeclaredShardType(mv.VarDecl.Name) is { IsMutableType: true } inferredLibType)
+                        diagnostics.Error($"Mutable member type '{inferredLibType.DisplayName}' for '{mv.VarDecl.Name}' is not allowed in library '{libDisplayName}'.");
                     break;
 
                 case MemberMethodDecl mm:
+                    if (mm.Method.IsMutable)
+                        diagnostics.Error($"Mutable method 'mut fun {mm.Method.Name}' is not allowed in library '{libDisplayName}'.");
                     implementedMethods.Add(mm.Method.Name);
                     libScope.Methods[mm.Method.Name] = mm.Method;
                     break;
 
                 case DelegateAllDecl da:
                     if (lib.InterfaceType is null)
-                        diagnostics.Error($"Library '{lib.Name}' cannot use 'by' delegation without implementing a 'library interface'.");
-                    else if (da.Target is not IdentifierExpr targetId || !_symbols.Libraries.ContainsKey(targetId.Name))
-                        diagnostics.Error($"Library delegation 'by' in '{lib.Name}' requires a valid library name.");
+                    {
+                        diagnostics.Error($"Library '{libDisplayName}' cannot use 'by' delegation without implementing a 'library interface'.");
+                    }
+                    else if (da.Target is not ImplRefExpr targetRef
+                        || _symbols.FindLibrary(targetRef.ImplName, targetRef.InterfaceType.Name) is not { } targetLib)
+                    {
+                        diagnostics.Error($"Library delegation 'by' in '{libDisplayName}' requires a valid '<Name>:<LibraryInterface>' library.");
+                    }
+                    else if (targetRef.InterfaceType.Name != lib.InterfaceType.Name)
+                    {
+                        diagnostics.Error($"Library delegation 'by' in '{libDisplayName}' expects a library implementing '{lib.InterfaceType.Name}', got '{targetRef.ImplName}:{targetRef.InterfaceType.Name}'.");
+                    }
+                    else if (targetLib.Name == lib.Name && targetLib.InterfaceType?.Name == lib.InterfaceType.Name)
+                    {
+                        diagnostics.Error($"Library '{libDisplayName}' cannot delegate to itself.");
+                    }
                     else
+                    {
                         delegatesAll = true;
+                    }
                     break;
             }
         }
@@ -151,7 +182,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
             foreach (var reqMethod in _symbols.GetAllInterfaceMethods(reqIface.Name))
             {
                 if (!implementedMethods.Contains(reqMethod.Name))
-                    diagnostics.Error($"Library '{lib.Name}' does not implement method '{reqMethod.Name}' of library interface '{reqIface.Name}'.");
+                    diagnostics.Error($"Library '{libDisplayName}' does not implement method '{reqMethod.Name}' of library interface '{reqIface.Name}'.");
             }
         }
     }
@@ -166,6 +197,8 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                 case MemberFieldDecl mf:
                     if (mf.Field.IsInner)
                         diagnostics.Error($"Modifier 'inner' is not allowed on field '{mf.Field.Name}' in interface '{iface.Name}'.");
+                    if (iface.IsLibrary && (mf.Field.IsVar || mf.Field.Type.IsMutable))
+                        diagnostics.Error($"Mutable members ('var'/'mut') are not allowed in library interface '{iface.Name}'.");
                     if (mf.Field.Initializer is not null)
                         diagnostics.Error($"Interface field '{mf.Field.Name}' in '{iface.Name}' cannot have an initializer.");
                     TypeCompatibility.ValidateTypeRef(mf.Field.Type, _symbols, diagnostics);
@@ -173,7 +206,12 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                 case MemberVarDecl mv:
                     if (mv.VarDecl.IsInner)
                         diagnostics.Error($"Modifier 'inner' is not allowed on field '{mv.VarDecl.Name}' in interface '{iface.Name}'.");
+                    if (iface.IsLibrary && (mv.VarDecl.IsVar || mv.VarDecl.IsMutable || (mv.VarDecl.ExplicitType?.IsMutable ?? false)))
+                        diagnostics.Error($"Mutable members ('var'/'mut') are not allowed in library interface '{iface.Name}'.");
                     diagnostics.Error($"Field '{mv.VarDecl.Name}' in interface '{iface.Name}' must have an explicit type.");
+                    break;
+                case MemberMethodDecl mm when iface.IsLibrary && mm.Method.IsMutable:
+                    diagnostics.Error($"Mutable method 'mut fun {mm.Method.Name}' is not allowed in library interface '{iface.Name}'.");
                     break;
             }
         }

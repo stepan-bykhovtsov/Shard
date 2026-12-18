@@ -12,6 +12,7 @@ public sealed class StatementAnalyzer(
         [typeof(BlockStmt)] = static (self, st, sc, d) => self.AnalyzeBlock((BlockStmt)st, sc, d),
         [typeof(UseStmt)] = static (self, st, sc, d) => self.AnalyzeUseStmt((UseStmt)st, sc, d),
         [typeof(RevokeStmt)] = static (self, st, sc, d) => self.AnalyzeRevokeStmt((RevokeStmt)st, sc, d),
+        [typeof(SelectStmt)] = static (self, st, sc, d) => self.AnalyzeSelectStmt((SelectStmt)st, sc, d),
         [typeof(VarDeclStmt)] = static (self, st, sc, d) => self.AnalyzeVarDecl((VarDeclStmt)st, sc, d),
         [typeof(AssignStmt)] = static (self, st, sc, d) => self.AnalyzeAssign((AssignStmt)st, sc, d),
         [typeof(IfStmt)] = static (self, st, sc, d) => self.AnalyzeIf((IfStmt)st, sc, d),
@@ -73,6 +74,12 @@ public sealed class StatementAnalyzer(
 
     private void AnalyzeAssign(AssignStmt assign, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        if (assign.Target is IndexExpr targetIdx)
+        {
+            AnalyzeIndexAssign(targetIdx, assign.Operator, assign.Value, scope, diagnostics);
+            return;
+        }
+
         var targetType = expressions.AnalyzeShardType(assign.Target, scope, diagnostics);
         var valueType = assign.Operator == "=" && targetType is not ShardType.UnknownType
             ? expressions.AnalyzeShardTypeWithExpected(assign.Value, targetType, scope, diagnostics)
@@ -94,6 +101,91 @@ public sealed class StatementAnalyzer(
 
         if (targetType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(valueType, targetType, symbols))
             diagnostics.Error($"Cannot assign value of type '{valueType.DisplayName}' to '{targetType.DisplayName}'.");
+    }
+
+    private void AnalyzeIndexAssign(
+        IndexExpr idx,
+        string op,
+        Expr valueExpr,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics)
+    {
+        var targetType = expressions.AnalyzeShardType(idx.Target, scope, diagnostics);
+        var indexType = expressions.AnalyzeShardType(idx.Index, scope, diagnostics);
+        if (targetType is ShardType.ErrorUnionType || targetType.IsNullableType)
+            diagnostics.Error($"Cannot index '{targetType.DisplayName}'.");
+        if (indexType is ShardType.ErrorUnionType || indexType.IsNullableType)
+            diagnostics.Error($"Index cannot be '{indexType.DisplayName}'.");
+
+        if (targetType is not ShardType.UnknownType && !targetType.IsMutableType)
+            diagnostics.Error($"Cannot modify element of read-only '{targetType.DisplayName}'.");
+
+        if (targetType.AsNonNullable() is ShardType.NamedType { Name: "RawArray", TypeArgs: [var rawElem] })
+        {
+            var rawValType = op == "="
+                ? expressions.AnalyzeShardTypeWithExpected(valueExpr, rawElem, scope, diagnostics)
+                : expressions.AnalyzeShardType(valueExpr, scope, diagnostics);
+            if (op == "=" && !TypeCompatibility.IsAssignable(rawValType, rawElem, symbols))
+                diagnostics.Error($"Cannot assign value of type '{rawValType.DisplayName}' to element of '{rawElem.DisplayName}'.");
+            else if (op != "=")
+                ValidateCompoundAssign(op, rawElem, rawValType, diagnostics);
+            return;
+        }
+
+        if (targetType.AsNonNullable().ToSymbolName() is not string rawTypeName)
+        {
+            expressions.AnalyzeShardType(valueExpr, scope, diagnostics);
+            return;
+        }
+
+        var (typeName, effectiveTarget) = ExpressionTypeAnalyzer.ResolveEffectiveTarget(targetType, rawTypeName, scope, symbols);
+        var setMethod = symbols.FindMethod(typeName, "set");
+        if (setMethod is null || setMethod.Parameters.Count != 2)
+        {
+            expressions.AnalyzeShardType(valueExpr, scope, diagnostics);
+            diagnostics.Error($"Type '{typeName}' does not support index assignment (missing 2-parameter 'set' method).");
+            return;
+        }
+
+        var setMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, symbols, "set");
+        var keyType = ShardType.FromTypeRef(setMethod.Parameters[0].Type, symbols);
+        var elemType = ShardType.FromTypeRef(setMethod.Parameters[1].Type, symbols);
+        if (setMap is not null)
+        {
+            keyType = GenericTypeSubstitution.Substitute(keyType, setMap);
+            elemType = GenericTypeSubstitution.Substitute(elemType, setMap);
+        }
+
+        if (indexType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(indexType, keyType, symbols))
+            diagnostics.Error($"Indexer 'set' on '{typeName}' expects key '{keyType.DisplayName}', got '{indexType.DisplayName}'.");
+
+        expressions.CheckRequiredCapabilities(setMethod.WithCapabilities, scope, $"Indexer '{typeName}[...]'", diagnostics, setMap);
+
+        var valType = op == "="
+            ? expressions.AnalyzeShardTypeWithExpected(valueExpr, elemType, scope, diagnostics)
+            : expressions.AnalyzeShardType(valueExpr, scope, diagnostics);
+
+        if (op == "=")
+        {
+            if (elemType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(valType, elemType, symbols))
+                diagnostics.Error($"Cannot assign value of type '{valType.DisplayName}' to indexed element of '{elemType.DisplayName}'.");
+            return;
+        }
+
+        var getMethod = symbols.FindMethod(typeName, "get");
+        if (getMethod is null)
+            diagnostics.Error($"Compound index assignment '{op}' on '{typeName}' requires a 'get' method.");
+        else
+        {
+            var getMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, symbols, "get");
+            expressions.CheckRequiredCapabilities(getMethod.WithCapabilities, scope, $"Indexer '{typeName}[...]'", diagnostics, getMap);
+            var getRet = ShardType.FromTypeRef(getMethod.ReturnType, symbols);
+            if (getMap is not null)
+                getRet = GenericTypeSubstitution.Substitute(getRet, getMap);
+            (symbols as SymbolTable)?.RecordExprType(idx, getRet);
+        }
+
+        ValidateCompoundAssign(op, elemType, valType, diagnostics);
     }
 
     private void ValidateAssignTargetMutability(Expr target, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -212,22 +304,155 @@ public sealed class StatementAnalyzer(
         AnalyzeScopedStatement(forRange.Body, loopScope, diagnostics);
     }
 
+    internal enum ForInKind { Invalid, CSharpForeach, IteratorCall, DirectIterator }
+
+    internal sealed record ForInPlan(
+        ForInKind Kind,
+        ShardType ElementType,
+        ShardType? IteratorType = null,
+        FunctionDecl? IteratorMethod = null,
+        IReadOnlyDictionary<string, ShardType>? IteratorTypeMap = null,
+        FunctionDecl? HasNextMethod = null,
+        FunctionDecl? NextMethod = null,
+        IReadOnlyDictionary<string, ShardType>? NextTypeMap = null,
+        string? ErrorMessage = null);
+
+    internal static ForInPlan ResolveForInPlan(
+        ShardType? collType,
+        Func<string, TypeParameter?> lookupTypeParam,
+        ISymbolTable symbols)
+    {
+        if (collType is null or ShardType.UnknownType)
+            return new(ForInKind.Invalid, ShardType.Unknown);
+
+        if (collType is ShardType.ErrorUnionType)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Cannot iterate over error union '{collType.DisplayName}'; handle the error with 'or' first.");
+
+        if (collType.IsNullableType)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Cannot iterate over nullable value '{collType.DisplayName}'.");
+
+        if (collType is ShardType.NamedType { Name: "RawArray", TypeArgs: [var innerType] })
+            return new(ForInKind.CSharpForeach, innerType);
+
+        if (collType is ShardType.NamedType { Name: "string" })
+            return new(ForInKind.CSharpForeach, ShardType.Named("char"));
+
+        if (collType.ToSymbolName() is not string rawTypeName)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Type '{collType.DisplayName}' is not iterable.");
+
+        var (effectiveTypeName, effectiveTarget) = ResolveTargetWithTypeParams(collType, rawTypeName, lookupTypeParam, symbols);
+        if (symbols.FindMethod(effectiveTypeName, "iterator") is { Parameters.Count: 0 } iteratorMethod)
+        {
+            if (iteratorMethod.IsMutable && !collType.IsMutableType)
+                return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Cannot iterate over read-only '{collType.DisplayName}' because 'iterator()' is 'mut'.");
+
+            var iterMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, symbols, "iterator");
+            var iterType = ShardType.FromTypeRef(iteratorMethod.ReturnType, symbols);
+            if (iterMap is not null)
+                iterType = GenericTypeSubstitution.Substitute(iterType, iterMap);
+
+            return ResolveIteratorMethods(
+                ForInKind.IteratorCall,
+                collType,
+                iterType,
+                iteratorMethod,
+                iterMap,
+                lookupTypeParam,
+                symbols);
+        }
+
+        if (symbols.FindMethod(effectiveTypeName, "hasNext") is { Parameters.Count: 0 }
+            && symbols.FindMethod(effectiveTypeName, "next") is { Parameters.Count: 0 })
+        {
+            return ResolveIteratorMethods(
+                ForInKind.DirectIterator,
+                collType,
+                collType,
+                null,
+                null,
+                lookupTypeParam,
+                symbols);
+        }
+
+        return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Type '{collType.DisplayName}' is not iterable.");
+    }
+
+    private static ForInPlan ResolveIteratorMethods(
+        ForInKind kind,
+        ShardType collType,
+        ShardType iterType,
+        FunctionDecl? iteratorMethod,
+        IReadOnlyDictionary<string, ShardType>? iterMap,
+        Func<string, TypeParameter?> lookupTypeParam,
+        ISymbolTable symbols)
+    {
+        if (iterType is ShardType.ErrorUnionType)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Iterator returned for '{collType.DisplayName}' cannot be an error union ('{iterType.DisplayName}').");
+
+        if (iterType.IsNullableType)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Iterator returned for '{collType.DisplayName}' cannot be nullable ('{iterType.DisplayName}').");
+
+        if (iterType.ToSymbolName() is not string rawIterName)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Type '{iterType.DisplayName}' is not a valid iterator.");
+
+        var (iterTypeName, iterTarget) = ResolveTargetWithTypeParams(iterType, rawIterName, lookupTypeParam, symbols);
+        var hasNextMethod = symbols.FindMethod(iterTypeName, "hasNext");
+        var nextMethod = symbols.FindMethod(iterTypeName, "next");
+        if (hasNextMethod is null || hasNextMethod.Parameters.Count != 0 || nextMethod is null || nextMethod.Parameters.Count != 0)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Iterator type '{iterType.DisplayName}' must declare parameterless 'hasNext()' and 'next()' methods.");
+
+        if ((hasNextMethod.IsMutable || nextMethod.IsMutable) && !iterType.IsMutableType)
+        {
+            string reason = kind == ForInKind.DirectIterator
+                ? $"Cannot iterate over read-only '{collType.DisplayName}' because 'next()' is 'mut'; mark it 'mut'."
+                : $"Iterator '{iterType.DisplayName}' returned by '{collType.DisplayName}.iterator()' must be 'mut' because 'next()' is 'mut'.";
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: reason);
+        }
+
+        var hasNextMap = GenericTypeSubstitution.BuildMemberTypeMap(iterTarget, symbols, "hasNext");
+        var hasNextRet = ShardType.FromTypeRef(hasNextMethod.ReturnType, symbols);
+        if (hasNextMap is not null)
+            hasNextRet = GenericTypeSubstitution.Substitute(hasNextRet, hasNextMap);
+        if (hasNextRet is not ShardType.NamedType { Name: "bool", IsNullable: false })
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Method 'hasNext()' on '{iterType.DisplayName}' must return 'bool', got '{hasNextRet.DisplayName}'.");
+
+        var nextMap = GenericTypeSubstitution.BuildMemberTypeMap(iterTarget, symbols, "next");
+        var elemType = ShardType.FromTypeRef(nextMethod.ReturnType, symbols);
+        if (nextMap is not null)
+            elemType = GenericTypeSubstitution.Substitute(elemType, nextMap);
+        if (elemType is ShardType.VoidType)
+            return new(ForInKind.Invalid, ShardType.Unknown, ErrorMessage: $"Method 'next()' on '{iterType.DisplayName}' cannot return 'void'.");
+
+        return new(kind, elemType, iterType, iteratorMethod, iterMap, hasNextMethod, nextMethod, nextMap);
+    }
+
+    private static (string TypeName, ShardType EffectiveTarget) ResolveTargetWithTypeParams(
+        ShardType targetType,
+        string rawTypeName,
+        Func<string, TypeParameter?> lookupTypeParam,
+        ISymbolTable symbols)
+    {
+        if (lookupTypeParam(rawTypeName) is { Constraint: { } constraintRef })
+            return (constraintRef.Name, ShardType.FromTypeRef(constraintRef, symbols));
+        return (rawTypeName, targetType);
+    }
+
     private void AnalyzeForIn(ForInStmt forIn, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         var collType = expressions.AnalyzeShardType(forIn.Collection, scope, diagnostics);
-        if (collType is ShardType.ErrorUnionType)
-            diagnostics.Error($"Cannot iterate over error union '{collType.DisplayName}'; handle the error with 'or' first.");
-        else if (collType.IsNullableType)
-            diagnostics.Error($"Cannot iterate over nullable value '{collType.DisplayName}'.");
+        var plan = ResolveForInPlan(collType, scope.LookupTypeParam, symbols);
+        if (plan.ErrorMessage is not null)
+            diagnostics.Error(plan.ErrorMessage);
+
+        if (plan.IteratorMethod is { WithCapabilities.Count: > 0 } iterMethod)
+            expressions.CheckRequiredCapabilities(iterMethod.WithCapabilities, scope, $"Method '{iterMethod.Name}'", diagnostics, plan.IteratorTypeMap);
+        if (plan.HasNextMethod is { WithCapabilities.Count: > 0 } hasNextMethod)
+            expressions.CheckRequiredCapabilities(hasNextMethod.WithCapabilities, scope, $"Method '{hasNextMethod.Name}'", diagnostics, plan.NextTypeMap);
+        if (plan.NextMethod is { WithCapabilities.Count: > 0 } nextMethod)
+            expressions.CheckRequiredCapabilities(nextMethod.WithCapabilities, scope, $"Method '{nextMethod.Name}'", diagnostics, plan.NextTypeMap);
 
         var loopScope = scope.CreateChild();
-        var elemType = collType switch
-        {
-            ShardType.NamedType { Name: "RawArray", TypeArgs: [var innerType] } => innerType,
-            ShardType.NamedType { Name: "string" } => ShardType.Named("char"),
-            _ => ShardType.Unknown
-        };
-        loopScope.SetLocal(forIn.VarName, elemType);
+        loopScope.SetLocal(forIn.VarName, plan.ElementType);
         AnalyzeScopedStatement(forIn.Body, loopScope, diagnostics);
     }
 
@@ -294,6 +519,49 @@ public sealed class StatementAnalyzer(
             ? ShardType.CapabilityKey(revoke.TargetType, symbols)
             : revoke.TargetName;
         scope.Capabilities.TryRevoke(capKey, diagnostics.Error);
+    }
+
+    private void AnalyzeSelectStmt(SelectStmt selectStmt, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        switch (selectStmt.Target)
+        {
+            case ImplRefExpr implRef:
+            {
+                string libKey = SymbolTable.ImplKey(implRef.ImplName, implRef.InterfaceType.Name);
+                if (symbols.FindLibrary(implRef.ImplName, implRef.InterfaceType.Name) is not null)
+                {
+                    if (implRef.TypeArgs is { Count: > 0 } || implRef.InterfaceType.TypeArgs.Count > 0)
+                        diagnostics.Error($"Library '{libKey}' cannot take generic type arguments in 'select'.");
+                    (symbols as SymbolTable)?.RecordExprType(implRef, ShardType.Named(libKey));
+                    scope.SelectLibrary(implRef.InterfaceType.Name, libKey);
+                }
+                else if (symbols.Implementations.ContainsKey(libKey))
+                {
+                    diagnostics.Error($"'{libKey}' is an interface implementation, not a library; 'select' expects a 'library' implementing a 'library interface'.");
+                }
+                else if (symbols.Interfaces.TryGetValue(implRef.InterfaceType.Name, out var iface) && !iface.IsLibrary)
+                {
+                    diagnostics.Error($"Cannot 'select' non-library interface '{iface.Name}'.");
+                }
+                else
+                {
+                    diagnostics.Error($"Unknown library '{libKey}'.");
+                }
+                break;
+            }
+
+            case IdentifierExpr id when symbols.Interfaces.TryGetValue(id.Name, out var iface) && iface.IsLibrary:
+                diagnostics.Error($"Cannot 'select' library interface '{id.Name}' directly; specify a library implementation like '<Name>:{id.Name}'.");
+                break;
+
+            case IdentifierExpr id when symbols.FindLibrary(id.Name) is not null:
+                diagnostics.Error($"Library '{id.Name}' does not implement a 'library interface' and cannot be used with 'select'.");
+                break;
+
+            default:
+                diagnostics.Error("'select' expects a '<Name>:<LibraryInterface>' library.");
+                break;
+        }
     }
 
     private void AnalyzeUseStmt(UseStmt useStmt, SemanticScope scope, IDiagnosticSink diagnostics)

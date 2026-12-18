@@ -67,7 +67,7 @@ class ShardLexerBehaviorTest {
 
     @Test
     fun `all shard keywords and identifiers are distinguished`() {
-        val input = "as interface library data fun uses with use revoke by val var mut " +
+        val input = "as interface library data fun uses with use revoke select by val var mut " +
             "for while in if else return break continue is not null true false error or custom_id1 _priv fun2 panic error2"
 
         val expected = listOf(
@@ -80,6 +80,7 @@ class ShardLexerBehaviorTest {
             ShardTokenTypes.KW_WITH,
             ShardTokenTypes.KW_USE,
             ShardTokenTypes.KW_REVOKE,
+            ShardTokenTypes.KW_SELECT,
             ShardTokenTypes.KW_BY,
             ShardTokenTypes.KW_VAL,
             ShardTokenTypes.KW_VAR,
@@ -468,6 +469,22 @@ class ShardLexerBehaviorTest {
                 ShardTokenTypes.IDENTIFIER,
             ),
             nonWhitespaceTypes("a === b && a !== b"),
+        )
+    }
+
+    @Test
+    fun `bang and bang bang unwrap operators keep precedence separate from !=`() {
+        assertEquals(
+            listOf(
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.BANG,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.BANG_BANG,
+                ShardTokenTypes.IDENTIFIER,
+                ShardTokenTypes.BANG_EQUALS,
+                ShardTokenTypes.KW_NULL,
+            ),
+            nonWhitespaceTypes("x! y!! z != null"),
         )
     }
 }
