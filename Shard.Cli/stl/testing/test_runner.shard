@@ -1,4 +1,6 @@
 ﻿interface TestRunner {
     // Statement that was asserted, result message, pass (or fail)
     mut fun assert(string statement, string message, bool pass)
+    mut fun fail(string message)
+    mut fun runCatchingPanic(() -> void action) -> string?
 }

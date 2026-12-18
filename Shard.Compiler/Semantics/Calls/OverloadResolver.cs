@@ -158,12 +158,45 @@ internal static class OverloadResolver
         ISymbolTable symbols,
         IReadOnlyDictionary<string, ShardType>? baseTypeMap = null)
     {
+        OverloadMatch? bestMatch = null;
+        int bestPenalty = int.MaxValue;
         foreach (var candidate in candidates)
         {
-            if (TryMatchCandidate(candidate, explicitTypeArgs, argumentCount, argTypes, scope, symbols, baseTypeMap) is { } match)
+            if (TryMatchCandidate(candidate, explicitTypeArgs, argumentCount, argTypes, scope, symbols, baseTypeMap) is not { } match)
+                continue;
+
+            int penalty = CountNullabilityMismatches(candidate, argTypes);
+            if (penalty == 0)
                 return match;
+
+            if (penalty < bestPenalty)
+            {
+                bestMatch = match;
+                bestPenalty = penalty;
+            }
         }
-        return null;
+        return bestMatch;
+    }
+
+    private static int CountNullabilityMismatches(FunctionDecl candidate, IReadOnlyList<ShardType> argTypes)
+    {
+        if (candidate.TypeParams is not { Count: > 0 } tps)
+            return 0;
+
+        var tpNames = tps.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        int mismatches = 0;
+        int count = Math.Min(candidate.Parameters.Count, argTypes.Count);
+        for (int i = 0; i < count; i++)
+        {
+            var paramRef = candidate.Parameters[i].Type;
+            if (paramRef.Namespace is not null || !tpNames.Contains(paramRef.Name))
+                continue;
+
+            bool argIsNullable = argTypes[i] is ShardType.NullType || argTypes[i].IsNullableType;
+            if (paramRef.IsNullable != argIsNullable)
+                mismatches++;
+        }
+        return mismatches;
     }
 
     public static bool CanAcceptDeferredArgs(
@@ -277,9 +310,12 @@ internal static class OverloadResolver
     {
         LambdaExpr lambda => expectedType.AsNonNullable() is ShardType.FunctionType fnType
             && fnType.ParamTypes.Count == lambda.Parameters.Count,
-        ArrayLiteralExpr { Elements.Count: 0 } => expectedType.AsNonNullable() is ShardType.NamedType { Name: var arrName, TypeArgs: [var elemType] }
-            && symbols.IsRawArrayName(arrName)
-            && elemType is not ShardType.UnknownType,
+        ArrayLiteralExpr { Elements.Count: 0 } => expectedType.AsNonNullable() is ShardType.NamedType { Name: var colName, TypeArgs: [var elemType] }
+            && elemType is not ShardType.UnknownType
+            && (symbols.IsRawArrayName(colName)
+                || colName == symbols.FindBuiltinInterfaceKey("List")
+                || colName == symbols.FindBuiltinInterfaceKey("Collection")
+                || colName == symbols.FindBuiltinInterfaceKey("Iterable")),
         _ => true
     };
 
@@ -316,6 +352,9 @@ internal static class OverloadResolver
         {
             if (TryMatchCandidate(earlier, explicitTypeArgs: null, synthArgs.Count, synthArgs, testScope, symbols) is not null)
             {
+                if (CountNullabilityMismatches(earlier, synthArgs) > CountNullabilityMismatches(candidate, synthArgs))
+                    continue;
+
                 int earlierTp = earlier.TypeParams?.Count ?? 0;
                 int candTp = candidate.TypeParams?.Count ?? 0;
                 string scopeNote = earlierTp == candTp

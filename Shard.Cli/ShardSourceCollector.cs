@@ -196,7 +196,7 @@ internal static class ShardSourceCollector
             return;
 
         var files = Directory.GetFiles(dirPath, "*.shard", searchOption)
-            .Where(p => includeTests || !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase))
+            .Where(p => includeTests || !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase))
             .Where(p => !skipBuildDirs || !IsInBuildArtifactDirectory(rootDir, p));
 
         foreach (var file in files)

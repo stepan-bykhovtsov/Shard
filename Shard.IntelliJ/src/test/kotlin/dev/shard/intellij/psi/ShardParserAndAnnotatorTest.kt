@@ -387,7 +387,7 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                 list[0] += 5
                 list[0]++
                 val v = list[0]!
-                val res = readSomething()!!
+                val res = readSomething() or panic("boom")
                 val picked = if (v > 0) {
                     val shifted = v + 1
                     shifted

@@ -196,7 +196,7 @@ public sealed partial class ExpressionParser(
             TokenKind.LBrace when LambdaAndAnonImplParser.IsAnonImplBlockStart(tokens, expr, allowTrailingLambda)
                 => _lambdaParser.ParseAnonImplPostfix(tokens, statements, expr),
             TokenKind.LBrace when allowTrailingLambda => ParseTrailingLambdaPostfix(tokens, statements, expr),
-            TokenKind.PlusPlus or TokenKind.MinusMinus or TokenKind.Bang or TokenKind.BangBang
+            TokenKind.PlusPlus or TokenKind.MinusMinus or TokenKind.Bang
                 => new PostfixUnaryExpr(expr, tokens.Advance().Lexeme),
             _ => null
         };

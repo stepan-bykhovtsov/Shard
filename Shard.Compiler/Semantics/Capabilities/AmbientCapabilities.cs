@@ -66,6 +66,9 @@ internal static class AmbientCapabilities
         if (shortCap is not ("Eq" or "Hash" or "Display") || capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
             return false;
 
+        if (shortCap == "Display" && TryResolveCollectionDisplayKind(capArgs[0], symbols, out _, out _, out _))
+            return true;
+
         var (dataName, dataArgs) = SymbolTable.ParseGenericKey(capArgs[0]);
         if (dataArgs.Count == 0 || !symbols.DataTypes.TryGetValue(dataName, out var dataDecl))
             return false;
@@ -78,6 +81,104 @@ internal static class AmbientCapabilities
             if (!symbols.IsKnownType(argBase))
                 return false;
         }
+        return true;
+    }
+
+    internal enum CollectionDisplayKind
+    {
+        None,
+        List,
+        Map,
+        Iterable
+    }
+
+    internal static bool TryResolveCollectionDisplayKind(
+        string targetKey,
+        ISymbolTable symbols,
+        out CollectionDisplayKind kind,
+        out ShardType? keyOrElemType,
+        out ShardType? valueType)
+    {
+        kind = CollectionDisplayKind.None;
+        keyOrElemType = null;
+        valueType = null;
+
+        string trimmed = targetKey.Trim();
+        if (trimmed.EndsWith('?'))
+            return false;
+
+        var targetType = ParseSimpleTypeKey(trimmed, symbols);
+        if (targetType is null)
+            return false;
+
+        if (symbols.FindBuiltinInterfaceKey("List") is { } listKey)
+        {
+            var listMatches = GenericTypeSubstitution.FindInterfaceInstantiations(targetType, listKey, symbols);
+            if (listMatches.Count == 1 && listMatches[0].TypeArgs is [var listElem] && IsKnownTypeTree(listElem, symbols))
+            {
+                kind = CollectionDisplayKind.List;
+                keyOrElemType = listElem;
+                return true;
+            }
+        }
+
+        if (symbols.FindBuiltinInterfaceKey("Map") is { } mapKey)
+        {
+            var mapMatches = GenericTypeSubstitution.FindInterfaceInstantiations(targetType, mapKey, symbols);
+            if (mapMatches.Count == 1 && mapMatches[0].TypeArgs is [var mapK, var mapV]
+                && IsKnownTypeTree(mapK, symbols) && IsKnownTypeTree(mapV, symbols))
+            {
+                kind = CollectionDisplayKind.Map;
+                keyOrElemType = mapK;
+                valueType = mapV;
+                return true;
+            }
+        }
+
+        if (symbols.FindBuiltinInterfaceKey("Iterable") is { } iterKey)
+        {
+            var iterMatches = GenericTypeSubstitution.FindInterfaceInstantiations(targetType, iterKey, symbols);
+            if (iterMatches.Count == 1 && iterMatches[0].TypeArgs is [var iterElem] && IsKnownTypeTree(iterElem, symbols))
+            {
+                kind = CollectionDisplayKind.Iterable;
+                keyOrElemType = iterElem;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ShardType? ParseSimpleTypeKey(string key, ISymbolTable symbols)
+    {
+        key = key.Trim();
+        bool isNullable = key.EndsWith('?');
+        string core = isNullable ? key[..^1] : key;
+        var (name, args) = SymbolTable.ParseGenericKey(core);
+        List<ShardType>? resolvedArgs = null;
+        if (args.Count > 0)
+        {
+            resolvedArgs = new List<ShardType>(args.Count);
+            foreach (var a in args)
+            {
+                if (ParseSimpleTypeKey(a, symbols) is not { } parsed)
+                    return null;
+                resolvedArgs.Add(parsed);
+            }
+        }
+        if (symbols.Errors.ContainsKey(name) && !isNullable)
+            return ShardType.ErrorType(name);
+        return ShardType.Named(name, isNullable: isNullable, typeArgs: resolvedArgs);
+    }
+
+    private static bool IsKnownTypeTree(ShardType type, ISymbolTable symbols)
+    {
+        if (type is not ShardType.NamedType named)
+            return false;
+        if (!symbols.IsKnownType(named.Name))
+            return false;
+        if (named.TypeArgs is { Count: > 0 } args)
+            return args.All(a => IsKnownTypeTree(a, symbols));
         return true;
     }
 

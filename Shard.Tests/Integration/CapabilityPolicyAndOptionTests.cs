@@ -549,7 +549,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 dict["apples"]++
                 Console.writeLine("{dict["apples"]}:{dict.getOrNull("missing") == null}:{list.getOrNull(99) == null}")
 
-                val ok = parsePositive(3)!!
+                val ok = parsePositive(3) or panic("unexpected error")
                 Console.writeLine("{ok}")
 
                 Console.writeLine("{unwrapGeneric<int>(true, 99)}")
@@ -574,7 +574,7 @@ public sealed class CapabilityPolicyAndOptionTests
             error BoomErr { Failed }
             fun fail() -> int or BoomErr = BoomErr.Failed
             fun main() -> void {
-                val x = fail()!!
+                val x = fail() or panic("unexpected error")
             }
             """;
         var errEx = ShardTestHarness.CompileAndRunMainExpectingException(errPanicSource);
@@ -596,6 +596,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 val a = notNullable!
                 val b = notNullable!!
                 val c = getErr()!
+                val d = getErr()!!
             }
             """;
 
@@ -604,8 +605,8 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Contains(errors, d => d.Message.Contains("read-only"));
         Assert.Contains(errors, d => d.Message.Contains("'++'"));
         Assert.Contains(errors, d => d.Message.Contains("requires a nullable"));
-        Assert.Contains(errors, d => d.Message.Contains("requires an error union"));
         Assert.Contains(errors, d => d.Message.Contains("postfix '!'"));
+        Assert.Contains(errors, d => d.Message.Contains("or panic"));
     }
 
     [Fact]

@@ -473,13 +473,14 @@ class ShardLexerBehaviorTest {
     }
 
     @Test
-    fun `bang and bang bang unwrap operators keep precedence separate from !=`() {
+    fun `bang unwrap operator lexes individually and keeps precedence separate from !=`() {
         assertEquals(
             listOf(
                 ShardTokenTypes.IDENTIFIER,
                 ShardTokenTypes.BANG,
                 ShardTokenTypes.IDENTIFIER,
-                ShardTokenTypes.BANG_BANG,
+                ShardTokenTypes.BANG,
+                ShardTokenTypes.BANG,
                 ShardTokenTypes.IDENTIFIER,
                 ShardTokenTypes.BANG_EQUALS,
                 ShardTokenTypes.KW_NULL,

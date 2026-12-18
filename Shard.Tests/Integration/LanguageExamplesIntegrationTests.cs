@@ -1181,11 +1181,11 @@ public sealed class LanguageExamplesIntegrationTests
                 val fromWith = callDi()
                 val fromLib = Greeter::hello("shard")
 
-                mut val emptyFromExpected = List::of<int>([])
-                mut val nums = List::of([10, 20, 30])
+                mut List<int> emptyFromExpected = []
+                mut val nums = [10, 20, 30]
                 nums.add(40)
-                val emptyCount = acceptList(List::of([]))
-                val filledCount = acceptList(List::of([1, 2]))
+                val emptyCount = acceptList([])
+                val filledCount = acceptList([1, 2])
 
                 RawArray<string> roArr = ["a", "b"]
                 RawArray<int> emptyArr = []
@@ -1208,7 +1208,7 @@ public sealed class LanguageExamplesIntegrationTests
             }
             """);
         var errors = bad.Diagnostics.Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error).Select(d => d.Message).ToList();
-        Assert.Contains(errors, m => m.Contains("empty array literal"));
+        Assert.Contains(errors, m => m.Contains("empty list literal"));
         Assert.Contains(errors, m => m.Contains("Incompatible element types"));
         Assert.Contains(errors, m => m.Contains("Unknown library 'OnlyIface'"));
     }
@@ -1333,7 +1333,9 @@ public sealed class LanguageExamplesIntegrationTests
 
                 fun main(System sys) -> void {
                     use sys.console
-                    mut val xs = of([10, 20])
+                    mut val xs = empty<int>()
+                    xs.add(10)
+                    xs.add(20)
                     val ys = List::empty<int>()
                     val s = fromInt(mul(3, 4) + add(1, 2))
                     Console.writeLine("{xs.size()}:{ys.size()}:{s}:{helperCalc()}")
@@ -1455,8 +1457,8 @@ public sealed class LanguageExamplesIntegrationTests
                 fun main(System sys) -> void {
                     use sys.console
 
-                    mut val mList = List::of([1, 2])
-                    val List<int> roList = List::of([3, 4, 5])
+                    mut val mList = [1, 2]
+                    val List<int> roList = [3, 4, 5]
                     val a = OnlyA:TagA()
                     val b = OnlyB:TagB()
 
@@ -1535,7 +1537,7 @@ public sealed class LanguageExamplesIntegrationTests
             fun main(System sys) -> void {
                 use sys.console
                 val Diamond<string> d = Box<string>:Diamond<string>("diamond")
-                val xs = List::of([10, 20, 30])
+                val xs = [10, 20, 30]
                 Console.writeLine("{extract(d)}|{forward(xs)}")
             }
             """);

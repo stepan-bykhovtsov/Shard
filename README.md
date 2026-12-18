@@ -55,7 +55,7 @@ dotnet run --project Shard.Cli -- main.shard
 dotnet run --project Shard.Cli -- --ast main.shard
 dotnet run --project Shard.Cli -- <path-to-file.shard>
 
-# Запуск встроенных test-блоков (включая *.test.shard)
+# Запуск встроенных test-блоков (включая *.tests.shard)
 dotnet run --project Shard.Cli -- --test Shard.Cli\stl\collections
 
 # Тесты IntelliJ-плагина (автоматически формируют JaCoCo-отчёт)

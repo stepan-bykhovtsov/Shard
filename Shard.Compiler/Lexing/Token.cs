@@ -86,7 +86,6 @@ public enum TokenKind
     Slash,
     Percent,
     Bang,
-    BangBang,
     AndAnd,
     OrOr
 }

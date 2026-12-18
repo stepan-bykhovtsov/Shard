@@ -356,6 +356,7 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
                     CollectExprIds(blockExpr.ResultExpr, ids, blockExcluded, symbols);
                 break;
             case CallExpr call:
+                CollectCallCapabilities(call, ids, symbols);
                 CollectExprIds(call.Callee, ids, excluded, symbols);
                 foreach (var arg in call.Arguments)
                     CollectExprIds(arg, ids, excluded, symbols);
@@ -389,6 +390,33 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
                 CollectExprIds(ifExpr.ThenBranch, ids, excluded, symbols);
                 CollectExprIds(ifExpr.ElseBranch, ids, excluded, symbols);
                 break;
+        }
+    }
+
+    private static void CollectCallCapabilities(CallExpr call, HashSet<string> ids, ISymbolTable symbols)
+    {
+        var target = symbols.GetResolvedCallTarget(call);
+        if (target?.WithCapabilities is not { Count: > 0 } reqs)
+            return;
+
+        Dictionary<string, ShardType>? typeMap = null;
+        if (call.Callee is MemberAccessExpr ma)
+            typeMap = GenericTypeSubstitution.BuildMemberTypeMap(symbols.GetExprType(ma.Target), symbols, target.Name, target);
+
+        if (target.TypeParams is { Count: > 0 } tps && symbols.GetCallTypeArgs(call) is { Count: > 0 } callTypeArgs)
+        {
+            typeMap ??= new Dictionary<string, ShardType>();
+            int count = Math.Min(tps.Count, callTypeArgs.Count);
+            for (int i = 0; i < count; i++)
+                typeMap[tps[i].Name] = callTypeArgs[i];
+        }
+
+        foreach (var req in reqs)
+        {
+            var reqShard = ShardType.FromTypeRef(req.Type, symbols).AsReadOnly().AsNonNullable();
+            if (typeMap is { Count: > 0 })
+                reqShard = GenericTypeSubstitution.Substitute(reqShard, typeMap);
+            ids.Add(reqShard.ToCapabilityKey());
         }
     }
 }

@@ -102,6 +102,22 @@ internal static class CSharpOptionHelper
         IReadOnlyDictionary<string, ShardType> typeMap,
         ISymbolTable symbols)
     {
+        if (rawArg is NullLiteralExpr
+            && targetType is { TypeArgs.Count: 0 }
+            && typeMap.TryGetValue(targetType.Name, out var mappedTarget)
+            && IsTypeParamNullableShard(mappedTarget, symbols))
+        {
+            return $"{typeMapper.MapShardType(mappedTarget, symbols)}.None";
+        }
+
+        if (rawArg is NullLiteralExpr
+            && IsTypeParamNullableRef(targetType, symbols)
+            && typeMap.TryGetValue(targetType.Name, out var innerParam)
+            && innerParam is ShardType.NamedType ip && !symbols.IsKnownType(ip.Name))
+        {
+            return $"ShardOption<{typeMapper.MapShardType(ip.AsNonNullable(), symbols)}>.None";
+        }
+
         if (!TryResolveBoundType(targetType, typeMap, symbols, out var boundType))
             return csArg;
 

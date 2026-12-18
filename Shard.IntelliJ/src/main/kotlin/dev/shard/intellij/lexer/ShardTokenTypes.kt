@@ -94,7 +94,6 @@ object ShardTokenTypes {
     @JvmField val SLASH = ShardTokenType("SLASH")
     @JvmField val PERCENT = ShardTokenType("PERCENT")
     @JvmField val BANG = ShardTokenType("BANG")
-    @JvmField val BANG_BANG = ShardTokenType("BANG_BANG")
     @JvmField val AND_AND = ShardTokenType("AND_AND")
     @JvmField val OR_OR = ShardTokenType("OR_OR")
 
@@ -154,7 +153,6 @@ object ShardTokenTypes {
         "!==" to BANG_EQUALS_EQUALS,
         "==" to EQUALS_EQUALS,
         "!=" to BANG_EQUALS,
-        "!!" to BANG_BANG,
         "<=" to LESS_EQUALS,
         ">=" to GREATER_EQUALS,
         "&&" to AND_AND,

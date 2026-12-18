@@ -83,11 +83,11 @@ internal sealed class CapabilityCheckHelper(ISymbolTable symbols)
         if (provider is not null || scope.Capabilities.WasRevoked(requiredKey))
             return provider;
 
-        if (reqShard is ShardType.NamedType { Name: var eqName, TypeArgs: [ShardType eqArg] }
-            && ModulePathHelper.ShortName(eqName) == "Eq"
-            && eqArg.IsNullableType)
+        if (reqShard is ShardType.NamedType { Name: var capName, TypeArgs: [ShardType capArg] }
+            && ModulePathHelper.ShortName(capName) is "Eq" or "Hash"
+            && capArg.IsNullableType)
         {
-            string baseKey = $"{eqName}<{eqArg.AsNonNullable().ToCapabilityKey()}>";
+            string baseKey = $"{capName}<{capArg.AsNonNullable().ToCapabilityKey()}>";
             return FindOrSeedCapability(baseKey, scope);
         }
 

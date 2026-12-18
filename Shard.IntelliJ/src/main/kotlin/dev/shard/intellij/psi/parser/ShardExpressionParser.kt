@@ -430,7 +430,6 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             ShardTokenTypes.PLUS_PLUS,
             ShardTokenTypes.MINUS_MINUS,
             ShardTokenTypes.BANG,
-            ShardTokenTypes.BANG_BANG,
         )
 
         val LITERAL_TOKENS = TokenSet.create(

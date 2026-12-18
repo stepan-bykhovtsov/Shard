@@ -41,7 +41,7 @@ dotnet test --verbosity minimal --filter "FullyQualifiedName~CapabilityPolicyAnd
 
 ### Запуск программ и AST через CLI (`Shard.Cli`)
 
-`ShardCliRunner` автоматически подгружает STL-файлы из `Shard.Cli/stl/**/*.shard` (исключая `*.test.shard`), определяет рабочую директорию (`Shard.Cli/` или текущую) и либо выводит AST, либо генерирует C# и запускает сборку/выполнение через `dotnet run` во временном каталоге `%TEMP%\shard-cli-build\<guid>`.
+`ShardCliRunner` автоматически подгружает STL-файлы из `Shard.Cli/stl/**/*.shard` (исключая `*.tests.shard`), определяет рабочую директорию (`Shard.Cli/` или текущую) и либо выводит AST, либо генерирует C# и запускает сборку/выполнение через `dotnet run` во временном каталоге `%TEMP%\shard-cli-build\<guid>`.
 
 ```powershell
 # Собрать и выполнить main.shard (по умолчанию берётся main.shard в Shard.Cli)
@@ -53,7 +53,7 @@ dotnet run --project Shard.Cli -- path\to\file.shard
 # Распечатать токены/AST без кодогенерации и запуска
 dotnet run --project Shard.Cli -- --ast main.shard
 
-# Запустить тесты (включая файлы *.test.shard)
+# Запустить тесты (включая файлы *.tests.shard)
 dotnet run --project Shard.Cli -- --test path\to\tests
 ```
 
@@ -120,9 +120,9 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
    - В `ShardCSharpEmitter` включён `#nullable enable` и `#pragma warning disable CS0162` (для паттерна `while (true)` с недостижимым завершающим `return`).
    - Имена `data`-типов в тестах называйте с заглавной буквы (`User`, а не `user`), иначе Roslyn выдаст предупреждение `CS8981`.
 
-2. **STL-файлы и `*.test.shard`**
+2. **STL-файлы и `*.tests.shard`**
    - Все боевые `.shard`-файлы в `Shard.Cli/stl/**` автоматически подключаются и в CLI (`ShardCliRunner`), и в тестах (`ShardTestHarness`, `CSharpCodeGenAndPipelineTests`).
-   - Файлы `*.test.shard` (например `Shard.Cli/stl/collections/list.test.shard`) намеренно исключены из автозагрузки STL, чтобы черновики будущих тестов не ломали парсер. Сохраняйте этот фильтр при любых изменениях загрузки STL.
+   - Файлы `*.tests.shard` (например `Shard.Cli/stl/collections/list.tests.shard`) намеренно исключены из автозагрузки STL, чтобы черновики будущих тестов не ломали парсер. Сохраняйте этот фильтр при любых изменениях загрузки STL.
    - `Shard.Cli/stl/string/string.shard` содержит интринсик-заглушку `library String` и закомментированную документацию методов `string` (`DONE BY COMPILER`). В `CSharpCodeGenAndPipelineTests.EndToEnd_SystemAndUtilStl_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly` она фильтруется явно; `ShardTestHarness` подключает её вместе с остальной STL.
 
 3. **Составные имена реализаций и библиотек (`Impl:Interface`, `Lib:Interface`)**

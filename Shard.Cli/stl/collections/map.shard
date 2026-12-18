@@ -245,4 +245,23 @@ HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
 
 library Map {
     fun empty<K, V>() with Hash<K>, Eq<K> -> mut Map<K, V> = HashMap<K, V>:Map<K, V>()
+
+    fun of<K, V>(RawArray<MapEntry<K, V>> entries) with Hash<K>, Eq<K> -> mut Map<K, V> {
+        mut val result = Map::empty<K, V>()
+        for (entry in entries) {
+            result.put(entry.key, entry.value)
+        }
+        return result
+    }
+
+    fun eq<K, V>() with Eq<V> -> Eq<Map<K, V>> = Eq<Map<K, V>> {
+        fun eq(Map<K, V> a, Map<K, V> b) -> bool {
+            if (a.size() != b.size()) return false
+            for (entry in a) {
+                if (!b.containsKey(entry.key)) return false
+                if (!Eq<V>.eq(entry.value, b.get(entry.key))) return false
+            }
+            return true
+        }
+    }
 }

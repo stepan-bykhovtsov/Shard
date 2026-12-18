@@ -143,9 +143,6 @@ internal sealed class OperatorAndCastAnalyzer(
         if (post.Operator == "!")
             return AnalyzeNullUnwrap(post.Operand, scope, diagnostics);
 
-        if (post.Operator == "!!")
-            return AnalyzeErrorUnwrap(post.Operand, scope, diagnostics);
-
         var incType = expressions.AnalyzeExpr(post.Operand, scope, diagnostics);
         if (post.Operand is IndexExpr idx)
             return ValidatePostfixIndexMutation(idx, post.Operator, incType, scope, diagnostics);
@@ -160,7 +157,7 @@ internal sealed class OperatorAndCastAnalyzer(
         var opType = expressions.AnalyzeExpr(operand, scope, diagnostics);
         if (opType is ShardType.ErrorUnionType)
         {
-            diagnostics.Error($"Cannot apply postfix '!' to error union '{opType.DisplayName}'; handle the error with 'or' or use '!!'.");
+            diagnostics.Error($"Cannot apply postfix '!' to error union '{opType.DisplayName}'; handle the error with 'or' (e.g. 'or panic(...)').");
             return ShardType.Unknown;
         }
         if (opType is ShardType.NullType)
@@ -171,16 +168,6 @@ internal sealed class OperatorAndCastAnalyzer(
         if (opType is not ShardType.UnknownType && !opType.IsNullableType)
             diagnostics.Error($"Operator '!' requires a nullable value, got '{opType.DisplayName}'.");
         return opType.AsNonNullable();
-    }
-
-    private ShardType AnalyzeErrorUnwrap(Expr operand, SemanticScope scope, IDiagnosticSink diagnostics)
-    {
-        var opType = expressions.AnalyzeExpr(operand, scope, diagnostics);
-        if (opType is ShardType.ErrorUnionType errUnion)
-            return errUnion.ValueType;
-        if (opType is not ShardType.UnknownType)
-            diagnostics.Error($"Operator '!!' requires an error union ('T or E'), got '{opType.DisplayName}'.");
-        return ShardType.Unknown;
     }
 
     private ShardType ValidatePostfixIndexMutation(

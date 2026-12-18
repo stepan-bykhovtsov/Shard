@@ -200,19 +200,33 @@ internal sealed class CollectionAndControlExprAnalyzer(
         IDiagnosticSink diagnostics)
     {
         string rawArrayName = symbols.FindBuiltinInterfaceKey("RawArray") ?? "RawArray";
+        string? listKey = symbols.FindBuiltinInterfaceKey("List");
+        bool isRawArrayTarget = false;
         ShardType? expectedElem = null;
-        if (expectedType?.AsNonNullable() is ShardType.NamedType { Name: var expName, TypeArgs: [var expElemType] }
-            && symbols.IsRawArrayName(expName))
+
+        if (expectedType?.AsNonNullable() is { } nonNullExpected)
         {
-            expectedElem = expElemType;
+            if (nonNullExpected is ShardType.NamedType { Name: var expName, TypeArgs: [var expElemType] }
+                && symbols.IsRawArrayName(expName))
+            {
+                isRawArrayTarget = true;
+                expectedElem = expElemType;
+            }
+            else if (listKey is not null)
+            {
+                expectedElem = ResolveExpectedCollectionElement(nonNullExpected, listKey);
+            }
         }
+
+        string targetName = isRawArrayTarget || listKey is null ? rawArrayName : listKey;
+        string targetKind = isRawArrayTarget || listKey is null ? "array" : "list";
 
         if (arr.Elements.Count == 0)
         {
             if (expectedElem is not null && expectedElem is not ShardType.UnknownType)
-                return ShardType.Named(rawArrayName, isMutable: true, typeArgs: [expectedElem]);
+                return ShardType.Named(targetName, isMutable: true, typeArgs: [expectedElem]);
 
-            diagnostics.Error("Cannot infer element type of empty array literal '[]'; specify an explicit type.");
+            diagnostics.Error($"Cannot infer element type of empty {targetKind} literal '[]'; specify an explicit type.");
             return ShardType.Unknown;
         }
 
@@ -224,7 +238,7 @@ internal sealed class CollectionAndControlExprAnalyzer(
                 if (!TypeCompatibility.IsAssignable(elemType, expectedElem, symbols))
                     diagnostics.Error($"Array element of type '{elemType.DisplayName}' cannot be assigned to '{expectedElem.DisplayName}'.");
             }
-            return ShardType.Named(rawArrayName, isMutable: true, typeArgs: [expectedElem]);
+            return ShardType.Named(targetName, isMutable: true, typeArgs: [expectedElem]);
         }
 
         ShardType? inferredElem = null;
@@ -251,10 +265,41 @@ internal sealed class CollectionAndControlExprAnalyzer(
         if (inferredElem is null or ShardType.UnknownType or ShardType.NullType)
         {
             if (inferredElem is ShardType.NullType)
-                diagnostics.Error("Cannot infer element type of array literal containing only 'null'; specify an explicit type.");
+                diagnostics.Error($"Cannot infer element type of {targetKind} literal containing only 'null'; specify an explicit type.");
             return ShardType.Unknown;
         }
 
-        return ShardType.Named(rawArrayName, isMutable: true, typeArgs: [inferredElem]);
+        return ShardType.Named(targetName, isMutable: true, typeArgs: [inferredElem]);
+    }
+
+    private ShardType? ResolveExpectedCollectionElement(ShardType expectedType, string listKey)
+    {
+        string? collectionKey = symbols.FindBuiltinInterfaceKey("Collection");
+        string? iterableKey = symbols.FindBuiltinInterfaceKey("Iterable");
+        if (expectedType is ShardType.NamedType { TypeArgs: [var directElem] } named
+            && (named.Name == listKey || named.Name == collectionKey || named.Name == iterableKey))
+        {
+            return directElem;
+        }
+
+        var listMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, listKey, symbols);
+        if (listMatches.Count == 1 && listMatches[0].TypeArgs is [var listElem])
+            return listElem;
+
+        if (collectionKey is not null)
+        {
+            var collMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, collectionKey, symbols);
+            if (collMatches.Count == 1 && collMatches[0].TypeArgs is [var collElem])
+                return collElem;
+        }
+
+        if (iterableKey is not null)
+        {
+            var iterMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, iterableKey, symbols);
+            if (iterMatches.Count == 1 && iterMatches[0].TypeArgs is [var iterElem])
+                return iterElem;
+        }
+
+        return null;
     }
 }

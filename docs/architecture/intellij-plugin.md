@@ -14,7 +14,7 @@ Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, Intell
 ## 2. Лексический слой (`lexer/`)
 
 - [`ShardTokenTypes.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/ShardTokenTypes.kt):
-  - Все ключевые слова (`KEYWORD_MAP` + `KEYWORDS` `TokenSet`, включая `import`, `revoke`, `select`, `use`, `by`, `uses`, `with`, `library`, `interface`, `data`, `error`, `mut`, `val`, `var`, `for`, `in`, `if`, `else`, `test` и т. д.), примитивные типы (`PRIMITIVE_TYPE`), токен `#` (`HASH`), операторы (`OPERATORS` longest-match-first, включая `===`, `!==`, `!!`, `::`, `..`, `...`, `?:`, `->`).
+  - Все ключевые слова (`KEYWORD_MAP` + `KEYWORDS` `TokenSet`, включая `import`, `revoke`, `select`, `use`, `by`, `uses`, `with`, `library`, `interface`, `data`, `error`, `mut`, `val`, `var`, `for`, `in`, `if`, `else`, `test` и т. д.), примитивные типы (`PRIMITIVE_TYPE`), токен `#` (`HASH`), операторы (`OPERATORS` longest-match-first, включая `===`, `!==`, `::`, `..`, `...`, `?:`, `->`).
 - [`LexerState.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/LexerState.kt):
   - Стек состояний лексера с сериализацией/восстановлением для инкрементальной перелексификации IDE: обычный код, ожидание/путь `import` (чтобы `import stl/*` не считался блочным комментарием), блочный комментарий (`/* ... */`), строковый литерал и вложенные уровни интерполяции `{ ... }`.
 - [`ShardLexer.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/ShardLexer.kt) & [`ShardHighlightingLexer.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/ShardHighlightingLexer.kt):
@@ -36,7 +36,7 @@ Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, Intell
 - [`ShardTypeParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardTypeParser.kt) — разбор `TypeRef`, дженериков, `mut`/`?`, функциональных типов и error-union.
 - [`ShardDeclarationParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardDeclarationParser.kt) — разбор `import`, `interface`, `library`, `data`, `error`, `fun`, `Impl:Interface` и их членов.
 - [`ShardStatementParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardStatementParser.kt) — разбор блоков, локальных объявлений, `use`/`revoke`/`select`, `for`/`while`/`if`, `test` и присваиваний.
-- [`ShardExpressionParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardExpressionParser.kt) — разбор выражений по приоритетам, `#`-квалификации, `if`-выражений, `Data::{ ... }`, `Interface { ... }`, лямбд, `!`/`!!` и `===`/`!==`.
+- [`ShardExpressionParser.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/psi/parser/ShardExpressionParser.kt) — разбор выражений по приоритетам, `#`-квалификации, `if`-выражений, `Data::{ ... }`, `Interface { ... }`, лямбд, `!` и `===`/`!==`.
 
 ## 4. Подсветка, семантический аннотатор, форматер и редактор
 
@@ -49,5 +49,5 @@ Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, Intell
   - [`ShardBraceMatcher.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/editor/ShardBraceMatcher.kt) — парные скобки `{}`, `()`, `[]` и `${...}`/`{...}` интерполяции.
   - [`ShardCommenter.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/editor/ShardCommenter.kt) — `//` и `/* ... */`.
 - `formatter/`:
-  - [`ShardFormattingModelBuilder.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingModelBuilder.kt) & [`ShardFormattingBlocks.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingBlocks.kt) — пробелы вокруг операторов/ключевых слов (в т. ч. `select`, `===`, `!==`, `!!`), правила отступов и иерархия блоков (`ShardRootBlock`, `DELIMITER_PAIRS`).
+  - [`ShardFormattingModelBuilder.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingModelBuilder.kt) & [`ShardFormattingBlocks.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardFormattingBlocks.kt) — пробелы вокруг операторов/ключевых слов (в т. ч. `select`, `===`, `!==`), правила отступов и иерархия блоков (`ShardRootBlock`, `DELIMITER_PAIRS`).
   - [`ShardCodeStyleSettingsProvider.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardCodeStyleSettingsProvider.kt) & [`ShardLanguageCodeStyleSettingsProvider.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/formatter/ShardLanguageCodeStyleSettingsProvider.kt) — настройки отступов (4 пробела).

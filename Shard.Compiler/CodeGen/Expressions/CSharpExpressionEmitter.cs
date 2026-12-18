@@ -120,9 +120,6 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         if (post.Operator == "!")
             return CSharpOptionHelper.FormatUnwrapNotNull(operandCs, symbols.GetExprType(post.Operand), symbols);
 
-        if (post.Operator == "!!")
-            return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapOk({operandCs})";
-
         return $"{operandCs}{post.Operator}";
     }
 
@@ -215,11 +212,37 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
 
     internal string EmitArrayLiteralWithArgs(ArrayLiteralExpr arr, List<string> elemCsList, ISymbolTable symbols)
     {
-        var elemShard = (symbols.GetExprType(arr)?.AsNonNullable() as ShardType.NamedType)?.TypeArgs?.FirstOrDefault() ?? ShardType.Unknown;
+        var arrShard = symbols.GetExprType(arr)?.AsNonNullable() as ShardType.NamedType;
+        var elemShard = arrShard?.TypeArgs?.FirstOrDefault() ?? ShardType.Unknown;
         string csElemType = _typeMapper.MapShardType(elemShard, symbols);
-        if (elemCsList.Count == 0)
-            return $"new {csElemType}[0]";
+        bool isRawArray = arrShard is null || symbols.IsRawArrayName(arrShard.Name);
 
+        if (isRawArray)
+        {
+            if (elemCsList.Count == 0)
+                return $"new {csElemType}[0]";
+
+            var rawItems = FormatArrayLiteralItems(arr, elemCsList, elemShard, csElemType, symbols);
+            return $"new {csElemType}[] {{ {string.Join(", ", rawItems)} }}";
+        }
+
+        string listLibCs = ResolveListLibraryClassName(arrShard!.Name, symbols);
+        string emptyCall = $"{listLibCs}.empty<{csElemType}>()";
+        if (elemCsList.Count == 0)
+            return emptyCall;
+
+        string addMethodCs = ResolveListAddMethodName(arrShard.Name, symbols);
+        var items = FormatArrayLiteralItems(arr, elemCsList, elemShard, csElemType, symbols);
+        return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__MakeList(() => {emptyCall}, (__l, __x) => __l.{addMethodCs}(__x), new {csElemType}[] {{ {string.Join(", ", items)} }})";
+    }
+
+    private static List<string> FormatArrayLiteralItems(
+        ArrayLiteralExpr arr,
+        List<string> elemCsList,
+        ShardType elemShard,
+        string csElemType,
+        ISymbolTable symbols)
+    {
         bool isOptionElem = CSharpOptionHelper.IsTypeParamNullableShard(elemShard, symbols);
         var items = new List<string>(elemCsList.Count);
         for (int i = 0; i < elemCsList.Count; i++)
@@ -228,7 +251,22 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
                 ? $"{csElemType}.None"
                 : elemCsList[i]);
         }
-        return $"new {csElemType}[] {{ {string.Join(", ", items)} }}";
+        return items;
+    }
+
+    private string ResolveListLibraryClassName(string listKey, ISymbolTable symbols)
+    {
+        string listShort = ModulePathHelper.ShortName(listKey);
+        var listLib = symbols.Libraries.Values.FirstOrDefault(l =>
+            l.InterfaceType is null && ModulePathHelper.ShortName(l.Name) == listShort
+            && l.Members.OfType<MemberMethodDecl>().Any(m => m.Method.Name == "empty"));
+        return listLib is not null ? _typeMapper.GetLibraryClassName(listLib, symbols) : listShort;
+    }
+
+    private string ResolveListAddMethodName(string listKey, ISymbolTable symbols)
+    {
+        var addMethod = symbols.FindMethod(listKey, "add");
+        return addMethod is not null ? _typeMapper.GetEmittedMethodNameOrEscaped(addMethod, symbols) : "add";
     }
 
     internal string EmitAnonImpl(

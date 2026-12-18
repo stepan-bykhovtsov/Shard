@@ -90,9 +90,9 @@ internal sealed class CSharpCallEmitter(
                 continue;
             }
 
-            if (TryFormatNullableEqCapabilityArg(capType, scope, symbols, out string nullableEqArg))
+            if (TryFormatNullablePolicyCapabilityArg(capType, scope, symbols, out string nullableArg))
             {
-                args.Add(nullableEqArg);
+                args.Add(nullableArg);
                 continue;
             }
 
@@ -100,27 +100,33 @@ internal sealed class CSharpCallEmitter(
         }
     }
 
-    private bool TryFormatNullableEqCapabilityArg(
+    private bool TryFormatNullablePolicyCapabilityArg(
         ShardType capType,
         EmitterScope scope,
         ISymbolTable symbols,
         out string argCs)
     {
         argCs = "";
-        if (capType is not ShardType.NamedType { Name: var eqName, TypeArgs: [ShardType innerArg] }
-            || ModulePathHelper.ShortName(eqName) != "Eq"
+        if (capType is not ShardType.NamedType { Name: var capName, TypeArgs: [ShardType innerArg] })
+            return false;
+
+        string shortCap = ModulePathHelper.ShortName(capName);
+        if (shortCap is not ("Eq" or "Hash")
             || !innerArg.IsNullableType
             || innerArg.AsNonNullable() is not ShardType.NamedType innerNamed)
         {
             return false;
         }
 
-        string baseKey = $"{eqName}<{innerNamed.ToCapabilityKey()}>";
+        string baseKey = $"{capName}<{innerNamed.ToCapabilityKey()}>";
         string capVar = exprEmitter.ResolveCapabilityVar(baseKey, scope);
         string nonNullCs = typeMapper.MapShardType(innerNamed, symbols);
-        argCs = CSharpOptionHelper.IsValueType(innerNamed)
-            ? $"new __NullableEqVal<{nonNullCs}>({capVar})"
-            : $"new __NullableEqRef<{nonNullCs}>({capVar})";
+        string adapterPrefix = shortCap == "Eq" ? "__NullableEq" : "__NullableHash";
+        argCs = CSharpOptionHelper.IsTypeParamNullableShard(innerArg, symbols)
+            ? $"new {adapterPrefix}Option<{nonNullCs}>({capVar})"
+            : CSharpOptionHelper.IsValueType(innerNamed)
+                ? $"new {adapterPrefix}Val<{nonNullCs}>({capVar})"
+                : $"new {adapterPrefix}Ref<{nonNullCs}>({capVar})";
         return true;
     }
 

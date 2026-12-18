@@ -15,11 +15,23 @@ internal static class CSharpAmbientDefaultsEmitter
         if (symbols.UsedAmbientKeys.Count == 0)
             return;
 
-        foreach (var key in symbols.UsedAmbientKeys.OrderBy(k => k, StringComparer.Ordinal))
-            EmitDefaultForKey(sb, key, symbols, typeMapper);
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>(symbols.UsedAmbientKeys.OrderBy(k => k, StringComparer.Ordinal));
+        while (queue.Count > 0)
+        {
+            string key = queue.Dequeue();
+            if (!emitted.Add(key))
+                continue;
+            EmitDefaultForKey(sb, key, symbols, typeMapper, queue);
+        }
     }
 
-    private static void EmitDefaultForKey(StringBuilder sb, string key, ISymbolTable symbols, ITypeMapper typeMapper)
+    private static void EmitDefaultForKey(
+        StringBuilder sb,
+        string key,
+        ISymbolTable symbols,
+        ITypeMapper typeMapper,
+        Queue<string> pendingKeys)
     {
         var (capName, capArgs) = SymbolTable.ParseGenericKey(key);
         if (capArgs.Count == 0 && symbols.Interfaces.ContainsKey(capName) && ModulePathHelper.ShortName(capName) == "Compiler")
@@ -48,7 +60,7 @@ internal static class CSharpAmbientDefaultsEmitter
                 EmitOrdSingleton(sb, capName, csCapType, className, targetTypeText, csTargetType, symbols);
                 break;
             case "Display":
-                EmitDisplaySingleton(sb, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper);
+                EmitDisplaySingleton(sb, capName, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper, pendingKeys);
                 break;
         }
     }
@@ -192,13 +204,33 @@ internal static class CSharpAmbientDefaultsEmitter
 
     private static void EmitDisplaySingleton(
         StringBuilder sb,
+        string displayCapName,
         string csCapType,
         string className,
         string targetTypeText,
         string csTargetType,
         ISymbolTable symbols,
-        ITypeMapper typeMapper)
+        ITypeMapper typeMapper,
+        Queue<string> pendingKeys)
     {
+        if (AmbientCapabilities.TryResolveCollectionDisplayKind(targetTypeText, symbols, out var colKind, out var keyOrElem, out var mapVal)
+            && keyOrElem is not null)
+        {
+            string methodBody = BuildCollectionDisplayMethodBody(displayCapName, colKind, keyOrElem, mapVal, symbols, typeMapper, pendingKeys);
+            sb.AppendLine($$"""
+                              internal sealed class {{className}} : {{csCapType}}<{{csTargetType}}>
+                              {
+                                  public static readonly {{className}} Instance = new();
+                                  public string display({{csTargetType}} value)
+                                  {
+                                      {{methodBody}}
+                                  }
+                              }
+
+                              """);
+            return;
+        }
+
         string body = targetTypeText switch
         {
             "string" => "value",
@@ -215,6 +247,107 @@ internal static class CSharpAmbientDefaultsEmitter
                           }
 
                           """);
+    }
+
+    private static string BuildCollectionDisplayMethodBody(
+        string displayCapName,
+        AmbientCapabilities.CollectionDisplayKind kind,
+        ShardType keyOrElem,
+        ShardType? mapVal,
+        ISymbolTable symbols,
+        ITypeMapper typeMapper,
+        Queue<string> pendingKeys)
+    {
+        string iterMethod = GetDisplayMethodName(symbols, typeMapper, symbols.FindBuiltinInterfaceKey("Iterable"), "iterator");
+        string hasNextMethod = GetDisplayMethodName(symbols, typeMapper, symbols.FindBuiltinInterfaceKey("Iterator"), "hasNext");
+        string nextMethod = GetDisplayMethodName(symbols, typeMapper, symbols.FindBuiltinInterfaceKey("Iterator"), "next");
+
+        string open = kind == AmbientCapabilities.CollectionDisplayKind.List ? "[" : "{";
+        string close = kind == AmbientCapabilities.CollectionDisplayKind.List ? "]" : "}";
+
+        string addExpr;
+        if (kind == AmbientCapabilities.CollectionDisplayKind.Map && mapVal is not null)
+        {
+            string keyField = typeMapper.EscapeIdentifier("key");
+            string valField = typeMapper.EscapeIdentifier("value");
+            string keyExpr = BuildCollectionElementDisplayExpr($"__item.{keyField}", keyOrElem, displayCapName, symbols, pendingKeys);
+            string valExpr = BuildCollectionElementDisplayExpr($"__item.{valField}", mapVal, displayCapName, symbols, pendingKeys);
+            addExpr = $"\"(\" + {keyExpr} + \": \" + {valExpr} + \")\"";
+        }
+        else
+        {
+            addExpr = BuildCollectionElementDisplayExpr("__item", keyOrElem, displayCapName, symbols, pendingKeys);
+        }
+
+        return $"if (value is null) return \"null\"; "
+            + "var __parts = new global::System.Collections.Generic.List<string>(); "
+            + $"var __it = value.{iterMethod}(); "
+            + $"while (__it.{hasNextMethod}()) {{ var __item = __it.{nextMethod}(); __parts.Add({addExpr}); }} "
+            + $"return \"{open}\" + string.Join(\", \", __parts) + \"{close}\";";
+    }
+
+    private static string GetDisplayMethodName(ISymbolTable symbols, ITypeMapper typeMapper, string? ifaceKey, string methodName)
+    {
+        if (ifaceKey is not null && symbols.FindMethod(ifaceKey, methodName) is { } fn)
+            return typeMapper.GetEmittedMethodNameOrEscaped(fn, symbols);
+        return typeMapper.EscapeIdentifier(methodName);
+    }
+
+    private static string BuildCollectionElementDisplayExpr(
+        string varExpr,
+        ShardType elemType,
+        string displayCapName,
+        ISymbolTable symbols,
+        Queue<string> pendingKeys)
+    {
+        if (elemType.IsNullableType)
+        {
+            var nonNull = elemType.AsNonNullable();
+            bool isValueType = nonNull is ShardType.NamedType n && CSharpTypeMapper.IsValueTypeName(n.Name);
+            string innerExpr = BuildNonNullCollectionElementDisplayExpr(
+                isValueType ? $"{varExpr}.Value" : varExpr,
+                nonNull,
+                displayCapName,
+                symbols,
+                pendingKeys);
+            return isValueType
+                ? $"({varExpr}.HasValue ? {innerExpr} : \"null\")"
+                : $"({varExpr} is null ? \"null\" : {innerExpr})";
+        }
+
+        return BuildNonNullCollectionElementDisplayExpr(varExpr, elemType, displayCapName, symbols, pendingKeys);
+    }
+
+    private static string BuildNonNullCollectionElementDisplayExpr(
+        string varExpr,
+        ShardType elemType,
+        string displayCapName,
+        ISymbolTable symbols,
+        Queue<string> pendingKeys)
+    {
+        if (elemType is ShardType.NamedType named)
+        {
+            if (named.Name == "string")
+                return $"\"\\\"\" + {varExpr} + \"\\\"\"";
+            if (named.Name == "bool")
+                return $"({varExpr} ? \"true\" : \"false\")";
+            if (named.Name is "int" or "double")
+                return $"{varExpr}.ToString(global::System.Globalization.CultureInfo.InvariantCulture)";
+            if (named.Name == "char")
+                return $"{varExpr}.ToString()";
+
+            string elemKey = named.AsReadOnly().ToCapabilityKey();
+            if (symbols.DataTypes.ContainsKey(named.Name)
+                || symbols.Errors.ContainsKey(named.Name)
+                || AmbientCapabilities.TryResolveCollectionDisplayKind(elemKey, symbols, out _, out _, out _))
+            {
+                string depKey = $"{displayCapName}<{elemKey}>";
+                pendingKeys.Enqueue(depKey);
+                return $"{AmbientCapabilities.DefaultSingletonClassName(depKey)}.Instance.display({varExpr})";
+            }
+        }
+
+        return $"({varExpr}?.ToString() ?? \"null\")";
     }
 
     private static string BuildObjectDisplayBody(string targetTypeText, ISymbolTable symbols, ITypeMapper typeMapper)

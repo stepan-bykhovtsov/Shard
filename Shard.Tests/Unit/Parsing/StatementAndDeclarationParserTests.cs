@@ -353,7 +353,7 @@ public sealed class StatementAndDeclarationParserTests
     }
 
     [Fact]
-    public void Parses_PostfixBang_BangBang_And_CompoundIndexOps()
+    public void Parses_PostfixBang_NestedBangs_And_CompoundIndexOps()
     {
         const string source = """
             fun demo(mut List<int> list) -> int {
@@ -376,8 +376,11 @@ public sealed class StatementAndDeclarationParserTests
         Assert.IsType<IndexExpr>(bang.Operand);
 
         var bDecl = Assert.IsType<VarDeclStmt>(stmts[1]);
-        var bangBang = Assert.IsType<PostfixUnaryExpr>(bDecl.Initializer);
-        Assert.Equal("!!", bangBang.Operator);
+        var outerBang = Assert.IsType<PostfixUnaryExpr>(bDecl.Initializer);
+        Assert.Equal("!", outerBang.Operator);
+        var innerBang = Assert.IsType<PostfixUnaryExpr>(outerBang.Operand);
+        Assert.Equal("!", innerBang.Operator);
+        Assert.IsType<CallExpr>(innerBang.Operand);
 
         var setAssign = Assert.IsType<AssignStmt>(stmts[2]);
         Assert.Equal("=", setAssign.Operator);

@@ -29,7 +29,7 @@
 - **Пути импорта (`import stl/*`) и `#`:** лексер поддерживает токен `#` (`TokenKind.Hash`) и контекстно отслеживает путь после `import`, чтобы `/*` в `import stl/*` лексеризовался как `/` + `*`, а не как блочный комментарий.
 - **Строковая интерполяция:** лексер поддерживает стек вложенности строк и фигурных скобок внутри `"hello {expr}"`, выдавая последовательность `StringStart`, `StringText`, `InterpolationStart`, токены выражения, `InterpolationEnd`, `StringEnd`. Поддерживаются экранирования (`\n`, `\t`, `\r`, `\"`, `\\`, `\{`).
 - **Символьные литералы (`CharLiteral`):** `'a'`, экранированные `'\n'`, `'\''` и т. д.; невалидные преобразуются в `TokenKind.Error`.
-- **Операторы longest-match:** `===`, `!==`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `?:`, `->`, `::`, `..`, `...`, `+=`, `-=`, `++`, `--`, `!!`, `!`, `?`.
+- **Операторы longest-match:** `===`, `!==`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `?:`, `->`, `::`, `..`, `...`, `+=`, `-=`, `++`, `--`, `!`, `?`.
 - **Переводы строк (`TokenKind.NewLine`):** последовательные пустые строки схлопываются, а переводы строк служат разделителями инструкций (альтернатива `;`).
 
 ---
@@ -67,7 +67,7 @@
 - Литералы и ссылки: `IdentifierExpr`, `QualifiedRefExpr` (`ns#Symbol`), `ErrorVarExpr`, `IntLiteralExpr`, `DoubleLiteralExpr`, `CharLiteralExpr`, `BoolLiteralExpr`, `NullLiteralExpr`, `StringLiteralExpr`, `InterpolatedStringExpr`, `ArrayLiteralExpr`, `GenericRefExpr` (с опциональным `Namespace`), `ImplRefExpr` (`Impl:Interface` / `ns#Impl:Interface`).
 - Конструирование и доступ: `AnonImplExpr` (`Interface { ... }`), `TypedObjectInitExpr` (`Data::{ ... }`), `MemberAccessExpr` (`.`), `StaticAccessExpr` (`::`), `IndexExpr` (`[i]`), `CallExpr`.
 - Функциональные и составные: `LambdaExpr`, `BlockExpr` (`{ ...; result }`), `IfExpr` (`if (...) ... else ...`).
-- Операторы: `UnaryExpr`, `PostfixUnaryExpr` (`++`, `--`, `!`, `!!`), `BinaryExpr` (`?:`, арифметика, сравнения, логика, `..`), `IsExpr` (`is [not]`), `AsExpr` (`as`), `OrElseExpr` (`or`), `ReturnExpr` (`return` внутри выражений/ветвей).
+- Операторы: `UnaryExpr`, `PostfixUnaryExpr` (`++`, `--`, `!`), `BinaryExpr` (`?:`, арифметика, сравнения, логика, `..`), `IsExpr` (`is [not]`), `AsExpr` (`as`), `OrElseExpr` (`or`), `ReturnExpr` (`return` внутри выражений/ветвей).
 
 ---
 
@@ -79,7 +79,7 @@
 - [`DeclarationParser.cs`](../../Shard.Compiler/Parsing/Structure/DeclarationParser.cs) — разбор `interface`, `library [interface]`, `data`, `error`, `fun`, `Impl:Interface`, `test`, верхнеуровневого `use`, их членов и списков параметров/ограничений (запрещает `import` после объявлений).
 - [`StatementParser.cs`](../../Shard.Compiler/Parsing/Structure/StatementParser.cs) — инструкции, включая локальные `fun`, вложенный `test`, `use` (и с анонимным блоком), `revoke`, `select`, все 3 формы `for` (`for (i = a..b)`, `for ([val] x in col)`, `for (;;)`), `if`/`while`, объявления `val`/`var`/`mut`/`inner`.
 - [`ExpressionParser.cs`](../../Shard.Compiler/Parsing/Expressions/ExpressionParser.cs), [`ExpressionParser.Primary.cs`](../../Shard.Compiler/Parsing/Expressions/ExpressionParser.Primary.cs), [`LambdaAndAnonImplParser.cs`](../../Shard.Compiler/Parsing/Expressions/LambdaAndAnonImplParser.cs) & [`OperatorPrecedenceTable.cs`](../../Shard.Compiler/Parsing/Expressions/OperatorPrecedenceTable.cs):
-  - Pratt-парсер по приоритетам операторов (от `or` / `?:` / `||` / `&&` до `as` / `is` / постфиксных `.` `::` `()` `[]` `{}` `++` `--` `!` `!!`).
+  - Pratt-парсер по приоритетам операторов (от `or` / `?:` / `||` / `&&` до `as` / `is` / постфиксных `.` `::` `()` `[]` `{}` `++` `--` `!`).
   - `ExpressionParser.Primary.cs` — partial-модуль для первичных выражений, интерполированных строк, литералов, `if`-выражений, `Impl:Interface(...)` и `Data::{ ... }`.
   - `LambdaAndAnonImplParser.cs` — выделенный разбор лямбд, trailing-лямбд и анонимных реализаций (`IsAnonImplBlockStart`, `LooksLikeArrowLambdaAtBrace`, `ParseLambdaExpr`, `ParseAnonImplPostfix`).
 - [`TypeRefParser.cs`](../../Shard.Compiler/Parsing/Structure/TypeRefParser.cs) — типы, модификаторы `mut` / `?`, дженерик-аргументы, функциональные типы `(A) -> B`, error-unions `T or E`.

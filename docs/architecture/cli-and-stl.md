@@ -10,7 +10,7 @@
   - Оркестрирует сбор исходников, компиляцию через `ShardCompiler` (`CompileMode.Run` или `CompileMode.Test`), печать AST или запуск сгенерированного кода.
 - [`ShardSourceCollector.cs`](../../Shard.Cli/ShardSourceCollector.cs):
   - Определяет базовую директорию (`Shard.Cli`, текущая рабочая директория или поиск `Shard.Cli/stl` вверх от бинарника).
-  - **Загрузка STL и разрешение импортов:** автоматически собирает все `*.shard` из `stl/` рекурсивно (исключая `*.test.shard` в обычном режиме и подключая их в режиме `--test`), вычисляет относительные пути модулей (`stl/collections/list.shard` и т. д.) и при запуске одного `.shard`-файла транзитивно подгружает файлы/папки, указанные в `import`.
+  - **Загрузка STL и разрешение импортов:** автоматически собирает все `*.shard` из `stl/` рекурсивно (исключая `*.tests.shard` в обычном режиме и подключая их в режиме `--test`), вычисляет относительные пути модулей (`stl/collections/list.shard` и т. д.) и при запуске одного `.shard`-файла транзитивно подгружает файлы/папки, указанные в `import`.
 - [`TempProjectRunner.cs`](../../Shard.Cli/TempProjectRunner.cs):
   - Создаёт временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>`, включает `__ShardCliConsoleEncodingInitializer` (`[ModuleInitializer]` для корректного вывода UTF-8 символов вроде `✓` на Windows OEM-консолях), запускает `dotnet run` и удаляет временную папку.
 - Модульный дампер AST (`AstPrinter`):
@@ -32,13 +32,13 @@
 - [`array.shard`](../../Shard.Cli/stl/collections/array.shard):
   - `interface RawArray<T>` (`length()`, `get(int)`, `mut fun set(int, T)`) и `library RawArray` (`alloc<T>`, `filled<T>`, `copy<T>` — понижаются интринсиками компилятора).
 - [`list.shard`](../../Shard.Cli/stl/collections/list.shard):
-  - `interface List<T> : Collection<T>, Indexed<T, int>`, реализация `Array<T>:List<T>` на `RawArray<T?>` с динамическим расширением, анонимным `Iterator<T> { ... }` и фабрикой `library List` (`empty<T>() -> mut List<T>`, `of<T>(RawArray<T> items) -> mut List<T>`).
+  - `interface List<T> : Collection<T>, Indexed<T, int>`, реализация `Array<T>:List<T>` на `RawArray<T?>` с динамическим расширением, анонимным `Iterator<T> { ... }` и фабрикой `library List` (`empty<T>() -> mut List<T>`, `orderedEq<T>()`).
 - [`set.shard`](../../Shard.Cli/stl/collections/set.shard):
   - `interface Set<T> : Collection<T>`, open-addressing хэш-таблица `Hash<T>:Set<T> uses Hash<T>, Eq<T>` (с tombstones, `rehash`, анонимным `Iterator<T> { ... }`) и `library Set` (`empty<T>() with Hash<T>, Eq<T> -> mut Set<T>`).
 - [`map.shard`](../../Shard.Cli/stl/collections/map.shard):
   - `data MapEntry<K, V>`, `interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K>`, open-addressing реализация `HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K>` (включая `keys()`, `values()` как анонимные `Iterable`) и `library Map` (`empty<K, V>()`).
-- [`list.test.shard`](../../Shard.Cli/stl/collections/list.test.shard):
-  - Набор тестов для `List<T>` (исключён из автозагрузки в обычном режиме по маске `*.test.shard`, выполняется в `--test`).
+- [`list.tests.shard`](../../Shard.Cli/stl/collections/list.tests.shard):
+  - Набор тестов для `List<T>` (исключён из автозагрузки в обычном режиме по маске `*.tests.shard`, выполняется в `--test`).
 
 ### Строки, система, рефлексия, тестирование и утилиты
 - [`string/string.shard`](../../Shard.Cli/stl/string/string.shard):

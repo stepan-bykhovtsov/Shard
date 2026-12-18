@@ -36,7 +36,7 @@ internal static class ShardTestHarness
 
     public static IReadOnlyList<string> LoadStlSources() =>
         Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
-            .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase))
+            .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(p => StripTopLevelImports(File.ReadAllText(p)))
             .ToList();
@@ -45,7 +45,7 @@ internal static class ShardTestHarness
     {
         string stlRoot = Directory.GetParent(StlDirectory)!.FullName;
         return Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
-            .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase))
+            .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(p => new SourceFile(Path.GetRelativePath(stlRoot, p).Replace('\\', '/'), File.ReadAllText(p)))
             .ToList();
