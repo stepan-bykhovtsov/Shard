@@ -26,7 +26,8 @@ Shard/
 ├── Shard.Cli/                 # Консольный раннер, AstPrinter и стандартная библиотека (stl/**/*.shard)
 ├── Shard.Tests/               # Unit- и интеграционные тесты (xUnit + Roslyn in-memory compilation)
 ├── Shard.IntelliJ/            # Плагин для IntelliJ IDEA (лексер, PSI-парсер, аннотатор, форматер)
-├── .github/workflows/         # GitHub Actions CI (.NET 10 + тесты IntelliJ-плагина)
+├── tools/quality/             # Анализ качества кода: CRAP (crap_report.py, check-quality.ps1) + DRY (jscpd)
+├── .github/workflows/         # GitHub Actions: PR CI + DRY/CRAP (ci.yml) и ручное мутационное тестирование (mutation.yml)
 ├── docs/
 │   ├── README.md              # Индекс документации
 │   ├── language/              # Спецификация языка и стандартных capabilities
@@ -57,6 +58,18 @@ dotnet run --project Shard.Cli -- <path-to-file.shard>
 # Запуск встроенных test-блоков (включая *.test.shard)
 dotnet run --project Shard.Cli -- --test Shard.Cli\stl\collections
 
-# Тесты IntelliJ-плагина
+# Тесты IntelliJ-плагина (автоматически формируют JaCoCo-отчёт)
 Push-Location Shard.IntelliJ; .\gradlew.bat test --console=plain; $code = $LASTEXITCODE; Pop-Location; exit $code
+
+# Проверка DRY и CRAP (jscpd + Coverlet OpenCover + JaCoCo)
+npm.cmd ci
+npx.cmd jscpd --threshold 3
+python -m unittest discover -s tools/quality -v
+powershell -ExecutionPolicy Bypass -File tools/quality/check-quality.ps1
+
+# Мутационное тестирование (.NET Stryker и IntelliJ Pitest)
+dotnet tool restore; dotnet stryker
+Push-Location Shard.IntelliJ; .\gradlew.bat pitest --console=plain; $code = $LASTEXITCODE; Pop-Location; exit $code
 ```
+
+Подробнее о тестовых наборах, метриках качества (CRAP, DRY), мутационном тестировании и CI workflows (`ci.yml`, `mutation.yml`) см. в [Тестирование, верификация и CI](docs/architecture/tests-and-verification.md).
