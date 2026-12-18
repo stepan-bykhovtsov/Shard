@@ -14,6 +14,7 @@
 | `Shard.Cli/` | Консольный раннер, `--ast` дампер (`AstPrinter`) и стандартная библиотека (`stl/**/*.shard`) | C# / `.NET 10` |
 | `Shard.Tests/` | Unit- и end-to-end интеграционные тесты (xUnit + компиляция и запуск сгенерированного C# через Roslyn) | xUnit / `net10.0` |
 | `Shard.IntelliJ/` | Плагин для IntelliJ IDEA (лексер, PSI-парсер, семантический аннотатор, подсветка, форматер) | Kotlin / Gradle / IntelliJ Platform (`sinceBuild = 262`) |
+| `tools/quality/` | Локальные и CI-инструменты контроля качества (CRAP по OpenCover/JaCoCo, DRY через `jscpd`) | Python 3 / PowerShell / Node.js |
 | `docs/` | Документация ([docs/README.md](docs/README.md)), спецификация языка ([docs/language/reference.md](docs/language/reference.md)) и стандартных capabilities ([docs/language/standard-capabilities.md](docs/language/standard-capabilities.md)) | Markdown |
 | `CODE_DOCS.md`, `docs/architecture/` | Архитектурная документация кодовой базы | Markdown |
 
@@ -71,6 +72,45 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 
 > **Требования `Shard.IntelliJ`:** `build.gradle.kts` настроен на `jvmToolchain(25)`, `org.jetbrains.kotlin.jvm` `2.4.0`, `org.jetbrains.intellij.platform` `2.20.1`, `intellijIdea("2026.2.4")`. При отсутствии локального кэша Gradle/IntelliJ первый запуск может требовать доступ к сети.
 
+### Качество кода и мутационное тестирование (CRAP, DRY, Stryker.NET, Pitest)
+
+- **DRY (дублирование кода — [`jscpd`](.jscpd.json) / [`package.json`](package.json)):**
+  - Анализирует `Shard.Compiler`, `Shard.Cli`, `Shard.IntelliJ/src/main` (`minTokens: 50`, `minLines: 5`, `similarity: 0.8`, порог `threshold: 3`%).
+  ```powershell
+  # Первичная установка зависимостей (один раз)
+  npm.cmd ci
+
+  # Проверка дублирования с порогом 3%
+  npx.cmd jscpd --threshold 3
+  ```
+- **CRAP ([`tools/quality/crap_report.py`](tools/quality/crap_report.py) и [`tools/quality/check-quality.ps1`](tools/quality/check-quality.ps1)):**
+  - Считает `CRAP(m) = comp(m)^2 * (1 - cov(m))^3 + comp(m)` по отчётам Coverlet OpenCover ([`Shard.Tests/coverlet.runsettings`](Shard.Tests/coverlet.runsettings)) и JaCoCo (`Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`, генерируется автоматически после `test`).
+  ```powershell
+  # Unit-тесты скрипта crap_report.py
+  python -m unittest discover -s tools/quality -v
+
+  # Сводный прогон DRY + dotnet test (OpenCover) + CRAP (OpenCover + JaCoCo при наличии)
+  powershell -ExecutionPolicy Bypass -File tools/quality/check-quality.ps1
+
+  # Только расчёт CRAP без повторного запуска тестов и DRY
+  powershell -ExecutionPolicy Bypass -File tools/quality/check-quality.ps1 -SkipTests -SkipDry -Top 20 -CrapThreshold 10
+  ```
+- **Мутационное тестирование:**
+  - **.NET (`Stryker.NET`):** локальный манифест [`.config/dotnet-tools.json`](.config/dotnet-tools.json) (`dotnet-stryker`) и конфигурация [`stryker-config.json`](stryker-config.json) (таргет `Shard.Compiler.csproj` через `Shard.sln`, отчёты в `StrykerOutput/` — игнорируются Git).
+    ```powershell
+    dotnet tool restore
+    dotnet stryker
+    # Точечный прогон по конкретному файлу:
+    dotnet stryker -m Lexing/KeywordTable.cs
+    ```
+  - **IntelliJ-плагин (`Pitest`):** настроен в `Shard.IntelliJ/build.gradle.kts` (`threads = 1`, `timeoutConstInMillis = 15000`, XML/HTML-отчёты в `Shard.IntelliJ/build/reports/pitest/`, возможные `*.hprof` при OOM-мутантах игнорируются в `.gitignore`).
+    ```powershell
+    Push-Location Shard.IntelliJ; .\gradlew.bat pitest --console=plain; $code = $LASTEXITCODE; Pop-Location; exit $code
+    ```
+- **CI Workflows:**
+  - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`pull_request` в `main` и `workflow_dispatch`): job `dotnet` (сборка, тесты с OpenCover, CLI smoke run), `intellij-plugin` (`./gradlew test --console=plain` + JaCoCo) и `quality` (`unittest` на `tools/quality`, `npx jscpd --threshold 3`, отчёт `crap_report.py` по артефактам обоих покрытий).
+  - [`.github/workflows/mutation.yml`](.github/workflows/mutation.yml) (только `workflow_dispatch`, чтобы не замедлять PR CI): job `stryker-dotnet` (`dotnet tool restore` + `dotnet stryker --skip-version-check`) и `pitest-intellij` (`./gradlew pitest --console=plain`) с загрузкой отчётов как артефактов.
+
 ---
 
 ## 3. Критические особенности и контракты кодовой базы
@@ -117,6 +157,7 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 - После любых правок компилятора/STL/тестов обязательно запускайте `dotnet test --verbosity minimal` (все тесты должны проходить с `0` ошибок).
 - После любых правок `Shard.IntelliJ/` обязательно запускайте `.\gradlew.bat test --console=plain` в каталоге `Shard.IntelliJ`.
 - Если правили `Shard.Cli/` или `main.shard`, проверьте запуск `dotnet run --project Shard.Cli -- main.shard`.
+- Если правили `tools/quality/` или качественные конфиги/CI, запустите `python -m unittest discover -s tools/quality -v` и `npx.cmd jscpd --threshold 3` (при установленном `node_modules/`).
 - После успешной проверки обязательно зафиксируйте изменения коммитом в ветке `dev` или `feature/<name>` по правилам раздела 6.
 - В итоговом отчёте указывайте только реально проверенные файлы, символы, хеш коммита/ветку и наблюдаемые результаты последних прогонов тестов.
 

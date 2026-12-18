@@ -34,7 +34,7 @@
 
 ## 2. Набор тестов IntelliJ-плагина (`Shard.IntelliJ/src/test/kotlin/`)
 
-Запускается через `.\gradlew.bat test --console=plain` (JUnit 5 + JUnit Vintage поверх IntelliJ Platform TestFramework):
+Запускается через `.\gradlew.bat test --console=plain` (JUnit 5 + JUnit Vintage поверх IntelliJ Platform TestFramework); после `test` автоматически выполняется `jacocoTestReport` (JaCoCo `0.8.14`, XML + HTML в `Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`, с `isIncludeNoLocationClasses = true` и классами из `instrumentCode`):
 - [`ShardLexerBehaviorTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/lexer/ShardLexerBehaviorTest.kt) — все токены/ключевые слова (включая `select`), операторы, интерполяция, `char`, сохранение и восстановление состояний `LexerState` при инкрементальной перелексификации.
 - [`ShardHighlightingTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/highlight/ShardHighlightingTest.kt) — маппинг цветов `ShardSyntaxHighlighter`, escape-последовательности, контекстная подсветка примитивов, демо-код `ShardColorSettingsPage`.
 - [`ShardParserAndAnnotatorTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/psi/ShardParserAndAnnotatorTest.kt) — PSI-дерево для всех деклараций/инструкций/выражений (`library`, `select`, `IfExpr`, `Iterator<T> { ... }`, `!`/`!!`, `===`), восстановление после ошибок, порядок объявления локальных переменных в `ShardAnnotator`.
@@ -43,12 +43,64 @@
 
 ---
 
-## 3. Непрерывная интеграция (`.github/workflows/ci.yml`)
+## 3. Контроль качества (CRAP, DRY) и мутационное тестирование
 
-Конфигурация [`ci.yml`](../../.github/workflows/ci.yml) запускается на `ubuntu-latest` при `pull_request` в ветку `main` и вручную через `workflow_dispatch`:
+### DRY (поиск дублирования через `jscpd`)
+- Конфигурация: [`.jscpd.json`](../../.jscpd.json) и [`package.json`](../../package.json) (`jscpd`).
+- Область анализа: `Shard.Compiler`, `Shard.Cli`, `Shard.IntelliJ/src/main` (форматы `csharp` и `kotlin`; исключены `bin`, `obj`, `build`, `.gradle`, `TestResults`, `node_modules`).
+- Пороги: `minTokens: 50`, `minLines: 5`, `similarity: 0.8`, `threshold: 3`%.
+- Локальный запуск (после `npm.cmd ci`):
+  ```powershell
+  npx.cmd jscpd --threshold 3
+  ```
+
+### CRAP (`crap_report.py` и `check-quality.ps1`)
+- Скрипт [`tools/quality/crap_report.py`](../../tools/quality/crap_report.py) (unit-тесты: [`tools/quality/test_crap_report.py`](../../tools/quality/test_crap_report.py)) вычисляет метрику `CRAP(m) = comp(m)^2 * (1 - cov(m))^3 + comp(m)` по XML-отчётам:
+  - **Coverlet OpenCover (.NET):** собирается с настройками [`Shard.Tests/coverlet.runsettings`](../../Shard.Tests/coverlet.runsettings) в `TestResults/coverlet/**/coverage.opencover.xml`.
+  - **JaCoCo (IntelliJ-плагин):** `Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`.
+- Оркестратор [`tools/quality/check-quality.ps1`](../../tools/quality/check-quality.ps1) запускает DRY (`jscpd`), `dotnet test` со сбором OpenCover и `crap_report.py` (поддерживает `-SkipTests`, `-SkipDry`, `-SkipCrap`, `-CrapThreshold`, `-FailOnCrap`, `-DryThreshold`, `-Top`, `-JacocoPath`).
+  ```powershell
+  python -m unittest discover -s tools/quality -v
+  powershell -ExecutionPolicy Bypass -File tools/quality/check-quality.ps1
+  ```
+
+### Мутационное тестирование
+- **Stryker.NET (`Shard.Compiler`):**
+  - Локальный .NET-инструмент описан в [`.config/dotnet-tools.json`](../../.config/dotnet-tools.json) (`dotnet-stryker`), параметры — в [`stryker-config.json`](../../stryker-config.json) (решение `Shard.sln`, проект `Shard.Compiler.csproj`, `perTest` coverage analysis, отчёты `Progress`/`Html`/`Json`/`ClearText` в `StrykerOutput/`).
+  - Запуск из корня репозитория:
+    ```powershell
+    dotnet tool restore
+    dotnet stryker
+    ```
+- **Pitest (`Shard.IntelliJ`):**
+  - Плагин `info.solidsoft.pitest` (`1.19.0`, `pitestVersion = "1.22.1"`, `junit5PluginVersion = "1.2.3"`) настроен в [`Shard.IntelliJ/build.gradle.kts`](../../Shard.IntelliJ/build.gradle.kts) для `dev.shard.intellij.*` с `threads = 1` (во избежание конфликтов VFS/индексов `BasePlatformTestCase`), `timeoutConstInMillis = 15000` и форматами вывода `XML`/`HTML` в `Shard.IntelliJ/build/reports/pitest/` (возможные дампы `*.hprof` при OOM-мутантах исключены в `.gitignore`).
+  - Запуск:
+    ```powershell
+    Push-Location Shard.IntelliJ; .\gradlew.bat pitest --console=plain; Pop-Location
+    ```
+
+---
+
+## 4. Непрерывная интеграция (`.github/workflows/`)
+
+### Быстрый PR CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml))
+Запускается на `ubuntu-latest` при `pull_request` в ветку `main` и вручную через `workflow_dispatch`:
 - **Job `dotnet` (.NET `10.0.x`):**
   1. `dotnet build Shard.sln`
-  2. `dotnet test Shard.sln --no-build --verbosity minimal`
+  2. `dotnet test Shard.sln --no-build --verbosity minimal --collect:"XPlat Code Coverage" --settings Shard.Tests/coverlet.runsettings --results-directory TestResults/coverlet`
   3. `dotnet run --project Shard.Cli -- main.shard` (CLI smoke run)
+  4. Подготовка и загрузка артефакта `dotnet-coverage` (`coverage.opencover.xml`).
 - **Job `intellij-plugin` (Temurin Java `25`, `gradle/actions/setup-gradle@v4`):**
-  1. `chmod +x ./gradlew` и `./gradlew test --console=plain` в каталоге `Shard.IntelliJ/`.
+  1. `chmod +x ./gradlew` и `./gradlew test --console=plain` в каталоге `Shard.IntelliJ/` (автоматически формирует `jacocoTestReport.xml`).
+  2. Загрузка артефакта `intellij-coverage` (`Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`).
+- **Job `quality` (`needs: [dotnet, intellij-plugin]`):**
+  1. Node.js 22 (`npm ci`) + Python 3.x (`actions/setup-python@v5`).
+  2. Скачивание артефактов `dotnet-coverage` и `intellij-coverage`.
+  3. `python3 -m unittest discover -s tools/quality -v` — unit-тесты анализатора CRAP.
+  4. `npx jscpd --threshold 3` — проверка дублирования (DRY).
+  5. `python3 tools/quality/crap_report.py --opencover ... --jacoco ... --top 20 --threshold 10` — публикация сводки и топ-20 методов по CRAP без падения на унаследованном коде.
+
+### Ручное мутационное тестирование ([`.github/workflows/mutation.yml`](../../.github/workflows/mutation.yml))
+Запускается только вручную через `workflow_dispatch` (чтобы PR CI оставался быстрым):
+- **Job `stryker-dotnet` (.NET `10.0.x`):** `dotnet tool restore` + `dotnet stryker --skip-version-check`, загрузка отчётов `StrykerOutput/**/reports/*.html` и `*.json` как артефакта `stryker-dotnet-report`.
+- **Job `pitest-intellij` (Temurin Java `25`):** `./gradlew pitest --console=plain` в `Shard.IntelliJ/`, загрузка `Shard.IntelliJ/build/reports/pitest/` как артефакта `pitest-intellij-report`.

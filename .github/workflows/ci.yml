@@ -26,11 +26,27 @@ jobs:
       - name: Build solution
         run: dotnet build Shard.sln
 
-      - name: Run tests
-        run: dotnet test Shard.sln --no-build --verbosity minimal
+      - name: Run tests with OpenCover coverage
+        run: dotnet test Shard.sln --no-build --verbosity minimal --collect:"XPlat Code Coverage" --settings Shard.Tests/coverlet.runsettings --results-directory TestResults/coverlet
 
       - name: CLI smoke run
         run: dotnet run --project Shard.Cli -- main.shard
+
+      - name: Stage OpenCover report
+        run: |
+          OPENCOVER_FILE=$(find TestResults/coverlet -name 'coverage.opencover.xml' | head -n 1)
+          if [ -z "$OPENCOVER_FILE" ]; then
+            echo "coverage.opencover.xml not found under TestResults/coverlet" >&2
+            exit 1
+          fi
+          cp "$OPENCOVER_FILE" TestResults/coverage.opencover.xml
+
+      - name: Upload .NET coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dotnet-coverage
+          path: TestResults/coverage.opencover.xml
+          if-no-files-found: error
 
   intellij-plugin:
     name: IntelliJ Plugin Tests
@@ -50,8 +66,63 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Run IntelliJ plugin tests
+      - name: Run IntelliJ plugin tests (with JaCoCo)
         working-directory: Shard.IntelliJ
         run: |
           chmod +x ./gradlew
           ./gradlew test --console=plain
+
+      - name: Upload IntelliJ JaCoCo artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: intellij-coverage
+          path: Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: error
+
+  quality:
+    name: Code Quality (DRY & CRAP)
+    needs: [dotnet, intellij-plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node quality dependencies
+        run: npm ci
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Download .NET coverage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dotnet-coverage
+          path: artifacts/dotnet-coverage
+
+      - name: Download IntelliJ coverage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: intellij-coverage
+          path: artifacts/intellij-coverage
+
+      - name: Run CRAP tooling unit tests
+        run: python3 -m unittest discover -s tools/quality -v
+
+      - name: Run DRY duplication check (jscpd)
+        run: npx jscpd --threshold 3
+
+      - name: Report CRAP metrics (OpenCover + JaCoCo)
+        run: |
+          python3 tools/quality/crap_report.py \
+            --opencover artifacts/dotnet-coverage/coverage.opencover.xml \
+            --jacoco artifacts/intellij-coverage/jacocoTestReport.xml \
+            --top 20 \
+            --threshold 10
