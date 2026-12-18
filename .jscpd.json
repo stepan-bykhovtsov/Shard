@@ -1,0 +1,29 @@
+{
+  "path": [
+    "Shard.Compiler",
+    "Shard.Cli",
+    "Shard.IntelliJ/src/main"
+  ],
+  "format": [
+    "csharp",
+    "kotlin"
+  ],
+  "ignore": [
+    "**/bin/**",
+    "**/obj/**",
+    "**/build/**",
+    "**/.gradle/**",
+    "**/TestResults/**",
+    "**/node_modules/**"
+  ],
+  "minTokens": 50,
+  "minLines": 5,
+  "similarity": 0.8,
+  "minNodes": 20,
+  "mode": "weak",
+  "threshold": 3,
+  "reporters": [
+    "console"
+  ],
+  "noTips": true
+}
