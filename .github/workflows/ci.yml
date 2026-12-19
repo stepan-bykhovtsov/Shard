@@ -33,7 +33,7 @@ jobs:
         run: dotnet run --project Shard.Cli -- main.shard
 
       - name: Run system tests (Shard.SysTests against Shard.Cli)
-        run: dotnet run --project Shard.SysTests --no-build -- --compiler dotnet --compiler-arg Shard.Cli/bin/Debug/net10.0/Shard.Cli.dll --tests sys_tests
+        run: dotnet run --project Shard.SysTests --no-build -- --compiler dotnet --compiler-arg Shard.Cli/bin/Debug/net10.0/shard.dll --tests sys_tests
 
       - name: Stage OpenCover report
         run: |

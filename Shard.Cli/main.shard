@@ -4,8 +4,8 @@ import stl/util
 import stl/string
 
 data User {
-    var string name
-    var int age
+    string name
+    int age
 }
 
 fun main(System sys) {

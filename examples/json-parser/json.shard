@@ -1,3 +1,5 @@
 ﻿library Json {
-    
+    fun deserialize<T>(string json) -> T {
+//        Compiler.getTypeParamDescription(1)
+    }
 }

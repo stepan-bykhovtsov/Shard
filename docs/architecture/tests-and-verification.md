@@ -98,7 +98,7 @@
   1. `dotnet build Shard.sln`
   2. `dotnet test Shard.sln --no-build --verbosity minimal --collect:"XPlat Code Coverage" --settings Shard.Tests/coverlet.runsettings --results-directory TestResults/coverlet`
   3. `dotnet run --project Shard.Cli -- main.shard` (CLI smoke run)
-  4. `dotnet run --project Shard.SysTests --no-build -- --compiler dotnet --compiler-arg Shard.Cli/bin/Debug/net10.0/Shard.Cli.dll --tests sys_tests` (системные тесты через стандартный CLI-контракт)
+  4. `dotnet run --project Shard.SysTests --no-build -- --compiler dotnet --compiler-arg Shard.Cli/bin/Debug/net10.0/shard.dll --tests sys_tests` (системные тесты через стандартный CLI-контракт)
   5. Подготовка и загрузка артефакта `dotnet-coverage` (`coverage.opencover.xml`).
 - **Job `intellij-plugin` (Temurin Java `25`, `gradle/actions/setup-gradle@v4`):**
   1. `chmod +x ./gradlew` и `./gradlew test --console=plain` в каталоге `Shard.IntelliJ/` (автоматически формирует `jacocoTestReport.xml`).
