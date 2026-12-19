@@ -15,8 +15,6 @@ library StringManip {
         escapes['\"'] = "\\\""
         escapes['\\'] = "\\\\"
         escapes['/'] = "\\/"
-        escapes['\b'] = "\\b"
-        escapes['\f'] = "\\f"
         escapes['\n'] = "\\n"
         escapes['\r'] = "\\r"
         escapes['\t'] = "\\t"
