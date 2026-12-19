@@ -1,0 +1,10 @@
+data Point {
+    int x
+    int y
+}
+
+fun manhattan(Point a, Point b) -> int {
+    val dx = if (a.x >= b.x) a.x - b.x else b.x - a.x
+    val dy = if (a.y >= b.y) a.y - b.y else b.y - a.y
+    return dx + dy
+}

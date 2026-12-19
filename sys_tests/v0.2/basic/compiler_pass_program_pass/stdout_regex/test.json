@@ -1,0 +1,6 @@
+{
+  "expect": "run",
+  "stdoutMode": "regex",
+  "stdout": "^build_id=\\d+\n$",
+  "description": "Regex stdout matching mode"
+}

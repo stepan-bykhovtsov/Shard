@@ -1,0 +1,7 @@
+import stl/system
+
+fun main(System sys) -> void {
+    use sys.console
+    Console.writeLine("status=ok")
+    Console.writeLine("value=123")
+}

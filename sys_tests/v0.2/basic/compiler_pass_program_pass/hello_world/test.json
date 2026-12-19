@@ -1,0 +1,4 @@
+{
+  "expect": "run",
+  "description": "Basic compile, run, and exact stdout verification"
+}

@@ -1,0 +1,12 @@
+{
+  "expect": "compile_fail",
+  "errors": [
+    {
+      "code": "E_COMPILE",
+      "file": "sub/broken.shard",
+      "line": 2,
+      "messageContains": "int"
+    }
+  ],
+  "description": "Project-relative forward-slash path in standardized error for nested source file"
+}

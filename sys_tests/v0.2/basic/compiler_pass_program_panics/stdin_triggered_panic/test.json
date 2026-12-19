@@ -1,0 +1,7 @@
+{
+  "expect": "panic",
+  "panic": {
+    "messageContains": "bad input: boom"
+  },
+  "description": "Panic triggered by stdin, matched via messageContains"
+}

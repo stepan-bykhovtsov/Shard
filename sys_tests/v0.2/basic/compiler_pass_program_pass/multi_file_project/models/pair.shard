@@ -1,0 +1,4 @@
+data Pair {
+    int left
+    int right
+}

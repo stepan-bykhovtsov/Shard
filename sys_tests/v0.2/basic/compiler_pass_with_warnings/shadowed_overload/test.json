@@ -1,0 +1,11 @@
+{
+  "expect": "compile_pass",
+  "warnings": [
+    {
+      "code": "W_COMPILE",
+      "file": "main.shard",
+      "messageContains": "pick"
+    }
+  ],
+  "description": "Build succeeds with an expected standardized warning"
+}

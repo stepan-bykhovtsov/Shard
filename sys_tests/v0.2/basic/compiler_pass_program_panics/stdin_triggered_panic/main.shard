@@ -1,0 +1,10 @@
+import stl/system
+
+fun main(System sys) -> void {
+    use sys.console
+    val line = Console.readLine()
+    if (line == "boom") {
+        panic("bad input: {line}")
+    }
+    Console.writeLine("ok: {line}")
+}

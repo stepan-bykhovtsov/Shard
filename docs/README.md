@@ -24,3 +24,8 @@
 - [CLI-раннер и стандартная библиотека (STL)](architecture/cli-and-stl.md)
 - [Плагин для IntelliJ IDEA](architecture/intellij-plugin.md)
 - [Тестирование и верификация](architecture/tests-and-verification.md)
+
+## Системные тесты и стандартный CLI (`docs/testing/`, `sys_tests/`)
+
+- [Стандартный контракт CLI компилятора (`shard build` / `shard run`)](testing/compiler-cli-contract.md) — независимый от бэкенда интерфейс сборки/запуска, стандартизированные диагностики и паники.
+- [Системные тесты `sys_tests/`](../sys_tests/README.md) — структура `sys_tests/<version>/<group>/<subgroup>/<test>/`, форматы ожиданий и запуск [`Shard.SysTests`](../Shard.SysTests/Shard.SysTests.csproj).

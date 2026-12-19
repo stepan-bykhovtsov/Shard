@@ -1,0 +1,4 @@
+{
+  "expect": "compile_pass",
+  "description": "Compile-only project without main() entry point"
+}

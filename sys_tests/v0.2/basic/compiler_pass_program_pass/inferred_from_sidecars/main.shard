@@ -1,0 +1,7 @@
+import stl/system
+
+fun main(System sys) -> void {
+    use sys.console
+    val item = Console.readLine()
+    Console.writeLine("echo:{item}")
+}

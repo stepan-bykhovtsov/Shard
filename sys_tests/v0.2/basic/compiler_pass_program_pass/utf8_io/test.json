@@ -1,0 +1,4 @@
+{
+  "expect": "run",
+  "description": "UTF-8 stdin/stdout round-trip across external compiler and program processes"
+}

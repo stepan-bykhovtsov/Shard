@@ -1,0 +1,10 @@
+import stl/system
+
+fun findName(bool found) -> string? = if (found) "Shard" else null
+
+fun main(System sys) -> void {
+    use sys.console
+    Console.writeLine("before unwrap")
+    val name = findName(false)!
+    Console.writeLine(name)
+}

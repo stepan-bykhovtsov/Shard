@@ -45,7 +45,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
             string fileName = Path.GetFileName(unit.FilePath);
             var unitScope = (_symbols as SymbolTable)?.GetUnitScope(unit);
             foreach (var decl in unit.Declarations)
-                AnalyzeDeclaration(decl, fileName, unitScope, seenErrors, diagnostics);
+                AnalyzeDeclaration(decl, fileName, unit.FilePath, unitScope, seenErrors, diagnostics);
         }
 
         return diagnostics.Items;
@@ -54,6 +54,7 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
     private void AnalyzeDeclaration(
         TopLevelDecl decl,
         string fileName,
+        string filePath,
         UnitImportScope? unitScope,
         HashSet<string> seenErrors,
         DiagnosticSink diagnostics)
@@ -61,40 +62,40 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
         switch (decl)
         {
             case InterfaceDecl iface:
-                AnalyzeInterfaceDecl(iface, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> interface {iface.Name}", iface));
+                AnalyzeInterfaceDecl(iface, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> interface {iface.Name}", filePath, iface));
                 break;
 
             case LibraryDecl lib:
-                AnalyzeLibraryDecl(lib, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> library {SymbolTable.LibraryKey(lib)}", lib));
+                AnalyzeLibraryDecl(lib, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> library {SymbolTable.LibraryKey(lib)}", filePath, lib));
                 break;
 
             case DataDecl data:
-                AnalyzeDataDecl(data, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> data {data.Name}", data));
+                AnalyzeDataDecl(data, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> data {data.Name}", filePath, data));
                 break;
 
             case ErrorDecl err:
-                AnalyzeErrorDecl(err, unitScope, seenErrors, CreateDeclDiagnostics(diagnostics, $"{fileName} -> error {err.Name}", err));
+                AnalyzeErrorDecl(err, unitScope, seenErrors, CreateDeclDiagnostics(diagnostics, $"{fileName} -> error {err.Name}", filePath, err));
                 break;
 
             case FunctionDecl fn:
-                _implementations.AnalyzeFunction(fn, CreateDefaultScope(unitScope), CreateDeclDiagnostics(diagnostics, $"{fileName} -> {fn.Name}", fn));
+                _implementations.AnalyzeFunction(fn, CreateDefaultScope(unitScope), CreateDeclDiagnostics(diagnostics, $"{fileName} -> {fn.Name}", filePath, fn));
                 break;
 
             case TestDecl testDecl:
-                var testDiag = diagnostics.ForContext($"{fileName} -> test");
+                var testDiag = diagnostics.ForContext($"{fileName} -> test", filePath);
                 testDiag.CurrentLine = testDecl.Test.Span.Line;
                 _statements.AnalyzeTestNode(testDecl.Test, CreateDefaultScope(unitScope), testDiag);
                 break;
 
             case ImplementationDecl impl:
-                AnalyzeImplementationDecl(impl, fileName, unitScope, diagnostics);
+                AnalyzeImplementationDecl(impl, fileName, filePath, unitScope, diagnostics);
                 break;
         }
     }
 
-    private static IDiagnosticSink CreateDeclDiagnostics(DiagnosticSink diagnostics, string context, AstNode node)
+    private static IDiagnosticSink CreateDeclDiagnostics(DiagnosticSink diagnostics, string context, string filePath, AstNode node)
     {
-        var sink = diagnostics.ForContext(context);
+        var sink = diagnostics.ForContext(context, filePath);
         sink.CurrentLine = AstSourceMap.GetLine(node);
         return sink;
     }
@@ -109,10 +110,11 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
     private void AnalyzeImplementationDecl(
         ImplementationDecl impl,
         string fileName,
+        string filePath,
         UnitImportScope? unitScope,
         DiagnosticSink diagnostics)
     {
-        var ctxDiag = CreateDeclDiagnostics(diagnostics, $"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}", impl);
+        var ctxDiag = CreateDeclDiagnostics(diagnostics, $"{fileName} -> {SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name)}", filePath, impl);
         if (_implementations is ImplementationAnalyzer concreteImpl)
             concreteImpl.AnalyzeImplementation(impl, unitScope, ctxDiag);
         else

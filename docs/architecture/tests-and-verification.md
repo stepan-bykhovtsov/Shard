@@ -20,7 +20,7 @@
 | `Parsing/` | `TokenStreamTests.cs`, `TypeRefParserTests.cs`, `ExpressionParserTests.cs`, `StatementAndDeclarationParserTests.cs` | Lookahead потока токенов, все типы (`T?`, `mut T`, `T or E`, `(A)->B`), приоритеты Pratt-парсера, `IfExpr`, `AnonImplExpr`, `SelectStmt`, `ForInStmt`, `!`, составная индексация |
 | `Semantics/` | `SymbolTableTests.cs`, `CapabilityContainerTests.cs`, `MutabilityModelTests.cs`, `NullSafetyAndSmartCastTests.cs`, `ErrorHandlingSemanticsTests.cs`, `SemanticAnalyzerUnitTests.cs` | Ключи `Impl:Interface` и `Lib:Interface`, `use`/`revoke`/композиты, `mut`/`inner`/`readonly`, `is [not] null` и smart-cast, `or`/`Error`, контекстные префиксы диагностик |
 | `CodeGen/` | `CSharpTypeMapperTests.cs`, `CaptureAnalyzerTests.cs`, `ErrorHandlingAndNullSafetyCodeGenTests.cs`, `CSharpCodeGenAndPipelineTests.cs` | Маппинг C#-имён, захват переменных/полей/capabilities, генерация `ShardOption`/`ShardResult`, сквозная интеграция с STL |
-| `Cli/` | `AstPrinterTests.cs`, `CliRunnerTests.cs` | Вывод AST, обработка аргументов CLI и ошибок |
+| `Cli/` | `AstPrinterTests.cs`, `CliRunnerTests.cs`, `StandardCliTests.cs` | Вывод AST, обработка аргументов CLI, стандартные команды `build`/`run`/`run --artifact`, диагностики и паники |
 
 ### Интеграционные тесты (`Shard.Tests/Integration/`)
 - [`AstParsingIntegrationTests.cs`](../../Shard.Tests/Integration/AstParsingIntegrationTests.cs) — сложные конструкции парсинга (`Impl:Interface`, `library`, `for`, `return` в `?:`).
@@ -32,7 +32,16 @@
 
 ---
 
-## 2. Набор тестов IntelliJ-плагина (`Shard.IntelliJ/src/test/kotlin/`)
+## 2. Системные тесты на проектах (`Shard.SysTests/` + `sys_tests/`)
+
+Независимый чёрно-ящиковый раннер [`Shard.SysTests`](../../Shard.SysTests/Shard.SysTests.csproj) не ссылается на `Shard.Compiler` или `Shard.Cli` и запускает произвольный компилятор по [контракту `shard build` / `shard run`](../testing/compiler-cli-contract.md).
+- Структура: `sys_tests/<version>/<group>/<subgroup>/<test>/{project files}` (подробнее в [`sys_tests/README.md`](../../sys_tests/README.md)).
+- Поддерживает `stdin`, `stdout`/`stderr` (`exact`, `contains`, `regex`, `ignore`), коды выхода, стандартизированные ошибки/предупреждения (`errors.txt` и структурированные матчеры в `test.json`) и стандартизированные паники (`panic.txt` / `panic` + код `101`).
+- Базовый набор `sys_tests/v0.2/basic/` включает примеры для всех возможностей тестера.
+
+---
+
+## 3. Набор тестов IntelliJ-плагина (`Shard.IntelliJ/src/test/kotlin/`)
 
 Запускается через `.\gradlew.bat test --console=plain` (JUnit 5 + JUnit Vintage поверх IntelliJ Platform TestFramework); после `test` автоматически выполняется `jacocoTestReport` (JaCoCo `0.8.14`, XML + HTML в `Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`, с `isIncludeNoLocationClasses = true` и классами из `instrumentCode`):
 - [`ShardLexerBehaviorTest.kt`](../../Shard.IntelliJ/src/test/kotlin/dev/shard/intellij/lexer/ShardLexerBehaviorTest.kt) — все токены/ключевые слова (включая `select`), операторы, интерполяция, `char`, сохранение и восстановление состояний `LexerState` при инкрементальной перелексификации.
@@ -43,7 +52,7 @@
 
 ---
 
-## 3. Контроль качества (CRAP, DRY) и мутационное тестирование
+## 4. Контроль качества (CRAP, DRY) и мутационное тестирование
 
 ### DRY (поиск дублирования через `jscpd`)
 - Конфигурация: [`.jscpd.json`](../../.jscpd.json) и [`package.json`](../../package.json) (`jscpd`).
@@ -81,7 +90,7 @@
 
 ---
 
-## 4. Непрерывная интеграция (`.github/workflows/`)
+## 5. Непрерывная интеграция (`.github/workflows/`)
 
 ### Быстрый PR CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml))
 Запускается на `ubuntu-latest` при `pull_request` в ветку `main` и вручную через `workflow_dispatch`:
@@ -89,7 +98,8 @@
   1. `dotnet build Shard.sln`
   2. `dotnet test Shard.sln --no-build --verbosity minimal --collect:"XPlat Code Coverage" --settings Shard.Tests/coverlet.runsettings --results-directory TestResults/coverlet`
   3. `dotnet run --project Shard.Cli -- main.shard` (CLI smoke run)
-  4. Подготовка и загрузка артефакта `dotnet-coverage` (`coverage.opencover.xml`).
+  4. `dotnet run --project Shard.SysTests --no-build -- --compiler dotnet --compiler-arg Shard.Cli/bin/Debug/net10.0/Shard.Cli.dll --tests sys_tests` (системные тесты через стандартный CLI-контракт)
+  5. Подготовка и загрузка артефакта `dotnet-coverage` (`coverage.opencover.xml`).
 - **Job `intellij-plugin` (Temurin Java `25`, `gradle/actions/setup-gradle@v4`):**
   1. `chmod +x ./gradlew` и `./gradlew test --console=plain` в каталоге `Shard.IntelliJ/` (автоматически формирует `jacocoTestReport.xml`).
   2. Загрузка артефакта `intellij-coverage` (`Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`).

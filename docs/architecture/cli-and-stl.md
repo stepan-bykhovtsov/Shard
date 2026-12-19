@@ -4,15 +4,20 @@
 
 ## 1. Консольный раннер (`Shard.Cli/`)
 
-- [`Program.cs`](../../Shard.Cli/Program.cs) — настраивает UTF-8 кодировку консоли (`Console.OutputEncoding` / `Console.InputEncoding`) и делегирует запуск в `ShardCliRunner.Run(args, Console.Out, Console.Error)`.
+- [`Program.cs`](../../Shard.Cli/Program.cs) — настраивает UTF-8 кодировку консоли (`Console.OutputEncoding` / `Console.InputEncoding`) и делегирует запуск в `ShardCliRunner.Run(args, Console.In, Console.Out, Console.Error)`.
 - [`ShardCliRunner.cs`](../../Shard.Cli/ShardCliRunner.cs):
-  - Разбирает `CliMode` (`Run`, `Ast`, `Test` по флагам `--ast` и `--test`) и путь к цели (по умолчанию [`main.shard`](../../Shard.Cli/main.shard), где объявлен пример с `data User`).
-  - Оркестрирует сбор исходников, компиляцию через `ShardCompiler` (`CompileMode.Run` или `CompileMode.Test`), печать AST или запуск сгенерированного кода.
+  - Направляет подкоманды `build`, `run`, `--help`/`-h` в [`StandardCliDispatcher`](../../Shard.Cli/StandardCliDispatcher.cs), а для совместимости сохраняет legacy-режимы `Run`, `Ast`, `Test` (по умолчанию [`main.shard`](../../Shard.Cli/main.shard)).
+- [`StandardCliDispatcher.cs`](../../Shard.Cli/StandardCliDispatcher.cs) и [`DiagnosticFormatter.cs`](../../Shard.Cli/DiagnosticFormatter.cs):
+  - Реализуют [стандартный контракт CLI](../testing/compiler-cli-contract.md): `shard build <project-dir> [-o|--out <output-dir>]`, `shard run <project-dir>` и `shard run --artifact <output-dir>`.
+  - Форматируют диагностики, `ParseException` и ошибки CLI в единый вид `error[CODE]: location: message` / `warning[CODE]: location: message`.
 - [`ShardSourceCollector.cs`](../../Shard.Cli/ShardSourceCollector.cs):
   - Определяет базовую директорию (`Shard.Cli`, текущая рабочая директория или поиск `Shard.Cli/stl` вверх от бинарника).
   - **Загрузка STL и разрешение импортов:** автоматически собирает все `*.shard` из `stl/` рекурсивно (исключая `*.tests.shard` в обычном режиме и подключая их в режиме `--test`), вычисляет относительные пути модулей (`stl/collections/list.shard` и т. д.) и при запуске одного `.shard`-файла транзитивно подгружает файлы/папки, указанные в `import`.
+  - Метод `CollectProject(...)` используется в `build`/`run` для сборки всех `*.shard` файлов внутри директории проекта (исключая `*.tests.shard`, `bin`, `obj`, `.git` и выходной каталог `-o`).
 - [`TempProjectRunner.cs`](../../Shard.Cli/TempProjectRunner.cs):
-  - Создаёт временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>`, включает `__ShardCliConsoleEncodingInitializer` (`[ModuleInitializer]` для корректного вывода UTF-8 символов вроде `✓` на Windows OEM-консолях), запускает `dotnet run` и удаляет временную папку.
+  - `BuildArtifact(...)` собирает временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>` через `dotnet build -o <outputDir>`, пишет `shard-artifact.json` и хост `__ShardCliHost` (настраивает UTF-8, перехватывает `ShardPanicException` и выводит `panic: <message>` с кодом выхода `101`; для библиотечных проектов без `main()` собирает `Library`).
+  - `RunArtifact(...)` запускает собранный артефакт через `dotnet <entryAssembly>` с чистым пробросом `stdin`/`stdout`/`stderr`.
+  - `Execute(...)` сохраняет legacy-запуск через `dotnet run` с `__ShardCliConsoleEncodingInitializer`.
 - Модульный дампер AST (`AstPrinter`):
   - [`AstPrinter.cs`](../../Shard.Cli/AstPrinting/AstPrinter.cs) — фасад печати `CompilationUnit` и токенов.
   - [`AstFormatHelpers.cs`](../../Shard.Cli/AstPrinting/AstFormatHelpers.cs) — форматирование модификаторов, отступов и списков параметров/типов (`TypeRef`, `CapabilityRequirement`).

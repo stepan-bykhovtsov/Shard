@@ -8,19 +8,28 @@ public sealed class DiagnosticSink : IDiagnosticSink
     public int CurrentLine { get; set; }
     public IReadOnlyList<Diagnostic> Items => _items;
 
-    internal IDiagnosticSink ForContext(string context)
+    internal IDiagnosticSink ForContext(string context, string? filePath = null)
     {
         int sep = context.IndexOf(" -> ", StringComparison.Ordinal);
-        return sep >= 0
-            ? new ScopedDiagnosticSink(_items, context[..sep], context[(sep + 4)..])
-            : new ScopedDiagnosticSink(_items, context, null);
+        string fileOrContext = sep >= 0 ? context[..sep] : context;
+        string? memberContext = sep >= 0 ? context[(sep + 4)..] : null;
+        string? normalizedFile = string.IsNullOrEmpty(filePath) ? fileOrContext : filePath.Replace('\\', '/');
+        return new ScopedDiagnosticSink(_items, fileOrContext, memberContext, normalizedFile);
     }
 
     public void Error(string message) =>
-        _items.Add(new Diagnostic(DiagnosticSeverity.Error, $"[{FormatHeader(CurrentContext, CurrentLine, null)}] {message}"));
+        Add(DiagnosticSeverity.Error, CurrentContext, CurrentLine, null, CurrentContext, message);
 
     public void Warning(string message) =>
-        _items.Add(new Diagnostic(DiagnosticSeverity.Warning, $"[{FormatHeader(CurrentContext, CurrentLine, null)}] {message}"));
+        Add(DiagnosticSeverity.Warning, CurrentContext, CurrentLine, null, CurrentContext, message);
+
+    private void Add(DiagnosticSeverity severity, string fileOrContext, int line, string? memberContext, string? filePath, string message) =>
+        _items.Add(new Diagnostic(
+            severity,
+            $"[{FormatHeader(fileOrContext, line, memberContext)}] {message}",
+            File: filePath,
+            Line: line,
+            RawMessage: message));
 
     private static string FormatHeader(string fileOrContext, int line, string? memberContext)
     {
@@ -28,7 +37,7 @@ public sealed class DiagnosticSink : IDiagnosticSink
         return string.IsNullOrEmpty(memberContext) ? location : $"{location} -> {memberContext}";
     }
 
-    private sealed class ScopedDiagnosticSink(List<Diagnostic> items, string fileOrContext, string? memberContext) : IDiagnosticSink
+    private sealed class ScopedDiagnosticSink(List<Diagnostic> items, string fileOrContext, string? memberContext, string? filePath) : IDiagnosticSink
     {
         private int _line;
 
@@ -45,9 +54,19 @@ public sealed class DiagnosticSink : IDiagnosticSink
         }
 
         public void Error(string message) =>
-            items.Add(new Diagnostic(DiagnosticSeverity.Error, $"[{FormatHeader(fileOrContext, _line, memberContext)}] {message}"));
+            items.Add(new Diagnostic(
+                DiagnosticSeverity.Error,
+                $"[{FormatHeader(fileOrContext, _line, memberContext)}] {message}",
+                File: filePath,
+                Line: _line,
+                RawMessage: message));
 
         public void Warning(string message) =>
-            items.Add(new Diagnostic(DiagnosticSeverity.Warning, $"[{FormatHeader(fileOrContext, _line, memberContext)}] {message}"));
+            items.Add(new Diagnostic(
+                DiagnosticSeverity.Warning,
+                $"[{FormatHeader(fileOrContext, _line, memberContext)}] {message}",
+                File: filePath,
+                Line: _line,
+                RawMessage: message));
     }
 }

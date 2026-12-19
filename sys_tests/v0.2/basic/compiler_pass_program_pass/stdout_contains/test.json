@@ -1,0 +1,6 @@
+{
+  "expect": "run",
+  "stdoutMode": "contains",
+  "stdout": "value=123",
+  "description": "Substring stdout matching mode"
+}

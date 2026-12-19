@@ -1,0 +1,6 @@
+{
+  "expect": "run",
+  "exitCode": 42,
+  "stdout": "",
+  "description": "Non-zero exit code from main() -> int with inline empty stdout"
+}

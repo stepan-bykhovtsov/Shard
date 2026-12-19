@@ -61,7 +61,7 @@ internal sealed class SymbolTablePreparation(
         {
             var entry = unitEntries[unit];
             var unitDiag = activeSet.Contains(unit)
-                ? diagnostics.ForContext(Path.GetFileName(unit.FilePath))
+                ? diagnostics.ForContext(Path.GetFileName(unit.FilePath), unit.FilePath)
                 : null;
             unitScopes[unit] = new UnitImportScope(registry, entry, unitDiag);
         }
@@ -115,7 +115,7 @@ internal sealed class SymbolTablePreparation(
         {
             var scope = unitScopes[unit];
             var unitDiag = activeSet.Contains(unit)
-                ? diagnostics.ForContext($"{Path.GetFileName(unit.FilePath)} -> use")
+                ? diagnostics.ForContext($"{Path.GetFileName(unit.FilePath)} -> use", unit.FilePath)
                 : null;
 
             foreach (var topUse in unit.Declarations.OfType<TopLevelUseDecl>())
@@ -204,7 +204,7 @@ internal sealed class SymbolTablePreparation(
         {
             var entry = unitEntries[unit];
             string nsLabel = string.IsNullOrEmpty(entry.Namespace) ? "<root>" : entry.Namespace;
-            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath)) : null;
+            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath), unit.FilePath) : null;
 
             foreach (var decl in unit.Declarations)
             {
@@ -243,7 +243,7 @@ internal sealed class SymbolTablePreparation(
         foreach (var unit in registeredUnits)
         {
             var entry = unitEntries[unit];
-            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath)) : null;
+            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath), unit.FilePath) : null;
             var scope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScopes[unit] };
             var seenInUnitByName = new Dictionary<string, List<FunctionDecl>>(StringComparer.Ordinal);
             string ownerDisplay = string.IsNullOrEmpty(entry.Namespace)
@@ -272,7 +272,7 @@ internal sealed class SymbolTablePreparation(
         foreach (var unit in registeredUnits)
         {
             var entry = unitEntries[unit];
-            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath)) : null;
+            var unitDiag = activeSet.Contains(unit) ? diagnostics.ForContext(Path.GetFileName(unit.FilePath), unit.FilePath) : null;
             string nsLabel = string.IsNullOrEmpty(entry.Namespace) ? "<root>" : entry.Namespace;
 
             foreach (var item in entry.Implementations)

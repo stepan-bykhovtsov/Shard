@@ -1,0 +1,4 @@
+{
+  "expect": "run",
+  "description": "Multi-file project compilation across nested namespaces; *.tests.shard ignored"
+}

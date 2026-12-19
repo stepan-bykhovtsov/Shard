@@ -19,8 +19,14 @@ public sealed record CliOptions(CliMode Mode, string TargetArg);
 /// </summary>
 public static class ShardCliRunner
 {
-    public static int Run(string[] args, TextWriter stdout, TextWriter stderr, string? workingDir = null)
+    public static int Run(string[] args, TextWriter stdout, TextWriter stderr, string? workingDir = null) =>
+        Run(args, Console.In, stdout, stderr, workingDir);
+
+    public static int Run(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, string? workingDir = null)
     {
+        if (StandardCliDispatcher.CanHandle(args))
+            return StandardCliDispatcher.Dispatch(args, stdin, stdout, stderr, workingDir);
+
         var options = ParseOptions(args);
         string baseDir = ShardSourceCollector.ResolveBaseDir(workingDir);
         var sources = ShardSourceCollector.Collect(baseDir, options.TargetArg, includeTests: options.Mode == CliMode.Test, stderr);

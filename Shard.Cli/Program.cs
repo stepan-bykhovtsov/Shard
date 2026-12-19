@@ -2,7 +2,7 @@
 using Shard.Cli;
 
 TryConfigureUtf8Console();
-return ShardCliRunner.Run(args, Console.Out, Console.Error);
+return ShardCliRunner.Run(args, Console.In, Console.Out, Console.Error);
 
 static void TryConfigureUtf8Console()
 {

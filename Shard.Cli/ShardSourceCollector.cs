@@ -61,6 +61,53 @@ internal static class ShardSourceCollector
             .ToList();
     }
 
+    public static IReadOnlyList<SourceFile>? CollectProject(
+        string baseDir,
+        string projectDir,
+        bool includeTests,
+        string? excludedDir,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        errorCode = null;
+        errorMessage = null;
+
+        string fullProjectDir = Path.GetFullPath(projectDir);
+        if (!Directory.Exists(fullProjectDir))
+        {
+            errorCode = DiagnosticFormatter.IoErrorCode;
+            errorMessage = $"Directory not found: {fullProjectDir}";
+            return null;
+        }
+
+        string stlDir = Path.Combine(baseDir, "stl");
+        var diskToLogical = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        AddDirectoryShardFiles(diskToLogical, baseDir, stlDir, SearchOption.AllDirectories, includeTests: false);
+
+        string? fullExcluded = excludedDir is null ? null : Path.GetFullPath(excludedDir);
+        int addedProjectFiles = AddDirectoryShardFiles(
+            diskToLogical,
+            fullProjectDir,
+            fullProjectDir,
+            SearchOption.AllDirectories,
+            includeTests,
+            skipBuildDirs: true,
+            overwriteExisting: true,
+            excludedDir: fullExcluded);
+
+        if (addedProjectFiles == 0)
+        {
+            errorCode = DiagnosticFormatter.NoSourcesErrorCode;
+            errorMessage = "No .shard source files found in directory.";
+            return null;
+        }
+
+        return diskToLogical
+            .OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new SourceFile(kv.Value, File.ReadAllText(kv.Key)))
+            .ToList();
+    }
+
     private static string DetermineProjectRoot(string baseDir, string targetPath)
     {
         if (IsUnderDirectory(baseDir, targetPath))
@@ -183,22 +230,25 @@ internal static class ShardSourceCollector
         diskToLogical.TryAdd(full, NormalizeLogicalPath(Path.GetRelativePath(rootDir, full)));
     }
 
-    private static void AddDirectoryShardFiles(
+    private static int AddDirectoryShardFiles(
         Dictionary<string, string> diskToLogical,
         string rootDir,
         string dirPath,
         SearchOption searchOption,
         bool includeTests,
         bool skipBuildDirs = false,
-        bool overwriteExisting = false)
+        bool overwriteExisting = false,
+        string? excludedDir = null)
     {
         if (!Directory.Exists(dirPath))
-            return;
+            return 0;
 
         var files = Directory.GetFiles(dirPath, "*.shard", searchOption)
             .Where(p => includeTests || !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase))
-            .Where(p => !skipBuildDirs || !IsInBuildArtifactDirectory(rootDir, p));
+            .Where(p => !skipBuildDirs || !IsInBuildArtifactDirectory(rootDir, p))
+            .Where(p => excludedDir is null || !IsUnderDirectory(excludedDir, p));
 
+        int added = 0;
         foreach (var file in files)
         {
             string full = Path.GetFullPath(file);
@@ -207,7 +257,10 @@ internal static class ShardSourceCollector
                 diskToLogical[full] = logical;
             else
                 diskToLogical.TryAdd(full, logical);
+            added++;
         }
+
+        return added;
     }
 
     private static bool IsInBuildArtifactDirectory(string root, string filePath)

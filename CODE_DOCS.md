@@ -9,8 +9,10 @@
 ```text
 Shard/
 ├── Shard.Compiler/        # Библиотека компилятора (.NET 10): Lexing -> Parsing -> Semantics -> CodeGen
-├── Shard.Cli/             # CLI-раннер (AstPrinter + ShardSourceCollector + TempProjectRunner) и STL (stl/**/*.shard)
+├── Shard.Cli/             # CLI-раннер (стандартный build/run, AstPrinter, ShardSourceCollector, TempProjectRunner) и STL (stl/**/*.shard)
 ├── Shard.Tests/           # Unit- и интеграционные тесты (xUnit + Roslyn in-memory compilation)
+├── Shard.SysTests/        # Независимый чёрно-ящиковый раннер системных тестов (только shard build / shard run)
+├── sys_tests/             # Проекты системных тестов: sys_tests/<version>/<group>/<subgroup>/<test>/
 ├── Shard.IntelliJ/        # Плагин для IntelliJ IDEA (Kotlin, Gradle, IntelliJ Platform SDK)
 ├── .github/workflows/     # GitHub Actions CI (.NET 10 build/test/smoke + IntelliJ plugin tests)
 ├── docs/
@@ -50,9 +52,10 @@ Shard/
 | [Пайплайн, лексер, AST и парсер](docs/architecture/compiler-pipeline-and-ast.md) | Фасад `ShardCompiler` (`CompileOptions`, `CompileMode`), лексер с интерполяцией строк и сжатием переносов, узлы AST, Pratt- и рекурсивные парсеры (`ExpressionParser.Primary`, `LambdaAndAnonImplParser`) |
 | [Семантический анализ и система типов](docs/architecture/semantics-and-type-system.md) | `SymbolTable` + `SymbolTablePreparation`/`SymbolHierarchyResolver`/`FunctionMangleBuilder`, декомпозированные анализаторы выражений/вызовов/операторов/capabilities, `ForInPlanResolver`, `FlowNarrowing`, `OrElseAnalyzer`, `OverloadResolver` |
 | [Генерация C# кода и рантайм](docs/architecture/codegen-csharp.md) | `ShardCSharpEmitter`, маппинг имён и `TypeMapperExtensions`, `CSharpCallEmitter`, `CSharpControlFlowEmitter`, `CSharpExpressionLowerer`/`CSharpOrElseLowerer`, `CSharpOptionHelper`/`CSharpOptionBridgeEmitter`, `CaptureAnalyzer`, `__ShardRuntime`, ambient defaults |
-| [CLI-раннер и стандартная библиотека (STL)](docs/architecture/cli-and-stl.md) | `ShardCliRunner`, `ShardSourceCollector`, `TempProjectRunner` (UTF-8), модульный `AstPrinter` (`AstFormatHelpers`, `AstDeclarationPrinter`, `AstStatementPrinter`, `AstExpressionPrinter`), модули STL |
+| [CLI-раннер и стандартная библиотека (STL)](docs/architecture/cli-and-stl.md) | `ShardCliRunner`, `StandardCliDispatcher` (`build`/`run`), `DiagnosticFormatter`, `ShardSourceCollector`, `TempProjectRunner` (`__ShardCliHost` + UTF-8), модульный `AstPrinter`, модули STL |
 | [Плагин для IntelliJ IDEA](docs/architecture/intellij-plugin.md) | Архитектура `Shard.IntelliJ`: лексер состояний, модульный PSI-парсер (`ShardParserContext`, `ShardParserLookahead`, `ShardTypeParser`, `ShardDeclarationParser`, `ShardStatementParser`, `ShardExpressionParser`), PSI-узлы (`ShardDeclPsiElements`, `ShardStmtExprPsiElements`), `ShardAnnotator`, форматер (`ShardFormattingBlocks`) |
-| [Тестирование и верификация](docs/architecture/tests-and-verification.md) | Организация `Shard.Tests` (Unit + Integration), `ShardTestHarness` с проверкой предупреждений как ошибок, тесты `Shard.IntelliJ` и CI-пайплайн `.github/workflows/ci.yml` |
+| [Тестирование и верификация](docs/architecture/tests-and-verification.md) | Организация `Shard.Tests` (Unit + Integration), `Shard.SysTests` + `sys_tests/`, `ShardTestHarness`, тесты `Shard.IntelliJ` и CI-пайплайн `.github/workflows/ci.yml` |
+| [Контракт CLI компилятора (`shard build` / `shard run`)](docs/testing/compiler-cli-contract.md) | Независимый от бэкенда интерфейс компилятора, стандартизированные диагностики (`error[CODE]` / `warning[CODE]`) и паники (`panic: ...`, код `101`) |
 
 ## Связанная документация
 
