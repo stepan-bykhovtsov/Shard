@@ -252,7 +252,14 @@ public sealed class CSharpTypeMapper : ITypeMapper
     };
 
     public static string EscapeString(string value) =>
-        value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t");
+        value
+            .Replace("\\", "\\\\")
+            .Replace("\"", "\\\"")
+            .Replace("\n", "\\n")
+            .Replace("\r", "\\r")
+            .Replace("\t", "\\t")
+            .Replace("\b", "\\b")
+            .Replace("\f", "\\f");
 
     public string EscapeStringLiteral(string value) => EscapeString(value);
 }

@@ -70,6 +70,7 @@ interface Display<T> {
 interface Compiler {
     fun getMyArgumentName(int argumentNo) -> string
     fun getMyArgumentExpression(int argumentNo) -> string
+    fun getTypeName<T>() -> string
 }
 ```
 

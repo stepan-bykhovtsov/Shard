@@ -164,6 +164,6 @@ public sealed class CSharpCodeGenAndPipelineTests
 
         var asmBytes = Shard.Tests.Integration.ShardTestHarness.CompileCSharpToAssembly(output.EmittedCode!);
         string actual = Shard.Tests.Integration.ShardTestHarness.ExecuteAssemblyMain(asmBytes, "hello\n");
-        Assert.Equal("log:hello:True:16\n", actual);
+        Assert.Equal("log:hello:true:16\n", actual);
     }
 }

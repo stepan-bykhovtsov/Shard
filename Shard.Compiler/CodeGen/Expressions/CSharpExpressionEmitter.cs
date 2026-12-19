@@ -78,8 +78,26 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
 
     internal static string MapBinaryOperator(string op) => op == "?:" ? "??" : op;
 
-    internal static string FormatInterpolatedExpr(string csExpr) =>
-        csExpr.Contains(':') ? $"{{({csExpr})}}" : $"{{{csExpr}}}";
+    internal static string FormatInterpolatedExpr(string csExpr, ShardType? exprType = null) => exprType switch
+    {
+        ShardType.NamedType { IsNullable: false, Name: "bool" } => $"{{(({csExpr}) ? \"true\" : \"false\")}}",
+        ShardType.NamedType { IsNullable: true, Name: "bool" } => $"{{{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FormatBool({csExpr})}}",
+        ShardType.NamedType { IsNullable: false, Name: "double" or "int" } => $"{{({csExpr}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)}}",
+        _ => csExpr.Contains(':') ? $"{{({csExpr})}}" : $"{{{csExpr}}}"
+    };
+
+    internal static bool NeedsInvariantInterpolatedWrapper(InterpolatedStringExpr interp, ISymbolTable symbols) =>
+        interp.Parts.OfType<ExprPart>().Any(p => symbols.GetExprType(p.Expression) switch
+        {
+            ShardType.NamedType { IsNullable: true, Name: "double" or "int" } => true,
+            ShardType.UnknownType => true,
+            _ => false
+        });
+
+    internal static string WrapInterpolatedString(string rawInterpolatedCs, InterpolatedStringExpr interp, ISymbolTable symbols) =>
+        NeedsInvariantInterpolatedWrapper(interp, symbols)
+            ? $"global::System.FormattableString.Invariant({rawInterpolatedCs})"
+            : rawInterpolatedCs;
 
     internal string EmitIsTypePattern(Expr typeOrNull, ISymbolTable symbols) => typeOrNull switch
     {
@@ -388,6 +406,11 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
             ? scope.LookupMemberField(ma.MemberName)?.CsExpression ?? _typeMapper.EscapeIdentifier(ma.MemberName)
             : _typeMapper.EscapeIdentifier(ma.MemberName);
         string accessCs = $"{Emit(ma.Target, scope, symbols)}.{memberCs}";
+        return WrapMemberOptionAccess(ma, accessCs, symbols);
+    }
+
+    internal static string WrapMemberOptionAccess(MemberAccessExpr ma, string accessCs, ISymbolTable symbols)
+    {
         var targetShardType = symbols.GetExprType(ma.Target);
         if (targetShardType?.ToSymbolName() is string typeName
             && symbols.FindField(typeName, ma.MemberName) is { } field
@@ -436,13 +459,16 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         _ => Emit(operand, scope, symbols)
     };
 
-    private string EmitInterpolatedString(InterpolatedStringExpr interp, EmitterScope scope, ISymbolTable symbols) =>
-        "$\"" + string.Concat(interp.Parts.Select(p => p switch
+    private string EmitInterpolatedString(InterpolatedStringExpr interp, EmitterScope scope, ISymbolTable symbols)
+    {
+        string raw = "$\"" + string.Concat(interp.Parts.Select(p => p switch
         {
             TextPart t => _typeMapper.EscapeStringLiteral(t.Text).Replace("{", "{{").Replace("}", "}}"),
-            ExprPart e => FormatInterpolatedExpr(Emit(e.Expression, scope, symbols)),
+            ExprPart e => FormatInterpolatedExpr(Emit(e.Expression, scope, symbols), symbols.GetExprType(e.Expression)),
             _ => ""
         })) + "\"";
+        return WrapInterpolatedString(raw, interp, symbols);
+    }
 
     private string EmitTypedObjectInit(TypedObjectInitExpr init, EmitterScope scope, ISymbolTable symbols)
     {
@@ -538,6 +564,8 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         '\n' => "\\n",
         '\r' => "\\r",
         '\t' => "\\t",
+        '\b' => "\\b",
+        '\f' => "\\f",
         '\0' => "\\0",
         _ => value.ToString()
     };

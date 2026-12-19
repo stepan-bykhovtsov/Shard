@@ -135,7 +135,8 @@ object ShardTokenTypes {
 
     val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "char", "void")
 
-    val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', '"', '\\', '{')
+    val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '"', '\\', '{')
+    val RECOGNIZED_CHAR_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '\'', '"', '\\', '0')
 
     /**
      * Ordered longest-match-first table for fixed operators and non-brace punctuation.

@@ -79,24 +79,76 @@ internal static class CSharpAmbientDefaultsEmitter
         ISymbolTable symbols,
         ITypeMapper typeMapper)
     {
-        CSharpReflectionEmitter.EmitTypes(sb, symbols, typeMapper);
-        string getTypeMember = "";
-        if (symbols.FindMethod(capName, "getType") is { } getTypeDecl
-            && CSharpReflectionEmitter.GetTypeInterfaceCsName(symbols, typeMapper) is { } csTypeIface)
+        EmitTypeNameTable(sb, symbols, typeMapper);
+        string getTypeNameMember = "";
+        if (symbols.FindMethod(capName, "getTypeName") is { } getTypeNameDecl)
         {
-            string getTypeCsName = typeMapper.GetEmittedMethodNameOrEscaped(getTypeDecl, symbols);
-            getTypeMember = $"\n    public {csTypeIface} {getTypeCsName}<T>() => {CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__GetType(typeof(T));";
+            string getTypeNameCsName = typeMapper.GetEmittedMethodNameOrEscaped(getTypeNameDecl, symbols);
+            getTypeNameMember = $"\n    public string {getTypeNameCsName}<T>() => {CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__GetTypeName(typeof(T));";
         }
         sb.AppendLine($$"""
                           internal sealed class {{className}} : {{csCapType}}
                           {
                               public static readonly {{className}} Instance = new();
                               public string getMyArgumentName(int argumentNo) => __ShardRuntime.__GetCompilerArgName(argumentNo);
-                              public string getMyArgumentExpression(int argumentNo) => __ShardRuntime.__GetCompilerArgExpr(argumentNo);{{getTypeMember}}
+                              public string getMyArgumentExpression(int argumentNo) => __ShardRuntime.__GetCompilerArgExpr(argumentNo);{{getTypeNameMember}}
                           }
 
                           """);
     }
+
+    private static void EmitTypeNameTable(StringBuilder sb, ISymbolTable symbols, ITypeMapper typeMapper)
+    {
+        sb.AppendLine("internal static class __ShardTypeNames");
+        sb.AppendLine("{");
+        sb.AppendLine("    public static readonly global::System.Collections.Generic.Dictionary<global::System.Type, string> Names = new()");
+        sb.AppendLine("    {");
+
+        foreach (var data in symbols.DataTypes.Values)
+        {
+            string canonical = symbols.GetCanonicalKey(data);
+            string typeOfExpr = FormatTypeOfExpr(typeMapper.MapTypeName(canonical, symbols), data.TypeParams?.Count ?? 0);
+            sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(ModulePathHelper.ShortName(canonical))}\",");
+        }
+
+        foreach (var iface in symbols.Interfaces.Values)
+        {
+            string canonical = symbols.GetCanonicalKey(iface);
+            if (symbols.IsRawArrayName(canonical) || symbols.IsRawArraysName(canonical))
+                continue;
+            string typeOfExpr = FormatTypeOfExpr(typeMapper.MapTypeName(canonical, symbols), iface.TypeParams?.Count ?? 0);
+            sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(ModulePathHelper.ShortName(canonical))}\",");
+        }
+
+        foreach (var impl in symbols.Implementations.Values)
+        {
+            string canonical = symbols.GetCanonicalKey(impl);
+            string displayName = SymbolTable.TryParseImplKey(canonical, out var k)
+                ? $"{ModulePathHelper.ShortName(k.ImplName)}:{ModulePathHelper.ShortName(k.IfaceName)}"
+                : ModulePathHelper.ShortName(canonical);
+            string className = SymbolTable.TryParseImplKey(canonical, out var parsed)
+                ? typeMapper.GetImplClassName(parsed.ImplName, parsed.IfaceName)
+                : typeMapper.GetImplClassName(impl.Name, symbols.ResolveTypeRefName(impl.InterfaceType));
+            string typeOfExpr = FormatTypeOfExpr(className, impl.TypeParams?.Count ?? 0);
+            sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(displayName)}\",");
+        }
+
+        foreach (var err in symbols.Errors.Values)
+        {
+            string canonical = symbols.GetCanonicalKey(err);
+            string typeOfExpr = FormatTypeOfExpr(typeMapper.MapTypeName(canonical, symbols), 0);
+            sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(ModulePathHelper.ShortName(canonical))}\",");
+        }
+
+        sb.AppendLine("    };");
+        sb.AppendLine("}");
+        sb.AppendLine();
+    }
+
+    private static string FormatTypeOfExpr(string csTypeName, int typeParamCount) =>
+        typeParamCount > 0
+            ? $"typeof({csTypeName}<{new string(',', typeParamCount - 1)}>)"
+            : $"typeof({csTypeName})";
 
     private static void EmitEqSingleton(
         StringBuilder sb,
@@ -126,25 +178,17 @@ internal static class CSharpAmbientDefaultsEmitter
         if (targetTypeText is "int" or "double" or "bool" or "char")
             return "a == b";
 
-        var (baseName, dataArgs) = SymbolTable.ParseGenericKey(targetTypeText);
-        if (symbols.DataTypes.TryGetValue(baseName, out var dataDecl))
+        if (StructuralDataModel.TryCreate(targetTypeText, symbols, typeMapper) is { } model)
         {
-            var typeMap = BuildDataTypeMap(dataDecl, dataArgs, symbols);
-            if (dataDecl.Fields.Count == 0)
+            if (model.Fields.Count == 0)
                 return "global::System.Object.ReferenceEquals(a, b) || (a is not null && b is not null)";
 
-            var fieldChecks = dataDecl.Fields.Select(f =>
-            {
-                var fieldShard = ShardType.FromTypeRef(f.Type, symbols);
-                if (typeMap is not null)
-                    fieldShard = GenericTypeSubstitution.Substitute(fieldShard, typeMap);
-                string csFieldType = typeMapper.MapShardType(fieldShard, symbols);
-                string csFieldName = typeMapper.EscapeIdentifier(f.Name);
-                return $"global::System.Collections.Generic.EqualityComparer<{csFieldType}>.Default.Equals(a.{csFieldName}, b.{csFieldName})";
-            });
+            var fieldChecks = model.Fields.Select(f =>
+                $"global::System.Collections.Generic.EqualityComparer<{f.CsFieldType}>.Default.Equals({f.FormatReadExpr("a")}, {f.FormatReadExpr("b")})");
             return $"global::System.Object.ReferenceEquals(a, b) || (a is not null && b is not null && {string.Join(" && ", fieldChecks)})";
         }
 
+        var (baseName, _) = SymbolTable.ParseGenericKey(targetTypeText);
         if (symbols.Errors.ContainsKey(baseName))
             return "global::System.Object.ReferenceEquals(a, b) || (a is not null && a.Equals(b))";
 
@@ -177,16 +221,15 @@ internal static class CSharpAmbientDefaultsEmitter
         ISymbolTable symbols,
         ITypeMapper typeMapper)
     {
-        var (baseName, _) = SymbolTable.ParseGenericKey(targetTypeText);
-        if (symbols.DataTypes.TryGetValue(baseName, out var dataDecl))
+        if (StructuralDataModel.TryCreate(targetTypeText, symbols, typeMapper) is { } model)
         {
-            if (dataDecl.Fields.Count == 0)
+            if (model.Fields.Count == 0)
                 return "value is null ? 0 : 1";
 
-            var parts = dataDecl.Fields.Select(f => $"value.{typeMapper.EscapeIdentifier(f.Name)}");
-            if (dataDecl.Fields.Count <= 8)
+            var parts = model.Fields.Select(f => f.FormatReadExpr("value"));
+            if (model.Fields.Count <= 8)
                 return $"value is null ? 0 : global::System.HashCode.Combine({string.Join(", ", parts)})";
-            return $"value is null ? 0 : ({string.Join(" ^ ", dataDecl.Fields.Select(f => $"global::System.HashCode.Combine(value.{typeMapper.EscapeIdentifier(f.Name)})"))})";
+            return $"value is null ? 0 : ({string.Join(" ^ ", parts.Select(p => $"global::System.HashCode.Combine({p})"))})";
         }
 
         return $"global::System.Collections.Generic.EqualityComparer<{csTargetType}>.Default.GetHashCode(value!)";
@@ -372,41 +415,29 @@ internal static class CSharpAmbientDefaultsEmitter
 
     private static string BuildObjectDisplayBody(string targetTypeText, ISymbolTable symbols, ITypeMapper typeMapper)
     {
-        var (baseName, _) = SymbolTable.ParseGenericKey(targetTypeText);
-        if (symbols.DataTypes.TryGetValue(baseName, out var dataDecl))
+        if (StructuralDataModel.TryCreate(targetTypeText, symbols, typeMapper) is { } model)
         {
-            var fieldParts = dataDecl.Fields.Select(f => $"{f.Name}={{value.{typeMapper.EscapeIdentifier(f.Name)}}}");
-            return $"value is null ? \"null\" : $\"{dataDecl.Name}::{{{{ {string.Join(", ", fieldParts)} }}}}\"";
+            var fieldParts = model.Fields.Select(f => $"{f.Name}={{{FormatDataFieldDisplayExpr(f)}}}");
+            return $"value is null ? \"null\" : $\"{model.DataDecl.Name}::{{{{ {string.Join(", ", fieldParts)} }}}}\"";
         }
         return "value?.ToString() ?? \"null\"";
     }
 
-    private static Dictionary<string, ShardType>? BuildDataTypeMap(
-        DataDecl dataDecl,
-        IReadOnlyList<string> rawArgs,
-        ISymbolTable symbols)
+    private static string FormatDataFieldDisplayExpr(StructuralDataField field)
     {
-        if (dataDecl.TypeParams is not { Count: > 0 } tp || rawArgs.Count != tp.Count)
-            return null;
-        var resolved = rawArgs.Select(a => ParseShardTypeKey(a, symbols)).ToList();
-        return GenericTypeSubstitution.BuildTypeMap(tp, resolved);
+        string read = field.FormatReadExpr("value");
+        if (field.FieldType is ShardType.NamedType { Name: "bool", IsNullable: false })
+            return $"({read} ? \"true\" : \"false\")";
+        if (field.FieldType is ShardType.NamedType { Name: "double" or "int", IsNullable: false })
+            return $"({read}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)";
+        if (field.FieldType is ShardType.NamedType { Name: "bool", IsNullable: true })
+            return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FormatBool({read})";
+        return read;
     }
 
     internal static string MapKeyTypeToCSharp(string key, ISymbolTable symbols, ITypeMapper typeMapper)
     {
-        var shardType = ParseShardTypeKey(key, symbols);
+        var shardType = AmbientCapabilities.ParseSimpleTypeKey(key, symbols) ?? ShardType.Named(key);
         return typeMapper.MapShardType(shardType, symbols);
-    }
-
-    private static ShardType ParseShardTypeKey(string key, ISymbolTable symbols)
-    {
-        key = key.Trim();
-        bool isNullable = key.EndsWith('?');
-        string core = isNullable ? key[..^1] : key;
-        var (name, args) = SymbolTable.ParseGenericKey(core);
-        var resolvedArgs = args.Count > 0 ? args.Select(a => ParseShardTypeKey(a, symbols)).ToList() : null;
-        if (symbols.Errors.ContainsKey(name) && !isNullable)
-            return ShardType.ErrorType(name);
-        return ShardType.Named(name, isNullable: isNullable, typeArgs: resolvedArgs);
     }
 }

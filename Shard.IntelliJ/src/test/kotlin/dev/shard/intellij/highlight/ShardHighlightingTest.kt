@@ -28,7 +28,7 @@ class ShardHighlightingTest {
 
     @Test
     fun `highlighting lexer splits recognized string escapes from string text`() {
-        val tokens = highlightLex("\"hello\\n\\t\\r\\\"\\\\\\{world\\q\"")
+        val tokens = highlightLex("\"hello\\n\\t\\r\\b\\f\\\"\\\\\\{world\\q\"")
         assertEquals(
             listOf(
                 ShardTokenTypes.STRING_START to "\"",
@@ -36,10 +36,13 @@ class ShardHighlightingTest {
                 ShardTokenTypes.VALID_STRING_ESCAPE to "\\n",
                 ShardTokenTypes.VALID_STRING_ESCAPE to "\\t",
                 ShardTokenTypes.VALID_STRING_ESCAPE to "\\r",
+                ShardTokenTypes.VALID_STRING_ESCAPE to "\\b",
+                ShardTokenTypes.VALID_STRING_ESCAPE to "\\f",
                 ShardTokenTypes.VALID_STRING_ESCAPE to "\\\"",
                 ShardTokenTypes.VALID_STRING_ESCAPE to "\\\\",
                 ShardTokenTypes.VALID_STRING_ESCAPE to "\\{",
-                ShardTokenTypes.STRING_TEXT to "world\\q",
+                ShardTokenTypes.STRING_TEXT to "world",
+                TokenType.BAD_CHARACTER to "\\q",
                 ShardTokenTypes.STRING_END to "\"",
             ),
             tokens,

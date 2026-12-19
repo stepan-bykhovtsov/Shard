@@ -113,9 +113,11 @@ class ShardLexerBehaviorTest {
 
     @Test
     fun `char literals are tokenized and malformed char literals become bad characters`() {
-        val valid = nonWhitespaceTypes("'a' '\\n' '\\''")
+        val valid = nonWhitespaceTypes("'a' '\\n' '\\'' '\\b' '\\f'")
         assertEquals(
             listOf(
+                ShardTokenTypes.CHAR_LITERAL,
+                ShardTokenTypes.CHAR_LITERAL,
                 ShardTokenTypes.CHAR_LITERAL,
                 ShardTokenTypes.CHAR_LITERAL,
                 ShardTokenTypes.CHAR_LITERAL,
@@ -123,9 +125,10 @@ class ShardLexerBehaviorTest {
             valid,
         )
 
-        val invalid = nonWhitespaceTypes("'' 'ab' 'x")
+        val invalid = nonWhitespaceTypes("'' 'ab' '\\q' 'x")
         assertEquals(
             listOf(
+                TokenType.BAD_CHARACTER,
                 TokenType.BAD_CHARACTER,
                 TokenType.BAD_CHARACTER,
                 TokenType.BAD_CHARACTER,
@@ -389,8 +392,24 @@ class ShardLexerBehaviorTest {
     fun `unterminated strings, trailing backslashes, and bad characters never crash`() {
         val unterminated = tokenize("\"abc\\")
         assertEquals(
-            listOf(ShardTokenTypes.STRING_START to "\"", ShardTokenTypes.STRING_TEXT to "abc\\"),
+            listOf(
+                ShardTokenTypes.STRING_START to "\"",
+                ShardTokenTypes.STRING_TEXT to "abc",
+                TokenType.BAD_CHARACTER to "\\",
+            ),
             unterminated.map { it.type to it.text },
+        )
+
+        val badEscape = tokenize("\"a\\qb\\f\\b\"")
+        assertEquals(
+            listOf(
+                ShardTokenTypes.STRING_START to "\"",
+                ShardTokenTypes.STRING_TEXT to "a",
+                TokenType.BAD_CHARACTER to "\\q",
+                ShardTokenTypes.STRING_TEXT to "b\\f\\b",
+                ShardTokenTypes.STRING_END to "\"",
+            ),
+            badEscape.map { it.type to it.text },
         )
 
         val unterminatedInterp = tokenize("\"hi {name")

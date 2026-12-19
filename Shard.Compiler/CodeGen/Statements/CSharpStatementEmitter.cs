@@ -477,6 +477,12 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             return;
         }
 
+        if (assign.Target is MemberAccessExpr ma)
+        {
+            EmitMemberAssignStmt(output, ma, assign.Operator, assign.Value, scope, symbols, context, indent);
+            return;
+        }
+
         string targetCs = assign.Target is IdentifierExpr
             ? _concreteExprEmitter.EmitUnnarrowed(assign.Target, scope, symbols)
             : _lowerer.Lower(assign.Target, output, scope, symbols, context, indent).CsExpr;
@@ -486,6 +492,44 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
                 : _lowerer.Lower(assign.Value, output, scope, symbols, context, indent).CsExpr;
         AppendIndent(output, indent);
         output.AppendLine($"{targetCs} {assign.Operator} {valueCs};");
+    }
+
+    private void EmitMemberAssignStmt(
+        StringBuilder output,
+        MemberAccessExpr ma,
+        string op,
+        Expr valueExpr,
+        EmitterScope scope,
+        ISymbolTable symbols,
+        EmissionContext context,
+        int indent)
+    {
+        var loweredTarget = _lowerer.Lower(ma.Target, output, scope, symbols, context, indent);
+        string memberCs = ma.Target is ThisExpr
+            ? scope.LookupMemberField(ma.MemberName)?.CsExpression ?? _typeMapper.EscapeIdentifier(ma.MemberName)
+            : _typeMapper.EscapeIdentifier(ma.MemberName);
+        string targetCs = $"{loweredTarget.CsExpr}.{memberCs}";
+
+        var valueLowered = _lowerer.Lower(valueExpr, output, scope, symbols, context, indent);
+        string valueCs = valueLowered.CsExpr;
+
+        var targetShardType = symbols.GetExprType(ma.Target);
+        if (op == "="
+            && targetShardType?.ToSymbolName() is string typeName
+            && symbols.FindField(typeName, ma.MemberName) is { } field
+            && GenericTypeSubstitution.BuildMemberTypeMap(targetShardType, symbols) is { Count: > 0 } typeMap)
+        {
+            valueCs = CSharpOptionHelper.ConvertOptionValue(_typeMapper, field.Type, valueExpr, valueCs, typeMap, symbols);
+        }
+        else if (op == "="
+            && valueExpr is NullLiteralExpr
+            && CSharpOptionHelper.IsTypeParamNullableShard(symbols.GetExprType(ma), symbols))
+        {
+            valueCs = $"{_typeMapper.MapShardType(symbols.GetExprType(ma)!, symbols)}.None";
+        }
+
+        AppendIndent(output, indent);
+        output.AppendLine($"{targetCs} {op} {valueCs};");
     }
 
     private void EmitIndexAssignStmt(

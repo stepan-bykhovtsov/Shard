@@ -1,49 +1,5 @@
-﻿interface DataProperty {
-    fun name() -> string
-    fun type() -> Type
-    fun isMutable() -> bool
-    fun isReferenceConst() -> bool
-}
-
-interface PropertyValueProvider {
-    fun provideValue<T>(DataProperty property) -> T
-}
-
-interface Parameter {
-    fun name() -> string
-    fun type() -> Type
-    fun isMutable() -> bool
-    fun isReferenceConst() -> bool
-}
-
-interface ParameterValueProvider {
-    fun provideValue<T>(Parameter param) -> T
-}
-
-interface DataType {
-    fun instantiate<T>(PropertyValueProvider valueProvider) -> T // Compiler.getType<T>() == this
-}
-
-interface InterfaceType {
-    // fun instantiate<T>(PropertyValueProvider valueProvider) -> T // Compiler.getType<T>() == this
-}
-
-interface ImplementationType {
-    fun instantiate<T>(ParameterValueProvider valueProvider) -> T // Compiler.getType<T>() == this
-}
-
-interface Type {
-    fun isDataType() -> bool
-    fun isInterfaceType() -> bool
-    fun isImplementationType() -> bool
-    fun asDataType() -> DataType
-    fun asInterfaceType() -> InterfaceType
-    fun asImplementationType() -> ImplementationType
-}
-
-interface Compiler {
+﻿interface Compiler {
     fun getMyArgumentName(int argumentNo) -> string
     fun getMyArgumentExpression(int argumentNo) -> string
-    
-    fun getType<T>() -> Type // type of T
+    fun getTypeName<T>() -> string
 }

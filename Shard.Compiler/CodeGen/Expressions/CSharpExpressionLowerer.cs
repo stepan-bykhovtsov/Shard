@@ -466,7 +466,7 @@ internal sealed class CSharpExpressionLowerer
         string memberCs = ma.Target is ThisExpr
             ? scope.LookupMemberField(ma.MemberName)?.CsExpression ?? _typeMapper.EscapeIdentifier(ma.MemberName)
             : _typeMapper.EscapeIdentifier(ma.MemberName);
-        return new LoweredExpr($"{target.CsExpr}.{memberCs}");
+        return new LoweredExpr(CSharpExpressionEmitter.WrapMemberOptionAccess(ma, $"{target.CsExpr}.{memberCs}", symbols));
     }
 
     private LoweredExpr LowerPostfixUnary(
@@ -539,10 +539,11 @@ internal sealed class CSharpExpressionLowerer
         {
             TextPart t => _typeMapper.EscapeStringLiteral(t.Text).Replace("{", "{{").Replace("}", "}}"),
             ExprPart e => CSharpExpressionEmitter.FormatInterpolatedExpr(
-                Lower(e.Expression, preamble, scope, symbols, context, indent).CsExpr),
+                Lower(e.Expression, preamble, scope, symbols, context, indent).CsExpr,
+                symbols.GetExprType(e.Expression)),
             _ => ""
         });
-        return new LoweredExpr($"$\"{string.Concat(parts)}\"");
+        return new LoweredExpr(CSharpExpressionEmitter.WrapInterpolatedString($"$\"{string.Concat(parts)}\"", interp, symbols));
     }
 
     private LoweredExpr LowerUnary(

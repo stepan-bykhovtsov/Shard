@@ -51,8 +51,8 @@
 - `mut` разрешает вызов `mut fun` и изменение `var`-полей объекта (для примитивов `mut` запрещён; для изменяемой переменной примитивного типа используется `var int x`).
 - **Совместимость типов:** `mut T` неявно расширяется до read-only `T` (`mut T -> T`, `mut T? -> T?`). Обратное сужение `T -> mut T` запрещено (включая `as`). При выводе типа без `mut` (`val x = expr`, `var x = expr`) тип расширяется до read-only `T`; `mut val x = expr` / `mut var x = expr` сохраняют `mut`.
 - **Ортогональность в дженериках:** `List<mut User>` — read-only список изменяемых элементов; `mut List<User>` — изменяемый список read-only элементов.
-- **Символьные литералы (`char`):** `'a'`, `'\n'`, `'\t'`, `'\r'`, `'\''`, `'\"'`, `'\\'`, `'\0'`.
-- **Строковая интерполяция:** `"Result: {acc}, next: {acc + 1}"` (поддерживает escape-последовательности `\n`, `\t`, `\r`, `\"`, `\\`, `\{`).
+- **Символьные литералы (`char`):** `'a'`, `'\n'`, `'\t'`, `'\r'`, `'\b'`, `'\f'`, `'\''`, `'\"'`, `'\\'`, `'\0'`.
+- **Строковая интерполяция:** `"Result: {acc}, next: {acc + 1}"` (поддерживает escape-последовательности `\n`, `\t`, `\r`, `\b`, `\f`, `\"`, `\\`, `\{`; неизвестные escape-последовательности дают лексическую ошибку). `bool` форматируется как `true`/`false`, `int` и `double` — с `InvariantCulture`.
 
 ### Примеры
 ```shard
@@ -596,7 +596,7 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - Разбиение: `split(string separator) -> mut List<string>`, `splitChar(char separator) -> mut List<string>`, `splitLines() -> mut List<string>`
 
 ### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
-- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и базовой рефлексии типов (`getType<T>() -> Type`, `Type`, `DataType`, `InterfaceType`, `ImplementationType`, `DataProperty`, `Parameter`, `PropertyValueProvider`, `ParameterValueProvider`).
+- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).
 - `Encode<T>` / `Decode<T>` (`stl/reflection/codec.shard`) — compile-time синтезируемые структурные capabilities без `System.Reflection` (`Encoder`, `StructEncoder`, `SeqEncoder`, `MapEncoder`, `Decoder`, `StructDecoder`, `SeqDecoder`, `MapDecoder`, `error DecodeError`: `MissingField`, `UnexpectedType`, `InvalidValue`). Поддерживают примитивы, `T?`, `data` (в т. ч. вложенные, рекурсивные и generic), `List<T>`, `Set<T>`, `Map<K, V>` (и `Iterable<T>` для `Encode`), уважают `mut` vs read-only, работают через `or`, `use` и `revoke`.
 - `TestRunner` (`stl/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
 - `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`stl/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).

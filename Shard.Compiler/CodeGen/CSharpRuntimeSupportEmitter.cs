@@ -38,9 +38,6 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
     private static void EmitErrorAndPanicSupport(StringBuilder output, ISymbolTable symbols, ITypeMapper typeMapper)
     {
         bool includeCompilerSupport = symbols.UsedAmbientKeys.Any(k => ModulePathHelper.ShortName(k) == "Compiler");
-        var reflectBuilder = new StringBuilder();
-        CSharpReflectionEmitter.EmitRuntimeMembers(reflectBuilder, symbols, typeMapper);
-        string reflectionHelpers = reflectBuilder.ToString();
         string compilerHelpers = includeCompilerSupport
             ? """
 
@@ -95,6 +92,37 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                               return exprs[index];
                                       }
                                       return "";
+                                  }
+
+                                  public static string __GetTypeName(global::System.Type type)
+                                  {
+                                      if (type == typeof(int)) return "int";
+                                      if (type == typeof(double)) return "double";
+                                      if (type == typeof(bool)) return "bool";
+                                      if (type == typeof(char)) return "char";
+                                      if (type == typeof(string)) return "string";
+                                      if (type == typeof(ShardUnit)) return "void";
+
+                                      var nullableInner = global::System.Nullable.GetUnderlyingType(type);
+                                      if (nullableInner is not null)
+                                          return __GetTypeName(nullableInner) + "?";
+
+                                      if (type.IsArray)
+                                          return $"RawArray<{__GetTypeName(type.GetElementType()!)}>";
+
+                                      if (type.IsGenericType)
+                                      {
+                                          var def = type.GetGenericTypeDefinition();
+                                          var args = type.GetGenericArguments();
+                                          if (def == typeof(ShardOption<>))
+                                              return __GetTypeName(args[0]) + "?";
+                                          if (def == typeof(ShardResult<,>))
+                                              return $"{__GetTypeName(args[0])} or {__GetTypeName(args[1])}";
+                                          string baseName = __ShardTypeNames.Names.TryGetValue(def, out var mappedGen) ? mappedGen : type.Name;
+                                          return $"{baseName}<{string.Join(", ", global::System.Linq.Enumerable.Select(args, __GetTypeName))}>";
+                                      }
+
+                                      return __ShardTypeNames.Names.TryGetValue(type, out var mapped) ? mapped : type.Name;
                                   }
               """
             : "";
@@ -188,6 +216,9 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                               public static T __UnwrapNotNullOption<T>(ShardOption<T> opt) =>
                                   opt.HasValue ? opt.Value : throw new ShardPanicException("unexpected null");
 
+                              public static string __FormatBool(bool? value) =>
+                                  value.HasValue ? (value.Value ? "true" : "false") : "";
+
                               public static TList __MakeList<TList, T>(global::System.Func<TList> factory, global::System.Action<TList, T> add, T[] items)
                               {
                                   var list = factory();
@@ -203,7 +234,7 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   for (int i = 0; i < n; i++)
                                       arr[i] = get(list, i);
                                   return arr;
-                              }{{compilerHelpers}}{{reflectionHelpers}}
+                              }{{compilerHelpers}}
                           }
 
                           """);

@@ -84,8 +84,15 @@ private fun scanInsideString(
     if (first == '{') {
         return ScanResult(ShardTokenTypes.INTERPOLATION_START, start + 1, state.enterInterpolation())
     }
-    if (splitEscapes && isRecognizedEscape(buffer, start, endOffset)) {
-        return ScanResult(ShardTokenTypes.VALID_STRING_ESCAPE, start + 2, state)
+    if (first == '\\') {
+        if (isRecognizedEscape(buffer, start, endOffset)) {
+            if (splitEscapes) {
+                return ScanResult(ShardTokenTypes.VALID_STRING_ESCAPE, start + 2, state)
+            }
+        } else {
+            val badEnd = if (start + 1 < endOffset) start + 2 else start + 1
+            return ScanResult(TokenType.BAD_CHARACTER, badEnd, state)
+        }
     }
     val textEnd = findStringTextEnd(buffer, start, endOffset, splitEscapes)
     return ScanResult(ShardTokenTypes.STRING_TEXT, textEnd, state)
@@ -101,8 +108,13 @@ private fun findStringTextEnd(
     while (pos < endOffset) {
         val c = buffer[pos]
         if (c == '"' || c == '{') break
-        if (splitEscapes && isRecognizedEscape(buffer, pos, endOffset)) break
-        pos += if (c == '\\' && pos + 1 < endOffset) 2 else 1
+        if (c == '\\') {
+            val recognized = isRecognizedEscape(buffer, pos, endOffset)
+            if (splitEscapes || !recognized) break
+            pos += 2
+            continue
+        }
+        pos++
     }
     return pos
 }
@@ -166,6 +178,20 @@ private fun scanCharLiteral(
     if (buffer[pos] == '\\') {
         pos++
         if (pos >= endOffset || isLineBreak(buffer[pos])) {
+            return ScanResult(TokenType.BAD_CHARACTER, pos, state)
+        }
+        if (buffer[pos] !in ShardTokenTypes.RECOGNIZED_CHAR_ESCAPES) {
+            pos++
+            if (pos < endOffset && buffer[pos] == '\'') {
+                pos++
+            } else {
+                while (pos < endOffset && buffer[pos] != '\'' && !isLineBreak(buffer[pos])) {
+                    pos++
+                }
+                if (pos < endOffset && buffer[pos] == '\'') {
+                    pos++
+                }
+            }
             return ScanResult(TokenType.BAD_CHARACTER, pos, state)
         }
     }

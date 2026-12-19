@@ -160,7 +160,7 @@ internal static class CSharpCodecEmitter
         ITypeMapper typeMapper,
         Queue<string> pendingKeys)
     {
-        var dataDecl = info.DataDecl!;
+        var model = StructuralDataModel.TryCreate(info.TargetType, symbols, typeMapper)!;
         string structEncoderKey = symbols.FindBuiltinInterfaceKey("StructEncoder")!;
         string beginStruct = GetMethodName(symbols, typeMapper, encoderKey, "beginStruct");
         string endStruct = GetMethodName(symbols, typeMapper, encoderKey, "endStruct");
@@ -168,18 +168,12 @@ internal static class CSharpCodecEmitter
 
         var sb = new StringBuilder();
         sb.Append($"if (value is null) {{ target.{writeNull}(); return; }} ");
-        sb.Append($"var __s = target.{beginStruct}(\"{typeMapper.EscapeStringLiteral(dataDecl.Name)}\"); ");
+        sb.Append($"var __s = target.{beginStruct}(\"{typeMapper.EscapeStringLiteral(model.DataDecl.Name)}\"); ");
 
-        foreach (var field in dataDecl.Fields)
+        foreach (var field in model.Fields)
         {
-            var fieldType = ResolveDataFieldType(field, info.DataTypeMap, symbols);
-            string fieldKey = EnqueueCodecKey(encodeCapName, fieldType, pendingKeys);
-            string csFieldType = typeMapper.MapShardType(fieldType, symbols);
-            string csFieldName = typeMapper.EscapeIdentifier(field.Name);
-            string rawAccess = $"value.{csFieldName}";
-            string fieldExpr = FormatDataFieldReadExpr(rawAccess, field, info.DataTypeMap, symbols);
-
-            sb.Append($"__s.{fieldMethod}<{csFieldType}>(\"{typeMapper.EscapeStringLiteral(field.Name)}\", {fieldExpr}, {AmbientCapabilities.DefaultSingletonClassName(fieldKey)}.Instance); ");
+            string fieldKey = EnqueueCodecKey(encodeCapName, field.FieldType, pendingKeys);
+            sb.Append($"__s.{fieldMethod}<{field.CsFieldType}>(\"{field.EscapedNameLiteral}\", {field.FormatReadExpr("value")}, {AmbientCapabilities.DefaultSingletonClassName(fieldKey)}.Instance); ");
         }
 
         sb.Append($"target.{endStruct}(__s);");
@@ -311,7 +305,7 @@ internal static class CSharpCodecEmitter
         ITypeMapper typeMapper,
         Queue<string> pendingKeys)
     {
-        var dataDecl = info.DataDecl!;
+        var model = StructuralDataModel.TryCreate(info.TargetType, symbols, typeMapper)!;
         string structDecoderKey = symbols.FindBuiltinInterfaceKey("StructDecoder")!;
         string beginStruct = GetMethodName(symbols, typeMapper, decoderKey, "beginStruct");
         string endStruct = GetMethodName(symbols, typeMapper, decoderKey, "endStruct");
@@ -319,40 +313,35 @@ internal static class CSharpCodecEmitter
         string fieldMethod = GetMethodName(symbols, typeMapper, structDecoderKey, "field");
 
         var sb = new StringBuilder();
-        sb.Append($"var __sr = source.{beginStruct}(\"{typeMapper.EscapeStringLiteral(dataDecl.Name)}\"); ");
+        sb.Append($"var __sr = source.{beginStruct}(\"{typeMapper.EscapeStringLiteral(model.DataDecl.Name)}\"); ");
         sb.Append($"if (!__sr.IsOk) return {csResultType}.Err(__sr.Error); ");
         sb.Append("var __s = __sr.Value; ");
 
-        var assignments = new List<string>(dataDecl.Fields.Count);
-        for (int i = 0; i < dataDecl.Fields.Count; i++)
+        var assignments = new List<string>(model.Fields.Count);
+        for (int i = 0; i < model.Fields.Count; i++)
         {
-            var field = dataDecl.Fields[i];
-            var fieldType = ResolveDataFieldType(field, info.DataTypeMap, symbols);
-            string fieldKey = EnqueueCodecKey(decodeCapName, fieldType, pendingKeys);
-            string csFieldType = typeMapper.MapShardType(fieldType, symbols);
-            string escapedName = typeMapper.EscapeStringLiteral(field.Name);
-            string csFieldName = typeMapper.EscapeIdentifier(field.Name);
+            var field = model.Fields[i];
+            string fieldKey = EnqueueCodecKey(decodeCapName, field.FieldType, pendingKeys);
             string valVar = $"__v{i}";
             string resVar = $"__r{i}";
 
-            if (fieldType.IsNullableType)
+            if (field.FieldType.IsNullableType)
             {
-                sb.Append($"{csFieldType} {valVar}; ");
-                sb.Append($"if (__s.{hasField}(\"{escapedName}\")) {{ ");
-                sb.Append($"var {resVar} = __s.{fieldMethod}<{csFieldType}>(\"{escapedName}\", {AmbientCapabilities.DefaultSingletonClassName(fieldKey)}.Instance); ");
+                sb.Append($"{field.CsFieldType} {valVar}; ");
+                sb.Append($"if (__s.{hasField}(\"{field.EscapedNameLiteral}\")) {{ ");
+                sb.Append($"var {resVar} = __s.{fieldMethod}<{field.CsFieldType}>(\"{field.EscapedNameLiteral}\", {AmbientCapabilities.DefaultSingletonClassName(fieldKey)}.Instance); ");
                 sb.Append($"if (!{resVar}.IsOk) return {csResultType}.Err({resVar}.Error); ");
                 sb.Append($"{valVar} = {resVar}.Value; }} ");
                 sb.Append($"else {{ {valVar} = null; }} ");
             }
             else
             {
-                sb.Append($"var {resVar} = __s.{fieldMethod}<{csFieldType}>(\"{escapedName}\", {AmbientCapabilities.DefaultSingletonClassName(fieldKey)}.Instance); ");
+                sb.Append($"var {resVar} = __s.{fieldMethod}<{field.CsFieldType}>(\"{field.EscapedNameLiteral}\", {AmbientCapabilities.DefaultSingletonClassName(fieldKey)}.Instance); ");
                 sb.Append($"if (!{resVar}.IsOk) return {csResultType}.Err({resVar}.Error); ");
                 sb.Append($"var {valVar} = {resVar}.Value; ");
             }
 
-            string assignedExpr = FormatDataFieldWriteExpr(valVar, field, info.DataTypeMap, symbols);
-            assignments.Add($"{csFieldName} = {assignedExpr}");
+            assignments.Add($"{field.CsFieldName} = {field.FormatWriteExpr(valVar)}");
         }
 
         sb.Append($"var __er = source.{endStruct}(__s); ");
@@ -498,47 +487,6 @@ internal static class CSharpCodecEmitter
         string capKey = capType.ToCapabilityKey();
         pendingKeys.Enqueue(capKey);
         return $"{AmbientCapabilities.DefaultSingletonClassName(capKey)}.Instance";
-    }
-
-    private static ShardType ResolveDataFieldType(
-        FieldDecl field,
-        IReadOnlyDictionary<string, ShardType>? typeMap,
-        ISymbolTable symbols)
-    {
-        var fieldType = ShardType.FromTypeRef(field.Type, symbols).AsReadOnly();
-        if (typeMap is { Count: > 0 })
-            fieldType = GenericTypeSubstitution.Substitute(fieldType, typeMap);
-        return fieldType;
-    }
-
-    private static string FormatDataFieldReadExpr(
-        string rawAccess,
-        FieldDecl field,
-        IReadOnlyDictionary<string, ShardType>? typeMap,
-        ISymbolTable symbols)
-    {
-        if (typeMap is { Count: > 0 }
-            && CSharpOptionHelper.IsTypeParamNullableRef(field.Type, symbols)
-            && typeMap.TryGetValue(field.Type.Name, out var boundType))
-        {
-            return CSharpOptionHelper.UnwrapFromOption(rawAccess, boundType);
-        }
-        return rawAccess;
-    }
-
-    private static string FormatDataFieldWriteExpr(
-        string valExpr,
-        FieldDecl field,
-        IReadOnlyDictionary<string, ShardType>? typeMap,
-        ISymbolTable symbols)
-    {
-        if (typeMap is { Count: > 0 }
-            && CSharpOptionHelper.IsTypeParamNullableRef(field.Type, symbols)
-            && typeMap.TryGetValue(field.Type.Name, out var boundType))
-        {
-            return CSharpOptionHelper.WrapToOption(valExpr, boundType);
-        }
-        return valExpr;
     }
 
     private static string EnqueueCodecKey(string capName, ShardType type, Queue<string> pendingKeys)

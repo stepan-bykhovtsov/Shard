@@ -154,7 +154,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("checked:True\nenabled\n", output);
+        Assert.Equal("checked:true\nenabled\n", output);
     }
 
     [Fact]
@@ -300,7 +300,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("True,False\n", output);
+        Assert.Equal("true,false\n", output);
     }
 
     [Fact]
@@ -367,7 +367,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("ok=True\n", output);
+        Assert.Equal("ok=true\n", output);
     }
 
     [Fact]
@@ -403,7 +403,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source, standardInput: "hello-stdin\n");
-        Assert.Equal("read=hello-stdin,nowPositive=True\n", output);
+        Assert.Equal("read=hello-stdin,nowPositive=true\n", output);
     }
 
     [Fact]
@@ -608,7 +608,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("no-a|no-box|T:15:True|T:5|12\n", output);
+        Assert.Equal("no-a|no-box|T:15:true|T:5|12\n", output);
     }
 
     [Fact]
@@ -715,7 +715,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("early:/tmp/x\nearly2:not-missing\n25|6|101|True|none|item-3|0|0|was-null|hi\n", output);
+        Assert.Equal("early:/tmp/x\nearly2:not-missing\n25|6|101|true|none|item-3|0|0|was-null|hi\n", output);
     }
 
     [Fact]
@@ -886,16 +886,16 @@ public sealed class LanguageExamplesIntegrationTests
 
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal(
-            "True,False,0\n" +
+            "true,false,0\n" +
             "HHH,H,ab\n" +
             "42,3.5,true,-1\n" +
             "a-b-c,abc\n" +
             "hello, shard!,HELLO, SHARD!,15,15\n" +
-            "True,True,True\n" +
-            "7,3,3,Shard,Shard!,True\n" +
+            "true,true,true\n" +
+            "7,3,3,Shard,Shard!,true\n" +
             "HH7,7HH,foo baz,abef,abcd\n" +
             "x|y|z,p:q\n" +
-            "True,True,True,True\n",
+            "true,true,true,true\n",
             output);
     }
 
@@ -1023,7 +1023,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("3:10:True:30\n3:init:ok:ok\n", output);
+        Assert.Equal("3:10:true:30\n3:init:ok:ok\n", output);
     }
 
     [Fact]
@@ -1259,7 +1259,7 @@ public sealed class LanguageExamplesIntegrationTests
                     use Compiler {
                         fun getMyArgumentName(int argumentNo) -> string = "custom-name"
                         fun getMyArgumentExpression(int argumentNo) -> string = "custom-expr"
-                        fun getType<T>() -> Type = panic("not implemented")
+                        fun getTypeName<T>() -> string = "custom-type"
                     }
                     overridden = callWithCompiler(123)
                     ambientKept = inner(456)
@@ -1750,7 +1750,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("True|15|ok|7|True|anon\n", output);
+        Assert.Equal("true|15|ok|7|true|anon\n", output);
 
         var outsideImpl = ShardTestHarness.CompileSingle("fun f() -> int = this");
         Assert.Contains(outsideImpl.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
@@ -1795,113 +1795,105 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void Compiler_Reflection_GetType_And_Instantiate_Data_And_Impl()
+    public void Compiler_GetTypeName_ReturnsShardTypeNames_WithoutSystemReflection()
     {
         const string source = """
+            import stl/system
+            import stl/collections
+            import stl/reflection
+
             data Tag {
                 string label
             }
 
-            data User {
-                string name
-                var int age
-                mut val Tag tag
+            data Box<T> {
+                T value
+                T? opt
             }
 
             interface Greeter {
                 fun greet() -> string
             }
 
-            Friendly:Greeter(string who, int times) {
-                fun greet() -> string = "{who}:{times}"
+            Friendly:Greeter(string who) {
+                fun greet() -> string = who
             }
 
-            fun inspect() with Compiler -> string {
-                val userType = Compiler.getType<User>()
-                val greeterType = Compiler.getType<Greeter>()
-                val friendlyType = Compiler.getType<Friendly:Greeter>()
-                val intType = Compiler.getType<int>()
-
-                val sameRef = Compiler.getType<int>() === intType
-                val checks = "{userType.isDataType()}|{userType.isInterfaceType()}|{greeterType.isInterfaceType()}|{friendlyType.isImplementationType()}|{intType.isDataType()}|{sameRef}"
-
-                val createdUser = userType.asDataType().instantiate<User>(PropertyValueProvider {
-                    fun provideValue<T>(DataProperty prop) -> T {
-                        if (prop.name() == "name" && prop.isReferenceConst() && !prop.isMutable()) {
-                            return ("Alice" as T)
-                        }
-                        if (prop.name() == "age" && !prop.isReferenceConst() && !prop.isMutable() && prop.type() === Compiler.getType<int>()) {
-                            return (30 as T)
-                        }
-                        if (prop.name() == "role") {
-                            return panic("unexpected role")
-                        }
-                        if (prop.name() == "tag" && prop.isReferenceConst() && prop.isMutable() && prop.type() === Compiler.getType<Tag>()) {
-                            return (Tag::{ label = "admin" } as T)
-                        }
-                        return panic("unexpected prop: {prop.name()}")
-                    }
-                })
-
-                val createdGreeter = friendlyType.asImplementationType().instantiate<Greeter>(ParameterValueProvider {
-                    fun provideValue<T>(Parameter param) -> T {
-                        if (param.name() == "who") return ("Bob" as T)
-                        if (param.name() == "times") return (3 as T)
-                        return panic("unexpected param: {param.name()}")
-                    }
-                })
-
-                return "{checks}|{createdUser.name}:{createdUser.age}:{createdUser.tag.label}|{createdGreeter.greet()}"
-            }
+            fun nameOf<T>() with Compiler -> string = Compiler.getTypeName<T>()
 
             fun main(System sys) -> void {
                 use sys.console
-                Console.writeLine(inspect())
+                val baseNames = "{Compiler.getTypeName<int>()}|{Compiler.getTypeName<int?>()}|{Compiler.getTypeName<double>()}|{Compiler.getTypeName<bool>()}|{Compiler.getTypeName<string>()}"
+                val customNames = "{Compiler.getTypeName<Tag>()}|{Compiler.getTypeName<Box<int>>()}|{Compiler.getTypeName<Greeter>()}|{Compiler.getTypeName<Friendly:Greeter>()}"
+                val colNames = "{Compiler.getTypeName<List<int>>()}|{Compiler.getTypeName<Map<string, Tag>>()}|{nameOf<Tag>()}"
+
+                var string overridden = ""
+                {
+                    use Compiler {
+                        fun getMyArgumentName(int argumentNo) -> string = ""
+                        fun getMyArgumentExpression(int argumentNo) -> string = ""
+                        fun getTypeName<T>() -> string = "mock-type"
+                    }
+                    overridden = nameOf<int>()
+                }
+
+                Console.writeLine(baseNames)
+                Console.writeLine(customNames)
+                Console.writeLine(colNames)
+                Console.writeLine(overridden)
             }
             """;
 
-        string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("True|False|True|True|False|True|Alice:30:admin|Bob:3\n", output);
+        var compiled = ShardTestHarness.CompileProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
+        Assert.DoesNotContain(compiled.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+        Assert.NotNull(compiled.EmittedCSharp);
+        Assert.DoesNotContain("System.Reflection", compiled.EmittedCSharp);
+        Assert.DoesNotContain("Activator.CreateInstance", compiled.EmittedCSharp);
+        Assert.DoesNotContain("MakeGenericMethod", compiled.EmittedCSharp);
+
+        string output = ShardTestHarness.CompileAndRunProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
+        Assert.Equal(
+            "int|int?|double|bool|string\n" +
+            "Tag|Box<int>|Greeter|Friendly:Greeter\n" +
+            "List<int>|Map<string, Tag>|Tag\n" +
+            "mock-type\n",
+            output);
     }
 
     [Fact]
     public void AnonImpl_Inside_LibraryMethod_CanCall_EnclosingLibraryGenericMethods()
     {
         const string source = """
-            data Box {
-                string label
+            import stl/system
+            import stl/reflection
+
+            interface Producer {
+                fun produce<U>(string key) -> U
             }
 
             library Factory {
-                fun make<U>(string key) -> U {
-                    if (Compiler.getType<U>() === Compiler.getType<string>()) {
-                        return ("val:{key}" as U)
-                    }
-                    return panic("unsupported")
+                fun make<U>(string key) with Compiler -> U {
+                    val label = "{key}:{Compiler.getTypeName<U>()}"
+                    return (label as U)
                 }
 
-                fun build<T>(string key) -> T {
-                    val tp = Compiler.getType<T>()
-                    return tp.asDataType().instantiate<T>(PropertyValueProvider {
-                        fun provideValue<U>(DataProperty prop) -> U {
-                            return make<U>("{key}:{prop.name()}")
+                fun buildProducer() -> Producer {
+                    return Producer {
+                        fun produce<U>(string key) -> U {
+                            return make<U>(key)
                         }
-                    })
-                }
-
-                fun buildBox(string key) -> Box {
-                    return build<Box>(key)
+                    }
                 }
             }
 
             fun main(System sys) -> void {
                 use sys.console
-                val b = Factory::buildBox("root")
-                Console.writeLine(b.label)
+                val p = Factory::buildProducer()
+                Console.writeLine(p.produce<string>("root"))
             }
             """;
 
-        string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("val:root:label\n", output);
+        string output = ShardTestHarness.CompileAndRunProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
+        Assert.Equal("root:string\n", output);
     }
 }

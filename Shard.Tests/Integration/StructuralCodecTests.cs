@@ -85,7 +85,7 @@ public sealed class StructuralCodecTests
         string output = ShardTestHarness.CompileAndRunProject(files);
         Assert.Equal(
             "ok:1:Alice:30:Berlin:3\n" +
-            "streetNull:True\n" +
+            "streetNull:true\n" +
             "rt:1:Berlin:42\n" +
             "e1:missing:age\n" +
             "e2:type:number:string\n" +
@@ -112,7 +112,7 @@ public sealed class StructuralCodecTests
 
                 data Box<T> {
                     T value
-                    T? opt
+                    var T? opt
                 }
 
                 data Node {
@@ -141,15 +141,15 @@ public sealed class StructuralCodecTests
                     val intBox = JsonSerializer::deserializeJson<Box<int>>("\{\"value\":7,\"opt\":9}") or panic("intBox")
                     val intBoxNull = JsonSerializer::deserializeJson<Box<int>>("\{\"value\":7,\"opt\":null}") or panic("intBoxNull")
                     val strBox = JsonSerializer::deserializeJson<Box<string>>("\{\"value\":\"hi\",\"opt\":\"yo\"}") or panic("strBox")
-                    val intBoxObj = Json::parseJsonValue(JsonSerializer::serialize<Box<int>>(intBox)).asJsonObject()
-                    val intBoxNullObj = Json::parseJsonValue(JsonSerializer::serialize<Box<int>>(intBoxNull)).asJsonObject()
-                    val strBoxObj = Json::parseJsonValue(JsonSerializer::serialize<Box<string>>(strBox)).asJsonObject()
-                    val ibVal = intBoxObj["value"].asJsonLiteral().asNumber()
-                    val ibOpt = intBoxObj["opt"].asJsonLiteral().asNumber()
-                    val ibNullIsNull = intBoxNullObj["opt"].isNull()
-                    val sbVal = strBoxObj["value"].asJsonLiteral().asString()
-                    val sbOpt = strBoxObj["opt"].asJsonLiteral().asString()
-                    Console.writeLine("box:{String::fromDouble(ibVal)}:{String::fromDouble(ibOpt)}:{ibNullIsNull}:{sbVal}:{sbOpt}")
+                    val strBoxOpt = strBox.opt ?: "none"
+                    mut val mutBox = Box<string>::{ value = "a", opt = "init" }
+                    mutBox.opt = null
+                    val wasNull = mutBox.opt is null
+                    mutBox.opt = "updated"
+                    val mutBoxOpt = mutBox.opt ?: "x"
+                    val eqSame = intBox == Box<int>::{ value = 7, opt = 9 }
+                    val dispBox = Display<Box<int>>.display(intBoxNull)
+                    Console.writeLine("box:{intBox.value}:{intBox.opt ?: -1}:{intBoxNull.opt ?: -1}:{strBox.value}:{strBoxOpt}:{wasNull}:{mutBoxOpt}:{eqSame}:{dispBox}")
 
                     val listOpt = JsonSerializer::deserializeJson<List<string?>>("[\"a\",null,\"b\"]") or panic("listOpt")
                     Console.writeLine("listOpt:{listOpt.size()}:{listOpt[1] is null}:{JsonSerializer::serialize<List<string?>>(listOpt)}")
@@ -170,7 +170,7 @@ public sealed class StructuralCodecTests
 
                     val bagJson = "\{\"items\":[5,6],\"grade\":\"A\",\"active\":true,\"score\":9.5}"
                     val bag = JsonSerializer::deserializeJson<Bag>(bagJson) or panic("bag")
-                    Console.writeLine("bag:{bag.items.size()}:{bag.grade}:{bag.active}:{String::fromDouble(bag.score)}")
+                    Console.writeLine("bag:{bag.items.size()}:{bag.grade}:{bag.active}:{bag.score}")
 
                     mut val seqItems = List::empty<int>()
                     seqItems.add(4)
@@ -183,12 +183,12 @@ public sealed class StructuralCodecTests
         string output = ShardTestHarness.CompileAndRunProject(files);
         Assert.Equal(
             "empty:{}\n" +
-            "box:7:9:True:hi:yo\n" +
-            "listOpt:3:True:[\"a\",null,\"b\"]\n" +
-            "node:1:2:True\n" +
-            "set:3:True\n" +
+            "box:7:9:-1:hi:yo:true:updated:true:Box::{ value=7, opt= }\n" +
+            "listOpt:3:true:[\"a\",null,\"b\"]\n" +
+            "node:1:2:true\n" +
+            "set:3:true\n" +
             "map:2:10:20\n" +
-            "bag:2:A:True:9.5\n" +
+            "bag:2:A:true:9.5\n" +
             "iter:[4,5]\n",
             output);
     }
@@ -278,7 +278,7 @@ public sealed class StructuralCodecTests
             """;
 
         string output = ShardTestHarness.CompileAndRunProject([new SourceFile("main.shard", source)]);
-        Assert.Equal("2:True:True:2:zero:one\n", output);
+        Assert.Equal("2:true:true:2:zero:one\n", output);
     }
 
     [Fact]
