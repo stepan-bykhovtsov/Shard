@@ -58,7 +58,7 @@ Base:JsonLiteral {
 String:JsonLiteral(string _val) {
     string value = _val
     
-    fun isJsonString() -> bool = true
+    fun isString() -> bool = true
     fun asString() -> string = value
     fun serialize() with SerializationOptions -> string = "\"" + StringManip::escapeString(value) + "\""
     
@@ -68,7 +68,7 @@ String:JsonLiteral(string _val) {
 Number:JsonLiteral(double _val) {
     double value = _val
 
-    fun isJsonNumber() -> bool = true
+    fun isJNumber() -> bool = true
     fun asNumber() -> double = value
     fun serialize() with SerializationOptions -> string = StringManip::numberToString(value)
 
@@ -79,7 +79,7 @@ Number:JsonLiteral(double _val) {
 Bool:JsonLiteral(bool _val) {
     bool value = _val
 
-    fun isJsonBool() -> bool = true
+    fun isBool() -> bool = true
     fun asBool() -> bool = value
     fun serialize() with SerializationOptions -> string = if (value) "true" else "false"
 
@@ -141,7 +141,7 @@ Default:JsonObject {
                 res.append(value.serialize())
             }
             
-            if (remainingKeys == 0) {
+            if (remainingKeys == 1) {
                 res.append(',')
                 if (opts.isPretty()) res.append(' ')
             }
