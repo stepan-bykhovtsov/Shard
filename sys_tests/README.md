@@ -40,6 +40,7 @@ dotnet run --project Shard.SysTests -- --compiler dotnet --compiler-arg Shard.Cl
 - `--filter <substring>` — запускать только тесты, чей ID (`<version>/<group>/<subgroup>/<test>`) содержит `<substring>`.
 - `--timeout <seconds>` — таймаут на шаг `build` / `run` (по умолчанию `60`).
 - `--run-mode artifact|direct` — `artifact` (по умолчанию: `build -o` -> `run --artifact`) или `direct` (`build -o` -> `run <project-dir>`).
+- `-j, --jobs <count>` — максимальное число параллельно выполняемых тестов (по умолчанию `min(число ядер CPU, 8)`; `1` — последовательный запуск).
 - `--keep-artifacts` — не удалять временные директории артефактов.
 - `--verbose` — печатать время выполнения и для успешных тестов.
 

@@ -9,6 +9,7 @@ public sealed record SysTestOptions(
     string? Filter,
     TimeSpan DefaultTimeout,
     RunMode RunMode,
+    int Jobs,
     bool KeepArtifacts,
     bool Verbose);
 
@@ -19,18 +20,37 @@ public sealed class SysTestRunner(ProcessExecutor executor, SysTestOptions optio
 {
     public async Task<IReadOnlyList<TestResult>> RunAllAsync(IReadOnlyList<TestCase> tests, TextWriter output)
     {
-        var results = new List<TestResult>(tests.Count);
-        foreach (var test in tests)
+        var totalSw = Stopwatch.StartNew();
+        var results = new TestResult[tests.Count];
+        var outputLock = new object();
+        int maxJobs = Math.Max(1, options.Jobs);
+
+        if (maxJobs == 1 || tests.Count <= 1)
         {
-            var result = await RunOneAsync(test).ConfigureAwait(false);
-            results.Add(result);
-            PrintResult(result, output);
+            for (int i = 0; i < tests.Count; i++)
+            {
+                var result = await RunOneAsync(tests[i]).ConfigureAwait(false);
+                results[i] = result;
+                PrintResult(result, output);
+            }
+        }
+        else
+        {
+            var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = maxJobs };
+            await Parallel.ForEachAsync(Enumerable.Range(0, tests.Count), parallelOptions, async (index, _) =>
+            {
+                var result = await RunOneAsync(tests[index]).ConfigureAwait(false);
+                results[index] = result;
+                lock (outputLock)
+                    PrintResult(result, output);
+            }).ConfigureAwait(false);
         }
 
+        totalSw.Stop();
         int passed = results.Count(r => r.Passed);
-        int failed = results.Count - passed;
+        int failed = results.Length - passed;
         output.WriteLine();
-        output.WriteLine($"System tests summary: {passed} passed, {failed} failed, {results.Count} total");
+        output.WriteLine($"System tests summary: {passed} passed, {failed} failed, {results.Length} total ({totalSw.Elapsed.TotalSeconds:F1} s)");
         return results;
     }
 

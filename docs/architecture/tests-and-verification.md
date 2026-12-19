@@ -36,7 +36,7 @@
 
 Независимый чёрно-ящиковый раннер [`Shard.SysTests`](../../Shard.SysTests/Shard.SysTests.csproj) не ссылается на `Shard.Compiler` или `Shard.Cli` и запускает произвольный компилятор по [контракту `shard build` / `shard run`](../testing/compiler-cli-contract.md).
 - Структура: `sys_tests/<version>/<group>/<subgroup>/<test>/{project files}` (подробнее в [`sys_tests/README.md`](../../sys_tests/README.md)).
-- Поддерживает `stdin`, `stdout`/`stderr` (`exact`, `contains`, `regex`, `ignore`), коды выхода, стандартизированные ошибки/предупреждения (`errors.txt` и структурированные матчеры в `test.json`) и стандартизированные паники (`panic.txt` / `panic` + код `101`).
+- Поддерживает `stdin`, `stdout`/`stderr` (`exact`, `contains`, `regex`, `ignore`), коды выхода, стандартизированные ошибки/предупреждения (`errors.txt` и структурированные матчеры в `test.json`), стандартизированные паники (`panic.txt` / `panic` + код `101`) и параллельный запуск (`-j` / `--jobs`, по умолчанию `min(число ядер CPU, 8)`).
 - Базовый набор `sys_tests/v0.2/basic/` включает примеры для всех возможностей тестера.
 
 ---

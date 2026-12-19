@@ -45,7 +45,7 @@ internal static class Program
 
         Console.WriteLine($"Running {tests.Count} system test(s) using '{options.Compiler}'"
             + (options.CompilerArgs.Count > 0 ? $" {string.Join(' ', options.CompilerArgs)}" : string.Empty)
-            + $" (run mode: {options.RunMode.ToString().ToLowerInvariant()})");
+            + $" (run mode: {options.RunMode.ToString().ToLowerInvariant()}, jobs: {options.Jobs})");
         Console.WriteLine();
 
         var executor = new ProcessExecutor(options.Compiler, options.CompilerArgs);
@@ -67,6 +67,7 @@ internal static class Program
         string? filter = null;
         int timeoutSeconds = 60;
         RunMode runMode = RunMode.Artifact;
+        int jobs = Math.Clamp(Environment.ProcessorCount, 1, 8);
         bool keepArtifacts = false;
         bool verbose = false;
         error = null;
@@ -112,6 +113,16 @@ internal static class Program
                         return false;
                     }
                     break;
+                case "--jobs":
+                case "-j":
+                    if (!TryTakeValue(args, ref i, arg, out string? jobsRaw, out error)) { options = default!; return false; }
+                    if (!int.TryParse(jobsRaw, out jobs) || jobs <= 0)
+                    {
+                        error = $"Invalid {arg} value '{jobsRaw}'. Expected a positive integer.";
+                        options = default!;
+                        return false;
+                    }
+                    break;
                 case "--keep-artifacts":
                     keepArtifacts = true;
                     break;
@@ -136,6 +147,7 @@ internal static class Program
             Filter: filter,
             DefaultTimeout: TimeSpan.FromSeconds(timeoutSeconds),
             RunMode: runMode,
+            Jobs: jobs,
             KeepArtifacts: keepArtifacts,
             Verbose: verbose);
         return true;
@@ -182,6 +194,7 @@ internal static class Program
         writer.WriteLine("  --filter <substring>   Run only tests whose id contains <substring>");
         writer.WriteLine("  --timeout <seconds>    Default per-step timeout in seconds (default: 60)");
         writer.WriteLine("  --run-mode <mode>      'artifact' (build then run --artifact) or 'direct' (build then run <dir>)");
+        writer.WriteLine("  -j, --jobs <count>     Max parallel tests (default: min(CPU cores, 8))");
         writer.WriteLine("  --keep-artifacts       Keep temporary build artifact directories");
         writer.WriteLine("  --verbose              Print execution duration for passing tests");
     }
