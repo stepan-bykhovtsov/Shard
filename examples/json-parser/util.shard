@@ -1,0 +1,35 @@
+﻿import stl/*
+
+library StringManip {
+    fun escapeString(string str) -> string with SerializationOptions opt {
+        fun isUnicode(char c) -> bool {
+            return false
+        }
+        
+        fun escapeUnicode(char c) -> string {
+            return String::fromChar(c)
+        }
+    
+        mut val result = StringBuilder::empty()
+        mut val escapes = Map::empty<char, string>()
+        escapes['\"'] = "\\\""
+        escapes['\\'] = "\\\\"
+        escapes['/'] = "\\/"
+        escapes['\b'] = "\\b"
+        escapes['\f'] = "\\f"
+        escapes['\n'] = "\\n"
+        escapes['\r'] = "\\r"
+        escapes['\t'] = "\\t"
+        for (var i = 0; i < str.length(); i++) {
+            if (isUnicode(str[i])) {
+                result.append(escapeUnicode(str[i]))
+            }
+            else {
+                val escape = escapes.getOrNull(str[i])
+                result.append(escape ?: str[i])
+            }
+        }
+    }
+    
+    fun numberToString(double value) -> string = String::fromDouble(value) // TODO: Temp
+}
