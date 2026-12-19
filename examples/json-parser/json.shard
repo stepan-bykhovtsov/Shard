@@ -226,9 +226,158 @@ library Json {
     fun jsonArray() -> mut JsonArray = Default:JsonArray()
     
     fun parseJsonValue(string s) -> JsonValue {
-        for (var i = 0; i < s.length(); i++) {
-            // TODO
+        var int pos = 0
+
+        fun skipWhitespace() {
+            while (pos < s.length() && (s[pos] == ' ' || s[pos] == '\n' || s[pos] == '\r' || s[pos] == '\t')) {
+                pos++
+            }
         }
-        return panic("Not implemented")
+
+        fun expectChar(char c) {
+            skipWhitespace()
+            if (pos >= s.length() || s[pos] != c) {
+                panic("Expected '{c}' at position {pos}")
+            }
+            pos++
+        }
+
+        fun consumeWord(string word) -> bool {
+            if (pos + word.length() <= s.length() && s.substring(pos, word.length()) == word) {
+                pos += word.length()
+                return true
+            }
+            return false
+        }
+
+        fun parseString() -> string {
+            pos++
+            mut val sb = StringBuilder::empty()
+            while (true) {
+                if (pos >= s.length()) {
+                    panic("Unterminated string literal")
+                }
+                val ch = s[pos]
+                pos++
+                if (ch == '"') {
+                    break
+                }
+                if (ch == '\\') {
+                    if (pos >= s.length()) {
+                        panic("Unterminated escape sequence")
+                    }
+                    val esc = s[pos]
+                    pos++
+                    if (esc == '"') {
+                        sb.append('"')
+                    } else if (esc == '\\') {
+                        sb.append('\\')
+                    } else if (esc == '/') {
+                        sb.append('/')
+                    } else if (esc == 'n') {
+                        sb.append('\n')
+                    } else if (esc == 't') {
+                        sb.append('\t')
+                    } else if (esc == 'r') {
+                        sb.append('\r')
+                    } else {
+                        panic("Unsupported escape sequence at position {pos}")
+                    }
+                } else {
+                    sb.append(ch)
+                }
+            }
+            return sb.compile()
+        }
+
+        fun isNumberChar(char c) -> bool = (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E'
+
+        fun parseNumber() -> double {
+            val start = pos
+            while (pos < s.length() && isNumberChar(s[pos])) {
+                pos++
+            }
+            val text = s.substring(start, pos - start)
+            return String::parseDouble(text) ?: panic("Invalid number: {text}")
+        }
+
+        fun parseValue() -> JsonValue {
+            skipWhitespace()
+            if (pos >= s.length()) {
+                panic("Unexpected end of input")
+            }
+            val ch = s[pos]
+
+            if (ch == '{') {
+                pos++
+                mut val obj = Json::jsonObject()
+                skipWhitespace()
+                if (pos < s.length() && s[pos] == '}') {
+                    pos++
+                    return obj
+                }
+                while (true) {
+                    skipWhitespace()
+                    if (pos >= s.length() || s[pos] != '"') {
+                        panic("Expected object key at position {pos}")
+                    }
+                    val key = parseString()
+                    expectChar(':')
+                    val value = parseValue()
+                    obj.set(key, value)
+                    skipWhitespace()
+                    if (pos < s.length() && s[pos] == ',') {
+                        pos++
+                    } else {
+                        expectChar('}')
+                        break
+                    }
+                }
+                return obj
+            }
+
+            if (ch == '[') {
+                pos++
+                mut val arr = Json::jsonArray()
+                skipWhitespace()
+                if (pos < s.length() && s[pos] == ']') {
+                    pos++
+                    return arr
+                }
+                while (true) {
+                    val item = parseValue()
+                    arr.add(item)
+                    skipWhitespace()
+                    if (pos < s.length() && s[pos] == ',') {
+                        pos++
+                    } else {
+                        expectChar(']')
+                        break
+                    }
+                }
+                return arr
+            }
+
+            if (ch == '"') {
+                return Json::jsonLiteral(parseString())
+            }
+            if (consumeWord("true")) {
+                return Json::jsonLiteral(true)
+            }
+            if (consumeWord("false")) {
+                return Json::jsonLiteral(false)
+            }
+            if (ch == '-' || (ch >= '0' && ch <= '9')) {
+                return Json::jsonLiteral(parseNumber())
+            }
+            panic("Unexpected character '{ch}' at position {pos}")
+        }
+
+        val result = parseValue()
+        skipWhitespace()
+        if (pos != s.length()) {
+            panic("Unexpected trailing characters at position {pos}")
+        }
+        return result
     }
 }

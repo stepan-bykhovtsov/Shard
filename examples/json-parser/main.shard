@@ -13,5 +13,5 @@ fun main(System sys) {
     
     string oneLineJson = Console.readLine()
     
-    val parsedJsonObject = JsonSerializer::deserialize<User>(oneLineJson)
+    val parsedJsonObject = JsonSerializer::deserialize<User>(Json::parseJsonValue(oneLineJson))
 }
