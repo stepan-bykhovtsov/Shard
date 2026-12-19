@@ -1,0 +1,43 @@
+﻿import stl/collections
+import stl/reflection
+
+library JsonSerializer {
+    fun serialize<K, V, T : Map<K, V>>(T value) {
+        
+    }
+    
+    fun serialize<V, T : Iterable<V>>(T value) {
+        
+    }
+    
+    fun serialize<T>(T value) -> string {
+        return panic("Not implemented")
+    }
+    
+    fun deserialize<T>(JsonValue jsonValue) -> T {
+        fun isWhiteSpaceOrNewline(char c) -> bool {
+            if (c == ' ' || c == '\n' || c == '\r') return true
+            return false
+        }
+
+        // TODO: Check for lists
+
+        val returnType = Compiler.getType<T>()
+        if (false == returnType.isDataType()) {
+            panic("cannot deserialize not data type")
+        }
+
+        if (!jsonValue.isJsonObject()) panic("Cannot parse not object object")
+        
+        val jsonObject = jsonValue.asJsonObject()
+
+        val dataType = returnType.asDataType()
+        val object = dataType.instantiate<T>(PropertyValueProvider {
+            fun provideValue<T>(DataProperty prop) {
+                return deserialize<T>(jsonObject[prop.name()])
+            }
+        })
+        
+        panic("Not implemented")
+    }
+}

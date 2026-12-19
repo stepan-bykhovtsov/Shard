@@ -1,0 +1,383 @@
+﻿import stl/collections
+import stl/string
+
+// TODO: Add this
+// TODO: Add string indexing
+ 
+
+interface SerializationOptions {
+    fun isPretty() -> bool
+}
+
+interface JsonValue {
+    fun isJsonLiteral() -> bool
+    fun isJsonObject() -> bool
+    fun isJsonArray() -> bool
+    fun asJsonLiteral() -> JsonLiteral
+    fun asJsonObject() -> JsonObject
+    fun asJsonArray() -> JsonArray
+    fun serialize() with SerializationOptions -> string
+}
+
+interface JsonLiteral : JsonValue {
+    fun isString() -> bool
+    fun isNumber() -> bool
+    fun isBool() -> bool
+    fun asString() -> string
+    fun asNumber() -> double
+    fun asBool() -> bool
+}
+
+interface JsonObject : JsonValue, Map<string, JsonValue> {
+}
+
+interface JsonArray : JsonValue, List<JsonValue> {
+}
+
+Base:JsonValue {
+    fun isJsonLiteral() -> bool = false
+    fun isJsonObject() -> bool = false
+    fun isJsonArray() -> bool = false
+    fun asJsonLiteral() -> JsonLiteral = panic("Value is not json literal")
+    fun asJsonObject() -> JsonObject = panic("Value is not json object")
+    fun asJsonArray() -> JsonArray = panic("Value is not json array")
+    fun serialize() with SerializationOptions -> string = panic("Serialization for type wasn't implemented") 
+}
+
+Base:JsonLiteral {
+    fun isString() -> bool = false
+    fun isNumber() -> bool = false
+    fun isBool() -> bool = false
+    fun asString() -> string = panic("Value is not a string")
+    fun asNumber() -> double = panic("Value is not a number")
+    fun asBool() -> bool = panic("Value is not a bool")
+    
+    JsonValue by Base:JsonValue()
+}
+
+String:JsonLiteral(string _val) {
+    string value = _val
+    
+    fun isString() -> bool = true
+    fun asString() -> string = value
+    fun serialize() with SerializationOptions -> string = "\"" + StringManip::escapeString(value) + "\""
+    
+    by Base:JsonLiteral()
+}
+
+Number:JsonLiteral(double _val) {
+    double value = _val
+
+    fun isJNumber() -> bool = true
+    fun asNumber() -> double = value
+    fun serialize() with SerializationOptions -> string = StringManip::numberToString(value)
+
+    by Base:JsonLiteral()
+}
+
+
+Bool:JsonLiteral(bool _val) {
+    bool value = _val
+
+    fun isBool() -> bool = true
+    fun asBool() -> bool = value
+    fun serialize() with SerializationOptions -> string = if (value) "true" else "false"
+
+    by Base:JsonLiteral()
+}
+
+Default:JsonObject {
+    mut val Map<string, JsonValue> map = Map::empty<string, JsonValue>() 
+    
+    fun isJsonObject() -> bool = true
+    fun asJsonObject() -> JsonObject = this
+    
+    fun size() -> int by map
+    fun isEmpty() -> bool by map
+    fun iterator() -> mut Iterator<MapEntry<string, JsonValue>> by map
+
+    fun containsKey(string key) -> bool by map
+    fun containsValue(JsonValue value) with Eq<JsonValue> -> bool by map
+    mut fun set(string key, JsonValue value) -> void by map
+    mut fun put(string key, JsonValue value) -> JsonValue? by map
+    mut fun remove(string key) -> JsonValue? by map
+    mut fun clear() -> void by map
+    
+    fun keys() -> Iterable<string> by map
+    fun values() -> Iterable<JsonValue> by map
+    
+    fun get(string index) -> JsonValue by map
+    fun getOrNull(string index) -> JsonValue? by map
+    
+    
+    fun serialize() with SerializationOptions opts -> string {
+        string tab = "    "
+        string nl = "\n"
+        
+        fun indent(string s) -> string = tab + s.replace(nl, nl + tab)
+        
+        mut val res = StringBuilder::empty()
+        res.append('{')
+        var remainingKeys = map.size()
+        for (key in keys()) {
+            val value = get(key)
+            if (opts.isPretty()) {
+                res.append(nl)
+                res.append(tab)
+            }
+            res.append('"')
+            res.append(key)
+            res.append('"')
+            res.append(':')
+
+            if (opts.isPretty()) {
+                res.append(' ')
+            }
+            
+            if (opts.isPretty()) {
+                res.append(indent(value.serialize()))
+            }
+            else {
+                res.append(value.serialize())
+            }
+            
+            if (remainingKeys == 1) {
+                res.append(',')
+                if (opts.isPretty()) res.append(' ')
+            }
+            
+            remainingKeys--
+        }
+        if (opts.isPretty()) {
+            res.append(nl)
+        }
+        res.append('}')
+        return res.compile()
+    }
+    
+    JsonValue by Base:JsonValue()
+}
+
+Default:JsonArray {
+    mut val List<JsonValue> list = List::empty<JsonValue>()
+
+    fun isJsonArray() -> bool = true
+    fun asJsonArray() -> JsonArray = this
+
+    fun contains(JsonValue item) with Eq<JsonValue> -> bool by list
+    fun size() -> int by list
+    fun isEmpty() -> bool by list
+    
+    fun iterator() -> mut Iterator<JsonValue> by list
+    
+    fun first() -> JsonValue? by list
+    fun last() -> JsonValue? by list
+    fun slice(int from, int to) -> List<JsonValue> by list // if out of bounds or negative length, output list is empty
+    mut fun add(JsonValue item) by list
+    mut fun set(int index, JsonValue item) by list
+    mut fun removeAt(int index) by list
+    mut fun clear() by list
+    mut fun insertBefore(int index, JsonValue item) by list
+    
+    fun get(int index) -> JsonValue by list
+    fun getOrNull(int index) -> JsonValue? by list
+    
+    fun serialize() with SerializationOptions opts -> string {
+        string tab = "    "
+        string nl = "\n"
+
+        fun indent(string s) -> string = tab + s.replace(nl, nl + tab)
+
+        mut val res = StringBuilder::empty()
+        res.append('[')
+        for (value in list) {
+            if (opts.isPretty()) {
+                res.append(nl)
+                res.append(tab)
+            }
+
+            if (opts.isPretty()) {
+                res.append(indent(value.serialize()))
+            }
+            else {
+                res.append(value.serialize())
+            }
+            
+            if (value !== list.last()) {
+                res.append(',')
+                if (opts.isPretty()) res.append(' ')
+            }
+        }
+        if (opts.isPretty()) {
+            res.append(nl)
+        }
+        res.append(']')
+        return res.compile()
+    }
+
+    JsonValue by Base:JsonValue()
+}
+
+library Json {
+    fun jsonLiteral(string value) -> JsonLiteral = String:JsonLiteral(value)
+    fun jsonLiteral(bool value) -> JsonLiteral = Bool:JsonLiteral(value)
+    fun jsonLiteral(double value) -> JsonLiteral = Number:JsonLiteral(value)
+    fun jsonObject() -> mut JsonObject = Default:JsonObject()
+    fun jsonArray() -> mut JsonArray = Default:JsonArray()
+    
+    fun parseJsonValue(string s) -> JsonValue {
+        var int pos = 0
+
+        fun skipWhitespace() {
+            while (pos < s.length() && (s[pos] == ' ' || s[pos] == '\n' || s[pos] == '\r' || s[pos] == '\t')) {
+                pos++
+            }
+        }
+
+        fun expectChar(char c) {
+            skipWhitespace()
+            if (pos >= s.length() || s[pos] != c) {
+                panic("Expected '{c}' at position {pos}")
+            }
+            pos++
+        }
+
+        fun consumeWord(string word) -> bool {
+            if (pos + word.length() <= s.length() && s.substring(pos, word.length()) == word) {
+                pos += word.length()
+                return true
+            }
+            return false
+        }
+
+        fun parseString() -> string {
+            pos++
+            mut val sb = StringBuilder::empty()
+            while (true) {
+                if (pos >= s.length()) {
+                    panic("Unterminated string literal")
+                }
+                val ch = s[pos]
+                pos++
+                if (ch == '"') {
+                    break
+                }
+                if (ch == '\\') {
+                    if (pos >= s.length()) {
+                        panic("Unterminated escape sequence")
+                    }
+                    val esc = s[pos]
+                    pos++
+                    if (esc == '"') {
+                        sb.append('"')
+                    } else if (esc == '\\') {
+                        sb.append('\\')
+                    } else if (esc == '/') {
+                        sb.append('/')
+                    } else if (esc == 'n') {
+                        sb.append('\n')
+                    } else if (esc == 't') {
+                        sb.append('\t')
+                    } else if (esc == 'r') {
+                        sb.append('\r')
+                    } else {
+                        panic("Unsupported escape sequence at position {pos}")
+                    }
+                } else {
+                    sb.append(ch)
+                }
+            }
+            return sb.compile()
+        }
+
+        fun isNumberChar(char c) -> bool = (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E'
+
+        fun parseNumber() -> double {
+            val start = pos
+            while (pos < s.length() && isNumberChar(s[pos])) {
+                pos++
+            }
+            val text = s.substring(start, pos - start)
+            return String::parseDouble(text) ?: panic("Invalid number: {text}")
+        }
+
+        fun parseValue() -> JsonValue {
+            skipWhitespace()
+            if (pos >= s.length()) {
+                panic("Unexpected end of input")
+            }
+            val ch = s[pos]
+
+            if (ch == '{') {
+                pos++
+                mut val obj = Json::jsonObject()
+                skipWhitespace()
+                if (pos < s.length() && s[pos] == '}') {
+                    pos++
+                    return obj
+                }
+                while (true) {
+                    skipWhitespace()
+                    if (pos >= s.length() || s[pos] != '"') {
+                        panic("Expected object key at position {pos}")
+                    }
+                    val key = parseString()
+                    expectChar(':')
+                    val value = parseValue()
+                    obj.set(key, value)
+                    skipWhitespace()
+                    if (pos < s.length() && s[pos] == ',') {
+                        pos++
+                    } else {
+                        expectChar('}')
+                        break
+                    }
+                }
+                return obj
+            }
+
+            if (ch == '[') {
+                pos++
+                mut val arr = Json::jsonArray()
+                skipWhitespace()
+                if (pos < s.length() && s[pos] == ']') {
+                    pos++
+                    return arr
+                }
+                while (true) {
+                    val item = parseValue()
+                    arr.add(item)
+                    skipWhitespace()
+                    if (pos < s.length() && s[pos] == ',') {
+                        pos++
+                    } else {
+                        expectChar(']')
+                        break
+                    }
+                }
+                return arr
+            }
+
+            if (ch == '"') {
+                return Json::jsonLiteral(parseString())
+            }
+            if (consumeWord("true")) {
+                return Json::jsonLiteral(true)
+            }
+            if (consumeWord("false")) {
+                return Json::jsonLiteral(false)
+            }
+            if (ch == '-' || (ch >= '0' && ch <= '9')) {
+                return Json::jsonLiteral(parseNumber())
+            }
+            panic("Unexpected character '{ch}' at position {pos}")
+        }
+
+        val result = parseValue()
+        skipWhitespace()
+        if (pos != s.length()) {
+            panic("Unexpected trailing characters at position {pos}")
+        }
+        return result
+    }
+}
