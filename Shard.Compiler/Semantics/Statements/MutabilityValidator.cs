@@ -28,18 +28,37 @@ internal static class MutabilityValidator
             return;
         }
 
+        if (target is ThisExpr)
+        {
+            diagnostics.Error("Cannot reassign 'this'.");
+            return;
+        }
+
         if (target is MemberAccessExpr ma
             && symbols.GetExprType(ma.Target) is { } objType
             && objType is not ShardType.UnknownType)
         {
-            if (objType.AsNonNullable().ToSymbolName() is string typeName
-                && symbols.FindField(typeName, ma.MemberName) is { IsVar: false })
+            var field = objType.AsNonNullable().ToSymbolName() is string typeName
+                ? symbols.FindField(typeName, ma.MemberName)
+                : null;
+            if (field is not null)
             {
-                diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}' on '{typeName}'.");
+                if (!field.IsVar)
+                    diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}' on '{objType.AsNonNullable().ToSymbolName()}'.");
+                if (!objType.IsMutableType && !(ma.Target is ThisExpr && field.IsInner))
+                    diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
             }
-
-            if (!objType.IsMutableType)
+            else if (ma.Target is ThisExpr && scope.IsMemberField(ma.MemberName))
+            {
+                if (!scope.IsVarBinding(ma.MemberName))
+                    diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}'.");
+                if (!objType.IsMutableType && !scope.IsInnerBinding(ma.MemberName))
+                    diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
+            }
+            else if (!objType.IsMutableType)
+            {
                 diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
+            }
         }
     }
 

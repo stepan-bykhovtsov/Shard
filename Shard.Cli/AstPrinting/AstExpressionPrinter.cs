@@ -10,7 +10,7 @@ internal static class AstExpressionPrinter
     {
         switch (expr)
         {
-            case IdentifierExpr or QualifiedRefExpr or ErrorVarExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
+            case IdentifierExpr or QualifiedRefExpr or ErrorVarExpr or ThisExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
                 PrintSimpleLiteralOrId(sb, expr, indent);
                 break;
             case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr:
@@ -32,6 +32,7 @@ internal static class AstExpressionPrinter
             IdentifierExpr id => $"Id({id.Name})",
             QualifiedRefExpr q => $"QualifiedId({q.Namespace}#{q.Name})",
             ErrorVarExpr => "ErrorVar",
+            ThisExpr => "This",
             IntLiteralExpr num => $"Int({num.Value})",
             DoubleLiteralExpr dbl => $"Double({dbl.Value.ToString(CultureInfo.InvariantCulture)})",
             CharLiteralExpr ch => $"Char('{AstFormatHelpers.Escape(ch.Value.ToString())}')",

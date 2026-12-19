@@ -47,6 +47,7 @@ public enum TokenKind
     KwNull,
     KwTrue,
     KwFalse,
+    KwThis,
     KwTest,
 
     LBrace,

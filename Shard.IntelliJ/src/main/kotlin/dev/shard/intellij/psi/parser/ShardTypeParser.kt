@@ -87,6 +87,13 @@ internal class ShardTypeParser(private val session: ShardParserSession) {
         if (ctx.tokenType == ShardTokenTypes.LESS) {
             parseTypeArgList()
         }
+        if (ctx.tokenType == ShardTokenTypes.COLON) {
+            ctx.advance()
+            ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected interface name after ':'")
+            if (ctx.tokenType == ShardTokenTypes.LESS) {
+                parseTypeArgList()
+            }
+        }
         if (ctx.tokenType == ShardTokenTypes.QUESTION) {
             ctx.advance()
         }

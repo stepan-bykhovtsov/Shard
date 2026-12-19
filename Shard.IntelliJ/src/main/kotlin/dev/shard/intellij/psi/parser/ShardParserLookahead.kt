@@ -279,7 +279,7 @@ internal class ShardParserLookahead(private val ctx: ShardParserContext) {
     fun looksLikeTypeArgListForExpr(): Boolean {
         if (ctx.tokenType != ShardTokenTypes.LESS) return false
         val mark = ctx.mark()
-        val closed = skipBalancedAngles(allowColon = false)
+        val closed = skipBalancedAngles(allowColon = true)
         val next = ctx.tokenType
         val ok = closed && (
             next == ShardTokenTypes.COLON ||

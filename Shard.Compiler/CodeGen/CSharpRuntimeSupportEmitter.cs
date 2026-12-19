@@ -12,7 +12,7 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
     public void Emit(StringBuilder output, ISymbolTable symbols, CompileMode mode = CompileMode.Run)
     {
-        EmitErrorAndPanicSupport(output, symbols.UsedAmbientKeys.Any(k => ModulePathHelper.ShortName(k) == "Compiler"));
+        EmitErrorAndPanicSupport(output, symbols, typeMapper);
 
         if (symbols.FindBuiltinInterfaceKey("Eq") is { } eqKey)
             EmitNullableEqAdapters(output, typeMapper.MapTypeName(eqKey, symbols));
@@ -35,8 +35,12 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
             EmitTestRuntime(output, symbols);
     }
 
-    private static void EmitErrorAndPanicSupport(StringBuilder output, bool includeCompilerSupport)
+    private static void EmitErrorAndPanicSupport(StringBuilder output, ISymbolTable symbols, ITypeMapper typeMapper)
     {
+        bool includeCompilerSupport = symbols.UsedAmbientKeys.Any(k => ModulePathHelper.ShortName(k) == "Compiler");
+        var reflectBuilder = new StringBuilder();
+        CSharpReflectionEmitter.EmitRuntimeMembers(reflectBuilder, symbols, typeMapper);
+        string reflectionHelpers = reflectBuilder.ToString();
         string compilerHelpers = includeCompilerSupport
             ? """
 
@@ -199,7 +203,7 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   for (int i = 0; i < n; i++)
                                       arr[i] = get(list, i);
                                   return arr;
-                              }{{compilerHelpers}}
+                              }{{compilerHelpers}}{{reflectionHelpers}}
                           }
 
                           """);

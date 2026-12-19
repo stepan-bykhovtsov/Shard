@@ -31,6 +31,7 @@ internal static class StringBuiltins
             ["isEmpty"] = Method("isEmpty", BoolType),
             ["isBlank"] = Method("isBlank", BoolType),
 
+            ["get"] = Method("get", CharType, Param("index", IntType)),
             ["charAt"] = Method("charAt", CharType, Param("index", IntType)),
             ["charAtOrNull"] = Method("charAtOrNull", CharNullableType, Param("index", IntType)),
             ["toChars"] = Method("toChars", listCharType),

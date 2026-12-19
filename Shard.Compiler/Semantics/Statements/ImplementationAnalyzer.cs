@@ -74,9 +74,19 @@ public sealed class ImplementationAnalyzer(
         ActivateDeclaredCapabilities(implementation.UsesDependencies, implScope, "uses", diagnostics);
 
         string implDisplay = symbols.GetCanonicalKey(implementation);
+        string implKey = string.IsNullOrEmpty(implDisplay) ? SymbolTable.ImplKey(implementation.Name, interfaceName) : implDisplay;
+        SymbolTable.TryParseImplKey(implKey, out var parsedImplKey);
+        IReadOnlyList<ShardType>? selfTypeArgs = implementation.TypeParams is { Count: > 0 } tps
+            ? tps.Select(tp => (ShardType)ShardType.Named(tp.Name)).ToList()
+            : null;
+        implScope.ThisType = ShardType.Impl(
+            string.IsNullOrEmpty(parsedImplKey.ImplName) ? implementation.Name : parsedImplKey.ImplName,
+            string.IsNullOrEmpty(parsedImplKey.IfaceName) ? interfaceName : parsedImplKey.IfaceName,
+            isMutable: false,
+            typeArgs: selfTypeArgs);
         var ifaceTarget = ShardType.FromTypeRef(implementation.InterfaceType, symbols);
         AnalyzeMembers(
-            string.IsNullOrEmpty(implDisplay) ? SymbolTable.ImplKey(implementation.Name, interfaceName) : implDisplay,
+            implKey,
             interfaceName,
             implementation.Members,
             implScope,
@@ -123,6 +133,8 @@ public sealed class ImplementationAnalyzer(
         {
             VerifyMethodSignatureMutability(implDisplayName, interfaceName, mm.Method, ifaceTarget, diagnostics);
             var methodScope = memberScope.CreateFunctionBoundaryChild();
+            if (memberScope.ThisType is not null)
+                methodScope.ThisType = mm.Method.IsMutable ? memberScope.ThisType.AsMutable() : memberScope.ThisType.AsReadOnly();
             if (usesDependencies is { Count: > 0 } && !mm.Method.IsMutable)
                 ProjectNonInnerUsesToReadOnly(usesDependencies, methodScope, diagnostics);
             AnalyzeFunction(mm.Method, methodScope, diagnostics);

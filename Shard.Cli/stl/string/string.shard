@@ -32,6 +32,7 @@ interface string {
     fun isEmpty() -> bool = "DONE BY COMPILER"
     fun isBlank() -> bool = "DONE BY COMPILER"
 
+    fun get(int index) -> char = "DONE BY COMPILER"
     fun charAt(int index) -> char = "DONE BY COMPILER"
     fun charAtOrNull(int index) -> char? = "DONE BY COMPILER"
     fun toChars() -> mut List<char> = "DONE BY COMPILER"

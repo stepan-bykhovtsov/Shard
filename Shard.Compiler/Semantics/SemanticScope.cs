@@ -30,6 +30,7 @@ public sealed class SemanticScope
 
     internal ShardType? CurrentFunctionReturnType { get; set; }
     internal ShardType? ErrorVarType { get; set; }
+    internal ShardType? ThisType { get; set; }
     internal bool IsInsideImpl { get; set; }
     internal bool IsInsideMutableMethod { get; set; }
     internal bool IsInsideLoop { get; set; }
@@ -58,6 +59,7 @@ public sealed class SemanticScope
         Capabilities = capabilities ?? parent.Capabilities.Fork();
         CurrentFunctionReturnType = parent.CurrentFunctionReturnType;
         ErrorVarType = parent.ErrorVarType;
+        ThisType = parent.ThisType;
         IsInsideImpl = parent.IsInsideImpl;
         IsInsideMutableMethod = parent.IsInsideMutableMethod;
         IsInsideLoop = parent.IsInsideLoop;
@@ -98,6 +100,7 @@ public sealed class SemanticScope
         capabilities: Capabilities.ForkReadOnly())
     {
         CurrentFunctionReturnType = ShardType.Void,
+        ThisType = null,
         IsInsideLoop = false,
         IsInsideMutableMethod = false,
         IsInsideTest = true

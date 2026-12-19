@@ -43,6 +43,7 @@ internal sealed class CSharpStringEmitter
         "length" => $"({targetCs}).Length",
         "isEmpty" => $"(({targetCs}).Length == 0)",
         "isBlank" => $"string.IsNullOrWhiteSpace({targetCs})",
+        "get" => $"({targetCs})[{args[0]}]",
         "charAt" => $"({targetCs})[{args[0]}]",
         "charAtOrNull" => EmitCharAtOrNull(targetCs, args[0]),
         "toChars" => EmitArrayToList("char", $"({targetCs}).ToCharArray()", symbols, exprEmitter),

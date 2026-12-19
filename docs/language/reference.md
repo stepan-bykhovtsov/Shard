@@ -563,7 +563,7 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
 
 ### Операторы индексации (`target[key]`)
-- **Чтение `target[key]`:** поддерживается для `RawArray<T>` и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
+- **Чтение `target[key]`:** поддерживается для `RawArray<T>`, `string` (возвращает `char` через `get(int)`) и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
 - **Запись и составное присваивание (`target[key] = val`, `+=`, `-=`, `++`, `--`):** поддерживаются для `mut RawArray<T>` и любых `mut`-объектов с 2-аргументным методом `mut fun set(K, V)` (для `+=`, `-=`, `++`, `--` требуется также `get`). Цель и индекс вычисляются ровно один раз; для `+=`/`-=`/`++`/`--` над nullable результатом `get` (например `T?`) выполняется unwrap с `panic("unexpected null")` при `null`.
 
 ### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
@@ -589,14 +589,14 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - Проверки и сравнение: `isNullOrEmpty(string? s) -> bool`, `isNullOrBlank(string? s) -> bool`, `compare(string a, string b) -> int`, `equalsIgnoreCase(string a, string b) -> bool`
 - **Методы экземпляра `string`**:
   - Размер и пустота: `length() -> int`, `isEmpty() -> bool`, `isBlank() -> bool`
-  - Символы: `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> mut List<char>`
+  - Символы: `get(int index) -> char`, `charAt(int index) -> char`, `charAtOrNull(int index) -> char?`, `toChars() -> mut List<char>`
   - Поиск: `contains(string value) -> bool`, `startsWith(string prefix) -> bool`, `endsWith(string suffix) -> bool`, `indexOf(string value) -> int?`, `indexOfFrom(string value, int startIndex) -> int?`, `lastIndexOf(string value) -> int?`
   - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
   - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
   - Разбиение: `split(string separator) -> mut List<string>`, `splitChar(char separator) -> mut List<string>`, `splitLines() -> mut List<string>`
 
 ### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
-- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён и текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`).
+- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и базовой рефлексии типов (`getType<T>() -> Type`, `Type`, `DataType`, `InterfaceType`, `ImplementationType`, `DataProperty`, `Parameter`, `PropertyValueProvider`, `ParameterValueProvider`).
 - `TestRunner` (`stl/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
 - `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`stl/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
 

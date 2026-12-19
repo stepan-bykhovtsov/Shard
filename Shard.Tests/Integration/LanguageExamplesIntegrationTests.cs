@@ -1259,6 +1259,7 @@ public sealed class LanguageExamplesIntegrationTests
                     use Compiler {
                         fun getMyArgumentName(int argumentNo) -> string = "custom-name"
                         fun getMyArgumentExpression(int argumentNo) -> string = "custom-expr"
+                        fun getType<T>() -> Type = panic("not implemented")
                     }
                     overridden = callWithCompiler(123)
                     ambientKept = inner(456)
@@ -1642,5 +1643,224 @@ public sealed class LanguageExamplesIntegrationTests
         var (exitCode, testOutput) = ShardTestHarness.CompileAndRunTests(testSource);
         Assert.Equal(0, exitCode);
         Assert.Contains("1 passed, 0 failed", testOutput);
+    }
+
+    [Fact]
+    public void String_Get_And_Indexing_CompileAndRun_And_ValidateSemantics()
+    {
+        const string source = """
+            fun firstAndLast(string s) -> string = "{s[0]}{s.get(s.length() - 1)}"
+
+            fun main(System sys) -> void {
+                use sys.console
+                val s = "hello"
+                val a = s[1]
+                val b = s.get(4)
+                val c = "world"[0]
+                val d = firstAndLast(s)
+                Console.writeLine("{a}|{b}|{c}|{d}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("e|o|w|ho\n", output);
+
+        var badAssign = ShardTestHarness.CompileSingle("""
+            fun f(string s) -> void {
+                s[0] = 'x'
+            }
+            """);
+        Assert.Contains(badAssign.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var badInc = ShardTestHarness.CompileSingle("""
+            fun f(string s) -> void {
+                s[0]++
+            }
+            """);
+        Assert.Contains(badInc.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var badKey = ShardTestHarness.CompileSingle("""
+            fun f(string s) -> char = s["0"]
+            """);
+        Assert.Contains(badKey.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var badNullable = ShardTestHarness.CompileSingle("""
+            fun f(string? s) -> char = s[0]
+            """);
+        Assert.Contains(badNullable.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void This_Keyword_In_Named_Generic_And_Anonymous_Impls_Works_And_EnforcesMutability()
+    {
+        const string source = """
+            interface Counter {
+                fun get() -> int
+                mut fun add(int count) -> Counter
+                fun selfRef() -> Counter
+            }
+
+            Simple:Counter(int initial) {
+                var int count = initial
+
+                fun get() -> int = this.count
+
+                mut fun add(int count) -> Counter {
+                    this.count = this.count + count
+                    return this
+                }
+
+                fun selfRef() -> Counter = this
+            }
+
+            interface Named {
+                fun value() -> string
+            }
+
+            Collision:Named(string label) {
+                val string value = label
+                fun value() -> string = this.value
+            }
+
+            interface Box<T> {
+                fun item() -> T
+                fun me() -> Box<T>
+            }
+
+            Cell<T>:Box<T>(T initial) {
+                val T current = initial
+                fun item() -> T = this.current
+                fun me() -> Box<T> = this
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                mut val c = Simple:Counter(10)
+                val same = c.selfRef() === c
+                val after = c.add(5).get()
+                val col = Collision:Named("ok").value()
+                val box = Cell<int>:Box<int>(7)
+                val boxSame = box.me() === box
+                val anon = Named {
+                    val string v = "anon"
+                    fun value() -> string = this.v
+                }
+                Console.writeLine("{same}|{after}|{col}|{box.item()}|{boxSame}|{anon.value()}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("True|15|ok|7|True|anon\n", output);
+
+        var outsideImpl = ShardTestHarness.CompileSingle("fun f() -> int = this");
+        Assert.Contains(outsideImpl.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var mutInReadOnly = ShardTestHarness.CompileSingle("""
+            interface I { fun f() -> void }
+            Impl:I {
+                var int x = 0
+                fun f() -> void { this.x = 1 }
+            }
+            """);
+        Assert.Contains(mutInReadOnly.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var reassignThis = ShardTestHarness.CompileSingle("""
+            interface I { mut fun f(I other) -> void }
+            Impl:I {
+                mut fun f(I other) -> void { this = other }
+            }
+            """);
+        Assert.Contains(reassignThis.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var mutValField = ShardTestHarness.CompileSingle("""
+            interface I { mut fun f() -> void }
+            Impl:I {
+                val int x = 0
+                mut fun f() -> void { this.x = 1 }
+            }
+            """);
+        Assert.Contains(mutValField.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var callMutOnReadOnlyThis = ShardTestHarness.CompileSingle("""
+            interface I {
+                mut fun bump() -> void
+                fun f() -> void
+            }
+            Impl:I {
+                mut fun bump() -> void { }
+                fun f() -> void { this.bump() }
+            }
+            """);
+        Assert.Contains(callMutOnReadOnlyThis.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void Compiler_Reflection_GetType_And_Instantiate_Data_And_Impl()
+    {
+        const string source = """
+            data Tag {
+                string label
+            }
+
+            data User {
+                string name
+                var int age
+                mut val Tag tag
+            }
+
+            interface Greeter {
+                fun greet() -> string
+            }
+
+            Friendly:Greeter(string who, int times) {
+                fun greet() -> string = "{who}:{times}"
+            }
+
+            fun inspect() with Compiler -> string {
+                val userType = Compiler.getType<User>()
+                val greeterType = Compiler.getType<Greeter>()
+                val friendlyType = Compiler.getType<Friendly:Greeter>()
+                val intType = Compiler.getType<int>()
+
+                val sameRef = Compiler.getType<int>() === intType
+                val checks = "{userType.isDataType()}|{userType.isInterfaceType()}|{greeterType.isInterfaceType()}|{friendlyType.isImplementationType()}|{intType.isDataType()}|{sameRef}"
+
+                val createdUser = userType.asDataType().instantiate<User>(PropertyValueProvider {
+                    fun provideValue<T>(DataProperty prop) -> T {
+                        if (prop.name() == "name" && prop.isReferenceConst() && !prop.isMutable()) {
+                            return ("Alice" as T)
+                        }
+                        if (prop.name() == "age" && !prop.isReferenceConst() && !prop.isMutable() && prop.type() === Compiler.getType<int>()) {
+                            return (30 as T)
+                        }
+                        if (prop.name() == "role") {
+                            return panic("unexpected role")
+                        }
+                        if (prop.name() == "tag" && prop.isReferenceConst() && prop.isMutable() && prop.type() === Compiler.getType<Tag>()) {
+                            return (Tag::{ label = "admin" } as T)
+                        }
+                        return panic("unexpected prop: {prop.name()}")
+                    }
+                })
+
+                val createdGreeter = friendlyType.asImplementationType().instantiate<Greeter>(ParameterValueProvider {
+                    fun provideValue<T>(Parameter param) -> T {
+                        if (param.name() == "who") return ("Bob" as T)
+                        if (param.name() == "times") return (3 as T)
+                        return panic("unexpected param: {param.name()}")
+                    }
+                })
+
+                return "{checks}|{createdUser.name}:{createdUser.age}:{createdUser.tag.label}|{createdGreeter.greet()}"
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                Console.writeLine(inspect())
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("True|False|True|True|False|True|Alice:30:admin|Bob:3\n", output);
     }
 }

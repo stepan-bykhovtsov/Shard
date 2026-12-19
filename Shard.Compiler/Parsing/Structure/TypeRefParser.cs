@@ -27,6 +27,14 @@ public sealed class TypeRefParser : ITypeRefParser
         string? ns = ParsingHelpers.ParseOptionalNamespacePrefix(tokens);
         string name = tokens.Consume(TokenKind.Identifier, "Expected type name").Lexeme;
         var typeArgs = tokens.Match(TokenKind.Less) ? ParseTypeArgs(tokens) : [];
+        if (tokens.Match(TokenKind.Colon))
+        {
+            string ifaceName = tokens.Consume(TokenKind.Identifier, "Expected interface name after ':'").Lexeme;
+            var ifaceArgs = tokens.Match(TokenKind.Less) ? ParseTypeArgs(tokens) : [];
+            name = $"{name}:{ifaceName}";
+            if (typeArgs.Count == 0)
+                typeArgs = ifaceArgs;
+        }
         bool isNullable = tokens.Match(TokenKind.Question);
         return new TypeRef(name, typeArgs, isNullable, isMut, Namespace: ns);
     }

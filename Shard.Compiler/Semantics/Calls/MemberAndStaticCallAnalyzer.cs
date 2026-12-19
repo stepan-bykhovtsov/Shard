@@ -133,19 +133,47 @@ internal sealed class MemberAndStaticCallAnalyzer(
         var typeMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, symbols, ma.MemberName, method);
         (symbols as SymbolTable)?.RecordResolvedCallTarget(call, method);
 
-        var inferredMap = calls.InferSingleCallableTypeArgs(
-            method,
-            argTypes,
-            $"method '{ma.MemberName}'",
-            $"Could not infer type arguments for method '{ma.MemberName}'.",
-            scope,
-            diagnostics,
-            inferred => (symbols as SymbolTable)?.RecordCallTypeArgs(call, inferred));
+        IReadOnlyList<ShardType>? explicitArgs = ma.TypeArgs is { Count: > 0 } rawExplicit
+            ? TypeArgumentHelper.ResolveTypeArgs(rawExplicit, symbols, scope, diagnostics)
+            : null;
+        Dictionary<string, ShardType>? methodTypeMap;
+        if (explicitArgs is not null)
+        {
+            if (method.TypeParams is { Count: > 0 } tp)
+            {
+                methodTypeMap = TypeArgumentHelper.ValidateAndBuildTypeMap(
+                    tp,
+                    explicitArgs,
+                    symbols,
+                    scope,
+                    diagnostics,
+                    $"Method '{ma.MemberName}'",
+                    $"method '{ma.MemberName}'",
+                    buildMapOnCountMismatch: true);
+                (symbols as SymbolTable)?.RecordCallTypeArgs(call, explicitArgs);
+            }
+            else
+            {
+                diagnostics.Error($"Method '{ma.MemberName}' is not generic and cannot accept type arguments.");
+                methodTypeMap = null;
+            }
+        }
+        else
+        {
+            methodTypeMap = calls.InferSingleCallableTypeArgs(
+                method,
+                argTypes,
+                $"method '{ma.MemberName}'",
+                $"Could not infer type arguments for method '{ma.MemberName}'.",
+                scope,
+                diagnostics,
+                inferred => (symbols as SymbolTable)?.RecordCallTypeArgs(call, inferred));
+        }
 
-        if (inferredMap is not null)
+        if (methodTypeMap is not null)
         {
             typeMap = typeMap is not null ? new Dictionary<string, ShardType>(typeMap) : new Dictionary<string, ShardType>();
-            foreach (var (k, v) in inferredMap)
+            foreach (var (k, v) in methodTypeMap)
                 typeMap[k] = v;
         }
 
@@ -175,11 +203,14 @@ internal sealed class MemberAndStaticCallAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
+        IReadOnlyList<ShardType>? explicitArgs = ma.TypeArgs is { Count: > 0 } rawExplicit
+            ? TypeArgumentHelper.ResolveTypeArgs(rawExplicit, symbols, scope, diagnostics)
+            : null;
         OverloadMatch? matchedMember = null;
         foreach (var candidate in methods)
         {
             var baseMap = GenericTypeSubstitution.BuildMemberTypeMap(effectiveTarget, symbols, ma.MemberName, candidate);
-            if (OverloadResolver.TryMatchCandidate(candidate, explicitTypeArgs: null, arguments.Count, argTypes, scope, symbols, baseMap) is { } m)
+            if (OverloadResolver.TryMatchCandidate(candidate, explicitArgs, arguments.Count, argTypes, scope, symbols, baseMap) is { } m)
             {
                 matchedMember = m;
                 break;

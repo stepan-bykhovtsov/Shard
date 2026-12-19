@@ -209,11 +209,17 @@ public sealed partial class ExpressionParser(
             _ => null
         };
 
-    private static MemberAccessExpr ParseMemberAccess(ITokenStream tokens, Expr target)
+    private MemberAccessExpr ParseMemberAccess(ITokenStream tokens, Expr target)
     {
         tokens.Advance();
         string member = tokens.Consume(TokenKind.Identifier, "Expected member name").Lexeme;
-        return new MemberAccessExpr(target, member);
+        List<TypeArg>? typeArgs = null;
+        if (tokens.Check(TokenKind.Less) && LooksLikeGenericArgs(tokens))
+        {
+            tokens.Advance();
+            typeArgs = typeParser.ParseTypeArgs(tokens);
+        }
+        return new MemberAccessExpr(target, member, typeArgs);
     }
 
     private Expr ParseDoubleColonPostfix(ITokenStream tokens, IStatementParser statements, Expr target)

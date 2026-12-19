@@ -31,6 +31,7 @@ public sealed class EmitterScope(EmitterScope? parent = null)
     public bool IsMemberScope { get; set; } = parent?.IsMemberScope ?? false;
     public IReadOnlyList<TypeParameter> TypeParams { get; set; } = parent?.TypeParams ?? [];
     public Dictionary<string, LocalBinding> Locals { get; } = new();
+    public Dictionary<string, LocalBinding> MemberFields { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; } =
         parent is not null ? new(parent.Methods) : new();
     public Dictionary<string, (FunctionDecl Decl, string CsName)> LocalFunctions { get; } =
@@ -50,6 +51,9 @@ public sealed class EmitterScope(EmitterScope? parent = null)
 
     public LocalBinding? LookupLocal(string name) =>
         Locals.TryGetValue(name, out var binding) ? binding : parent?.LookupLocal(name);
+
+    public LocalBinding? LookupMemberField(string name) =>
+        MemberFields.TryGetValue(name, out var binding) ? binding : parent?.LookupMemberField(name);
 
     public EmittedCapabilityEntry? FindProvider(string ifaceName) =>
         Capabilities.FirstOrDefault(e => e.Parts.Contains(ifaceName));

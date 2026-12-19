@@ -274,7 +274,7 @@ internal static class ParsingHelpers
 
         return kind is TokenKind.Identifier or TokenKind.IntLiteral
             or TokenKind.Comma or TokenKind.Question or TokenKind.KwMut or TokenKind.KwOr
-            or TokenKind.Slash or TokenKind.Hash;
+            or TokenKind.Slash or TokenKind.Hash or TokenKind.Colon;
     }
 
     public static string NormalizeTestSourceName(string raw)

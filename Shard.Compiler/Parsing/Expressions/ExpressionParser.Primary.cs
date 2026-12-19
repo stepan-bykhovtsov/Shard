@@ -17,6 +17,7 @@ public sealed partial class ExpressionParser
             TokenKind.KwReturn => ParseReturnExpr(tokens, statements),
             TokenKind.KwIf => ParseIfExpr(tokens, statements),
             TokenKind.KwError => ConsumeErrorVar(tokens),
+            TokenKind.KwThis => ConsumeThisExpr(tokens),
             TokenKind.Identifier => ParseIdentifierOrQualifiedPrimary(tokens),
             TokenKind.LParen => ParseParenthesizedExpr(tokens, statements),
             TokenKind.LBracket => ParseArrayLiteral(tokens, statements),
@@ -71,6 +72,12 @@ public sealed partial class ExpressionParser
     {
         tokens.Advance();
         return new ErrorVarExpr();
+    }
+
+    private static ThisExpr ConsumeThisExpr(ITokenStream tokens)
+    {
+        tokens.Advance();
+        return new ThisExpr();
     }
 
     private InterpolatedPart ParseStringPart(ITokenStream tokens, IStatementParser statements)

@@ -36,7 +36,7 @@ internal static class CSharpAmbientDefaultsEmitter
         var (capName, capArgs) = SymbolTable.ParseGenericKey(key);
         if (capArgs.Count == 0 && symbols.Interfaces.ContainsKey(capName) && ModulePathHelper.ShortName(capName) == "Compiler")
         {
-            EmitCompilerSingleton(sb, typeMapper.MapTypeName(capName, symbols), AmbientCapabilities.DefaultSingletonClassName(key));
+            EmitCompilerSingleton(sb, capName, typeMapper.MapTypeName(capName, symbols), AmbientCapabilities.DefaultSingletonClassName(key), symbols, typeMapper);
             return;
         }
         if (capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
@@ -65,14 +65,28 @@ internal static class CSharpAmbientDefaultsEmitter
         }
     }
 
-    private static void EmitCompilerSingleton(StringBuilder sb, string csCapType, string className)
+    private static void EmitCompilerSingleton(
+        StringBuilder sb,
+        string capName,
+        string csCapType,
+        string className,
+        ISymbolTable symbols,
+        ITypeMapper typeMapper)
     {
+        CSharpReflectionEmitter.EmitTypes(sb, symbols, typeMapper);
+        string getTypeMember = "";
+        if (symbols.FindMethod(capName, "getType") is { } getTypeDecl
+            && CSharpReflectionEmitter.GetTypeInterfaceCsName(symbols, typeMapper) is { } csTypeIface)
+        {
+            string getTypeCsName = typeMapper.GetEmittedMethodNameOrEscaped(getTypeDecl, symbols);
+            getTypeMember = $"\n    public {csTypeIface} {getTypeCsName}<T>() => {CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__GetType(typeof(T));";
+        }
         sb.AppendLine($$"""
                           internal sealed class {{className}} : {{csCapType}}
                           {
                               public static readonly {{className}} Instance = new();
                               public string getMyArgumentName(int argumentNo) => __ShardRuntime.__GetCompilerArgName(argumentNo);
-                              public string getMyArgumentExpression(int argumentNo) => __ShardRuntime.__GetCompilerArgExpr(argumentNo);
+                              public string getMyArgumentExpression(int argumentNo) => __ShardRuntime.__GetCompilerArgExpr(argumentNo);{{getTypeMember}}
                           }
 
                           """);

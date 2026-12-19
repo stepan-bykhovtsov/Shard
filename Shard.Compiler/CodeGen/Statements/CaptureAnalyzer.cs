@@ -291,6 +291,8 @@ public sealed class CaptureAnalyzer(ITypeMapper typeMapper) : ICaptureAnalyzer
                 string genName = symbols.GetResolvedExprSymbol(gen) ?? gen.Name;
                 ids.Add(ShardType.Named(genName, typeArgs: resolved).ToCapabilityKey());
                 break;
+            case ThisExpr:
+                break;
             case MemberAccessExpr ma:
                 CollectExprIds(ma.Target, ids, excluded, symbols);
                 break;

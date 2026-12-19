@@ -118,6 +118,9 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
                 ShardTokenTypes.DOT -> advancePostfix(mark) {
                     ctx.advance()
                     ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected member name")
+                    if (ctx.tokenType == ShardTokenTypes.LESS && lookahead.looksLikeTypeArgListForExpr()) {
+                        types.parseTypeArgList()
+                    }
                     ShardElementTypes.MEMBER_EXPR
                 }
                 ShardTokenTypes.DOUBLE_COLON -> parseStaticMemberOrStructInit(mark)
@@ -438,6 +441,7 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             ShardTokenTypes.CHAR_LITERAL,
             ShardTokenTypes.KW_TRUE,
             ShardTokenTypes.KW_FALSE,
+            ShardTokenTypes.KW_THIS,
             ShardTokenTypes.KW_NULL,
             ShardTokenTypes.KW_ERROR,
         )

@@ -314,9 +314,6 @@ internal sealed class CSharpCallEmitter(
         ISymbolTable symbols)
     {
         string? targetType = typeInferrer.InferType(ma.Target, scope, symbols);
-        if (targetType == "string")
-            return stringEmitter.EmitInstanceCall(targetCs, ma.MemberName, args, symbols, exprEmitter);
-
         if (targetType is not null && symbols.IsRawArrayName(targetType))
             return EmitRawArrayCall(ma.Target, targetCs, ma.MemberName, rawArgs, args, symbols);
 
@@ -334,6 +331,9 @@ internal sealed class CSharpCallEmitter(
         EmitterScope scope,
         ISymbolTable symbols)
     {
+        if (targetType == "string")
+            return stringEmitter.EmitInstanceCall(targetCs, memberName, args, symbols, exprEmitter);
+
         if (targetType is not null && scope.TypeParams.FirstOrDefault(tp => tp.Name == targetType)?.Constraint is { } constraint)
         {
             targetType = symbols.ResolveTypeRefName(constraint);
@@ -628,6 +628,7 @@ internal sealed class CSharpCallEmitter(
     private static string ExtractArgumentName(Expr arg) => arg switch
     {
         IdentifierExpr id => id.Name,
+        ThisExpr => "this",
         QualifiedRefExpr qr => qr.Name,
         MemberAccessExpr ma => ma.MemberName,
         StaticAccessExpr sa => sa.MemberName,

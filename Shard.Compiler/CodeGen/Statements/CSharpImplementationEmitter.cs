@@ -267,7 +267,9 @@ public sealed class CSharpImplementationEmitter(
         {
             string csName = typeMapper.EscapeIdentifier(ifaceField.Name);
             string resolvedType = symbols.ResolveTypeRefName(ifaceField.Type);
-            classScope.Locals[ifaceField.Name] = new LocalBinding(resolvedType, csName, ShardType.FromTypeRef(ifaceField.Type, symbols));
+            var fieldBinding = new LocalBinding(resolvedType, csName, ShardType.FromTypeRef(ifaceField.Type, symbols));
+            classScope.Locals[ifaceField.Name] = fieldBinding;
+            classScope.MemberFields[ifaceField.Name] = fieldBinding;
             if (!explicitMemberFieldNames.Contains(ifaceField.Name))
             {
                 string csType = typeMapper.MapType(ifaceField.Type, symbols);
@@ -323,7 +325,9 @@ public sealed class CSharpImplementationEmitter(
         var ifaceProp = interfaceFields.FirstOrDefault(x => x.Name == field.Name);
         string csName = ifaceProp is null ? ResolveBackingFieldName(field.Name, methodNames) : typeMapper.EscapeIdentifier(field.Name);
         string resolvedFieldType = symbols.ResolveTypeRefName(field.Type);
-        classScope.Locals[field.Name] = new LocalBinding(resolvedFieldType, csName, ShardType.FromTypeRef(field.Type, symbols));
+        var fieldBinding = new LocalBinding(resolvedFieldType, csName, ShardType.FromTypeRef(field.Type, symbols));
+        classScope.Locals[field.Name] = fieldBinding;
+        classScope.MemberFields[field.Name] = fieldBinding;
         string csType = typeMapper.MapType(field.Type, symbols);
 
         string setter = (ifaceProp?.IsVar ?? field.IsVar) ? "set;" : "private set;";
@@ -355,7 +359,9 @@ public sealed class CSharpImplementationEmitter(
         var fullType = vd.ExplicitType is not null
             ? ShardType.FromTypeRef(vd.ExplicitType, symbols)
             : (vd.Initializer is not null ? symbols.GetExprType(vd.Initializer) : null);
-        classScope.Locals[vd.Name] = new LocalBinding(typeName, csName, fullType);
+        var fieldBinding = new LocalBinding(typeName, csName, fullType);
+        classScope.Locals[vd.Name] = fieldBinding;
+        classScope.MemberFields[vd.Name] = fieldBinding;
         string csType = vd.ExplicitType is not null
             ? typeMapper.MapType(vd.ExplicitType, symbols)
             : typeMapper.MapTypeName(typeName, symbols);

@@ -23,6 +23,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         [typeof(QualifiedRefExpr)] = static (self, e, s, d) => self._access.AnalyzeQualifiedRef((QualifiedRefExpr)e, s, d),
         [typeof(GenericRefExpr)] = static (self, e, s, d) => self._access.AnalyzeGenericRefExpr((GenericRefExpr)e, s, d),
         [typeof(ErrorVarExpr)] = static (self, _, s, d) => self._collectionsAndControl.AnalyzeErrorVar(s, d),
+        [typeof(ThisExpr)] = static (self, _, s, d) => self._access.AnalyzeThis(s, d),
         [typeof(ImplRefExpr)] = static (self, e, s, d) => self._access.AnalyzeImplRef((ImplRefExpr)e, s, d),
         [typeof(AnonImplExpr)] = static (self, e, s, d) => self._access.AnalyzeAnonImpl((AnonImplExpr)e, s, d),
         [typeof(AsExpr)] = static (self, e, s, d) => self._operators.AnalyzeAsExpr((AsExpr)e, s, d),

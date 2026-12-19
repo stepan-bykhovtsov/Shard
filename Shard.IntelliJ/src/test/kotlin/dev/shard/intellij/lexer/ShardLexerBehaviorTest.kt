@@ -68,7 +68,7 @@ class ShardLexerBehaviorTest {
     @Test
     fun `all shard keywords and identifiers are distinguished`() {
         val input = "as interface library data fun uses with use revoke select by val var mut " +
-            "for while in if else return break continue is not null true false error or custom_id1 _priv fun2 panic error2"
+            "for while in if else return break continue is not null true false this error or custom_id1 _priv fun2 panic error2"
 
         val expected = listOf(
             ShardTokenTypes.KW_AS,
@@ -98,6 +98,7 @@ class ShardLexerBehaviorTest {
             ShardTokenTypes.KW_NULL,
             ShardTokenTypes.KW_TRUE,
             ShardTokenTypes.KW_FALSE,
+            ShardTokenTypes.KW_THIS,
             ShardTokenTypes.KW_ERROR,
             ShardTokenTypes.KW_OR,
             ShardTokenTypes.IDENTIFIER,

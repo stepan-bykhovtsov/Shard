@@ -25,6 +25,13 @@ internal sealed class OperatorAndCastAnalyzer(
         TypeCompatibility.ValidateTypeRef(asExpr.TargetType, symbols, diagnostics, scope);
         string targetType = symbols.ResolveTypeRefName(asExpr.TargetType);
 
+        if (scope.LookupTypeParam(targetType) is not null)
+        {
+            if (sourceType is ShardType.ErrorUnionType)
+                diagnostics.Error($"Cannot cast error union '{sourceType.DisplayName}' with 'as'; handle the error with 'or' first.");
+            return ShardType.FromTypeRef(asExpr.TargetType, symbols);
+        }
+
         if (!symbols.IsKnownType(targetType))
         {
             diagnostics.Error($"Unknown target type '{asExpr.TargetType.Name}' in 'as' cast.");

@@ -237,6 +237,8 @@ internal sealed class CapabilityStatementAnalyzer(
             capKey = anonTarget.ToCapabilityKey();
         }
 
+        anonScope.ThisType = anonTarget ?? ShardType.Named(ifaceName);
+
         if (implementations is ImplementationAnalyzer concreteImpl)
         {
             concreteImpl.AnalyzeMembers(

@@ -324,6 +324,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         QualifiedRefExpr qr => ResolveQualifiedRef(qr, scope, symbols),
         GenericRefExpr genRef => ResolveGenericRef(genRef, scope, symbols),
         ErrorVarExpr => scope.LookupLocal("error")?.CsExpression ?? "error",
+        ThisExpr => "this",
         MemberAccessExpr ma => EmitMemberAccess(ma, scope, symbols),
         StaticAccessExpr sa => EmitStaticAccess(sa, scope, symbols),
         TypedObjectInitExpr init => EmitTypedObjectInit(init, scope, symbols),
@@ -383,7 +384,10 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
             return $"new {_typeMapper.MapTypeName(errKey, symbols)}.{_typeMapper.EscapeIdentifier(ma.MemberName)}()";
         }
 
-        string accessCs = $"{Emit(ma.Target, scope, symbols)}.{_typeMapper.EscapeIdentifier(ma.MemberName)}";
+        string memberCs = ma.Target is ThisExpr
+            ? scope.LookupMemberField(ma.MemberName)?.CsExpression ?? _typeMapper.EscapeIdentifier(ma.MemberName)
+            : _typeMapper.EscapeIdentifier(ma.MemberName);
+        string accessCs = $"{Emit(ma.Target, scope, symbols)}.{memberCs}";
         var targetShardType = symbols.GetExprType(ma.Target);
         if (targetShardType?.ToSymbolName() is string typeName
             && symbols.FindField(typeName, ma.MemberName) is { } field
@@ -410,9 +414,19 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         IsExpr isExpr when isExpr.TypeOrNull is NullLiteralExpr && CSharpOptionHelper.IsTypeParamNullableShard(symbols.GetExprType(isExpr.Target), symbols)
             => $"{(isExpr.IsNegated ? "" : "!")}({EmitUnnarrowed(isExpr.Target, scope, symbols)}).HasValue",
         IsExpr isExpr => $"{EmitUnnarrowed(isExpr.Target, scope, symbols)} {(isExpr.IsNegated ? "is not" : "is")} {EmitIsTypePattern(isExpr.TypeOrNull, symbols)}",
-        AsExpr asExpr => $"(({_typeMapper.MapType(asExpr.TargetType, symbols)})({Emit(asExpr.Target, scope, symbols)}))",
+        AsExpr asExpr => EmitAsWithArg(asExpr, Emit(asExpr.Target, scope, symbols), scope, symbols),
         _ => throw new NotSupportedException($"Unsupported expression in emitter: {expr.GetType().Name}")
     };
+
+    internal string EmitAsWithArg(AsExpr asExpr, string targetCs, EmitterScope scope, ISymbolTable symbols)
+    {
+        string csTarget = _typeMapper.MapType(asExpr.TargetType, symbols);
+        bool isTypeParam = asExpr.TargetType.TypeArgs.Count == 0
+            && scope.TypeParams.Any(tp => tp.Name == asExpr.TargetType.Name);
+        return isTypeParam
+            ? $"(({csTarget})(object)({targetCs}))"
+            : $"(({csTarget})({targetCs}))";
+    }
 
     private string EmitPostfixOperand(Expr operand, EmitterScope scope, ISymbolTable symbols) => operand switch
     {

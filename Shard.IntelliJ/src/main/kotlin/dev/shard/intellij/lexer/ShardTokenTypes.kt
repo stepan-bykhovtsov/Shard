@@ -52,6 +52,7 @@ object ShardTokenTypes {
     @JvmField val KW_NULL = ShardTokenType("KW_NULL")
     @JvmField val KW_TRUE = ShardTokenType("KW_TRUE")
     @JvmField val KW_FALSE = ShardTokenType("KW_FALSE")
+    @JvmField val KW_THIS = ShardTokenType("KW_THIS")
     @JvmField val KW_ERROR = ShardTokenType("KW_ERROR")
     @JvmField val KW_OR = ShardTokenType("KW_OR")
     @JvmField val KW_TEST = ShardTokenType("KW_TEST")
@@ -126,6 +127,7 @@ object ShardTokenTypes {
         "null" to KW_NULL,
         "true" to KW_TRUE,
         "false" to KW_FALSE,
+        "this" to KW_THIS,
         "error" to KW_ERROR,
         "or" to KW_OR,
         "test" to KW_TEST,

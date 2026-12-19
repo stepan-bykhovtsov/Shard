@@ -16,6 +16,17 @@ internal sealed class ExpressionAccessAnalyzer(
     ExpressionTypeAnalyzer expressions,
     CapabilityCheckHelper capabilities)
 {
+    public ShardType AnalyzeThis(SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (scope.ThisType is null)
+        {
+            diagnostics.Error("'this' can only be used inside an implementation.");
+            return ShardType.Unknown;
+        }
+
+        return scope.ThisType;
+    }
+
     public ShardType AnalyzeIdentifier(IdentifierExpr id, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         if (scope.LookupLocalShardType(id.Name) is { } localType)
@@ -227,7 +238,7 @@ internal sealed class ExpressionAccessAnalyzer(
         if (scope.LookupTypeParam(typeName) is { Constraint: { } constraintRef })
             typeName = symbols.ResolveTypeRefName(constraintRef);
 
-        var memberType = ResolveMemberAccessType(typeName, ma.MemberName, targetType.IsMutableType, diagnostics);
+        var memberType = ResolveMemberAccessType(typeName, ma.MemberName, targetType.IsMutableType, ma.Target is ThisExpr, scope, diagnostics);
         if (targetType is ShardType.NamedType { TypeArgs: { Count: > 0 } targetArgs }
             && symbols.DataTypes.TryGetValue(typeName, out var dataDecl)
             && dataDecl.TypeParams is { Count: > 0 } dataTypeParams)
@@ -275,16 +286,19 @@ internal sealed class ExpressionAccessAnalyzer(
         return ShardType.FromTypeRef(field.Type, symbols);
     }
 
-    private ShardType ResolveMemberAccessType(string typeName, string memberName, bool isTargetMutable, IDiagnosticSink diagnostics)
+    private ShardType ResolveMemberAccessType(string typeName, string memberName, bool isTargetMutable, bool isThisTarget, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         if (symbols.FindField(typeName, memberName) is { } field)
         {
             var fieldType = ShardType.FromTypeRef(field.Type, symbols);
-            return isTargetMutable ? fieldType : fieldType.AsReadOnly();
+            return isTargetMutable || (isThisTarget && field.IsInner) ? fieldType : fieldType.AsReadOnly();
         }
 
         if (symbols.FindMethod(typeName, memberName) is { } method)
             return ShardType.FromTypeRef(method.ReturnType, symbols);
+
+        if (isThisTarget && scope.IsMemberField(memberName) && scope.LookupDeclaredShardType(memberName) is { } ownFieldType)
+            return isTargetMutable || scope.IsInnerBinding(memberName) ? ownFieldType : ownFieldType.AsReadOnly();
 
         if (symbols.ResolveMemberType(typeName, memberName) is { } legacyMember)
             return ShardType.FromExternalName(legacyMember);

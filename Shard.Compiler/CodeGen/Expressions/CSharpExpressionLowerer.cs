@@ -463,7 +463,10 @@ internal sealed class CSharpExpressionLowerer
             return new LoweredExpr(_exprEmitter.Emit(ma, scope, symbols));
 
         var target = Lower(ma.Target, preamble, scope, symbols, context, indent);
-        return new LoweredExpr($"{target.CsExpr}.{_typeMapper.EscapeIdentifier(ma.MemberName)}");
+        string memberCs = ma.Target is ThisExpr
+            ? scope.LookupMemberField(ma.MemberName)?.CsExpression ?? _typeMapper.EscapeIdentifier(ma.MemberName)
+            : _typeMapper.EscapeIdentifier(ma.MemberName);
+        return new LoweredExpr($"{target.CsExpr}.{memberCs}");
     }
 
     private LoweredExpr LowerPostfixUnary(
@@ -563,7 +566,7 @@ internal sealed class CSharpExpressionLowerer
         int indent)
     {
         var target = Lower(asExpr.Target, preamble, scope, symbols, context, indent);
-        return new LoweredExpr($"(({_typeMapper.MapType(asExpr.TargetType, symbols)})({target.CsExpr}))");
+        return new LoweredExpr(_exprEmitter.EmitAsWithArg(asExpr, target.CsExpr, scope, symbols));
     }
 
     private LoweredExpr LowerIsExpr(
