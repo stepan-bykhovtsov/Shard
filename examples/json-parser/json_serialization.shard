@@ -10,7 +10,7 @@ library JsonSerializer {
     }
     
     fun serialize<T>(T value) -> string {
-        
+        return panic("Not implemented")
     }
     
     fun deserialize<T>(string json) -> T {
@@ -34,5 +34,6 @@ library JsonSerializer {
 //                
 //            }
 //        })
+        return panic("Not implemented")
     }
 }

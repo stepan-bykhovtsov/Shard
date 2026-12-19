@@ -29,6 +29,7 @@ library StringManip {
                 result.append(escape ?: String::fromChar(str[i]))
             }
         }
+        return result.compile()
     }
     
     fun numberToString(double value) -> string = String::fromDouble(value) // TODO: Temp

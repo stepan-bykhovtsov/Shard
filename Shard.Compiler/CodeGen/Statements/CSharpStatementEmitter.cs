@@ -417,8 +417,19 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         AppendIndent(output, indent);
         output.AppendLine("{");
         var target = _lowerer.Lower(db.Target, output, scope, symbols, context, indent + 1);
+        string callCs = $"{target.CsExpr}.{_typeMapper.EscapeIdentifier(fn.Name)}({args})";
+        var targetShardType = symbols.GetExprType(db.Target);
+        if (ret != "void" && targetShardType?.ToSymbolName() is string targetSym)
+        {
+            var targetMethod = symbols.FindMethod(targetSym, fn.Name);
+            var typeMap = targetMethod is not null
+                ? GenericTypeSubstitution.BuildMemberTypeMap(targetShardType, symbols, targetMethod.Name, targetMethod)
+                : null;
+            if (targetMethod is not null && typeMap is { Count: > 0 } && !CSharpOptionHelper.IsTypeParamNullableRef(fn.ReturnType, symbols))
+                callCs = CSharpOptionHelper.MaybeUnwrapOption(callCs, targetMethod.ReturnType, typeMap, symbols);
+        }
         AppendIndent(output, indent + 1);
-        output.AppendLine($"{retPrefix}{target.CsExpr}.{_typeMapper.EscapeIdentifier(fn.Name)}({args});");
+        output.AppendLine($"{retPrefix}{callCs};");
         AppendIndent(output, indent);
         output.AppendLine("}");
     }

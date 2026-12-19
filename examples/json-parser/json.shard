@@ -52,7 +52,7 @@ Base:JsonLiteral {
     fun asNumber() -> double = panic("Value is not a number")
     fun asBool() -> bool = panic("Value is not a bool")
     
-    by Base:JsonValue()
+    JsonValue by Base:JsonValue()
 }
 
 String:JsonLiteral(string _val) {
@@ -92,6 +92,10 @@ Default:JsonObject {
     fun isJsonObject() -> bool = true
     fun asJsonObject() -> JsonObject = this
     
+    fun size() -> int by map
+    fun isEmpty() -> bool by map
+    fun iterator() -> mut Iterator<MapEntry<string, JsonValue>> by map
+
     fun containsKey(string key) -> bool by map
     fun containsValue(JsonValue value) with Eq<JsonValue> -> bool by map
     mut fun set(string key, JsonValue value) -> void by map
@@ -148,9 +152,10 @@ Default:JsonObject {
             res.append(nl)
         }
         res.append('}')
+        return res.compile()
     }
     
-    by Base:JsonValue()
+    JsonValue by Base:JsonValue()
 }
 
 Default:JsonArray {
@@ -207,9 +212,10 @@ Default:JsonArray {
             res.append(nl)
         }
         res.append(']')
+        return res.compile()
     }
 
-    by Base:JsonValue()
+    JsonValue by Base:JsonValue()
 }
 
 library Json {
@@ -223,5 +229,6 @@ library Json {
         for (var i = 0; i < s.length(); i++) {
             // TODO
         }
+        return panic("Not implemented")
     }
 }
