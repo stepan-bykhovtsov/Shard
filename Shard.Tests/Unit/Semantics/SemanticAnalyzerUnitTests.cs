@@ -1,6 +1,7 @@
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Tests.Unit.Semantics;
 
@@ -237,8 +238,31 @@ public sealed class SemanticAnalyzerUnitTests
             fun second() -> void { missing3 }
             """);
 
-        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> first]"));
-        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> Bad:Missing]"));
-        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard -> second]"));
+        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard:1 -> first]"));
+        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard:2 -> Bad:Missing]"));
+        Assert.Contains(diags, d => d.Message.StartsWith("[sem.shard:3 -> second]"));
+    }
+
+    [Fact]
+    public void Analyze_ReportsExactLineNumbersInsideMultiLineImplCalls()
+    {
+        var diags = Analyze("""
+            interface Checker {
+                fun check(string? msg) -> bool
+            }
+            Default:Checker {
+                fun check(string? msg) -> bool {
+                    return checkHelper(
+                        msg,
+                        msg.contains("x"))
+                }
+            }
+            fun checkHelper(string? a, bool b) -> bool = b
+            """);
+
+        Assert.Contains(
+            diags,
+            d => d.Severity == DiagnosticSeverity.Error
+                && d.Message == "[sem.shard:8 -> Default:Checker] Cannot have method 'contains' on nullable type 'string?'.");
     }
 }

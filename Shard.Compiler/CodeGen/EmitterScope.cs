@@ -1,5 +1,8 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Capabilities;
+using Shard.Compiler.Semantics.Symbols;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.CodeGen;
 
@@ -26,10 +29,14 @@ public sealed class EmitterScope(EmitterScope? parent = null)
 {
     public TypeRef? CurrentReturnType { get; set; } = parent?.CurrentReturnType;
     public bool IsMemberScope { get; set; } = parent?.IsMemberScope ?? false;
+    public string? EnclosingLibraryClassName { get; set; } = parent?.EnclosingLibraryClassName;
     public IReadOnlyList<TypeParameter> TypeParams { get; set; } = parent?.TypeParams ?? [];
     public Dictionary<string, LocalBinding> Locals { get; } = new();
+    public Dictionary<string, LocalBinding> MemberFields { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; } =
         parent is not null ? new(parent.Methods) : new();
+    public Dictionary<string, (FunctionDecl Decl, string Qualifier)> InheritedStaticMethods { get; } =
+        parent is not null ? new(parent.InheritedStaticMethods) : new();
     public Dictionary<string, (FunctionDecl Decl, string CsName)> LocalFunctions { get; } =
         parent is not null ? new(parent.LocalFunctions) : new();
     public List<EmittedCapabilityEntry> Capabilities { get; } =
@@ -47,6 +54,9 @@ public sealed class EmitterScope(EmitterScope? parent = null)
 
     public LocalBinding? LookupLocal(string name) =>
         Locals.TryGetValue(name, out var binding) ? binding : parent?.LookupLocal(name);
+
+    public LocalBinding? LookupMemberField(string name) =>
+        MemberFields.TryGetValue(name, out var binding) ? binding : parent?.LookupMemberField(name);
 
     public EmittedCapabilityEntry? FindProvider(string ifaceName) =>
         Capabilities.FirstOrDefault(e => e.Parts.Contains(ifaceName));

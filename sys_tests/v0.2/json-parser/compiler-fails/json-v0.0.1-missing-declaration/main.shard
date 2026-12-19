@@ -1,0 +1,17 @@
+﻿import stl/system
+import stl/collections
+
+data User {
+    int id
+    string name
+    int age
+    List<int> friendIds
+}
+
+fun main(System sys) {
+    use sys.console
+    
+    string oneLineJson = Console.readLine()
+    
+    val parsedJsonObject = Json::deserialize<T>(oneLineJson)
+}

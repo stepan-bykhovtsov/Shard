@@ -1,0 +1,4 @@
+{
+  "expect": "panic",
+  "description": "Explicit panic verified via exact panic.txt and exit code 101"
+}

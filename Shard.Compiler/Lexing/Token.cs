@@ -47,6 +47,7 @@ public enum TokenKind
     KwNull,
     KwTrue,
     KwFalse,
+    KwThis,
     KwTest,
 
     LBrace,
@@ -86,7 +87,6 @@ public enum TokenKind
     Slash,
     Percent,
     Bang,
-    BangBang,
     AndAnd,
     OrOr
 }

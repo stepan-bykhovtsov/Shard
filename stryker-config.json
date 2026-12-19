@@ -1,0 +1,30 @@
+{
+  "stryker-config": {
+    "solution": "Shard.sln",
+    "project": "Shard.Compiler.csproj",
+    "concurrency": 4,
+    "mutation-level": "Standard",
+    "coverage-analysis": "perTest",
+    "additional-timeout": 10000,
+    "timeout-ratio": 2,
+    "mutate": [
+      "**/*.cs"
+    ],
+    "ignore-mutations": [],
+    "ignore-methods": [],
+    "thresholds": {
+      "high": 80,
+      "low": 60,
+      "break": 0
+    },
+    "reporters": [
+      "Progress",
+      "Html",
+      "Json",
+      "ClearText"
+    ],
+    "report-file-name": "mutation-report",
+    "break-on-initial-test-failure": true,
+    "verbosity": "info"
+  }
+}

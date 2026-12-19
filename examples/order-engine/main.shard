@@ -1,0 +1,53 @@
+import stl/collections
+import stl/system
+import stl/util
+import domain
+import services
+import engine
+
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+    use Clocked:Random()
+
+    mut val audit = Memory:AuditLog()
+    mut val inventory = InMemory:Inventory()
+    inventory.restock("SKU-BOOK", 10)
+    inventory.restock("SKU-PEN", 25)
+    inventory.restock("SKU-LAPTOP", 1)
+
+    use audit
+    use inventory
+    use Audited:PaymentGateway(Sandbox:PaymentGateway(100000))
+
+    val inputs = [
+        "ORD-101|VIP|SKU-BOOK:2:1500,SKU-PEN:3:200",
+        "ORD-102|STD|SKU-LAPTOP:1:85000",
+        "ORD-103|STD|SKU-LAPTOP:1:85000",
+        "ORD-104|STD|SKU-PEN:five:200",
+        "ORD-105|VIP|SKU-BOOK:1:2000"
+    ]
+
+    mut val receipts = List::empty<OrderReceipt>()
+    for (raw in inputs) {
+        val receipt = submitOrder(raw) or {
+            Console.writeLine("REJECTED -> {formatOrderError(error)}")
+            continue
+        }
+        receipts.add(receipt)
+    }
+
+    use receiptOrdByTotal()
+    use receiptDisplay()
+    sortList<OrderReceipt>(receipts)
+
+    Console.writeLine("=== Accepted Receipts (sorted by total) ===")
+    for (r in receipts) {
+        Console.writeLine(Display<OrderReceipt>.display(r))
+    }
+
+    Console.writeLine("=== Audit Trail ===")
+    for (entry in audit.entries()) {
+        Console.writeLine("  {entry}")
+    }
+}

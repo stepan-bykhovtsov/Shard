@@ -333,7 +333,7 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
     {
         var (exitCode, output) = ShardTestHarness.CompileAndRunTests("""
             test "suite" {
-                for (n in List::of([5, 10])) {
+                for (n in [5, 10]) {
                     test "n={n} is positive" {
                         if (n <= 0) panic("not positive")
                     }
@@ -401,7 +401,7 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
             File.WriteAllText(Path.Combine(tempDir, "math.shard"), """
                 fun doubleIt(int x) -> int = x * 2
                 """);
-            File.WriteAllText(Path.Combine(tempDir, "math.test.shard"), """
+            File.WriteAllText(Path.Combine(tempDir, "math.tests.shard"), """
                 test "doubleIt" {
                     test "doubles 21" {
                         if (doubleIt(21) != 42) panic("wrong")
@@ -506,12 +506,12 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
         var (exitCode, output) = ShardTestHarness.CompileAndRunTests("""
             test "outer group" {
                 var int outerCount = 10
-                mut val outerList = List::of([1, 2, 3])
+                mut val outerList = [1, 2, 3]
 
                 test "can read outer and mutate local" {
                     var int acc = outerCount
                     acc += outerList.size()
-                    mut val localList = List::of([4, 5])
+                    mut val localList = [4, 5]
                     localList.add(acc)
                     if (localList.size() != 3 || localList[2] != 13) panic("unexpected")
                 }
@@ -520,7 +520,7 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
                 test val snap = outerCount + 5
                 test "nested group" {
                     test "deepest" {
-                        mut val empty = List::of<int>([])
+                        mut List<int> empty = []
                         empty.add(42)
                         if (empty.get(0) != 42) panic("bad")
                     }
@@ -575,6 +575,8 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
             test "outer custom runner becomes read-only in nested test" {
                 use TestRunner {
                     mut fun assert(string statement, string message, bool pass) {}
+                    mut fun fail(string message) {}
+                    mut fun runCatchingPanic(() -> void action) -> string? = null
                 }
                 test "nested" {
                     TestRunner.assert("x", "y", true)
@@ -621,6 +623,10 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
                             val passStr = if (pass) "true" else "false"
                             log.add("{statement}|{passStr}")
                         }
+                        mut fun fail(string message) {
+                            log.add("fail|{message}")
+                        }
+                        mut fun runCatchingPanic(() -> void action) -> string? = null
                     }
                     expect(1 + 1).toBe(99)
                     if (log.size() != 1 || log.get(0) != "1 + 1 should be 99|false") {
@@ -652,15 +658,15 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        int exitCode = ShardCliRunner.Run(["--test", "stl/collections/list.test.shard"], stdout, stderr);
+        int exitCode = ShardCliRunner.Run(["--test", "stl/collections/list.tests.shard"], stdout, stderr);
 
         Assert.Equal("", stderr.ToString());
         string outText = stdout.ToString().Replace("\r\n", "\n");
         Assert.Contains("✓ List::empty", outText);
-        Assert.Contains("  ✓ List::empty returns empty list", outText);
+        Assert.Contains("  ✓ returns empty list with size 0", outText);
         Assert.Contains("List::add", outText);
-        Assert.Contains("  ✓ List<int>::add adds element to the end", outText);
-        Assert.Contains("    ✓ on(List::of([]))", outText);
+        Assert.Contains("  ✓ adds element to the end", outText);
+        Assert.Contains("    ✓ on([])", outText);
         Assert.Equal(0, exitCode);
         Assert.Contains("0 failed", outText);
     }

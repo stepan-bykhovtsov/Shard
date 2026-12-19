@@ -1,0 +1,6 @@
+fun pick(int? x) -> int = x ?: 0
+fun pick(int x) -> int = x
+
+fun main() -> void {
+    val value = pick(1)
+}

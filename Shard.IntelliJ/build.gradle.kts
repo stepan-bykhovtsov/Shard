@@ -1,7 +1,9 @@
 plugins {
     id("java")
+    id("jacoco")
     id("org.jetbrains.kotlin.jvm") version "2.4.0"
     id("org.jetbrains.intellij.platform") version "2.20.1"
+    id("info.solidsoft.pitest") version "1.19.0"
 }
 
 group = "dev.shard"
@@ -42,12 +44,72 @@ intellijPlatform {
     }
 }
 
-tasks {
-    test {
-        useJUnitPlatform()
-        testLogging {
-            events("passed", "skipped", "failed")
-            showStandardStreams = false
-        }
+jacoco {
+    toolVersion = "0.8.14"
+}
+
+pitest {
+    pitestVersion.set("1.22.1")
+    junit5PluginVersion.set("1.2.3")
+    targetClasses.set(setOf("dev.shard.intellij.*"))
+    targetTests.set(setOf("dev.shard.intellij.*"))
+    avoidCallsTo.set(setOf("kotlin.jvm.internal"))
+    // Keep 1 worker thread because IntelliJ BasePlatformTestCase shares a single sandbox VFS/index directory.
+    threads.set(1)
+    // Allow enough constant timeout for a restarted minion to cold-boot the headless IntelliJ Platform (~10-12s).
+    timeoutConstInMillis.set(15000)
+    outputFormats.set(setOf("XML", "HTML"))
+    timestampedReports.set(false)
+}
+
+tasks.test {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+        showStandardStreams = false
     }
+    configure<JacocoTaskExtension> {
+        isIncludeNoLocationClasses = true
+        excludes = listOf("jdk.internal.*")
+    }
+    finalizedBy(tasks.jacocoTestReport)
+}
+
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+    classDirectories.setFrom(tasks.named("instrumentCode"))
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+    }
+}
+
+tasks.withType<info.solidsoft.gradle.pitest.PitestTask>().configureEach {
+    dependsOn("prepareTest")
+    val testTaskProvider = tasks.test
+    additionalClasspath.from(
+        provider {
+            testTaskProvider.get().classpath.filter { file ->
+                !file.name.startsWith("Shard.IntelliJ-") &&
+                    !file.absolutePath.contains("instrumentTestCode")
+            }
+        }
+    )
+    childProcessJvmArgs.set(
+        provider {
+            val testTask = testTaskProvider.get()
+            val forwardedArgs = mutableListOf<String>()
+            testTask.jvmArgumentProviders.forEach { argProvider ->
+                argProvider.asArguments()
+                    .filterNot { it.contains("jacocoagent") }
+                    .forEach { forwardedArgs.add(it) }
+            }
+            testTask.systemProperties.forEach { (k, v) ->
+                if (v != null) {
+                    forwardedArgs.add("-D$k=$v")
+                }
+            }
+            forwardedArgs.distinct()
+        }
+    )
 }

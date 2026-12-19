@@ -1,0 +1,79 @@
+import stl/collections
+import stl/system
+import stl/util
+import stl/testing/expectations
+import domain
+
+use Expect
+
+test "Inventory" {
+    mut val inv = InMemory:Inventory()
+    inv.restock("SKU-BOOK", 5)
+
+    test "Inventory.available: returns zero for unknown sku" {
+        expect(inv.available("SKU-UNKNOWN")).toBe(0)
+        expect(inv.available("SKU-BOOK")).toBe(5)
+    }
+}
+
+test "InMemory:Inventory mutations" {
+    test "InMemory:Inventory.reserve: deducts stock when sufficient" {
+        mut val inv = InMemory:Inventory()
+        inv.restock("SKU-BOOK", 5)
+        inv.reserve("SKU-BOOK", 2) or panic("unexpected inventory error")
+        expect(inv.available("SKU-BOOK")).toBe(3)
+    }
+
+    test "InMemory:Inventory.reserve: returns InsufficientStock when short" {
+        mut val inv = InMemory:Inventory()
+        inv.restock("SKU-BOOK", 1)
+        var string seenSku = ""
+        inv.reserve("SKU-BOOK", 4) or {
+            val err = error
+            if (err is InventoryError.InsufficientStock) {
+                seenSku = err.sku
+            }
+            expect(seenSku).toBe("SKU-BOOK")
+            return
+        }
+        panic("expected InsufficientStock")
+    }
+}
+
+test "Audited:PaymentGateway" {
+    test "Audited:PaymentGateway.charge: delegates providerName and logs spy call" {
+        mut val audit = Memory:AuditLog()
+        use audit
+        use Clock {
+            fun now() -> int = 1700000000
+        }
+        use Seeded:Random(42)
+
+        mut val base = Sandbox:PaymentGateway(10000)
+        mut val audited = Audited:PaymentGateway(base)
+
+        expect(audited.providerName()).toBe("sandbox")
+        val tx = audited.charge("ORD-1", 500) or panic("unexpected payment error")
+        expect(tx.startsWith("tx-ORD-1-1700000000-")).toBeTrue()
+        expect(audit.entries()).toHaveSize(1)
+    }
+
+    test "Audited:PaymentGateway.charge: anonymous spy with inner tracks calls" {
+        mut val audit = Memory:AuditLog()
+        use audit
+
+        mut val spy = PaymentGateway {
+            inner var int calls = 0
+            fun providerName() -> string = "spy"
+            mut fun charge(string orderId, int cents) -> string or PaymentError {
+                calls++
+                return "spy-tx-{orderId}-{calls}"
+            }
+        }
+
+        mut val audited = Audited:PaymentGateway(spy)
+        val tx = audited.charge("ORD-2", 300) or panic("unexpected")
+        expect(tx).toBe("spy-tx-ORD-2-1")
+        expect(audit.entries()[0]).toBe("payment-ok:ORD-2:spy-tx-ORD-2-1")
+    }
+}

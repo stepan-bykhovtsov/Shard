@@ -490,3 +490,10 @@ Shard.IntelliJ/build/
 Shard.IntelliJ/out/
 Shard.IntelliJ/*.iml
 Shard.IntelliJ/.idea/
+
+# Mutation testing & heap dumps
+StrykerOutput/
+*.hprof
+
+# Compiled example build artifacts
+examples/*/build/

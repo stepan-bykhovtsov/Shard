@@ -1,4 +1,6 @@
 using Shard.Compiler.Ast;
+using Shard.Compiler.Semantics.Symbols;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.Semantics;
 
@@ -90,14 +92,7 @@ internal static class FlowNarrowing
     {
         if (typeOrNull is MemberAccessExpr ma)
         {
-            string? resolvedErr = ma.Target switch
-            {
-                QualifiedRefExpr qr => scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Error)
-                    ?? symbols.GetResolvedExprSymbol(qr),
-                IdentifierExpr errId => scope.UnitScope?.ResolveSymbol(null, errId.Name, SymbolKindFilter.Error)
-                    ?? (symbols.Errors.ContainsKey(errId.Name) ? errId.Name : null),
-                _ => null
-            };
+            string? resolvedErr = ResolveErrorKey(ma.Target, scope, symbols);
             if (resolvedErr is not null
                 && symbols.Errors.TryGetValue(resolvedErr, out var errDecl)
                 && errDecl.Variants.Any(v => v.Name == ma.MemberName))
@@ -106,22 +101,19 @@ internal static class FlowNarrowing
             }
         }
 
-        if (typeOrNull is QualifiedRefExpr qErr)
-        {
-            string? resolvedErr = scope.UnitScope?.ResolveSymbol(qErr.Namespace, qErr.Name, SymbolKindFilter.Error)
-                ?? symbols.GetResolvedExprSymbol(qErr);
-            if (resolvedErr is not null && symbols.Errors.ContainsKey(resolvedErr))
-                return ShardType.ErrorType(resolvedErr);
-        }
-
-        if (typeOrNull is IdentifierExpr typeId)
-        {
-            string? resolvedErr = scope.UnitScope?.ResolveSymbol(null, typeId.Name, SymbolKindFilter.Error)
-                ?? (symbols.Errors.ContainsKey(typeId.Name) ? typeId.Name : null);
-            if (resolvedErr is not null && symbols.Errors.ContainsKey(resolvedErr))
-                return ShardType.ErrorType(resolvedErr);
-        }
+        if (ResolveErrorKey(typeOrNull, scope, symbols) is { } directErr && symbols.Errors.ContainsKey(directErr))
+            return ShardType.ErrorType(directErr);
 
         return null;
     }
+
+    internal static string? ResolveErrorKey(Expr expr, SemanticScope scope, ISymbolTable symbols, bool fallbackToCanonical = false) => expr switch
+    {
+        QualifiedRefExpr qr => scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Error)
+            ?? symbols.GetResolvedExprSymbol(qr)
+            ?? (fallbackToCanonical ? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name) : null),
+        IdentifierExpr id => scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Error)
+            ?? (symbols.Errors.ContainsKey(id.Name) || fallbackToCanonical ? id.Name : null),
+        _ => null
+    };
 }

@@ -1,0 +1,6 @@
+import stl/system
+
+fun main(System sys) -> void {
+    use sys.console
+    Console.writeLine("build_id=42")
+}

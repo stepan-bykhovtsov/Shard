@@ -1,8 +1,11 @@
 using Shard.Compiler.CodeGen;
+using Shard.Compiler.CodeGen.Expressions;
+using Shard.Compiler.CodeGen.Types;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Tests.Unit.CodeGen;
 
@@ -109,7 +112,7 @@ public sealed class CSharpCodeGenAndPipelineTests
     {
         string stlRoot = Directory.GetParent(Shard.Tests.Integration.ShardTestHarness.StlDirectory)!.FullName;
         var stlFiles = Directory.GetFiles(Shard.Tests.Integration.ShardTestHarness.StlDirectory, "*.shard", SearchOption.AllDirectories)
-            .Where(p => !p.EndsWith(".test.shard", StringComparison.OrdinalIgnoreCase)
+            .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase)
                 && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(p => new SourceFile(Path.GetRelativePath(stlRoot, p), File.ReadAllText(p)))
@@ -161,6 +164,6 @@ public sealed class CSharpCodeGenAndPipelineTests
 
         var asmBytes = Shard.Tests.Integration.ShardTestHarness.CompileCSharpToAssembly(output.EmittedCode!);
         string actual = Shard.Tests.Integration.ShardTestHarness.ExecuteAssemblyMain(asmBytes, "hello\n");
-        Assert.Equal("log:hello:True:16\n", actual);
+        Assert.Equal("log:hello:true:16\n", actual);
     }
 }

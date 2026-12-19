@@ -203,7 +203,7 @@ public sealed class CapabilityPolicyAndOptionTests
         var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
         string output = ShardTestHarness.ExecuteAssemblyMain(asm);
         Assert.Equal(
-            "True\nFalse\nTrue\nFalse\nTrue\nFalse\nTrue\nFalse\nTrue\nFalse\nTrue\nFalse\nTrue\nTrue\nFalse\nTrue\nFalse\n",
+            "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\n",
             output);
     }
 
@@ -313,7 +313,7 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
         var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
         string output = ShardTestHarness.ExecuteAssemblyMain(asm);
-        Assert.Equal("True\n42\n7\n42\nTrue\nFalse\nTrue\nFalse\nTrue\nhello\nfallback\nTrue\n123\nTrue\nTrue\n", output);
+        Assert.Equal("true\n42\n7\n42\ntrue\nfalse\ntrue\nfalse\ntrue\nhello\nfallback\ntrue\n123\ntrue\ntrue\n", output);
     }
 
     [Fact]
@@ -438,7 +438,7 @@ public sealed class CapabilityPolicyAndOptionTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(goodSource);
-        Assert.Equal("Alice:18\nBob:26\nTrue\n2\n", output);
+        Assert.Equal("Alice:18\nBob:26\ntrue\n2\n", output);
     }
 
     [Fact]
@@ -549,7 +549,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 dict["apples"]++
                 Console.writeLine("{dict["apples"]}:{dict.getOrNull("missing") == null}:{list.getOrNull(99) == null}")
 
-                val ok = parsePositive(3)!!
+                val ok = parsePositive(3) or panic("unexpected error")
                 Console.writeLine("{ok}")
 
                 Console.writeLine("{unwrapGeneric<int>(true, 99)}")
@@ -558,7 +558,7 @@ public sealed class CapabilityPolicyAndOptionTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("8:9:19:1\nBolt:7\n11:True:True\n30\n99\nTrue:True\n", output);
+        Assert.Equal("8:9:19:1\nBolt:7\n11:true:true\n30\n99\ntrue:true\n", output);
 
         const string nullPanicSource = """
             fun main() -> void {
@@ -574,7 +574,7 @@ public sealed class CapabilityPolicyAndOptionTests
             error BoomErr { Failed }
             fun fail() -> int or BoomErr = BoomErr.Failed
             fun main() -> void {
-                val x = fail()!!
+                val x = fail() or panic("unexpected error")
             }
             """;
         var errEx = ShardTestHarness.CompileAndRunMainExpectingException(errPanicSource);
@@ -596,6 +596,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 val a = notNullable!
                 val b = notNullable!!
                 val c = getErr()!
+                val d = getErr()!!
             }
             """;
 
@@ -604,8 +605,8 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Contains(errors, d => d.Message.Contains("read-only"));
         Assert.Contains(errors, d => d.Message.Contains("'++'"));
         Assert.Contains(errors, d => d.Message.Contains("requires a nullable"));
-        Assert.Contains(errors, d => d.Message.Contains("requires an error union"));
         Assert.Contains(errors, d => d.Message.Contains("postfix '!'"));
+        Assert.Contains(errors, d => d.Message.Contains("or panic"));
     }
 
     [Fact]
@@ -645,7 +646,7 @@ public sealed class CapabilityPolicyAndOptionTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("True:True:True\nTrue:True\nTrue:True:False\n40:1\n2:False\nTrue:True:True\n", output);
+        Assert.Equal("true:true:true\ntrue:true\ntrue:true:false\n40:1\n2:false\ntrue:true:true\n", output);
     }
 
     [Fact]
@@ -696,7 +697,7 @@ public sealed class CapabilityPolicyAndOptionTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("neg:zero:pos\n5:-1\nhi:bye\n42:True\n9:True\n12\n", output);
+        Assert.Equal("neg:zero:pos\n5:-1\nhi:bye\n42:true\n9:true\n12\n", output);
 
         const string badSource = """
             fun bad(int? condOpt, bool flag) -> void {

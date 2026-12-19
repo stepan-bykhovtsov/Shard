@@ -1,0 +1,5 @@
+import sub/broken
+
+fun main() -> void {
+    runBroken()
+}

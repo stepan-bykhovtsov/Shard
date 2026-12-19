@@ -68,7 +68,7 @@ class ShardLexerBehaviorTest {
     @Test
     fun `all shard keywords and identifiers are distinguished`() {
         val input = "as interface library data fun uses with use revoke select by val var mut " +
-            "for while in if else return break continue is not null true false error or custom_id1 _priv fun2 panic error2"
+            "for while in if else return break continue is not null true false this error or custom_id1 _priv fun2 panic error2"
 
         val expected = listOf(
             ShardTokenTypes.KW_AS,
@@ -98,6 +98,7 @@ class ShardLexerBehaviorTest {
             ShardTokenTypes.KW_NULL,
             ShardTokenTypes.KW_TRUE,
             ShardTokenTypes.KW_FALSE,
+            ShardTokenTypes.KW_THIS,
             ShardTokenTypes.KW_ERROR,
             ShardTokenTypes.KW_OR,
             ShardTokenTypes.IDENTIFIER,
@@ -112,9 +113,11 @@ class ShardLexerBehaviorTest {
 
     @Test
     fun `char literals are tokenized and malformed char literals become bad characters`() {
-        val valid = nonWhitespaceTypes("'a' '\\n' '\\''")
+        val valid = nonWhitespaceTypes("'a' '\\n' '\\'' '\\b' '\\f'")
         assertEquals(
             listOf(
+                ShardTokenTypes.CHAR_LITERAL,
+                ShardTokenTypes.CHAR_LITERAL,
                 ShardTokenTypes.CHAR_LITERAL,
                 ShardTokenTypes.CHAR_LITERAL,
                 ShardTokenTypes.CHAR_LITERAL,
@@ -122,9 +125,10 @@ class ShardLexerBehaviorTest {
             valid,
         )
 
-        val invalid = nonWhitespaceTypes("'' 'ab' 'x")
+        val invalid = nonWhitespaceTypes("'' 'ab' '\\q' 'x")
         assertEquals(
             listOf(
+                TokenType.BAD_CHARACTER,
                 TokenType.BAD_CHARACTER,
                 TokenType.BAD_CHARACTER,
                 TokenType.BAD_CHARACTER,
@@ -388,8 +392,24 @@ class ShardLexerBehaviorTest {
     fun `unterminated strings, trailing backslashes, and bad characters never crash`() {
         val unterminated = tokenize("\"abc\\")
         assertEquals(
-            listOf(ShardTokenTypes.STRING_START to "\"", ShardTokenTypes.STRING_TEXT to "abc\\"),
+            listOf(
+                ShardTokenTypes.STRING_START to "\"",
+                ShardTokenTypes.STRING_TEXT to "abc",
+                TokenType.BAD_CHARACTER to "\\",
+            ),
             unterminated.map { it.type to it.text },
+        )
+
+        val badEscape = tokenize("\"a\\qb\\f\\b\"")
+        assertEquals(
+            listOf(
+                ShardTokenTypes.STRING_START to "\"",
+                ShardTokenTypes.STRING_TEXT to "a",
+                TokenType.BAD_CHARACTER to "\\q",
+                ShardTokenTypes.STRING_TEXT to "b\\f\\b",
+                ShardTokenTypes.STRING_END to "\"",
+            ),
+            badEscape.map { it.type to it.text },
         )
 
         val unterminatedInterp = tokenize("\"hi {name")
@@ -473,13 +493,14 @@ class ShardLexerBehaviorTest {
     }
 
     @Test
-    fun `bang and bang bang unwrap operators keep precedence separate from !=`() {
+    fun `bang unwrap operator lexes individually and keeps precedence separate from !=`() {
         assertEquals(
             listOf(
                 ShardTokenTypes.IDENTIFIER,
                 ShardTokenTypes.BANG,
                 ShardTokenTypes.IDENTIFIER,
-                ShardTokenTypes.BANG_BANG,
+                ShardTokenTypes.BANG,
+                ShardTokenTypes.BANG,
                 ShardTokenTypes.IDENTIFIER,
                 ShardTokenTypes.BANG_EQUALS,
                 ShardTokenTypes.KW_NULL,

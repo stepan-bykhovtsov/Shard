@@ -72,7 +72,7 @@ public sealed class NamespaceAndImportTests
         };
 
         string output = ShardTestHarness.CompileAndRunProject(files);
-        Assert.Equal("0:2:True:1:20\n", output);
+        Assert.Equal("0:2:true:1:20\n", output);
     }
 
     [Fact]

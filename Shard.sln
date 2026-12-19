@@ -6,6 +6,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shard.Compiler", "Shard.Com
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shard.Tests", "Shard.Tests\Shard.Tests.csproj", "{BD0B02E9-404E-48D0-9542-67EE37C4396D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shard.SysTests", "Shard.SysTests\Shard.SysTests.csproj", "{0E41F703-42A0-4B08-A440-528E1AD489A6}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -52,6 +54,18 @@ Global
 		{BD0B02E9-404E-48D0-9542-67EE37C4396D}.Release|x64.Build.0 = Release|Any CPU
 		{BD0B02E9-404E-48D0-9542-67EE37C4396D}.Release|x86.ActiveCfg = Release|Any CPU
 		{BD0B02E9-404E-48D0-9542-67EE37C4396D}.Release|x86.Build.0 = Release|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Debug|x64.Build.0 = Debug|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Debug|x86.Build.0 = Debug|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Release|x64.ActiveCfg = Release|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Release|x64.Build.0 = Release|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Release|x86.ActiveCfg = Release|Any CPU
+		{0E41F703-42A0-4B08-A440-528E1AD489A6}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

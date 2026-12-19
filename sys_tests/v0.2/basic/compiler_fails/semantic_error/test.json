@@ -1,0 +1,12 @@
+{
+  "expect": "compile_fail",
+  "errors": [
+    {
+      "code": "E_COMPILE",
+      "file": "main.shard",
+      "line": 2,
+      "messageContains": "unknownFunction"
+    }
+  ],
+  "description": "Standardized semantic error matched via structured test.json expectation"
+}

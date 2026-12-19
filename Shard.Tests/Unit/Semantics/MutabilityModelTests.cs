@@ -1,6 +1,7 @@
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Tests.Unit.Semantics;
 

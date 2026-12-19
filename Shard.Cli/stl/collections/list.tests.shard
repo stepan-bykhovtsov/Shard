@@ -1,0 +1,501 @@
+﻿import stl/testing/expectations
+
+use Expect
+
+test "List::empty" {
+    test "returns empty list with size 0" {
+        val list = List::empty<int>()
+
+        expect(list).toBeEmpty()
+        expect(list).toHaveSize(0)
+        expect(list.isEmpty()).toBeTrue()
+    }
+
+    test "returns independent instances" {
+        mut val a = List::empty<int>()
+        val b = List::empty<int>()
+
+        a.add(1)
+
+        expect(a).toHaveSize(1)
+        expect(b).toBeEmpty()
+        expect(a).toNotRef(b)
+    }
+}
+
+test "List literals" {
+    use List::orderedEq<int>()
+
+    test "empty literal infers element type from context" {
+        val List<int> list = []
+
+        expect(list).toBeEmpty()
+        expect(list).toHaveSize(0)
+    }
+
+    test "single and multiple element literals preserve order" {
+        val single = [42]
+        val many = [1, 2, 3]
+
+        expect(single).toHaveSize(1)
+        expect(single.get(0)).toBe(42)
+        expect(many).toBe([1, 2, 3])
+        expect(many).toEqual([1, 2, 3])
+    }
+
+    test "literal larger than initial capacity 4 extends cleanly" {
+        val list = [1, 2, 3, 4, 5, 6]
+
+        expect(list).toHaveSize(6)
+        expect(list.get(0)).toBe(1)
+        expect(list.get(5)).toBe(6)
+    }
+}
+
+test "List::size and isEmpty" {
+    test "tracks size through mutations" {
+        mut val list = List::empty<int>()
+        expect(list.isEmpty()).toBeTrue()
+        expect(list).toBeEmpty()
+
+        list.add(10)
+        expect(list.isEmpty()).toBeFalse()
+        expect(list).toNotBeEmpty()
+        expect(list).toHaveSize(1)
+
+        list.insertBefore(0, 5)
+        expect(list).toHaveSize(2)
+
+        list.removeAt(1)
+        expect(list).toHaveSize(1)
+
+        list.clear()
+        expect(list).toBeEmpty()
+        expect(list.isEmpty()).toBeTrue()
+    }
+}
+
+test "List::get and indexing" {
+    test "reads valid positions with get and subscript" {
+        val list = [10, 20, 30]
+
+        expect(list.get(0)).toBe(10)
+        expect(list.get(1)).toBe(20)
+        expect(list.get(2)).toBe(30)
+        expect(list[0]).toBe(10)
+        expect(list[2]).toBe(30)
+        expect({ val _ = list.get(1) }).toNotPanic()
+    }
+
+    test "panics on out-of-bounds indices and empty list" {
+        val list = [10, 20, 30]
+        val empty = List::empty<int>()
+
+        expect({ list.get(-1) }).toPanicWith("Index out of bounds!")
+        expect({ list.get(3) }).toPanicWith("Index out of bounds!")
+        expect({ list.get(10) }).toPanicWith("Index out of bounds!")
+        expect({ empty.get(0) }).toPanicWith("Index out of bounds!")
+    }
+}
+
+test "List::getOrNull, first, and last" {
+    test "returns null on empty list and out-of-bounds indices" {
+        val empty = List::empty<int>()
+
+        expect(empty.first()).toBeNull()
+        expect(empty.last()).toBeNull()
+        expect(empty.getOrNull(0)).toBeNull()
+        expect(empty.getOrNull(-1)).toBeNull()
+    }
+
+    test "single element list returns same value for first and last" {
+        val list = [99]
+
+        expect(list.first()).toNotBeNull()
+        expect(list.first()).toBeSome(99)
+        expect(list.last()).toBeSome(99)
+        expect(list.getOrNull(0)).toBeSome(99)
+        expect(list.getOrNull(-1)).toBeNull()
+        expect(list.getOrNull(1)).toBeNull()
+    }
+
+    test "updates first and last after mutations" {
+        mut val list = [1, 2, 3]
+        expect(list.first()).toBeSome(1)
+        expect(list.last()).toBeSome(3)
+
+        list.insertBefore(0, 0)
+        list.add(4)
+        expect(list.first()).toBeSome(0)
+        expect(list.last()).toBeSome(4)
+
+        list.removeAt(0)
+        list.removeAt(list.size() - 1)
+        expect(list.first()).toBeSome(1)
+        expect(list.last()).toBeSome(3)
+
+        list.clear()
+        expect(list.first()).toBeNull()
+        expect(list.last()).toBeNull()
+    }
+}
+
+test "List::iterator and for-in" {
+    test "empty iterator has no next and panics on next" {
+        val empty = List::empty<int>()
+        mut val it = empty.iterator()
+
+        expect(it.hasNext()).toBeFalse()
+        expect({ it.next() }).toPanicWith("Iterator out of bounds!")
+    }
+
+    test "iterates elements in order and panics past end" {
+        val list = [10, 20, 30]
+        mut val it = list.iterator()
+
+        expect(it.hasNext()).toBeTrue()
+        expect(it.hasNext()).toBeTrue()
+        expect(it.next()).toBe(10)
+        expect(it.next()).toBe(20)
+        expect(it.next()).toBe(30)
+        expect(it.hasNext()).toBeFalse()
+        expect({ it.next() }).toPanicWith("Iterator out of bounds!")
+    }
+
+    test "for-in visits elements in order" {
+        val list = [1, 2, 3, 4]
+        mut val collected = List::empty<int>()
+
+        for (item in list) {
+            collected.add(item)
+        }
+
+        expect(collected).toEqual([1, 2, 3, 4])
+    }
+}
+
+test "List::contains" {
+    test "checks empty, head, middle, tail, duplicate, and absent elements" {
+        val empty = List::empty<int>()
+        val list = [10, 20, 30, 20]
+
+        expect(empty.contains(10)).toBeFalse()
+        expect(empty).toNotContain(10)
+
+        expect(list.contains(10)).toBeTrue()
+        expect(list.contains(20)).toBeTrue()
+        expect(list.contains(30)).toBeTrue()
+        expect(list.contains(99)).toBeFalse()
+
+        expect(list).toContain(10)
+        expect(list).toNotContain(99)
+        expect(list).toContainAll([10, 30])
+        expect(list).toContainExactlyUnordered([20, 30, 10, 20])
+    }
+
+    test "respects overridden Eq<T> capability" {
+        val list = [10, 20, 30]
+
+        use Eq<int> {
+            fun eq(int a, int b) -> bool = (a % 10) == (b % 10)
+        }
+
+        expect(list.contains(50)).toBeTrue()
+        expect(list.contains(51)).toBeFalse()
+    }
+}
+
+test "List::slice" {
+    test "returns partial, full, and single-element slices" {
+        val list = [10, 20, 30, 40, 50]
+
+        expect(list.slice(1, 4)).toEqual([20, 30, 40])
+        expect(list.slice(0, 5)).toEqual([10, 20, 30, 40, 50])
+        expect(list.slice(2, 3)).toEqual([30])
+    }
+
+    test "returns empty list for empty, negative, reversed, or out-of-bounds ranges" {
+        val list = [10, 20, 30]
+        val empty = List::empty<int>()
+
+        expect(list.slice(1, 1)).toBeEmpty()
+        expect(list.slice(2, 1)).toBeEmpty()
+        expect(list.slice(-1, 2)).toBeEmpty()
+        expect(list.slice(0, 4)).toBeEmpty()
+        expect(empty.slice(0, 0)).toBeEmpty()
+    }
+
+    test "slice is independent from original list mutations" {
+        mut val list = [1, 2, 3, 4]
+        val sliced = list.slice(0, 4)
+
+        list.set(0, 99)
+        list.add(5)
+
+        expect(sliced).toNotRef(list)
+        expect(sliced).toEqual([1, 2, 3, 4])
+    }
+}
+
+test "List::add" {
+    use List::orderedEq<int>()
+
+    test "increases size" {
+        mut val list = [1, 2, 3, 4]
+
+        list.add(2)
+
+        expect(list.size()).toBe(5)
+    }
+
+    test "adds element to the end" {
+        mut val list = [1, 2, 3, 4]
+
+        list.add(5)
+
+        expect(list).toBe([1, 2, 3, 4, 5])
+        expect(list).toEqual([1, 2, 3, 4, 5])
+    }
+
+    test "grows across capacity boundaries 4 -> 5 -> 8 -> 9" {
+        mut val list = List::empty<int>()
+
+        for (var int i = 0; i < 10; i++) {
+            list.add(i)
+        }
+
+        expect(list).toHaveSize(10)
+        expect(list).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    }
+
+    test "always increases size on test cases" {
+        fun on(mut List<int> list) {
+            val oldSize = list.size()
+
+            list.add(0)
+            val newSize = list.size()
+            val delta = newSize - oldSize
+
+            expect(delta).toBe(1)
+        }
+
+        test on([])
+        test on([0])
+        test on([1])
+        test on([1, 2, 3])
+    }
+}
+
+test "List::set" {
+    test "replaces head, middle, and tail without changing size" {
+        mut val list = [1, 2, 3]
+
+        list.set(0, 10)
+        list[1] = 20
+        list.set(2, 30)
+
+        expect(list).toHaveSize(3)
+        expect(list).toEqual([10, 20, 30])
+    }
+
+    test "panics on out-of-bounds indices and empty list" {
+        mut val list = [1, 2, 3]
+        mut val empty = List::empty<int>()
+
+        expect({ list.set(-1, 0) }).toPanicWith("Index out of bounds!")
+        expect({ list.set(3, 0) }).toPanicWith("Index out of bounds!")
+        expect({ empty.set(0, 0) }).toPanicWith("Index out of bounds!")
+    }
+}
+
+test "List::removeAt" {
+    test "removes head, middle, tail, and single element" {
+        mut val list = [10, 20, 30, 40]
+
+        list.removeAt(1)
+        expect(list).toEqual([10, 30, 40])
+
+        list.removeAt(0)
+        expect(list).toEqual([30, 40])
+
+        list.removeAt(1)
+        expect(list).toEqual([30])
+
+        list.removeAt(0)
+        expect(list).toBeEmpty()
+    }
+
+    test "panics on out-of-bounds indices and empty list" {
+        mut val list = [1, 2]
+        mut val empty = List::empty<int>()
+
+        expect({ list.removeAt(-1) }).toPanicWith("Index out of bounds!")
+        expect({ list.removeAt(2) }).toPanicWith("Index out of bounds!")
+        expect({ empty.removeAt(0) }).toPanicWith("Index out of bounds!")
+    }
+}
+
+test "List::clear" {
+    test "is idempotent on empty list and reusable after clearing" {
+        mut val list = List::empty<int>()
+        list.clear()
+        expect(list).toBeEmpty()
+
+        list.add(1)
+        list.add(2)
+        list.add(3)
+        list.clear()
+        expect(list).toBeEmpty()
+        expect(list.first()).toBeNull()
+
+        list.add(42)
+        expect(list).toEqual([42])
+    }
+}
+
+test "List::insertBefore" {
+    test "inserts at 0 on empty, head, middle, and tail" {
+        mut val list = List::empty<int>()
+
+        list.insertBefore(0, 20)
+        expect(list).toEqual([20])
+
+        list.insertBefore(0, 10)
+        expect(list).toEqual([10, 20])
+
+        list.insertBefore(2, 40)
+        expect(list).toEqual([10, 20, 40])
+
+        list.insertBefore(2, 30)
+        expect(list).toEqual([10, 20, 30, 40])
+    }
+
+    test "extends capacity when inserting into full backing array" {
+        mut val list = [1, 2, 3, 4]
+
+        list.insertBefore(2, 99)
+        list.insertBefore(0, 0)
+        list.insertBefore(list.size(), 5)
+        list.insertBefore(4, 50)
+        list.insertBefore(8, 6)
+
+        expect(list).toHaveSize(9)
+        expect(list).toEqual([0, 1, 2, 99, 50, 3, 4, 5, 6])
+    }
+
+    test "panics on negative index or index past size" {
+        mut val list = [1, 2]
+
+        expect({ list.insertBefore(-1, 0) }).toPanicWith("Index out of bounds!")
+        expect({ list.insertBefore(3, 0) }).toPanicWith("Index out of bounds!")
+    }
+}
+
+test "List::orderedEq" {
+    use List::orderedEq<int>()
+
+    test "compares element order and size" {
+        val List<int> emptyA = []
+        val List<int> emptyB = []
+
+        expect(emptyA).toBe(emptyB)
+        expect(emptyA).toNotBe([1])
+        expect([1, 2, 3]).toBe([1, 2, 3])
+        expect([1, 2, 3]).toNotBe([1, 3, 2])
+        expect([1, 2]).toNotBe([1, 2, 3])
+
+        expect([1, 2, 3]).toNotEqual([1, 3, 2])
+        expect([1, 2]).toNotEqual([1, 2, 3])
+    }
+
+    test "respects custom Eq<T>" {
+        use Eq<int> {
+            fun eq(int a, int b) -> bool = (a % 2) == (b % 2)
+        }
+
+        val eq = List::orderedEq<int>()
+        expect(eq.eq([2, 3, 4], [8, 9, 10])).toBeTrue()
+        expect(eq.eq([2, 3], [3, 2])).toBeFalse()
+    }
+}
+
+test "List nullable elements" {
+    test "List<int?> stores and reads null without panicking" {
+        expect({
+            mut val list = List::empty<int?>()
+            list.add(null)
+            list.add(1)
+            list.add(null)
+
+            expect(list).toHaveSize(3)
+            expect(list.get(0)).toBeNull()
+            expect(list.get(1)).toBeSome(1)
+            expect(list.get(2)).toBeNull()
+            expect(list.contains(null)).toBeTrue()
+            expect(list.contains(1)).toBeTrue()
+            expect(list.contains(2)).toBeFalse()
+
+            var nullCount = 0
+            for (item in list) {
+                if (item == null) nullCount++
+            }
+            expect(nullCount).toBe(2)
+
+            list.set(1, null)
+            expect(list.get(1)).toBeNull()
+
+            list.removeAt(0)
+            expect(list).toHaveSize(2)
+        }).toNotPanic()
+    }
+
+    test "List<string?> stores and reads null without panicking" {
+        mut val list = List::empty<string?>()
+        list.add("a")
+        list.add(null)
+        list.add("b")
+
+        expect(list.get(0)).toBeSome("a")
+        expect(list.get(1)).toBeNull()
+        expect(list.get(2)).toBeSome("b")
+        expect(list.contains(null)).toBeTrue()
+        expect(list.contains("a")).toBeTrue()
+        expect(list.contains("z")).toBeFalse()
+    }
+
+    test "generic List<T?> stores and reads null without panicking" {
+        fun checkNullable<T>(T firstVal, T secondVal) with Eq<T>, Display<T> {
+            mut val list = List::empty<T?>()
+            list.add(null)
+            list.add(firstVal)
+            list.add(null)
+            list.add(secondVal)
+
+            expect(list).toHaveSize(4)
+            expect(list.get(0)).toBeNull()
+            expect(list.get(1)).toBeSome(firstVal)
+            expect(list.contains(null)).toBeTrue()
+            expect(list.contains(secondVal)).toBeTrue()
+
+            list.removeAt(0)
+            expect(list).toHaveSize(3)
+        }
+
+        checkNullable<int>(10, 20)
+        checkNullable<string>("x", "y")
+    }
+}
+
+test "List ambient Display" {
+    test "formats int, quoted string, and nested lists" {
+        val List<int> emptyInts = []
+        val ints = [1, 2, 3]
+        val strs = ["a", "b"]
+        val List<List<int>> nested = [[1, 2], [], [3]]
+
+        expect(Display<List<int>>.display(emptyInts)).toBe("[]")
+        expect(Display<List<int>>.display(ints)).toBe("[1, 2, 3]")
+        expect(Display<List<string>>.display(strs)).toBe("[\"a\", \"b\"]")
+        expect(Display<List<List<int>>>.display(nested)).toBe("[[1, 2], [], [3]]")
+    }
+}

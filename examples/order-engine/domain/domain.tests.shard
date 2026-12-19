@@ -1,0 +1,54 @@
+import stl/collections
+import stl/testing/expectations
+
+use Expect
+
+test "DiscountRule" {
+    test "DiscountRule: Standard keeps full subtotal" {
+        select Standard:DiscountRule
+        expect(DiscountRule::ruleName()).toBe("standard")
+        expect(DiscountRule::apply(1000)).toBe(1000)
+    }
+
+    test "DiscountRule: Vip applies 10 percent discount and delegates ruleName" {
+        select Vip:DiscountRule
+        expect(DiscountRule::ruleName()).toBe("standard")
+        expect(DiscountRule::apply(1000)).toBe(900)
+    }
+}
+
+test "MoneyFmt" {
+    test "MoneyFmt.format: pads single digit cents" {
+        val price = Money::{ cents = 1205 }
+        expect(MoneyFmt::format(price)).toBe("12.05 USD")
+    }
+}
+
+test "OrderPolicies" {
+    test "OrderPolicies.sortList: sorts OrderReceipt using Ord policy" {
+        use receiptOrdByTotal()
+        mut val List<OrderReceipt> receipts = [
+            OrderReceipt::{ orderId = "ORD-2", createdAt = 10, totalCents = 2500, transactionId = "tx-2" },
+            OrderReceipt::{ orderId = "ORD-1", createdAt = 11, totalCents = 900, transactionId = "tx-1" }
+        ]
+
+        sortList<OrderReceipt>(receipts)
+
+        expect(receipts[0].orderId).toBe("ORD-1")
+        expect(receipts[1].orderId).toBe("ORD-2")
+    }
+
+    test "OrderPolicies.moneyToleranceEq: allows configurable tolerance in block" {
+        val a = Money::{ cents = 1000 }
+        val b = Money::{ cents = 1002 }
+
+        expect(a == b).toBeFalse()
+
+        {
+            use moneyToleranceEq(5)
+            expect(a == b).toBeTrue()
+        }
+
+        expect(a == b).toBeFalse()
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "shard-quality-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local code quality tooling (DRY / duplication detection via jscpd) for the Shard repository.",
+  "scripts": {
+    "dry": "jscpd",
+    "dry:strict": "jscpd --threshold 0"
+  },
+  "devDependencies": {
+    "jscpd": "^5.4.4"
+  }
+}

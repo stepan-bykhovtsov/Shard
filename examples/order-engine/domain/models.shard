@@ -1,0 +1,25 @@
+import stl/collections
+
+data Money {
+    int cents
+    string currency = "USD"
+}
+
+data LineItem {
+    string sku
+    int quantity
+    Money unitPrice
+}
+
+data OrderDraft {
+    string orderId
+    bool isVip
+    List<LineItem> items
+}
+
+data OrderReceipt {
+    string orderId
+    int createdAt
+    int totalCents
+    string transactionId
+}

@@ -1,0 +1,5 @@
+﻿library Json {
+    fun deserialize<T>(string json) -> T {
+
+    }
+}

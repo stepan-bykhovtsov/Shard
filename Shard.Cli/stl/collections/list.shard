@@ -18,7 +18,7 @@ Array<T>:List<T> {
     
     fun get(int index) -> T {
         if (index < 0 || index >= _size) {
-            panic("Index was out of bounds!")
+            panic("Index out of bounds!")
         }
         return _data.get(index) ?: panic("Unreachable state")
     }
@@ -128,14 +128,6 @@ Array<T>:List<T> {
 library List {
     fun empty<T>() -> mut List<T> = Array<T>:List<T>()
 
-    fun of<T>(RawArray<T> items) -> mut List<T> {
-        mut val result = List::empty<T>()
-        for (item in items) {
-            result.add(item)
-        }
-        return result
-    }
-    
     fun orderedEq<T>() with Eq<T> -> Eq<List<T>> = Eq<List<T>> {
         fun eq(List<T> a, List<T> b) -> bool {
             if (a.size() != b.size()) return false
@@ -145,20 +137,6 @@ library List {
                     return false
             
             return true
-        }
-    }
-    
-    fun display<T>() with Display<T> -> Display<List<T>> = Display<List<T>> {
-        fun display(List<T> a) -> string {
-            var string s = "[";
-            for (var i = 0; i < a.size(); i++) {
-                if (i > 0) {
-                    s += ", "
-                }
-                s += Display<T>.display(a[i])
-            }
-            s += "]"
-            return s
         }
     }
 }

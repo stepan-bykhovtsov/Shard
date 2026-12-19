@@ -1,0 +1,35 @@
+import stl/collections
+import stl/system
+import domain
+import services
+
+fun computeFinalTotal(bool isVip, int subtotalCents) -> int {
+    if (isVip) {
+        select Vip:DiscountRule
+        return DiscountRule::apply(subtotalCents)
+    }
+    select Standard:DiscountRule
+    return DiscountRule::apply(subtotalCents)
+}
+
+fun submitOrder(string rawOrder) with mut Inventory, mut PaymentGateway, mut AuditLog, Clock -> OrderReceipt or OrderError {
+    val draft = parseOrder(rawOrder) or OrderError.InvalidInput(error)
+
+    var int subtotal = 0
+    for (item in draft.items) {
+        Inventory.reserve(item.sku, item.quantity) or OrderError.OutOfStock(error)
+        subtotal += item.quantity * item.unitPrice.cents
+    }
+
+    val total = computeFinalTotal(draft.isVip, subtotal)
+    val tx = PaymentGateway.charge(draft.orderId, total) or OrderError.PaymentFailed(error)
+    val ts = Clock.now()
+
+    AuditLog.record("order-ok:{draft.orderId}:{total}")
+    return OrderReceipt::{
+        orderId = draft.orderId,
+        createdAt = ts,
+        totalCents = total,
+        transactionId = tx
+    }
+}

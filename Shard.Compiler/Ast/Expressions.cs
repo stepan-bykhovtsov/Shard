@@ -5,6 +5,7 @@ public abstract record Expr : AstNode;
 public sealed record IdentifierExpr(string Name) : Expr;
 public sealed record QualifiedRefExpr(string Namespace, string Name) : Expr;
 public sealed record ErrorVarExpr() : Expr;
+public sealed record ThisExpr() : Expr;
 public sealed record IntLiteralExpr(int Value) : Expr;
 public sealed record DoubleLiteralExpr(double Value) : Expr;
 public sealed record CharLiteralExpr(char Value) : Expr;
@@ -22,7 +23,7 @@ public sealed record GenericRefExpr(string Name, List<TypeArg> TypeArgs, string?
 public sealed record ImplRefExpr(string ImplName, TypeRef InterfaceType, List<TypeArg>? TypeArgs = null, string? Namespace = null) : Expr;
 public sealed record AnonImplExpr(TypeRef InterfaceType, List<MemberDecl> Members) : Expr;
 
-public sealed record MemberAccessExpr(Expr Target, string MemberName) : Expr;
+public sealed record MemberAccessExpr(Expr Target, string MemberName, List<TypeArg>? TypeArgs = null) : Expr;
 public sealed record StaticAccessExpr(Expr Target, string MemberName, List<TypeArg>? TypeArgs = null) : Expr;
 public sealed record TypedObjectInitExpr(Expr TypeTarget, List<(string Field, Expr Value)> Fields) : Expr;
 public sealed record IndexExpr(Expr Target, Expr Index) : Expr;

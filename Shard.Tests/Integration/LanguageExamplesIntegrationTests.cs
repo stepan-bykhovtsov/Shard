@@ -1,3 +1,5 @@
+using Shard.Compiler.Semantics;
+
 namespace Shard.Tests.Integration;
 
 [Collection("ConsoleCapture")]
@@ -152,7 +154,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("checked:True\nenabled\n", output);
+        Assert.Equal("checked:true\nenabled\n", output);
     }
 
     [Fact]
@@ -298,7 +300,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("True,False\n", output);
+        Assert.Equal("true,false\n", output);
     }
 
     [Fact]
@@ -365,7 +367,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("ok=True\n", output);
+        Assert.Equal("ok=true\n", output);
     }
 
     [Fact]
@@ -401,7 +403,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source, standardInput: "hello-stdin\n");
-        Assert.Equal("read=hello-stdin,nowPositive=True\n", output);
+        Assert.Equal("read=hello-stdin,nowPositive=true\n", output);
     }
 
     [Fact]
@@ -606,7 +608,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("no-a|no-box|T:15:True|T:5|12\n", output);
+        Assert.Equal("no-a|no-box|T:15:true|T:5|12\n", output);
     }
 
     [Fact]
@@ -713,7 +715,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("early:/tmp/x\nearly2:not-missing\n25|6|101|True|none|item-3|0|0|was-null|hi\n", output);
+        Assert.Equal("early:/tmp/x\nearly2:not-missing\n25|6|101|true|none|item-3|0|0|was-null|hi\n", output);
     }
 
     [Fact]
@@ -884,28 +886,28 @@ public sealed class LanguageExamplesIntegrationTests
 
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal(
-            "True,False,0\n" +
+            "true,false,0\n" +
             "HHH,H,ab\n" +
             "42,3.5,true,-1\n" +
             "a-b-c,abc\n" +
             "hello, shard!,HELLO, SHARD!,15,15\n" +
-            "True,True,True\n" +
-            "7,3,3,Shard,Shard!,True\n" +
+            "true,true,true\n" +
+            "7,3,3,Shard,Shard!,true\n" +
             "HH7,7HH,foo baz,abef,abcd\n" +
             "x|y|z,p:q\n" +
-            "True,True,True,True\n",
+            "true,true,true,true\n",
             output);
     }
 
     [Fact]
-    public void UserStringSnippet_WithRawArray_CompileAndRun()
+    public void UserStringSnippet_WithList_CompileAndRun()
     {
         const string source = """
             fun main(System sys) {
                 use sys.console
                 val n = String::parseInt("42") ?: 0
                 val text = String::fromInt(n)
-                mut val parts = RawArray::filled(2, "a")
+                mut val parts = ["a", "a"]
                 parts.set(1, "b")
                 val joined = String::join(", ", parts)
                 Console.writeLine(text)
@@ -1021,7 +1023,7 @@ public sealed class LanguageExamplesIntegrationTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("3:10:True:30\n3:init:ok:ok\n", output);
+        Assert.Equal("3:10:true:30\n3:init:ok:ok\n", output);
     }
 
     [Fact]
@@ -1179,11 +1181,11 @@ public sealed class LanguageExamplesIntegrationTests
                 val fromWith = callDi()
                 val fromLib = Greeter::hello("shard")
 
-                mut val emptyFromExpected = List::of<int>([])
-                mut val nums = List::of([10, 20, 30])
+                mut List<int> emptyFromExpected = []
+                mut val nums = [10, 20, 30]
                 nums.add(40)
-                val emptyCount = acceptList(List::of([]))
-                val filledCount = acceptList(List::of([1, 2]))
+                val emptyCount = acceptList([])
+                val filledCount = acceptList([1, 2])
 
                 RawArray<string> roArr = ["a", "b"]
                 RawArray<int> emptyArr = []
@@ -1206,7 +1208,7 @@ public sealed class LanguageExamplesIntegrationTests
             }
             """);
         var errors = bad.Diagnostics.Where(d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error).Select(d => d.Message).ToList();
-        Assert.Contains(errors, m => m.Contains("empty array literal"));
+        Assert.Contains(errors, m => m.Contains("empty list literal"));
         Assert.Contains(errors, m => m.Contains("Incompatible element types"));
         Assert.Contains(errors, m => m.Contains("Unknown library 'OnlyIface'"));
     }
@@ -1257,6 +1259,7 @@ public sealed class LanguageExamplesIntegrationTests
                     use Compiler {
                         fun getMyArgumentName(int argumentNo) -> string = "custom-name"
                         fun getMyArgumentExpression(int argumentNo) -> string = "custom-expr"
+                        fun getTypeName<T>() -> string = "custom-type"
                     }
                     overridden = callWithCompiler(123)
                     ambientKept = inner(456)
@@ -1331,7 +1334,9 @@ public sealed class LanguageExamplesIntegrationTests
 
                 fun main(System sys) -> void {
                     use sys.console
-                    mut val xs = of([10, 20])
+                    mut val xs = empty<int>()
+                    xs.add(10)
+                    xs.add(20)
                     val ys = List::empty<int>()
                     val s = fromInt(mul(3, 4) + add(1, 2))
                     Console.writeLine("{xs.size()}:{ys.size()}:{s}:{helperCalc()}")
@@ -1453,8 +1458,8 @@ public sealed class LanguageExamplesIntegrationTests
                 fun main(System sys) -> void {
                     use sys.console
 
-                    mut val mList = List::of([1, 2])
-                    val List<int> roList = List::of([3, 4, 5])
+                    mut val mList = [1, 2]
+                    val List<int> roList = [3, 4, 5]
                     val a = OnlyA:TagA()
                     val b = OnlyB:TagB()
 
@@ -1533,7 +1538,7 @@ public sealed class LanguageExamplesIntegrationTests
             fun main(System sys) -> void {
                 use sys.console
                 val Diamond<string> d = Box<string>:Diamond<string>("diamond")
-                val xs = List::of([10, 20, 30])
+                val xs = [10, 20, 30]
                 Console.writeLine("{extract(d)}|{forward(xs)}")
             }
             """);
@@ -1588,5 +1593,307 @@ public sealed class LanguageExamplesIntegrationTests
         Assert.Contains(warnings, m => m.Contains("shadowed") && m.Contains("shadowed(int)"));
         Assert.Contains(warnings, m => m.Contains("shadowed") && m.Contains("m(int)"));
         Assert.DoesNotContain(warnings, m => m.Contains("f(List<int>)"));
+    }
+
+    [Fact]
+    public void StringListMethods_InMultiFileProject_And_AnonImplReturnInsideTest_Work()
+    {
+        string projectOutput = ShardTestHarness.CompileAndRunProject(
+        [
+            new("main.shard", """
+                import stl/system
+                import stl/collections
+                import stl/string
+
+                fun main(System sys) {
+                    use sys.console
+                    val parts = "a|b|c".splitChar('|')
+                    val chars = "xy".toChars()
+                    val rebuilt = String::fromChars(chars)
+                    val joined = String::join(", ", parts)
+                    Console.writeLine("{parts.size()}:{rebuilt}:{joined}")
+                }
+                """)
+        ]);
+        Assert.Equal("3:xy:a, b, c\n", projectOutput);
+
+        const string testSource = """
+            interface Worker {
+                mut fun run(int x) -> string
+            }
+
+            fun invokeWorker(int x) with mut Worker -> string = Worker.run(x)
+
+            test "AnonImpl inside test" {
+                test "allows return statement inside method body" {
+                    use Worker {
+                        inner var int calls = 0
+                        mut fun run(int x) -> string {
+                            calls++
+                            return "call-{calls}-{x}"
+                        }
+                    }
+
+                    val res = invokeWorker(42)
+                    if (res != "call-1-42") panic("unexpected: {res}")
+                }
+            }
+            """;
+
+        var (exitCode, testOutput) = ShardTestHarness.CompileAndRunTests(testSource);
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 passed, 0 failed", testOutput);
+    }
+
+    [Fact]
+    public void String_Get_And_Indexing_CompileAndRun_And_ValidateSemantics()
+    {
+        const string source = """
+            fun firstAndLast(string s) -> string = "{s[0]}{s.get(s.length() - 1)}"
+
+            fun main(System sys) -> void {
+                use sys.console
+                val s = "hello"
+                val a = s[1]
+                val b = s.get(4)
+                val c = "world"[0]
+                val d = firstAndLast(s)
+                Console.writeLine("{a}|{b}|{c}|{d}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("e|o|w|ho\n", output);
+
+        var badAssign = ShardTestHarness.CompileSingle("""
+            fun f(string s) -> void {
+                s[0] = 'x'
+            }
+            """);
+        Assert.Contains(badAssign.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var badInc = ShardTestHarness.CompileSingle("""
+            fun f(string s) -> void {
+                s[0]++
+            }
+            """);
+        Assert.Contains(badInc.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var badKey = ShardTestHarness.CompileSingle("""
+            fun f(string s) -> char = s["0"]
+            """);
+        Assert.Contains(badKey.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var badNullable = ShardTestHarness.CompileSingle("""
+            fun f(string? s) -> char = s[0]
+            """);
+        Assert.Contains(badNullable.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void This_Keyword_In_Named_Generic_And_Anonymous_Impls_Works_And_EnforcesMutability()
+    {
+        const string source = """
+            interface Counter {
+                fun get() -> int
+                mut fun add(int count) -> Counter
+                fun selfRef() -> Counter
+            }
+
+            Simple:Counter(int initial) {
+                var int count = initial
+
+                fun get() -> int = this.count
+
+                mut fun add(int count) -> Counter {
+                    this.count = this.count + count
+                    return this
+                }
+
+                fun selfRef() -> Counter = this
+            }
+
+            interface Named {
+                fun value() -> string
+            }
+
+            Collision:Named(string label) {
+                val string value = label
+                fun value() -> string = this.value
+            }
+
+            interface Box<T> {
+                fun item() -> T
+                fun me() -> Box<T>
+            }
+
+            Cell<T>:Box<T>(T initial) {
+                val T current = initial
+                fun item() -> T = this.current
+                fun me() -> Box<T> = this
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                mut val c = Simple:Counter(10)
+                val same = c.selfRef() === c
+                val after = c.add(5).get()
+                val col = Collision:Named("ok").value()
+                val box = Cell<int>:Box<int>(7)
+                val boxSame = box.me() === box
+                val anon = Named {
+                    val string v = "anon"
+                    fun value() -> string = this.v
+                }
+                Console.writeLine("{same}|{after}|{col}|{box.item()}|{boxSame}|{anon.value()}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true|15|ok|7|true|anon\n", output);
+
+        var outsideImpl = ShardTestHarness.CompileSingle("fun f() -> int = this");
+        Assert.Contains(outsideImpl.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var mutInReadOnly = ShardTestHarness.CompileSingle("""
+            interface I { fun f() -> void }
+            Impl:I {
+                var int x = 0
+                fun f() -> void { this.x = 1 }
+            }
+            """);
+        Assert.Contains(mutInReadOnly.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var reassignThis = ShardTestHarness.CompileSingle("""
+            interface I { mut fun f(I other) -> void }
+            Impl:I {
+                mut fun f(I other) -> void { this = other }
+            }
+            """);
+        Assert.Contains(reassignThis.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var mutValField = ShardTestHarness.CompileSingle("""
+            interface I { mut fun f() -> void }
+            Impl:I {
+                val int x = 0
+                mut fun f() -> void { this.x = 1 }
+            }
+            """);
+        Assert.Contains(mutValField.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+
+        var callMutOnReadOnlyThis = ShardTestHarness.CompileSingle("""
+            interface I {
+                mut fun bump() -> void
+                fun f() -> void
+            }
+            Impl:I {
+                mut fun bump() -> void { }
+                fun f() -> void { this.bump() }
+            }
+            """);
+        Assert.Contains(callMutOnReadOnlyThis.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void Compiler_GetTypeName_ReturnsShardTypeNames_WithoutSystemReflection()
+    {
+        const string source = """
+            import stl/system
+            import stl/collections
+            import stl/reflection
+
+            data Tag {
+                string label
+            }
+
+            data Box<T> {
+                T value
+                T? opt
+            }
+
+            interface Greeter {
+                fun greet() -> string
+            }
+
+            Friendly:Greeter(string who) {
+                fun greet() -> string = who
+            }
+
+            fun nameOf<T>() with Compiler -> string = Compiler.getTypeName<T>()
+
+            fun main(System sys) -> void {
+                use sys.console
+                val baseNames = "{Compiler.getTypeName<int>()}|{Compiler.getTypeName<int?>()}|{Compiler.getTypeName<double>()}|{Compiler.getTypeName<bool>()}|{Compiler.getTypeName<string>()}"
+                val customNames = "{Compiler.getTypeName<Tag>()}|{Compiler.getTypeName<Box<int>>()}|{Compiler.getTypeName<Greeter>()}|{Compiler.getTypeName<Friendly:Greeter>()}"
+                val colNames = "{Compiler.getTypeName<List<int>>()}|{Compiler.getTypeName<Map<string, Tag>>()}|{nameOf<Tag>()}"
+
+                var string overridden = ""
+                {
+                    use Compiler {
+                        fun getMyArgumentName(int argumentNo) -> string = ""
+                        fun getMyArgumentExpression(int argumentNo) -> string = ""
+                        fun getTypeName<T>() -> string = "mock-type"
+                    }
+                    overridden = nameOf<int>()
+                }
+
+                Console.writeLine(baseNames)
+                Console.writeLine(customNames)
+                Console.writeLine(colNames)
+                Console.writeLine(overridden)
+            }
+            """;
+
+        var compiled = ShardTestHarness.CompileProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
+        Assert.DoesNotContain(compiled.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
+        Assert.NotNull(compiled.EmittedCSharp);
+        Assert.DoesNotContain("System.Reflection", compiled.EmittedCSharp);
+        Assert.DoesNotContain("Activator.CreateInstance", compiled.EmittedCSharp);
+        Assert.DoesNotContain("MakeGenericMethod", compiled.EmittedCSharp);
+
+        string output = ShardTestHarness.CompileAndRunProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
+        Assert.Equal(
+            "int|int?|double|bool|string\n" +
+            "Tag|Box<int>|Greeter|Friendly:Greeter\n" +
+            "List<int>|Map<string, Tag>|Tag\n" +
+            "mock-type\n",
+            output);
+    }
+
+    [Fact]
+    public void AnonImpl_Inside_LibraryMethod_CanCall_EnclosingLibraryGenericMethods()
+    {
+        const string source = """
+            import stl/system
+            import stl/reflection
+
+            interface Producer {
+                fun produce<U>(string key) -> U
+            }
+
+            library Factory {
+                fun make<U>(string key) with Compiler -> U {
+                    val label = "{key}:{Compiler.getTypeName<U>()}"
+                    return (label as U)
+                }
+
+                fun buildProducer() -> Producer {
+                    return Producer {
+                        fun produce<U>(string key) -> U {
+                            return make<U>(key)
+                        }
+                    }
+                }
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                val p = Factory::buildProducer()
+                Console.writeLine(p.produce<string>("root"))
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
+        Assert.Equal("root:string\n", output);
     }
 }

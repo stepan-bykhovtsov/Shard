@@ -52,6 +52,7 @@ object ShardTokenTypes {
     @JvmField val KW_NULL = ShardTokenType("KW_NULL")
     @JvmField val KW_TRUE = ShardTokenType("KW_TRUE")
     @JvmField val KW_FALSE = ShardTokenType("KW_FALSE")
+    @JvmField val KW_THIS = ShardTokenType("KW_THIS")
     @JvmField val KW_ERROR = ShardTokenType("KW_ERROR")
     @JvmField val KW_OR = ShardTokenType("KW_OR")
     @JvmField val KW_TEST = ShardTokenType("KW_TEST")
@@ -94,7 +95,6 @@ object ShardTokenTypes {
     @JvmField val SLASH = ShardTokenType("SLASH")
     @JvmField val PERCENT = ShardTokenType("PERCENT")
     @JvmField val BANG = ShardTokenType("BANG")
-    @JvmField val BANG_BANG = ShardTokenType("BANG_BANG")
     @JvmField val AND_AND = ShardTokenType("AND_AND")
     @JvmField val OR_OR = ShardTokenType("OR_OR")
 
@@ -127,6 +127,7 @@ object ShardTokenTypes {
         "null" to KW_NULL,
         "true" to KW_TRUE,
         "false" to KW_FALSE,
+        "this" to KW_THIS,
         "error" to KW_ERROR,
         "or" to KW_OR,
         "test" to KW_TEST,
@@ -134,7 +135,8 @@ object ShardTokenTypes {
 
     val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "char", "void")
 
-    val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', '"', '\\', '{')
+    val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '"', '\\', '{')
+    val RECOGNIZED_CHAR_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '\'', '"', '\\', '0')
 
     /**
      * Ordered longest-match-first table for fixed operators and non-brace punctuation.
@@ -154,7 +156,6 @@ object ShardTokenTypes {
         "!==" to BANG_EQUALS_EQUALS,
         "==" to EQUALS_EQUALS,
         "!=" to BANG_EQUALS,
-        "!!" to BANG_BANG,
         "<=" to LESS_EQUALS,
         ">=" to GREATER_EQUALS,
         "&&" to AND_AND,

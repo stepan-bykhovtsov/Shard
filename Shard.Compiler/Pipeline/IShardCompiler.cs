@@ -1,5 +1,6 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Compiler.Pipeline;
 

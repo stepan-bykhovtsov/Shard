@@ -1,0 +1,61 @@
+import stl/collections
+import stl/string
+
+library MoneyFmt {
+    fun formatCents(int cents, string currency) -> string {
+        val whole = cents / 100
+        val rem = cents % 100
+        val pad = if (rem < 10) "0" else ""
+        return "{whole}.{pad}{rem} {currency}"
+    }
+
+    fun format(Money m) -> string = formatCents(m.cents, m.currency)
+}
+
+library interface DiscountRule {
+    fun ruleName() -> string
+    fun apply(int subtotalCents) -> int
+}
+
+library Standard:DiscountRule {
+    fun ruleName() -> string = "standard"
+    fun apply(int subtotalCents) -> int = subtotalCents
+}
+
+library Vip:DiscountRule {
+    by Standard:DiscountRule
+    fun apply(int subtotalCents) -> int = subtotalCents - (subtotalCents / 10)
+}
+
+fun receiptOrdByTotal() -> Ord<OrderReceipt> = Ord<OrderReceipt> {
+    fun compare(OrderReceipt? a, OrderReceipt? b) -> int {
+        if (a is null && b is null) return 0
+        if (a is null) return -1
+        if (b is null) return 1
+        if (a.totalCents < b.totalCents) return -1
+        if (a.totalCents > b.totalCents) return 1
+        return String::compare(a.orderId, b.orderId)
+    }
+}
+
+fun moneyToleranceEq(int maxDiffCents) -> Eq<Money> = Eq<Money> {
+    fun eq(Money a, Money b) -> bool {
+        if (a.currency != b.currency) return false
+        val diff = a.cents - b.cents
+        val absDiff = if (diff < 0) -diff else diff
+        return absDiff <= maxDiffCents
+    }
+}
+
+fun sortList<T>(mut List<T> items) with Ord<T> {
+    val n = items.size()
+    for (var int i = 0; i < n; i++) {
+        for (var int j = i + 1; j < n; j++) {
+            if (Ord<T>.compare(items[i], items[j]) > 0) {
+                val tmp = items[i]
+                items[i] = items[j]
+                items[j] = tmp
+            }
+        }
+    }
+}

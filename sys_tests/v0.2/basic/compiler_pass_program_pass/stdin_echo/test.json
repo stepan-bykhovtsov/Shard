@@ -1,0 +1,4 @@
+{
+  "expect": "run",
+  "description": "Multi-line stdin forwarding and exact stdout verification"
+}

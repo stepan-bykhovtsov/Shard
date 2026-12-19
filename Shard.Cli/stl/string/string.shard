@@ -1,10 +1,10 @@
-﻿import stl/collections/array
+﻿import stl/collections/list
 
 library String {
     fun empty() -> string = "DONE BY COMPILER"
     fun charRepeated(char c, int times) -> string = "DONE BY COMPILER"
     fun fromChar(char c) -> string = "DONE BY COMPILER"
-    fun fromChars(RawArray<char> chars) -> string = "DONE BY COMPILER"
+    fun fromChars(List<char> chars) -> string = "DONE BY COMPILER"
 
     fun fromInt(int value) -> string = "DONE BY COMPILER"
     fun fromDouble(double value) -> string = "DONE BY COMPILER"
@@ -14,8 +14,8 @@ library String {
     fun parseDouble(string s) -> double? = "DONE BY COMPILER"
     fun parseBool(string s) -> bool? = "DONE BY COMPILER"
 
-    fun join(string separator, RawArray<string> parts) -> string = "DONE BY COMPILER"
-    fun concat(RawArray<string> parts) -> string = "DONE BY COMPILER"
+    fun join(string separator, List<string> parts) -> string = "DONE BY COMPILER"
+    fun concat(List<string> parts) -> string = "DONE BY COMPILER"
 
     fun isNullOrEmpty(string? s) -> bool = "DONE BY COMPILER"
     fun isNullOrBlank(string? s) -> bool = "DONE BY COMPILER"
@@ -32,9 +32,10 @@ interface string {
     fun isEmpty() -> bool = "DONE BY COMPILER"
     fun isBlank() -> bool = "DONE BY COMPILER"
 
+    fun get(int index) -> char = "DONE BY COMPILER"
     fun charAt(int index) -> char = "DONE BY COMPILER"
     fun charAtOrNull(int index) -> char? = "DONE BY COMPILER"
-    fun toChars() -> RawArray<char> = "DONE BY COMPILER"
+    fun toChars() -> mut List<char> = "DONE BY COMPILER"
 
     fun contains(string value) -> bool = "DONE BY COMPILER"
     fun startsWith(string prefix) -> bool = "DONE BY COMPILER"
@@ -57,9 +58,9 @@ interface string {
     fun remove(int startIndex, int count) -> string = "DONE BY COMPILER"
     fun insert(int startIndex, string value) -> string = "DONE BY COMPILER"
 
-    fun split(string separator) -> RawArray<string> = "DONE BY COMPILER"
-    fun splitChar(char separator) -> RawArray<string> = "DONE BY COMPILER"
-    fun splitLines() -> RawArray<string> = "DONE BY COMPILER"
+    fun split(string separator) -> mut List<string> = "DONE BY COMPILER"
+    fun splitChar(char separator) -> mut List<string> = "DONE BY COMPILER"
+    fun splitLines() -> mut List<string> = "DONE BY COMPILER"
 }
 
 */

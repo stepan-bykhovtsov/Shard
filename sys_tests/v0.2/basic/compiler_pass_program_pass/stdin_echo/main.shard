@@ -1,0 +1,9 @@
+import stl/system
+
+fun main(System sys) -> void {
+    use sys.console
+    val name = Console.readLine()
+    val lang = Console.readLine()
+    Console.writeLine("Hello, {name}!")
+    Console.writeLine("Welcome to {lang}!")
+}

@@ -1,6 +1,8 @@
 using System.Text;
+using Shard.Compiler.CodeGen.Types;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Symbols;
 
 namespace Shard.Compiler.CodeGen;
 
@@ -10,10 +12,13 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
 
     public void Emit(StringBuilder output, ISymbolTable symbols, CompileMode mode = CompileMode.Run)
     {
-        EmitErrorAndPanicSupport(output, symbols.UsedAmbientKeys.Any(k => ModulePathHelper.ShortName(k) == "Compiler"));
+        EmitErrorAndPanicSupport(output, symbols, typeMapper);
 
         if (symbols.FindBuiltinInterfaceKey("Eq") is { } eqKey)
             EmitNullableEqAdapters(output, typeMapper.MapTypeName(eqKey, symbols));
+
+        if (symbols.FindBuiltinInterfaceKey("Hash") is { } hashKey)
+            EmitNullableHashAdapters(output, typeMapper.MapTypeName(hashKey, symbols));
 
         if (symbols.FindBuiltinInterfaceKey("Console") is { } consoleKey)
             EmitConsoleShim(output, typeMapper.MapTypeName(consoleKey, symbols));
@@ -30,8 +35,9 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
             EmitTestRuntime(output, symbols);
     }
 
-    private static void EmitErrorAndPanicSupport(StringBuilder output, bool includeCompilerSupport)
+    private static void EmitErrorAndPanicSupport(StringBuilder output, ISymbolTable symbols, ITypeMapper typeMapper)
     {
+        bool includeCompilerSupport = symbols.UsedAmbientKeys.Any(k => ModulePathHelper.ShortName(k) == "Compiler");
         string compilerHelpers = includeCompilerSupport
             ? """
 
@@ -86,6 +92,37 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                               return exprs[index];
                                       }
                                       return "";
+                                  }
+
+                                  public static string __GetTypeName(global::System.Type type)
+                                  {
+                                      if (type == typeof(int)) return "int";
+                                      if (type == typeof(double)) return "double";
+                                      if (type == typeof(bool)) return "bool";
+                                      if (type == typeof(char)) return "char";
+                                      if (type == typeof(string)) return "string";
+                                      if (type == typeof(ShardUnit)) return "void";
+
+                                      var nullableInner = global::System.Nullable.GetUnderlyingType(type);
+                                      if (nullableInner is not null)
+                                          return __GetTypeName(nullableInner) + "?";
+
+                                      if (type.IsArray)
+                                          return $"RawArray<{__GetTypeName(type.GetElementType()!)}>";
+
+                                      if (type.IsGenericType)
+                                      {
+                                          var def = type.GetGenericTypeDefinition();
+                                          var args = type.GetGenericArguments();
+                                          if (def == typeof(ShardOption<>))
+                                              return __GetTypeName(args[0]) + "?";
+                                          if (def == typeof(ShardResult<,>))
+                                              return $"{__GetTypeName(args[0])} or {__GetTypeName(args[1])}";
+                                          string baseName = __ShardTypeNames.Names.TryGetValue(def, out var mappedGen) ? mappedGen : type.Name;
+                                          return $"{baseName}<{string.Join(", ", global::System.Linq.Enumerable.Select(args, __GetTypeName))}>";
+                                      }
+
+                                      return __ShardTypeNames.Names.TryGetValue(type, out var mapped) ? mapped : type.Name;
                                   }
               """
             : "";
@@ -179,8 +216,25 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                               public static T __UnwrapNotNullOption<T>(ShardOption<T> opt) =>
                                   opt.HasValue ? opt.Value : throw new ShardPanicException("unexpected null");
 
-                              public static T __UnwrapOk<T, E>(ShardResult<T, E> result) =>
-                                  result.IsOk ? result.Value : throw new ShardPanicException("unexpected error");{{compilerHelpers}}
+                              public static string __FormatBool(bool? value) =>
+                                  value.HasValue ? (value.Value ? "true" : "false") : "";
+
+                              public static TList __MakeList<TList, T>(global::System.Func<TList> factory, global::System.Action<TList, T> add, T[] items)
+                              {
+                                  var list = factory();
+                                  foreach (var item in items)
+                                      add(list, item);
+                                  return list;
+                              }
+
+                              public static T[] __ListToArray<TList, T>(TList list, global::System.Func<TList, int> size, global::System.Func<TList, int, T> get)
+                              {
+                                  int n = size(list);
+                                  var arr = new T[n];
+                                  for (int i = 0; i < n; i++)
+                                      arr[i] = get(list, i);
+                                  return arr;
+                              }{{compilerHelpers}}
                           }
 
                           """);
@@ -196,6 +250,30 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                           internal sealed class __NullableEqRef<T>({{eqType}}<T> inner) : {{eqType}}<T?> where T : class
                           {
                               public bool eq(T? a, T? b) => __ShardRuntime.__EqNullableRef(a, b, inner.eq);
+                          }
+
+                          internal sealed class __NullableEqOption<T>({{eqType}}<T> inner) : {{eqType}}<ShardOption<T>>
+                          {
+                              public bool eq(ShardOption<T> a, ShardOption<T> b) => __ShardRuntime.__EqNullableOption(a, b, inner.eq);
+                          }
+
+                          """);
+
+    private static void EmitNullableHashAdapters(StringBuilder output, string hashType) =>
+        output.AppendLine($$"""
+                          internal sealed class __NullableHashVal<T>({{hashType}}<T> inner) : {{hashType}}<T?> where T : struct
+                          {
+                              public int hash(T? value) => value.HasValue ? inner.hash(value.Value) : 0;
+                          }
+
+                          internal sealed class __NullableHashRef<T>({{hashType}}<T> inner) : {{hashType}}<T?> where T : class
+                          {
+                              public int hash(T? value) => value is not null ? inner.hash(value) : 0;
+                          }
+
+                          internal sealed class __NullableHashOption<T>({{hashType}}<T> inner) : {{hashType}}<ShardOption<T>>
+                          {
+                              public int hash(ShardOption<T> value) => value.HasValue ? inner.hash(value.Value) : 0;
                           }
 
                           """);
@@ -261,6 +339,34 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                                       ? $"assertion failed: {statement}"
                                                       : "assertion failed";
                                           throw new ShardTestAssertionException(error);
+                                      }
+                                      public void fail(string message)
+                                      {
+                                          string error = !string.IsNullOrWhiteSpace(message)
+                                              ? $"assertion failed: {message}"
+                                              : "assertion failed";
+                                          throw new ShardTestAssertionException(error);
+                                      }
+
+                                      public string? runCatchingPanic(global::System.Action action)
+                                      {
+                                          try
+                                          {
+                                              action();
+                                              return null;
+                                          }
+                                          catch (ShardTestAssertionException)
+                                          {
+                                              throw;
+                                          }
+                                          catch (ShardPanicException ex)
+                                          {
+                                              return ex.Message;
+                                          }
+                                          catch (global::System.Exception ex)
+                                          {
+                                              return ex.GetType().Name + ": " + ex.Message;
+                                          }
                                       }
                                   }
 

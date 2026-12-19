@@ -1,4 +1,5 @@
 using Shard.Compiler.Ast;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.Semantics;
 
@@ -104,6 +105,11 @@ public interface IDiagnosticSink
     /// Current human-readable declaration context (e.g. <c>file.shard -&gt; main</c>).
     /// </summary>
     string CurrentContext { get; set; }
+
+    /// <summary>
+    /// Current 1-based source line within the active file, or <c>0</c> if unavailable.
+    /// </summary>
+    int CurrentLine { get => 0; set { } }
 
     /// <summary>
     /// Records an error diagnostic prefixed with <see cref="CurrentContext"/>.

@@ -1,0 +1,4 @@
+// *.tests.shard files must be ignored by `shard build` and `shard run`.
+test "ignored in build/run" {
+    panic("should not execute during shard build/run")
+}

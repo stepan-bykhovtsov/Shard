@@ -76,7 +76,7 @@ public sealed class ShardLexerTests
     [Fact]
     public void CharLiterals_TokenizeValidAndInvalidForms()
     {
-        var valid = CreateLexer("'a' '\\n' '\\'' '\\\\' '\\0'").Tokenize();
+        var valid = CreateLexer("'a' '\\n' '\\'' '\\\\' '\\0' '\\b' '\\f'").Tokenize();
         Assert.Equal(TokenKind.CharLiteral, valid[0].Kind);
         Assert.Equal("a", valid[0].Lexeme);
         Assert.Equal(TokenKind.CharLiteral, valid[1].Kind);
@@ -87,9 +87,28 @@ public sealed class ShardLexerTests
         Assert.Equal("\\", valid[3].Lexeme);
         Assert.Equal(TokenKind.CharLiteral, valid[4].Kind);
         Assert.Equal("\0", valid[4].Lexeme);
+        Assert.Equal(TokenKind.CharLiteral, valid[5].Kind);
+        Assert.Equal("\b", valid[5].Lexeme);
+        Assert.Equal(TokenKind.CharLiteral, valid[6].Kind);
+        Assert.Equal("\f", valid[6].Lexeme);
 
-        var invalid = CreateLexer("'' 'ab' 'x").Tokenize();
-        Assert.Equal(3, invalid.Count(t => t.Kind == TokenKind.Error));
+        var invalid = CreateLexer("'' 'ab' '\\q' 'x").Tokenize();
+        Assert.Equal(4, invalid.Count(t => t.Kind == TokenKind.Error));
+    }
+
+    [Fact]
+    public void StringLiterals_SupportBF_AndRejectUnknownOrUnterminatedEscapes()
+    {
+        var valid = CreateLexer("\"a\\bb\\fc\"").Tokenize();
+        Assert.DoesNotContain(valid, t => t.Kind == TokenKind.Error);
+        var text = Assert.Single(valid, t => t.Kind == TokenKind.StringText);
+        Assert.Equal("a\bb\fc", text.Lexeme);
+
+        var unknown = CreateLexer("\"a\\qb\"").Tokenize();
+        Assert.Contains(unknown, t => t.Kind == TokenKind.Error && t.Lexeme.Contains("\\q"));
+
+        var unterminated = CreateLexer("\"abc\\").Tokenize();
+        Assert.Contains(unterminated, t => t.Kind == TokenKind.Error && t.Lexeme.Contains("Unterminated"));
     }
 
     [Fact]

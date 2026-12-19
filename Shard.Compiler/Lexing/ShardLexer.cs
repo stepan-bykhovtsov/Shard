@@ -76,7 +76,6 @@ public sealed class ShardLexer : ILexer
         ("==", TokenKind.EqualsEquals),
         ("!==", TokenKind.BangEqualsEquals),
         ("!=", TokenKind.BangEquals),
-        ("!!", TokenKind.BangBang),
         ("<=", TokenKind.LessEquals),
         (">=", TokenKind.GreaterEquals),
         ("&&", TokenKind.AndAnd),
@@ -289,13 +288,23 @@ public sealed class ShardLexer : ILexer
         char value;
         if (_cursor.Peek() == '\\')
         {
+            var (escLine, escCol, escPos) = _cursor.CapturePosition();
             _cursor.Advance();
             if (_cursor.IsAtEnd() || _cursor.Peek() is '\n' or '\r')
             {
                 tokens.Add(new Token(TokenKind.Error, "Unterminated char literal", _cursor.CreateSpan(startLine, startCol, _cursor.Position - startPos, startPos)));
                 return true;
             }
-            value = UnescapeChar(_cursor.Advance());
+            char esc = _cursor.Advance();
+            if (!TryUnescapeChar(esc, out value))
+            {
+                while (!_cursor.IsAtEnd() && _cursor.Peek() is not ('\'' or '\n' or '\r'))
+                    _cursor.Advance();
+                if (_cursor.Peek() == '\'')
+                    _cursor.Advance();
+                tokens.Add(new Token(TokenKind.Error, $"Unknown escape sequence '\\{esc}'", _cursor.CreateSpan(escLine, escCol, _cursor.Position - escPos, escPos)));
+                return true;
+            }
         }
         else
         {
@@ -368,19 +377,45 @@ public sealed class ShardLexer : ILexer
         var sb = new StringBuilder();
 
         while (!_cursor.IsAtEnd() && _cursor.Peek() is not ('"' or '{'))
-            sb.Append(ReadStringChar());
-
-        if (sb.Length > 0)
         {
-            int sourceLength = _cursor.Position - startPos;
-            tokens.Add(new Token(TokenKind.StringText, sb.ToString(), _cursor.CreateSpan(startLine, startCol, sourceLength, startPos)));
+            if (_cursor.Peek() == '\\')
+            {
+                var (escLine, escCol, escPos) = _cursor.CapturePosition();
+                _cursor.Advance();
+                if (_cursor.IsAtEnd())
+                {
+                    FlushStringText(tokens, sb, startLine, startCol, startPos, escPos);
+                    tokens.Add(new Token(TokenKind.Error, "Unterminated escape sequence", _cursor.CreateSpan(escLine, escCol, _cursor.Position - escPos, escPos)));
+                    return;
+                }
+
+                char esc = _cursor.Advance();
+                if (TryUnescapeString(esc, out char unescaped))
+                {
+                    sb.Append(unescaped);
+                }
+                else
+                {
+                    FlushStringText(tokens, sb, startLine, startCol, startPos, escPos);
+                    tokens.Add(new Token(TokenKind.Error, $"Unknown escape sequence '\\{esc}'", _cursor.CreateSpan(escLine, escCol, _cursor.Position - escPos, escPos)));
+                    (startLine, startCol, startPos) = _cursor.CapturePosition();
+                }
+                continue;
+            }
+
+            sb.Append(_cursor.Advance());
         }
+
+        FlushStringText(tokens, sb, startLine, startCol, startPos, _cursor.Position);
     }
 
-    private char ReadStringChar()
+    private void FlushStringText(List<Token> tokens, StringBuilder sb, int startLine, int startCol, int startPos, int endPos)
     {
-        char c = _cursor.Advance();
-        return c == '\\' && !_cursor.IsAtEnd() ? Unescape(_cursor.Advance()) : c;
+        if (sb.Length == 0)
+            return;
+
+        tokens.Add(new Token(TokenKind.StringText, sb.ToString(), _cursor.CreateSpan(startLine, startCol, endPos - startPos, startPos)));
+        sb.Clear();
     }
 
     private void ConsumeStringTerminator(List<Token> tokens)
@@ -473,28 +508,38 @@ public sealed class ShardLexer : ILexer
     private static bool IsIdentifierStart(char c) => char.IsLetter(c) || c == '_';
     private static bool IsIdentifierPart(char c) => char.IsLetterOrDigit(c) || c == '_';
 
-    private static char Unescape(char c) => c switch
+    private static bool TryUnescapeString(char c, out char result)
     {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        '"' => '"',
-        '\\' => '\\',
-        '{' => '{',
-        _ => c
-    };
+        switch (c)
+        {
+            case 'n': result = '\n'; return true;
+            case 't': result = '\t'; return true;
+            case 'r': result = '\r'; return true;
+            case 'b': result = '\b'; return true;
+            case 'f': result = '\f'; return true;
+            case '"': result = '"'; return true;
+            case '\\': result = '\\'; return true;
+            case '{': result = '{'; return true;
+            default: result = c; return false;
+        }
+    }
 
-    private static char UnescapeChar(char c) => c switch
+    private static bool TryUnescapeChar(char c, out char result)
     {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        '\'' => '\'',
-        '"' => '"',
-        '\\' => '\\',
-        '0' => '\0',
-        _ => c
-    };
+        switch (c)
+        {
+            case 'n': result = '\n'; return true;
+            case 't': result = '\t'; return true;
+            case 'r': result = '\r'; return true;
+            case 'b': result = '\b'; return true;
+            case 'f': result = '\f'; return true;
+            case '\'': result = '\''; return true;
+            case '"': result = '"'; return true;
+            case '\\': result = '\\'; return true;
+            case '0': result = '\0'; return true;
+            default: result = c; return false;
+        }
+    }
 }
 
 public sealed class ShardLexerFactory : ILexerFactory

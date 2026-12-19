@@ -1,0 +1,3 @@
+fun runBroken() -> void {
+    val int x = "not-an-int"
+}

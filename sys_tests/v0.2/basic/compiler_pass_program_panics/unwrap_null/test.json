@@ -1,0 +1,7 @@
+{
+  "expect": "panic",
+  "panic": {
+    "message": "unexpected null"
+  },
+  "description": "Null unwrap panic with partial stdout verified before crash"
+}

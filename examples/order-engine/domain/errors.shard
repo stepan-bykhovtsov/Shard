@@ -1,0 +1,22 @@
+error ParseError {
+    EmptyInput
+    BadFormat(string raw)
+    InvalidQuantity(string sku, string rawQty)
+    InvalidPrice(string sku, string rawPrice)
+}
+
+error InventoryError {
+    UnknownSku(string sku)
+    InsufficientStock(string sku, int requested, int available)
+}
+
+error PaymentError {
+    ZeroOrNegativeAmount(int cents)
+    Declined(string reason)
+}
+
+error OrderError {
+    InvalidInput(ParseError cause)
+    OutOfStock(InventoryError cause)
+    PaymentFailed(PaymentError cause)
+}

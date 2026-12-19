@@ -138,4 +138,22 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
 
 library Set {
     fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = Hash<T>:Set<T>()
+
+    fun of<T>(RawArray<T> items) with Hash<T>, Eq<T> -> mut Set<T> {
+        mut val result = Set::empty<T>()
+        for (item in items) {
+            result.add(item)
+        }
+        return result
+    }
+
+    fun eq<T>() with Eq<T> -> Eq<Set<T>> = Eq<Set<T>> {
+        fun eq(Set<T> a, Set<T> b) -> bool {
+            if (a.size() != b.size()) return false
+            for (item in a) {
+                if (!b.contains(item)) return false
+            }
+            return true
+        }
+    }
 }

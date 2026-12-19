@@ -1,0 +1,37 @@
+﻿import stl/system
+import stl/collections
+import stl/reflection
+
+data Address {
+    string city
+    string? street
+}
+
+data User {
+    int id
+    string name
+    int age
+    Address address
+    List<int> friendIds
+}
+
+fun formatDecodeError(DecodeError err) -> string {
+    if (err is DecodeError.MissingField) return "missing field '{err.field}'"
+    if (err is DecodeError.UnexpectedType) return "expected {err.expected}, got {err.actual}"
+    if (err is DecodeError.InvalidValue) return "invalid value: {err.message}"
+    return "decode error"
+}
+
+fun main(System sys) {
+    use sys.console
+    use PrettyOptions:SerializationOptions()
+
+    val rawJson = "\{\"id\": 1, \"name\": \"Alice\", \"age\": 30, \"address\": \{\"city\": \"Berlin\"}, \"friendIds\": [2, 3, 42]}"
+    val user = JsonSerializer::deserializeJson<User>(rawJson) or {
+        Console.writeLine("Failed to deserialize: {formatDecodeError(error)}")
+        return
+    }
+
+    Console.writeLine("Parsed user: {user.name} (id={user.id}, city={user.address.city}, friends={user.friendIds.size()})")
+    Console.writeLine(JsonSerializer::serialize<User>(user))
+}
