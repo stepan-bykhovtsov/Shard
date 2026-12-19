@@ -69,5 +69,6 @@
   - Адаптеры `__NullableEqVal<T>`, `__NullableEqRef<T>`.
   - Системные шимы при наличии соответствующих интерфейсов: `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
   - В режиме `CompileMode.Test` генерируется `__ShardTests` (`Run`, `Report`, дерево узлов с изолированным выполнением) и при наличии `stl/testing#TestRunner` — реализация `RuntimeTestRunner` (`__ShardTests.Runner`) и исключение `ShardTestAssertionException` для проваленных `assert`/`expect`.
-- [`CSharpAmbientDefaultsEmitter.cs`](../../Shard.Compiler/CodeGen/CSharpAmbientDefaultsEmitter.cs):
-  - По `symbols.UsedAmbientKeys` генерирует ленивые синглтоны `__Default_Eq_*`, `__Default_Hash_*`, `__Default_Ord_*`, `__Default_Display_*`, `__Default_*_Compiler`.
+- [`CSharpAmbientDefaultsEmitter.cs`](../../Shard.Compiler/CodeGen/CSharpAmbientDefaultsEmitter.cs) & [`CSharpCodecEmitter.cs`](../../Shard.Compiler/CodeGen/CSharpCodecEmitter.cs):
+  - По `symbols.UsedAmbientKeys` генерирует ленивые синглтоны `__Default_Eq_*`, `__Default_Hash_*`, `__Default_Ord_*`, `__Default_Display_*`, `__Default_Encode_*`, `__Default_Decode_*`, `__Default_*_Compiler`.
+  - `CSharpCodecEmitter` синтезирует `Encode<T>` / `Decode<T>` статически (без `System.Reflection`), поддерживая примитивы, `T?`, `data` (в т. ч. generic с `ShardOption<T>` через `CSharpOptionHelper`), `List<T>`, `Set<T>`, `Map<K, V>` и `Iterable<T>` (для `Encode`).

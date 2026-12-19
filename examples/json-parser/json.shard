@@ -10,6 +10,7 @@ interface SerializationOptions {
 }
 
 interface JsonValue {
+    fun isNull() -> bool
     fun isJsonLiteral() -> bool
     fun isJsonObject() -> bool
     fun isJsonArray() -> bool
@@ -35,6 +36,7 @@ interface JsonArray : JsonValue, List<JsonValue> {
 }
 
 Base:JsonValue {
+    fun isNull() -> bool = false
     fun isJsonLiteral() -> bool = false
     fun isJsonObject() -> bool = false
     fun isJsonArray() -> bool = false
@@ -45,6 +47,7 @@ Base:JsonValue {
 }
 
 Base:JsonLiteral {
+    fun isJsonLiteral() -> bool = true
     fun isString() -> bool = false
     fun isNumber() -> bool = false
     fun isBool() -> bool = false
@@ -57,7 +60,8 @@ Base:JsonLiteral {
 
 String:JsonLiteral(string _val) {
     string value = _val
-    
+
+    fun asJsonLiteral() -> JsonLiteral = this
     fun isString() -> bool = true
     fun asString() -> string = value
     fun serialize() with SerializationOptions -> string = "\"" + StringManip::escapeString(value) + "\""
@@ -65,10 +69,19 @@ String:JsonLiteral(string _val) {
     by Base:JsonLiteral()
 }
 
+Null:JsonLiteral {
+    fun isNull() -> bool = true
+    fun asJsonLiteral() -> JsonLiteral = this
+    fun serialize() with SerializationOptions -> string = "null"
+
+    by Base:JsonLiteral()
+}
+
 Number:JsonLiteral(double _val) {
     double value = _val
 
-    fun isJNumber() -> bool = true
+    fun asJsonLiteral() -> JsonLiteral = this
+    fun isNumber() -> bool = true
     fun asNumber() -> double = value
     fun serialize() with SerializationOptions -> string = StringManip::numberToString(value)
 
@@ -79,6 +92,7 @@ Number:JsonLiteral(double _val) {
 Bool:JsonLiteral(bool _val) {
     bool value = _val
 
+    fun asJsonLiteral() -> JsonLiteral = this
     fun isBool() -> bool = true
     fun asBool() -> bool = value
     fun serialize() with SerializationOptions -> string = if (value) "true" else "false"
@@ -113,9 +127,9 @@ Default:JsonObject {
     fun serialize() with SerializationOptions opts -> string {
         string tab = "    "
         string nl = "\n"
-        
-        fun indent(string s) -> string = tab + s.replace(nl, nl + tab)
-        
+
+        fun indent(string s) -> string = s.replace(nl, nl + tab)
+
         mut val res = StringBuilder::empty()
         res.append('{')
         var remainingKeys = map.size()
@@ -126,29 +140,25 @@ Default:JsonObject {
                 res.append(tab)
             }
             res.append('"')
-            res.append(key)
+            res.append(StringManip::escapeString(key))
             res.append('"')
             res.append(':')
 
             if (opts.isPretty()) {
                 res.append(' ')
-            }
-            
-            if (opts.isPretty()) {
                 res.append(indent(value.serialize()))
             }
             else {
                 res.append(value.serialize())
             }
-            
-            if (remainingKeys == 1) {
+
+            if (remainingKeys > 1) {
                 res.append(',')
-                if (opts.isPretty()) res.append(' ')
             }
-            
+
             remainingKeys--
         }
-        if (opts.isPretty()) {
+        if (opts.isPretty() && !map.isEmpty()) {
             res.append(nl)
         }
         res.append('}')
@@ -186,29 +196,27 @@ Default:JsonArray {
         string tab = "    "
         string nl = "\n"
 
-        fun indent(string s) -> string = tab + s.replace(nl, nl + tab)
+        fun indent(string s) -> string = s.replace(nl, nl + tab)
 
         mut val res = StringBuilder::empty()
         res.append('[')
+        var remaining = list.size()
         for (value in list) {
             if (opts.isPretty()) {
                 res.append(nl)
                 res.append(tab)
-            }
-
-            if (opts.isPretty()) {
                 res.append(indent(value.serialize()))
             }
             else {
                 res.append(value.serialize())
             }
-            
-            if (value !== list.last()) {
+
+            if (remaining > 1) {
                 res.append(',')
-                if (opts.isPretty()) res.append(' ')
             }
+            remaining--
         }
-        if (opts.isPretty()) {
+        if (opts.isPretty() && !list.isEmpty()) {
             res.append(nl)
         }
         res.append(']')
@@ -219,8 +227,10 @@ Default:JsonArray {
 }
 
 library Json {
+    fun jsonNull() -> JsonLiteral = Null:JsonLiteral()
     fun jsonLiteral(string value) -> JsonLiteral = String:JsonLiteral(value)
     fun jsonLiteral(bool value) -> JsonLiteral = Bool:JsonLiteral(value)
+    fun jsonLiteral(int value) -> JsonLiteral = Number:JsonLiteral(String::parseDouble(String::fromInt(value)) ?: 0.0)
     fun jsonLiteral(double value) -> JsonLiteral = Number:JsonLiteral(value)
     fun jsonObject() -> mut JsonObject = Default:JsonObject()
     fun jsonArray() -> mut JsonArray = Default:JsonArray()
@@ -366,6 +376,9 @@ library Json {
             }
             if (consumeWord("false")) {
                 return Json::jsonLiteral(false)
+            }
+            if (consumeWord("null")) {
+                return Json::jsonNull()
             }
             if (ch == '-' || (ch >= '0' && ch <= '9')) {
                 return Json::jsonLiteral(parseNumber())

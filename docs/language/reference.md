@@ -597,6 +597,7 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 
 ### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
 - `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и базовой рефлексии типов (`getType<T>() -> Type`, `Type`, `DataType`, `InterfaceType`, `ImplementationType`, `DataProperty`, `Parameter`, `PropertyValueProvider`, `ParameterValueProvider`).
+- `Encode<T>` / `Decode<T>` (`stl/reflection/codec.shard`) — compile-time синтезируемые структурные capabilities без `System.Reflection` (`Encoder`, `StructEncoder`, `SeqEncoder`, `MapEncoder`, `Decoder`, `StructDecoder`, `SeqDecoder`, `MapDecoder`, `error DecodeError`: `MissingField`, `UnexpectedType`, `InvalidValue`). Поддерживают примитивы, `T?`, `data` (в т. ч. вложенные, рекурсивные и generic), `List<T>`, `Set<T>`, `Map<K, V>` (и `Iterable<T>` для `Encode`), уважают `mut` vs read-only, работают через `or`, `use` и `revoke`.
 - `TestRunner` (`stl/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
 - `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`stl/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
 

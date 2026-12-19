@@ -51,6 +51,28 @@ internal static class AmbientCapabilities
 
         if (symbols.FindBuiltinInterfaceKey("Compiler") is { } compilerName)
             yield return compilerName;
+
+        if (symbols.FindBuiltinInterfaceKey("Encode") is { } encodeName)
+        {
+            foreach (var p in PrimitiveTypes)
+                yield return $"{encodeName}<{p}>";
+            foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+            {
+                if (CodecSynthesizability.CanSynthesizeForData(kv.Key, isDecode: false, symbols))
+                    yield return $"{encodeName}<{kv.Key}>";
+            }
+        }
+
+        if (symbols.FindBuiltinInterfaceKey("Decode") is { } decodeName)
+        {
+            foreach (var p in PrimitiveTypes)
+                yield return $"{decodeName}<{p}>";
+            foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+            {
+                if (CodecSynthesizability.CanSynthesizeForData(kv.Key, isDecode: true, symbols))
+                    yield return $"{decodeName}<{kv.Key}>";
+            }
+        }
     }
 
     public static void SeedDefaults(ICapabilityContainer container, ISymbolTable symbols)
@@ -61,6 +83,9 @@ internal static class AmbientCapabilities
 
     public static bool TryResolveSynthesizableGenericDataKey(string capabilityKey, ISymbolTable symbols)
     {
+        if (CodecSynthesizability.TryResolveSynthesizableCodecKey(capabilityKey, symbols))
+            return true;
+
         var (capName, capArgs) = SymbolTable.ParseGenericKey(capabilityKey);
         string shortCap = ModulePathHelper.ShortName(capName);
         if (shortCap is not ("Eq" or "Hash" or "Display") || capArgs.Count != 1 || !symbols.Interfaces.ContainsKey(capName))
@@ -149,7 +174,7 @@ internal static class AmbientCapabilities
         return false;
     }
 
-    private static ShardType? ParseSimpleTypeKey(string key, ISymbolTable symbols)
+    internal static ShardType? ParseSimpleTypeKey(string key, ISymbolTable symbols)
     {
         key = key.Trim();
         bool isNullable = key.EndsWith('?');

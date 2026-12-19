@@ -50,8 +50,9 @@
   - Подключает `import stl/collections/array`; интринсик-декларация `library String` (`"DONE BY COMPILER"` для фабрик, парсинга `parseInt`/`parseDouble`/`parseBool -> T?`, `join`, `concat`, `compare`, `equalsIgnoreCase`) и справочный комментарий методов экземпляра `string`.
 - [`system/clock.shard`](../../Shard.Cli/stl/system/clock.shard), [`system/console.shard`](../../Shard.Cli/stl/system/console.shard), [`system/system.shard`](../../Shard.Cli/stl/system/system.shard):
   - Контракты `Clock`, `ConsoleInput`, `ConsoleOutput`, `Console : ConsoleInput, ConsoleOutput` и `System` (в сгенерированном коде подставляются системные реализации `__Runtime*`).
-- [`reflection/compiler.shard`](../../Shard.Cli/stl/reflection/compiler.shard):
-  - Ambient capability `interface Compiler` (`getMyArgumentName(int argumentNo) -> string`, `getMyArgumentExpression(int argumentNo) -> string`).
+- [`reflection/compiler.shard`](../../Shard.Cli/stl/reflection/compiler.shard) & [`reflection/codec.shard`](../../Shard.Cli/stl/reflection/codec.shard):
+  - Ambient capability `interface Compiler` (`getMyArgumentName(int argumentNo) -> string`, `getMyArgumentExpression(int argumentNo) -> string`, `getType<T>() -> Type`).
+  - Структурные ambient capabilities `Encode<T>` / `Decode<T>`, потоковые контракты `Encoder`/`StructEncoder`/`SeqEncoder`/`MapEncoder`, `Decoder`/`StructDecoder`/`SeqDecoder`/`MapDecoder` и `error DecodeError`.
 - [`testing/test_runner.shard`](../../Shard.Cli/stl/testing/test_runner.shard) & [`testing/expectations.shard`](../../Shard.Cli/stl/testing/expectations.shard):
   - `interface TestRunner` (`mut fun assert(string statement, string message, bool pass)`).
   - `interface GeneralExpectation<T>`, `interface CollectionExpectation<V, T: Collection<V>> : GeneralExpectation<T>`, реализации `Default<...>` и `library Expect` (`expect<T>`, `expectCollection<V, T: Collection<V>>`).

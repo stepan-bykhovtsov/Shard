@@ -267,6 +267,8 @@ public abstract record ShardType
 
     public string ToCapabilityKey() => ToCapabilityKey(includeOuterModifiers: false);
 
+    internal string ToCapabilityKeyWithNullability() => ToCapabilityKey(includeOuterModifiers: true);
+
     private string ToCapabilityKey(bool includeOuterModifiers) => this switch
     {
         VoidType => "void",

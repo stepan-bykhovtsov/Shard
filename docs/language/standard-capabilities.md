@@ -38,7 +38,7 @@
 
 ### Принцип работы
 
-1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), структурный `Eq<T>` / `Hash<T>` / `Display<T>` для `data` и `error`, а также `Compiler` ([`compiler.shard`](../../Shard.Cli/stl/reflection/compiler.shard)).
+1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), структурный `Eq<T>` / `Hash<T>` / `Display<T>` для `data` и `error`, структурные `Encode<T>` / `Decode<T>` ([`codec.shard`](../../Shard.Cli/stl/reflection/codec.shard)) для примитивов, `data` (включая вложенные, рекурсивные и generic-типы), `T?` и коллекций (`List<T>`, `Set<T>`, `Map<K, V>`, а для `Encode` также `Iterable<T>`), а также `Compiler` ([`compiler.shard`](../../Shard.Cli/stl/reflection/compiler.shard)).
    - **Ambient `Display<T>` для коллекций** синтезируется компилятором рекурсивно (с учётом приоритета, `null` отображается как `"null"`, а значения типа `string` внутри коллекций заключаются в двойные кавычки `"..."`):
      1. `List<T>` → `[a, b, c]` (например `["a", "b"]`)
      2. `Map<K, V>` → `{(k: v), (k: v)}` (например `{(1: "a"), (2: "b")}`)

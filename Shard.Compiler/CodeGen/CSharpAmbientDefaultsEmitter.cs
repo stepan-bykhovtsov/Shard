@@ -62,6 +62,12 @@ internal static class CSharpAmbientDefaultsEmitter
             case "Display":
                 EmitDisplaySingleton(sb, capName, csCapType, className, targetTypeText, csTargetType, symbols, typeMapper, pendingKeys);
                 break;
+            case "Encode":
+                CSharpCodecEmitter.Emit(sb, capName, csCapType, className, targetTypeText, csTargetType, isDecode: false, symbols, typeMapper, pendingKeys);
+                break;
+            case "Decode":
+                CSharpCodecEmitter.Emit(sb, capName, csCapType, className, targetTypeText, csTargetType, isDecode: true, symbols, typeMapper, pendingKeys);
+                break;
         }
     }
 

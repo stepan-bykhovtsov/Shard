@@ -61,8 +61,8 @@
   - `TryUse` (замена точного ключа, запрет частичного перекрытия с композитом, сброс `_revokedParts`), `TryRevoke`, проверка `with`-требований (`CheckRequiredCapabilities`) и подсевание implicit capabilities (`FindOrSeedCapability`).
 - [`CapabilityStatementAnalyzer.cs`](../../Shard.Compiler/Semantics/Capabilities/CapabilityStatementAnalyzer.cs):
   - Семантика инструкций `use` (включая анонимный блок `use Interface { ... }`), `revoke` и `select` (связывает интерфейс с выбранной `Lib:LibraryInterface` в `SemanticScope`).
-- [`AmbientCapabilities.cs`](../../Shard.Compiler/Semantics/Capabilities/AmbientCapabilities.cs):
-  - Автоматические стандартные capabilities (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`) для примитивов (`int`, `double`, `string`, `bool`, `char`), `data`-классов и `error`-типов; дополнительно разрешает `Eq<T?>` при наличии `Eq<T>`.
+- [`AmbientCapabilities.cs`](../../Shard.Compiler/Semantics/Capabilities/AmbientCapabilities.cs) & [`CodecSynthesizability.cs`](../../Shard.Compiler/Semantics/Capabilities/CodecSynthesizability.cs):
+  - Автоматические стандартные capabilities (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`, а также структурные `Encode<T>` / `Decode<T>`) для примитивов (`int`, `double`, `string`, `bool`, `char`), `data`-классов (для `Encode`/`Decode` — включая вложенные, рекурсивные и generic с проверкой достижимости полей, `T?`, `List<T>`, `Set<T>`, `Map<K, V>` и `Iterable<T>` для `Encode`) и `error`-типов; дополнительно разрешает `Eq<T?>` при наличии `Eq<T>`.
 - [`StatementAnalyzer.cs`](../../Shard.Compiler/Semantics/Statements/StatementAnalyzer.cs), [`MutabilityValidator.cs`](../../Shard.Compiler/Semantics/Statements/MutabilityValidator.cs) & [`ForInPlanResolver.cs`](../../Shard.Compiler/Semantics/Statements/ForInPlanResolver.cs):
   - Запрещает `test` вне верхнего уровня файла и вне других `test`; проверяет локальные `fun`.
   - `MutabilityValidator`: проверка мутабельности при присваивании и вывод типа `var`/`val` с учётом `mut`.

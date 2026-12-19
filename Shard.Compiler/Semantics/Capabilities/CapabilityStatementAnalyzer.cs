@@ -43,6 +43,12 @@ internal sealed class CapabilityStatementAnalyzer(
         string capKey = revoke.TargetType is not null
             ? ShardType.CapabilityKey(revoke.TargetType, symbols)
             : targetIfaceName;
+        if (scope.Capabilities.FindProvider(capKey) is null
+            && !scope.Capabilities.WasRevoked(capKey)
+            && CodecSynthesizability.TryResolveSynthesizableCodecKey(capKey, symbols))
+        {
+            scope.Capabilities.SeedAmbient(symbols, capKey);
+        }
         scope.Capabilities.TryRevoke(capKey, diagnostics.Error);
     }
 
