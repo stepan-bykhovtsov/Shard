@@ -1,0 +1,14 @@
+﻿data User {
+    int id
+    string name
+    int age
+    List<int> friendIds
+}
+
+void main(System sys) {
+    use sys.console
+    
+    string oneLineJson = Console.readLine()
+    
+    val parsedJsonObject = Json::deserialize<T>(oneLineJson)
+}
