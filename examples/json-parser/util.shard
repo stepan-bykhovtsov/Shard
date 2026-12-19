@@ -26,7 +26,7 @@ library StringManip {
             }
             else {
                 val escape = escapes.getOrNull(str[i])
-                result.append(escape ?: str[i])
+                result.append(escape ?: String::fromChar(str[i]))
             }
         }
     }
