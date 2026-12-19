@@ -29,11 +29,14 @@ public sealed class EmitterScope(EmitterScope? parent = null)
 {
     public TypeRef? CurrentReturnType { get; set; } = parent?.CurrentReturnType;
     public bool IsMemberScope { get; set; } = parent?.IsMemberScope ?? false;
+    public string? EnclosingLibraryClassName { get; set; } = parent?.EnclosingLibraryClassName;
     public IReadOnlyList<TypeParameter> TypeParams { get; set; } = parent?.TypeParams ?? [];
     public Dictionary<string, LocalBinding> Locals { get; } = new();
     public Dictionary<string, LocalBinding> MemberFields { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; } =
         parent is not null ? new(parent.Methods) : new();
+    public Dictionary<string, (FunctionDecl Decl, string Qualifier)> InheritedStaticMethods { get; } =
+        parent is not null ? new(parent.InheritedStaticMethods) : new();
     public Dictionary<string, (FunctionDecl Decl, string CsName)> LocalFunctions { get; } =
         parent is not null ? new(parent.LocalFunctions) : new();
     public List<EmittedCapabilityEntry> Capabilities { get; } =

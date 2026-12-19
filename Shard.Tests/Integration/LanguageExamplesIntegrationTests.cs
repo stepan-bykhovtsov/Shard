@@ -1863,4 +1863,45 @@ public sealed class LanguageExamplesIntegrationTests
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("True|False|True|True|False|True|Alice:30:admin|Bob:3\n", output);
     }
+
+    [Fact]
+    public void AnonImpl_Inside_LibraryMethod_CanCall_EnclosingLibraryGenericMethods()
+    {
+        const string source = """
+            data Box {
+                string label
+            }
+
+            library Factory {
+                fun make<U>(string key) -> U {
+                    if (Compiler.getType<U>() === Compiler.getType<string>()) {
+                        return ("val:{key}" as U)
+                    }
+                    return panic("unsupported")
+                }
+
+                fun build<T>(string key) -> T {
+                    val tp = Compiler.getType<T>()
+                    return tp.asDataType().instantiate<T>(PropertyValueProvider {
+                        fun provideValue<U>(DataProperty prop) -> U {
+                            return make<U>("{key}:{prop.name()}")
+                        }
+                    })
+                }
+
+                fun buildBox(string key) -> Box {
+                    return build<Box>(key)
+                }
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                val b = Factory::buildBox("root")
+                Console.writeLine(b.label)
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("val:root:label\n", output);
+    }
 }

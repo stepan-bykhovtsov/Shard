@@ -194,7 +194,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter
         sb.AppendLine($"public static class {libName}");
         sb.AppendLine("{");
 
-        var libScope = new EmitterScope();
+        var libScope = new EmitterScope { EnclosingLibraryClassName = libName };
         libScope.SeedAmbient(symbols);
         EmitLibraryFields(sb, lib, libScope, symbols);
 

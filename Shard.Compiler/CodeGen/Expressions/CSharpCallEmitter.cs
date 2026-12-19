@@ -236,6 +236,14 @@ internal sealed class CSharpCallEmitter(
             return true;
         }
 
+        if (ns is null && scope.InheritedStaticMethods.TryGetValue(name, out var inheritedStatic))
+        {
+            var targetDecl = resolvedTarget ?? inheritedStatic.Decl;
+            string csMethod = typeMapper.GetEmittedMethodNameOrEscaped(targetDecl, symbols);
+            callCs = EmitFunctionCall(targetDecl, call.Arguments, args, scope, qualifier: inheritedStatic.Qualifier, typeArgs, symbols, overrideCsName: csMethod);
+            return true;
+        }
+
         if (ns is null && symbols.GetResolvedUsedLibraryKey(calleeExpr) is { } usedLibKey)
         {
             callCs = EmitUsedLibraryCall(usedLibKey, name, call, typeArgs, args, scope, symbols);
