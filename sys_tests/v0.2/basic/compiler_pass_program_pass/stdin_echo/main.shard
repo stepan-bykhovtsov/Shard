@@ -1,5 +1,7 @@
 import stl/system
 
+// # Description
+// Program to echo user's name and some programming language.
 fun main(System sys) -> void {
     use sys.console
     val name = Console.readLine()

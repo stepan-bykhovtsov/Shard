@@ -1,3 +1,10 @@
+// # Description
+// Main will throw panic with message "boom"
+// # Shard-explanation
+// Panic is used for unexpected and critical failires. For example, stack overflows. 
+// Generally, when the reason of error is user's code, used code should panic.
+// If the error is caused by the data provided to program and not the user's code, the function should return
+// `T or E` (Type or error syntax) when the error may be treated differently, or `T?` if the error's reason is obvious
 fun main() -> void {
     panic("boom")
 }

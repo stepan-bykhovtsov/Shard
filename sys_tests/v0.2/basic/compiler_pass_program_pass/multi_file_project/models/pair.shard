@@ -1,3 +1,8 @@
+// # Description
+// data type Pair to store two integers: left and right.
+// # Shard analysis
+// Use data types for storing public data with no methods.
+// Notice, that both left and right are immutable because `type variableName` is actually `val type variableName` (and not `mut val type variableName`
 data Pair {
     int left
     int right

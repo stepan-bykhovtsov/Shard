@@ -1,5 +1,9 @@
 import stl/system
 
+// # Description
+// Echo program with "echo:" prefix
+// # Shard analysis
+// Standart `use sys.console` construction shows that the code is using console
 fun main(System sys) -> void {
     use sys.console
     val item = Console.readLine()

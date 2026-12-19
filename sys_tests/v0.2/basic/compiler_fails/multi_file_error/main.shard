@@ -1,5 +1,8 @@
 import sub/broken
 
+// # Description
+// Main is calling a broken function from sub/broken namespace
+// The code is supposed to fail, but the main syntax itself is correct
 fun main() -> void {
     runBroken()
 }
