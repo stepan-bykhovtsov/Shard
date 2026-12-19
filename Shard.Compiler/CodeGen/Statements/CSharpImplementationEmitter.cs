@@ -56,7 +56,8 @@ public sealed class CSharpImplementationEmitter(
             captured: captured,
             members: members,
             symbols,
-            context);
+            context,
+            outerScope);
 
         string typeArgsSuffix = enclosingTypeParams is { Count: > 0 }
             ? $"<{string.Join(", ", enclosingTypeParams.Select(t => typeMapper.EscapeIdentifier(t.Name)))}>"
@@ -95,10 +96,11 @@ public sealed class CSharpImplementationEmitter(
         IReadOnlyList<CapturedVar> captured,
         IReadOnlyList<MemberDecl> members,
         ISymbolTable symbols,
-        EmissionContext context)
+        EmissionContext context,
+        EmitterScope? outerScope = null)
     {
         var sb = new StringBuilder();
-        var classScope = CreateClassScope(typeParams, symbols, context);
+        var classScope = CreateClassScope(typeParams, symbols, context, outerScope);
         string interfaceName = symbols.ResolveTypeRefName(interfaceType);
         string typeParamList = CSharpTypeMapper.FormatTypeParams(typeParams);
         string constraints = typeMapper.FormatTypeConstraintsOrEmpty(typeParams, symbols);
@@ -127,10 +129,22 @@ public sealed class CSharpImplementationEmitter(
     private static EmitterScope CreateClassScope(
         IReadOnlyList<TypeParameter>? typeParams,
         ISymbolTable symbols,
-        EmissionContext context)
+        EmissionContext context,
+        EmitterScope? outerScope = null)
     {
         var classScope = new EmitterScope { IsMemberScope = true, TypeParams = typeParams ?? [] };
         classScope.SeedAmbient(symbols);
+        if (outerScope is not null)
+        {
+            foreach (var (name, entry) in outerScope.InheritedStaticMethods)
+                classScope.InheritedStaticMethods[name] = entry;
+            if (outerScope.EnclosingLibraryClassName is { } libClassName)
+            {
+                string qualifier = $"global::ShardApp.{libClassName}.";
+                foreach (var (name, decl) in outerScope.Methods)
+                    classScope.InheritedStaticMethods[name] = (decl, qualifier);
+            }
+        }
         if (context.Mode == Pipeline.CompileMode.Test && symbols.FindBuiltinInterfaceKey("TestRunner") is { } testRunnerKey)
             classScope.SetCapability(symbols, testRunnerKey, "__ShardTests.Runner");
         return classScope;
