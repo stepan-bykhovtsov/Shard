@@ -497,3 +497,10 @@ StrykerOutput/
 
 # Compiled example build artifacts
 examples/*/build/
+
+# ML generated dataset artifacts (reproducible via ml/build_dataset.ps1)
+ml/data/raw/
+ml/data/sft/
+ml/data/cpt/
+ml/data/splits/
+ml/data/reports/

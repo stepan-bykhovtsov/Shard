@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shard-ml"
+version = "0.1.0"
+description = "Reproducible dataset engineering pipeline for fine-tuning LLMs on the Shard programming language."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+shard-ml = "shard_ml.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
