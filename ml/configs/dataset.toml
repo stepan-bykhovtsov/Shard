@@ -77,6 +77,19 @@ system_en = "You are an expert in the Shard programming language (syntax, semant
 # обратную задачу description -> code.
 generate_description_to_code = true
 
+[tokenizer]
+# mode: "auto" (реальный токенизатор при наличии, иначе эвристика),
+#       "hf" (требовать реальный токенизатор, падать при ошибке),
+#       "heuristic" (всегда chars / guides.approx_chars_per_token).
+mode = "auto"
+model_id = "Qwen/Qwen3.5-9B"
+# Для полностью офлайн-режима можно указать локальную папку с tokenizer.json
+local_dir = ""
+cache_dir = "ml/data/cache/tokenizer"
+use_chat_template = true
+enable_thinking = false
+max_seq_length = 4096
+
 # Стартовые ориентиры бюджета SFT-примеров для планирования соотношения
 # натуральных и синтетических данных. Значения эвристические — уточняйте их
 # после первого базового дообучения и оценки на val/test.

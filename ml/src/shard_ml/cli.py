@@ -21,8 +21,19 @@ def _print_summary(result: PipelineResult, mode: str) -> None:
     cov = result.metrics["annotation_coverage"]
     qual = result.metrics["quality"]
 
+    tok = result.metrics["token_counting"]
+    tok_label = (
+        f"exact ({tok['model_id']}, chat_template={tok['chat_template_used']}, "
+        f"{tok['measured_chars_per_token']} chars/tok)"
+        if tok["mode"] == "exact"
+        else f"heuristic (chars/{tok.get('chars_per_token_param', 3.5)})"
+    )
+    tok_prefix = "" if tok["mode"] == "exact" else "~"
+    sft_tok = tok["sft"]
+    cpt_tok = tok["cpt"]
     print(f"=== Shard ML Dataset Pipeline ({mode}) ===")
     print(f"Target model : {result.metrics['target_model']}")
+    print(f"Tokenizer    : {tok_label}")
     print(f"Guides       : {totals['guide_sections']} sections, {totals['guide_qa_pairs']} Q&A pairs")
     print(
         f"sys_tests    : {totals['sys_test_projects']} projects, "
@@ -35,11 +46,13 @@ def _print_summary(result: PipelineResult, mode: str) -> None:
     )
     print(
         f"CPT chunks   : {totals['cpt_chunks']} {dist['cpt_by_source_kind']} "
-        f"(dropped dups: {totals['cpt_dropped_dups']}, ~{totals['approx_cpt_tokens']:,} approx tokens)"
+        f"(dropped dups: {totals['cpt_dropped_dups']}, {tok_prefix}{totals['cpt_tokens']:,} tokens, "
+        f"p95={cpt_tok['p95']}, max={cpt_tok['max']}, >{tok['max_seq_length']}: {cpt_tok['over_max_seq']})"
     )
     print(
         f"SFT examples : {totals['sft_kept']} kept ({totals['sft_dropped_dups']} dropped dups), "
-        f"~{totals['approx_sft_tokens']:,} approx tokens"
+        f"{tok_prefix}{totals['sft_tokens']:,} tokens "
+        f"(p50={sft_tok['p50']}, p95={sft_tok['p95']}, max={sft_tok['max']}, >{tok['max_seq_length']}: {sft_tok['over_max_seq']})"
     )
     print(f"Splits       : {dist['sft_by_split']}")
     print(f"Versions     : {dist['sft_by_version']}")
@@ -101,6 +114,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Переопределить фильтр версий sys_tests (например: --versions v0.2).",
     )
+    parser.add_argument(
+        "--tokenizer",
+        choices=("auto", "hf", "heuristic"),
+        default=None,
+        help="Режим подсчёта токенов: auto, hf (требовать реальный токенизатор) или heuristic.",
+    )
+    parser.add_argument(
+        "--tokenizer-model",
+        default=None,
+        help="Переопределить repo_id токенизатора Hugging Face (например: Qwen/Qwen3.5-9B).",
+    )
     return parser
 
 
@@ -115,6 +139,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         write_outputs=(args.mode == "build"),
         output_dir_override=args.output_dir,
         versions_override=versions_override,
+        tokenizer_mode_override=args.tokenizer,
+        tokenizer_model_override=args.tokenizer_model,
     )
     _print_summary(result, args.mode)
     return 1 if (args.mode == "audit" and result.metrics["quality"]["errors"] > 0) else 0

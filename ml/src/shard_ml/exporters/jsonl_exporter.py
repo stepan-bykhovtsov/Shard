@@ -44,7 +44,6 @@ def _project_to_raw_dict(project: SysTestProject) -> dict[str, Any]:
 
 def _sft_to_meta_dict(ex: SftExample) -> dict[str, Any]:
     return {
-        "approx_tokens": ex.approx_tokens,
         "dedup_key": ex.dedup_key,
         "expect": ex.expect,
         "id": ex.example_id,
@@ -57,6 +56,7 @@ def _sft_to_meta_dict(ex: SftExample) -> dict[str, Any]:
         "source_path": ex.source_path,
         "split": ex.split,
         "task_type": ex.task_type,
+        "token_count": ex.token_count,
     }
 
 

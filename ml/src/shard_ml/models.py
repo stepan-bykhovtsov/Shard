@@ -37,7 +37,7 @@ class GuideSection:
     is_idiom_section: bool
     lang: str
     char_count: int
-    approx_tokens: int
+    token_count: int
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,7 @@ class CptChunk:
     title: str
     text: str
     char_count: int
-    approx_tokens: int
+    token_count: int
 
 
 @dataclass(frozen=True)
@@ -195,7 +195,7 @@ class SftExample:
     expect: str | None
     messages: tuple[dict[str, str], ...]
     metadata: dict[str, Any] = field(default_factory=dict)
-    approx_tokens: int = 0
+    token_count: int = 0
     split: str | None = None
     dedup_key: str = ""
 

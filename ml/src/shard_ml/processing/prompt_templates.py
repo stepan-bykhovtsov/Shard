@@ -106,7 +106,7 @@ def _make_example(
         expect=expect,
         messages=messages,
         metadata=metadata,
-        approx_tokens=estimate_tokens(total_text, chars_per_token),
+        token_count=estimate_tokens(total_text, chars_per_token),
         dedup_key="",
     )
 

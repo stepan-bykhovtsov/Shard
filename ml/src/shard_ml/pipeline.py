@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,7 @@ from shard_ml.processing import (
     build_symbol_examples,
     deduplicate_examples,
 )
+from shard_ml.tokenization import create_token_counter
 
 
 @dataclass(frozen=True)
@@ -89,9 +90,19 @@ def run_pipeline(
     write_outputs: bool = True,
     output_dir_override: Path | None = None,
     versions_override: tuple[str, ...] | None = None,
+    tokenizer_mode_override: str | None = None,
+    tokenizer_model_override: str | None = None,
 ) -> PipelineResult:
     """Execute the full Shard ML dataset pipeline."""
     resolved_root = repo_root.resolve()
+    token_counter = create_token_counter(
+        cfg.tokenizer,
+        resolved_root,
+        chars_per_token=cfg.guides.approx_chars_per_token,
+        mode_override=tokenizer_mode_override,
+        model_id_override=tokenizer_model_override,
+    )
+    tokenizer_info = token_counter.describe()
     output_dir = (
         output_dir_override.resolve()
         if output_dir_override is not None
@@ -154,6 +165,7 @@ def run_pipeline(
         )
     )
     cpt_chunks, cpt_dropped_dups = _dedup_cpt_chunks(cpt_chunks)
+    cpt_chunks = [replace(c, token_count=token_counter.count_text(c.text)) for c in cpt_chunks]
 
     symbols: list[AnnotatedSymbol] = []
     file_annotations: list[FileAnnotation] = []
@@ -229,6 +241,10 @@ def run_pipeline(
         cfg.split,
         seed=cfg.project.seed,
     )
+    assigned_examples = [
+        replace(ex, token_count=token_counter.count_messages(ex.messages))
+        for ex in assigned_examples
+    ]
 
     # 5. Audit quality (sys_tests coverage kept separate from examples/stl corpus) and compute metrics
     sys_test_symbols = [s for s in symbols if s.source_kind == "sys_test"]
@@ -251,6 +267,7 @@ def run_pipeline(
         sft_dropped=dropped_examples,
         dup_pairs=dup_pairs,
         audit=audit,
+        tokenizer_info=tokenizer_info,
     )
 
     artifacts: dict[str, Path] = {}

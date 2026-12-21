@@ -182,7 +182,7 @@ def build_code_cpt_chunks(
                         title=sf.rel_path,
                         text=text,
                         char_count=len(text),
-                        approx_tokens=estimate_tokens(text, chars_per_token),
+                        token_count=estimate_tokens(text, chars_per_token),
                     )
                 )
 

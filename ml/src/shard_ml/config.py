@@ -78,6 +78,17 @@ class PromptsConfig:
 
 
 @dataclass(frozen=True)
+class TokenizerConfig:
+    mode: str  # auto | hf | heuristic
+    model_id: str
+    local_dir: str
+    cache_dir: str
+    use_chat_template: bool
+    enable_thinking: bool
+    max_seq_length: int
+
+
+@dataclass(frozen=True)
 class DatasetConfig:
     project: ProjectConfig
     paths: PathsConfig
@@ -89,6 +100,7 @@ class DatasetConfig:
     dedup: DedupConfig
     split: SplitConfig
     prompts: PromptsConfig
+    tokenizer: TokenizerConfig
     targets: dict[str, int]
     config_path: Path
 
@@ -128,7 +140,15 @@ def load_config(config_path: Path) -> DatasetConfig:
     dedup_raw = raw["dedup"]
     split_raw = raw["split"]
     prompts_raw = raw["prompts"]
+    tokenizer_raw = raw.get("tokenizer", {})
     targets_raw = {k: int(v) for k, v in raw.get("targets", {}).items()}
+
+    tok_mode = str(tokenizer_raw.get("mode", "auto")).lower()
+    if tok_mode not in ("auto", "hf", "heuristic"):
+        raise ValueError(f"tokenizer.mode must be 'auto', 'hf', or 'heuristic', got '{tok_mode}'")
+    max_seq = int(tokenizer_raw.get("max_seq_length", 4096))
+    if max_seq < 1:
+        raise ValueError(f"tokenizer.max_seq_length must be >= 1, got {max_seq}")
 
     split_cfg = SplitConfig(
         train_ratio=float(split_raw["train_ratio"]),
@@ -196,6 +216,15 @@ def load_config(config_path: Path) -> DatasetConfig:
             system_ru=str(prompts_raw["system_ru"]),
             system_en=str(prompts_raw["system_en"]),
             generate_description_to_code=bool(prompts_raw.get("generate_description_to_code", True)),
+        ),
+        tokenizer=TokenizerConfig(
+            mode=tok_mode,
+            model_id=str(tokenizer_raw.get("model_id", "Qwen/Qwen3.5-9B")),
+            local_dir=str(tokenizer_raw.get("local_dir", "")),
+            cache_dir=str(tokenizer_raw.get("cache_dir", "ml/data/cache/tokenizer")),
+            use_chat_template=bool(tokenizer_raw.get("use_chat_template", True)),
+            enable_thinking=bool(tokenizer_raw.get("enable_thinking", False)),
+            max_seq_length=max_seq,
         ),
         targets=targets_raw,
         config_path=resolved,

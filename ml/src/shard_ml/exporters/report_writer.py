@@ -17,6 +17,7 @@ from shard_ml.models import (
     SysTestProject,
 )
 from shard_ml.processing.quality import AuditSummary
+from shard_ml.tokenization import summarize_token_lengths
 
 
 def compute_metrics(
@@ -31,6 +32,7 @@ def compute_metrics(
     sft_dropped: list[SftExample],
     dup_pairs: list[DuplicatePair],
     audit: AuditSummary,
+    tokenizer_info: dict[str, Any],
 ) -> dict[str, Any]:
     """Compute structured dataset counts, coverage, quality totals, and target gaps."""
     by_task = Counter(ex.task_type for ex in sft_kept)
@@ -78,9 +80,29 @@ def compute_metrics(
         else 0.0
     )
 
+    sft_token_stats = summarize_token_lengths(
+        [ex.token_count for ex in sft_kept],
+        cfg.tokenizer.max_seq_length,
+    )
+    cpt_token_stats = summarize_token_lengths(
+        [c.token_count for c in cpt_chunks],
+        cfg.tokenizer.max_seq_length,
+    )
+    sft_chars = sum(sum(len(m.get("content", "")) for m in ex.messages) for ex in sft_kept)
+    cpt_chars = sum(c.char_count for c in cpt_chunks)
+    total_tokens = sft_token_stats["total"] + cpt_token_stats["total"]
+    measured_cpt = round((sft_chars + cpt_chars) / total_tokens, 3) if total_tokens > 0 else None
+
     return {
         "project_name": cfg.project.name,
         "target_model": cfg.project.target_model,
+        "token_counting": {
+            **tokenizer_info,
+            "max_seq_length": cfg.tokenizer.max_seq_length,
+            "measured_chars_per_token": measured_cpt,
+            "sft": sft_token_stats,
+            "cpt": cpt_token_stats,
+        },
         "totals": {
             "guide_sections": len(guide_sections),
             "guide_qa_pairs": sum(len(s.qa_pairs) for s in guide_sections),
@@ -93,8 +115,8 @@ def compute_metrics(
             "sft_dropped_dups": len(sft_dropped),
             "cpt_chunks": len(cpt_chunks),
             "cpt_dropped_dups": cpt_dropped_dups,
-            "approx_sft_tokens": sum(ex.approx_tokens for ex in sft_kept),
-            "approx_cpt_tokens": sum(c.approx_tokens for c in cpt_chunks),
+            "sft_tokens": sft_token_stats["total"],
+            "cpt_tokens": cpt_token_stats["total"],
         },
         "distributions": {
             "sft_by_task": dict(sorted(by_task.items())),
@@ -155,10 +177,28 @@ def render_markdown_report(
     cov = metrics["annotation_coverage"]
     qual = metrics["quality"]
 
+    tok = metrics["token_counting"]
+    if tok["mode"] == "exact":
+        tpl_note = "с `chat_template`" if tok["chat_template_used"] else "без `chat_template`"
+        tok_banner = (
+            f"Точный подсчёт токенов: **`{tok['model_id']}`** "
+            f"(vocab `{tok['vocab_size']:,}`, {tpl_note}, "
+            f"фактически `{tok['measured_chars_per_token']}` симв./ток.)"
+        )
+        tok_prefix = ""
+    else:
+        tok_banner = (
+            f"Оценка токенов: **эвристическая** (`chars / {tok.get('chars_per_token_param', 3.5)}`, "
+            "без точного токенизатора модели)"
+        )
+        tok_prefix = "~"
+
+    sft_tok = tok["sft"]
+    cpt_tok = tok["cpt"]
     parts: list[str] = [
         f"# Отчёт по датасету `{metrics['project_name']}`",
         "",
-        f"Целевая модель: **`{metrics['target_model']}`** · Оценка токенов — эвристическая (`chars / approx_chars_per_token`, без точного токенизатора модели).",
+        f"Целевая модель: **`{metrics['target_model']}`** · {tok_banner}.",
         "",
         "## 1. Сводка",
         "",
@@ -169,9 +209,17 @@ def render_markdown_report(
                 ["Q&A пары из `<details>` в учебнике", str(totals["guide_qa_pairs"])],
                 ["Мини-проекты `sys_tests`", str(totals["sys_test_projects"])],
                 ["Файлы `examples/` / `Shard.Cli/stl/`", f"{totals['example_files']} / {totals['stl_files']} (intrinsic stubs: {totals['intrinsic_stub_files']})"],
-                ["CPT-чанки (Continued Pre-Training)", f"{totals['cpt_chunks']} (~{totals['approx_cpt_tokens']:,} ток., отброшено дублей: {totals['cpt_dropped_dups']})"],
+                ["CPT-чанки (Continued Pre-Training)", f"{totals['cpt_chunks']} ({tok_prefix}{totals['cpt_tokens']:,} ток., отброшено дублей: {totals['cpt_dropped_dups']})"],
                 ["SFT-примеры (всего до дедупликации)", str(totals["sft_raw"])],
-                ["SFT-примеры (уникальные, оставлены)", f"{totals['sft_kept']} (~{totals['approx_sft_tokens']:,} ток.)"],
+                ["SFT-примеры (уникальные, оставлены)", f"{totals['sft_kept']} ({tok_prefix}{totals['sft_tokens']:,} ток.)"],
+                [
+                    f"Длина SFT (min / p50 / p95 / max, >{tok['max_seq_length']})",
+                    f"{sft_tok['min']} / {sft_tok['p50']} / {sft_tok['p95']} / {sft_tok['max']} (свыше лимита: {sft_tok['over_max_seq']})",
+                ],
+                [
+                    f"Длина CPT (min / p50 / p95 / max, >{tok['max_seq_length']})",
+                    f"{cpt_tok['min']} / {cpt_tok['p50']} / {cpt_tok['p95']} / {cpt_tok['max']} (свыше лимита: {cpt_tok['over_max_seq']})",
+                ],
                 ["Отброшено дубликатов (exact / near_drop)", str(totals["sft_dropped_dups"])],
                 ["Покрытие файлов `sys_tests` разметкой", f"{cov['files_annotated']}/{cov['files_total']} ({cov['files_pct']}%)"],
                 ["Покрытие объявлений разметкой", f"{cov['declarations_annotated']}/{cov['declarations_total']} ({cov['declarations_pct']}%)"],

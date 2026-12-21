@@ -8,10 +8,15 @@
 
 ```powershell
 # Полная сборка датасета + отчёт + manifest (в ml/data/)
+# Если создан ml/.venv, скрипт автоматически использует его (с точным токенизатором Qwen/Qwen3.5-9B).
 .\ml\build_dataset.ps1
 
 # Прогнать unit/интеграционные тесты и сразу пересобрать датасет
 .\ml\build_dataset.ps1 -RunTests
+
+# Принудительно использовать реальный токенизатор HF или быструю эвристику
+.\ml\build_dataset.ps1 -Tokenizer hf
+.\ml\build_dataset.ps1 -Tokenizer heuristic
 
 # Только аудит качества разметки (без перезаписи сплитов)
 .\ml\build_dataset.ps1 -Mode audit
@@ -22,6 +27,17 @@
 # Срез строго по одной версии sys_tests (например, v0.2)
 .\ml\build_dataset.ps1 -Versions v0.2
 ```
+
+### Установка реального токенизатора (`Qwen/Qwen3.5-9B`)
+
+Ядро `shard-ml` работает без сторонних пакетов (эвристический подсчёт токенов). Для **точного** подсчёта токенов через `tokenizer.json` и `chat_template.jinja` модели `Qwen/Qwen3.5-9B` (без установки PyTorch и скачивания весов модели):
+
+```powershell
+uv venv ml/.venv --python 3.14
+uv pip install --python ml/.venv/Scripts/python.exe tokenizers huggingface-hub jinja2
+```
+
+После первого запуска файлы токенизатора кэшируются локально в `ml/data/cache/tokenizer/` (в `.gitignore`), и повторные сборки работают полностью офлайн. Для строгого офлайна можно указать путь в `tokenizer.local_dir` в [configs/dataset.toml](configs/dataset.toml).
 
 Эквивалент напрямую через Python (кроссплатформенно):
 
@@ -51,6 +67,7 @@ ml/
 │   ├── __init__.py                    # Публичный API пакета
 │   ├── config.py                      # Загрузка и валидация dataset.toml (tomllib)
 │   ├── models.py                      # Типизированные frozen dataclasses
+│   ├── tokenization.py                # Точный токенизатор HF (`tokenizers` + Jinja2) и эвристический fallback
 │   ├── pipeline.py                    # End-to-end оркестратор пайплайна
 │   ├── cli.py                         # Argparse CLI (build / audit / stats)
 │   ├── parsers/
@@ -105,7 +122,7 @@ ml/
 5. **Групповой стратифицированный split без утечек:** все примеры из одного `sys_tests`-проекта или одной главы пособия атомарно попадают в один и тот же split (`train`, `val` или `test`).
 6. **Языковое соответствие (RU/EN):** промпты не переводят эталонные ответы — для русских пособий выбираются русские шаблоны, для английских аннотаций в `sys_tests` — английские.
 7. **Детерминизм:** фиксированный `seed`, отсортированные ключи JSON, LF-переводы строк и хеш-выбор шаблонов гарантируют побайтово идентичные JSONL между повторными запусками на одном состоянии репозитория.
-8. **Честный gap-анализ:** секция `[targets]` в `configs/dataset.toml` — это стартовые эвристики для планирования баланса натуральных и синтетических данных; оценка токенов приближённая (`chars / approx_chars_per_token`). После первого базового прогона обучения обновите `[targets]` под реальный токенизатор и eval-метрики.
+8. **Честный gap-анализ и точные токены:** секция `[targets]` в `configs/dataset.toml` — стартовые эвристики для планирования баланса натуральных и синтетических данных. При наличии `ml/.venv` (`tokenizers` + `huggingface-hub` + `jinja2`) подсчёт токенов ведётся **точно** по `tokenizer.json` и `chat_template.jinja` модели `Qwen/Qwen3.5-9B` (включая `<|im_start|>`, `<|im_end|>`, `<think>...</think>`), с перцентилями `p50`/`p95`/`max` и контролем превышения `max_seq_length` в [dataset_report.md](data/reports/dataset_report.md) и `metrics.json`. Без опциональных зависимостей в режиме `auto` выполняется прозрачный fallback на `chars / approx_chars_per_token`.
 
 ## Запуск тестов
 

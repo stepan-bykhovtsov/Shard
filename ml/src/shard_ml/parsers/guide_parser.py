@@ -337,7 +337,7 @@ def parse_guide_file(
                 is_idiom_section=is_idiom,
                 lang=lang,
                 char_count=len(cleaned_no_qa),
-                approx_tokens=estimate_tokens(cleaned_no_qa, chars_per_token),
+                token_count=estimate_tokens(cleaned_no_qa, chars_per_token),
             )
         )
 
@@ -433,7 +433,7 @@ def build_cpt_chunks(
                     title=doc_title,
                     text=text,
                     char_count=len(text),
-                    approx_tokens=estimate_tokens(text, chars_per_token),
+                    token_count=estimate_tokens(text, chars_per_token),
                 )
             )
             chunk_idx += 1

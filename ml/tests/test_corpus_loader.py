@@ -139,6 +139,9 @@ system_ru = "SYS_RU"
 system_en = "SYS_EN"
 generate_description_to_code = true
 
+[tokenizer]
+mode = "heuristic"
+
 [targets]
 cpt_chunks = 10
 """

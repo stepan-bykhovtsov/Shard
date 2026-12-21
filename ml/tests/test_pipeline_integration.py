@@ -56,6 +56,9 @@ system_ru = "SYS_RU"
 system_en = "SYS_EN"
 generate_description_to_code = true
 
+[tokenizer]
+mode = "heuristic"
+
 [targets]
 guide_explain = 10
 code_to_description = 10
