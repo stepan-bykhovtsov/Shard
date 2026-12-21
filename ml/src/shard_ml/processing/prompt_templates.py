@@ -236,7 +236,7 @@ def build_symbol_examples(
                 _make_example(
                     example_id=f"sft:{_short_hash(symbol.symbol_id, 'diagnostic_explain')}",
                     task_type="diagnostic_explain",
-                    source_kind="sys_test",
+                    source_kind=symbol.source_kind,
                     source_group=symbol.project_id,
                     source_path=symbol.file_path,
                     language_version=symbol.language_version,
@@ -270,7 +270,7 @@ def build_symbol_examples(
             _make_example(
                 example_id=f"sft:{_short_hash(symbol.symbol_id, 'code_to_description')}",
                 task_type="code_to_description",
-                source_kind="sys_test",
+                source_kind=symbol.source_kind,
                 source_group=symbol.project_id,
                 source_path=symbol.file_path,
                 language_version=symbol.language_version,
@@ -295,7 +295,7 @@ def build_symbol_examples(
                 _make_example(
                     example_id=f"sft:{_short_hash(symbol.symbol_id, 'description_to_code')}",
                     task_type="description_to_code",
-                    source_kind="sys_test",
+                    source_kind=symbol.source_kind,
                     source_group=symbol.project_id,
                     source_path=symbol.file_path,
                     language_version=symbol.language_version,
@@ -339,7 +339,7 @@ def build_symbol_examples(
             _make_example(
                 example_id=f"sft:{_short_hash(symbol.symbol_id, task_type)}",
                 task_type=task_type,
-                source_kind="sys_test",
+                source_kind=symbol.source_kind,
                 source_group=symbol.project_id,
                 source_path=symbol.file_path,
                 language_version=symbol.language_version,
@@ -406,7 +406,7 @@ def build_file_annotation_examples(
         _make_example(
             example_id=f"sft:{_short_hash(annotation.annotation_id, task_type)}",
             task_type=task_type,
-            source_kind="sys_test",
+            source_kind=annotation.source_kind,
             source_group=annotation.project_id,
             source_path=annotation.file_path,
             language_version=annotation.language_version,

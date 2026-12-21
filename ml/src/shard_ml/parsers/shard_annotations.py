@@ -425,6 +425,7 @@ def parse_shard_file_annotations(
                                     file_code_clean=clean_file_code,
                                     raw_tag=tag.raw_tag,
                                     lang=lang,
+                                    source_kind=project.source_kind,
                                 )
                             )
                         else:
@@ -522,6 +523,7 @@ def parse_shard_file_annotations(
                     raw_tags=raw_tag_names,
                     has_any_annotation=has_ann,
                     lang=detect_language(lang_sample) if lang_sample else "en",
+                    source_kind=project.source_kind,
                 )
             )
             pending_tags = []

@@ -105,6 +105,7 @@ class AnnotatedSymbol:
     raw_tags: tuple[str, ...]
     has_any_annotation: bool
     lang: str
+    source_kind: str = "sys_test"
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,7 @@ class FileAnnotation:
     file_code_clean: str
     raw_tag: str
     lang: str
+    source_kind: str = "sys_test"
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,24 @@ class SysTestProject:
     expected_warnings: tuple[str, ...]
     panic_message: str | None
     files: tuple[SysTestFile, ...]
+    source_kind: str = "sys_test"
+
+
+@dataclass(frozen=True)
+class CorpusFileRecord:
+    """Metadata index entry for a `.shard` file loaded from `examples/` or `Shard.Cli/stl/`."""
+
+    file_path: str
+    source_kind: str  # example | stl
+    project_id: str
+    namespace: str
+    language_version: str
+    is_test_file: bool
+    is_intrinsic_stub: bool
+    line_count: int
+    char_count: int
+    total_declarations: int
+    annotated_declarations: int
 
 
 @dataclass(frozen=True)

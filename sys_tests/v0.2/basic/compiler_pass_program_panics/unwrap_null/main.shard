@@ -6,9 +6,7 @@ import stl/system
 fun findName(bool found) -> string? = if (found) "Shard" else null
 
 // # Description
-// Demo function that returns "Shard" string when provided bool parameter `found` is true and returning null otherwise.
-// Takes one bool argument `found`, returns nullable `string?`.
-//
+// The program that panics because of null unwrapping.
 // # Shard explanation
 // Passing a console capability from sys.console field to virtual DI container
 // Then getting object via interface (Console) name. 

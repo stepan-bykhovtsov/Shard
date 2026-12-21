@@ -29,7 +29,14 @@ def _print_summary(result: PipelineResult, mode: str) -> None:
         f"{cov['files_annotated']}/{cov['files_total']} files annotated ({cov['files_pct']}%), "
         f"{cov['declarations_annotated']}/{cov['declarations_total']} decls ({cov['declarations_pct']}%)"
     )
-    print(f"CPT chunks   : {totals['cpt_chunks']} (~{totals['approx_cpt_tokens']:,} approx tokens)")
+    print(
+        f"Corpora      : examples={totals['example_files']} files, "
+        f"stl={totals['stl_files']} files (intrinsic stubs: {totals['intrinsic_stub_files']})"
+    )
+    print(
+        f"CPT chunks   : {totals['cpt_chunks']} {dist['cpt_by_source_kind']} "
+        f"(dropped dups: {totals['cpt_dropped_dups']}, ~{totals['approx_cpt_tokens']:,} approx tokens)"
+    )
     print(
         f"SFT examples : {totals['sft_kept']} kept ({totals['sft_dropped_dups']} dropped dups), "
         f"~{totals['approx_sft_tokens']:,} approx tokens"

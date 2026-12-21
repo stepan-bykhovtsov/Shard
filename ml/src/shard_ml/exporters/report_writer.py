@@ -9,6 +9,7 @@ from typing import Any
 
 from shard_ml.config import DatasetConfig
 from shard_ml.models import (
+    CorpusFileRecord,
     CptChunk,
     DuplicatePair,
     GuideSection,
@@ -23,7 +24,9 @@ def compute_metrics(
     cfg: DatasetConfig,
     guide_sections: list[GuideSection],
     projects: list[SysTestProject],
+    corpus_files: list[CorpusFileRecord],
     cpt_chunks: list[CptChunk],
+    cpt_dropped_dups: int,
     sft_kept: list[SftExample],
     sft_dropped: list[SftExample],
     dup_pairs: list[DuplicatePair],
@@ -37,6 +40,16 @@ def compute_metrics(
     by_lang = Counter(ex.lang for ex in sft_kept)
     by_expect = Counter(p.expect for p in projects)
     by_guide_kind = Counter(sec.guide_kind for sec in guide_sections)
+    cpt_by_source_kind = Counter(c.source_kind for c in cpt_chunks)
+    corpus_by_kind = Counter(cf.source_kind for cf in corpus_files)
+    corpus_decls_by_kind: Counter[str] = Counter()
+    corpus_ann_by_kind: Counter[str] = Counter()
+    corpus_stubs = 0
+    for cf in corpus_files:
+        corpus_decls_by_kind[cf.source_kind] += cf.total_declarations
+        corpus_ann_by_kind[cf.source_kind] += cf.annotated_declarations
+        if cf.is_intrinsic_stub:
+            corpus_stubs += 1
     issues_by_sev = Counter(i.severity for i in audit.issues)
     issues_by_code = Counter(i.code for i in audit.issues)
     dups_by_kind = Counter(d.kind for d in dup_pairs)
@@ -72,10 +85,14 @@ def compute_metrics(
             "guide_sections": len(guide_sections),
             "guide_qa_pairs": sum(len(s.qa_pairs) for s in guide_sections),
             "sys_test_projects": len(projects),
+            "example_files": corpus_by_kind.get("example", 0),
+            "stl_files": corpus_by_kind.get("stl", 0),
+            "intrinsic_stub_files": corpus_stubs,
             "sft_raw": len(sft_kept) + len(sft_dropped),
             "sft_kept": len(sft_kept),
             "sft_dropped_dups": len(sft_dropped),
             "cpt_chunks": len(cpt_chunks),
+            "cpt_dropped_dups": cpt_dropped_dups,
             "approx_sft_tokens": sum(ex.approx_tokens for ex in sft_kept),
             "approx_cpt_tokens": sum(c.approx_tokens for c in cpt_chunks),
         },
@@ -85,6 +102,14 @@ def compute_metrics(
             "sft_by_version": dict(sorted(by_version.items())),
             "sft_by_source_kind": dict(sorted(by_source_kind.items())),
             "sft_by_lang": dict(sorted(by_lang.items())),
+            "cpt_by_source_kind": dict(sorted(cpt_by_source_kind.items())),
+            "corpus_declarations": {
+                kind: {
+                    "annotated": corpus_ann_by_kind.get(kind, 0),
+                    "total": corpus_decls_by_kind.get(kind, 0),
+                }
+                for kind in sorted(corpus_by_kind.keys())
+            },
             "projects_by_expect": dict(sorted(by_expect.items())),
             "guide_sections_by_kind": dict(sorted(by_guide_kind.items())),
             "duplicates_by_kind": dict(sorted(dups_by_kind.items())),
@@ -143,7 +168,8 @@ def render_markdown_report(
                 ["Секции пособий (`docs/guides`)", str(totals["guide_sections"])],
                 ["Q&A пары из `<details>` в учебнике", str(totals["guide_qa_pairs"])],
                 ["Мини-проекты `sys_tests`", str(totals["sys_test_projects"])],
-                ["CPT-чанки (Continued Pre-Training)", f"{totals['cpt_chunks']} (~{totals['approx_cpt_tokens']:,} ток.)"],
+                ["Файлы `examples/` / `Shard.Cli/stl/`", f"{totals['example_files']} / {totals['stl_files']} (intrinsic stubs: {totals['intrinsic_stub_files']})"],
+                ["CPT-чанки (Continued Pre-Training)", f"{totals['cpt_chunks']} (~{totals['approx_cpt_tokens']:,} ток., отброшено дублей: {totals['cpt_dropped_dups']})"],
                 ["SFT-примеры (всего до дедупликации)", str(totals["sft_raw"])],
                 ["SFT-примеры (уникальные, оставлены)", f"{totals['sft_kept']} (~{totals['approx_sft_tokens']:,} ток.)"],
                 ["Отброшено дубликатов (exact / near_drop)", str(totals["sft_dropped_dups"])],
@@ -183,6 +209,13 @@ def render_markdown_report(
             _md_table(
                 ["Split", "Примеров"],
                 [[f"`{k}`", str(v)] for k, v in dist["sft_by_split"].items()] or [["—", "0"]],
+            ),
+            "",
+            "### CPT-чанки по источнику",
+            "",
+            _md_table(
+                ["Источник", "Чанков"],
+                [[f"`{k}`", str(v)] for k, v in dist["cpt_by_source_kind"].items()] or [["—", "0"]],
             ),
             "",
             "### Версии языка в SFT",

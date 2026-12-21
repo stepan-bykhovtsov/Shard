@@ -34,6 +34,22 @@ include_test_files = false
 # Для строгого среза v0.2 укажите: versions = ["v0.2"]
 versions = []
 
+[examples]
+enabled = true
+root = "examples"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
+[stl]
+enabled = true
+root = "Shard.Cli/stl"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
 [annotations]
 # Правила распознавания тегов соответствуют docs/ml/README.md
 require_at_least_one_tag = true

@@ -9,6 +9,7 @@ from typing import Any, Iterable
 
 from shard_ml.models import (
     AnnotatedSymbol,
+    CorpusFileRecord,
     CptChunk,
     DuplicatePair,
     FileAnnotation,
@@ -69,6 +70,7 @@ def export_datasets(
     *,
     guide_sections: list[GuideSection],
     projects: list[SysTestProject],
+    corpus_files: list[CorpusFileRecord],
     symbols: list[AnnotatedSymbol],
     file_annotations: list[FileAnnotation],
     cpt_chunks: list[CptChunk],
@@ -92,6 +94,9 @@ def export_datasets(
 
     artifacts["raw_projects"] = raw_dir / "sys_test_projects.jsonl"
     write_jsonl(artifacts["raw_projects"], (_project_to_raw_dict(p) for p in projects))
+
+    artifacts["raw_corpus_files"] = raw_dir / "corpus_files.jsonl"
+    write_jsonl(artifacts["raw_corpus_files"], (asdict(cf) for cf in corpus_files))
 
     artifacts["raw_symbols"] = raw_dir / "annotated_symbols.jsonl"
     write_jsonl(artifacts["raw_symbols"], (asdict(s) for s in symbols if s.has_any_annotation))

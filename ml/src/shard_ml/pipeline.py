@@ -10,6 +10,7 @@ from shard_ml.config import DatasetConfig
 from shard_ml.exporters import compute_metrics, export_datasets, write_manifest, write_reports
 from shard_ml.models import (
     AnnotatedSymbol,
+    CorpusFileRecord,
     CptChunk,
     DuplicatePair,
     FileAnnotation,
@@ -19,8 +20,11 @@ from shard_ml.models import (
     SysTestProject,
 )
 from shard_ml.parsers import (
+    build_code_cpt_chunks,
     build_cpt_chunks,
     collect_guide_files,
+    is_intrinsic_stub_file,
+    load_corpus_projects,
     load_sys_test_projects,
     parse_guide_file,
     parse_shard_file_annotations,
@@ -42,6 +46,7 @@ class PipelineResult:
 
     guide_sections: list[GuideSection]
     projects: list[SysTestProject]
+    corpus_files: list[CorpusFileRecord]
     symbols: list[AnnotatedSymbol]
     file_annotations: list[FileAnnotation]
     cpt_chunks: list[CptChunk]
@@ -54,6 +59,27 @@ class PipelineResult:
     report_path: Path | None
     metrics_path: Path | None
     manifest_path: Path | None
+
+
+def _dedup_cpt_chunks(chunks: list[CptChunk]) -> tuple[list[CptChunk], int]:
+    """Drop exact duplicate CPT chunks ignoring the `# Source:` provenance header."""
+    import hashlib
+    import re
+
+    seen: set[str] = set()
+    kept: list[CptChunk] = []
+    dropped = 0
+    for chunk in chunks:
+        # Strip the first header line so identical files across sources deduplicate cleanly.
+        body = chunk.text.split("\n", 1)[1] if "\n" in chunk.text else chunk.text
+        norm = re.sub(r"\s+", " ", body.strip())
+        digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        if digest in seen:
+            dropped += 1
+            continue
+        seen.add(digest)
+        kept.append(chunk)
+    return kept, dropped
 
 
 def run_pipeline(
@@ -96,16 +122,43 @@ def run_pipeline(
         chars_per_token=cfg.guides.approx_chars_per_token,
     )
 
-    # 2. Load sys_tests projects and parse inline ML annotations
+    # 2. Load sys_tests, examples, and stl projects and parse inline ML annotations
     projects = load_sys_test_projects(
         resolved_root,
         sys_tests_root=cfg.sys_tests.root,
         versions=versions,
         include_test_files=cfg.sys_tests.include_test_files,
     )
+    corpus_projects: list[SysTestProject] = []
+    corpus_cpt_projects: list[SysTestProject] = []
+    for source_kind, src_cfg in (("example", cfg.examples), ("stl", cfg.stl)):
+        if not src_cfg.enabled:
+            continue
+        loaded = load_corpus_projects(
+            resolved_root,
+            src_cfg.root,
+            source_kind=source_kind,
+            language_version=src_cfg.language_version,
+            include_test_files=src_cfg.include_test_files,
+            exclude_globs=src_cfg.exclude_globs,
+        )
+        corpus_projects.extend(loaded)
+        if src_cfg.include_in_cpt:
+            corpus_cpt_projects.extend(loaded)
+
+    cpt_chunks.extend(
+        build_code_cpt_chunks(
+            corpus_cpt_projects,
+            max_chunk_chars=cfg.guides.max_cpt_chunk_chars,
+            chars_per_token=cfg.guides.approx_chars_per_token,
+        )
+    )
+    cpt_chunks, cpt_dropped_dups = _dedup_cpt_chunks(cpt_chunks)
+
     symbols: list[AnnotatedSymbol] = []
     file_annotations: list[FileAnnotation] = []
     parser_issues: list[QualityIssue] = []
+    corpus_files: list[CorpusFileRecord] = []
 
     for proj in projects:
         for sf in proj.files:
@@ -118,6 +171,34 @@ def run_pipeline(
             symbols.extend(parsed.symbols)
             file_annotations.extend(parsed.file_annotations)
             parser_issues.extend(parsed.issues)
+
+    for proj in corpus_projects:
+        for sf in proj.files:
+            parsed = parse_shard_file_annotations(
+                sf.content,
+                sf.rel_path,
+                proj,
+                strip_comments=cfg.annotations.strip_annotation_comments_from_code,
+            )
+            symbols.extend(parsed.symbols)
+            file_annotations.extend(parsed.file_annotations)
+            parser_issues.extend(parsed.issues)
+            rel_parts = Path(sf.rel_path).parent.as_posix()
+            corpus_files.append(
+                CorpusFileRecord(
+                    file_path=sf.rel_path,
+                    source_kind=proj.source_kind,
+                    project_id=proj.project_id,
+                    namespace=rel_parts,
+                    language_version=proj.language_version,
+                    is_test_file=sf.is_test_file,
+                    is_intrinsic_stub=is_intrinsic_stub_file(sf.content),
+                    line_count=sf.line_count,
+                    char_count=len(sf.content),
+                    total_declarations=parsed.total_declarations,
+                    annotated_declarations=parsed.annotated_declarations,
+                )
+            )
 
     # 3. Build chat SFT examples from guides and annotated code
     raw_examples: list[SftExample] = []
@@ -149,19 +230,23 @@ def run_pipeline(
         seed=cfg.project.seed,
     )
 
-    # 5. Audit quality and compute gap-analysis metrics
+    # 5. Audit quality (sys_tests coverage kept separate from examples/stl corpus) and compute metrics
+    sys_test_symbols = [s for s in symbols if s.source_kind == "sys_test"]
+    sys_test_file_anns = [fa for fa in file_annotations if fa.source_kind == "sys_test"]
     audit = audit_dataset(
         guide_sections=guide_sections,
         projects=projects,
-        symbols=symbols,
-        file_annotations=file_annotations,
+        symbols=sys_test_symbols,
+        file_annotations=sys_test_file_anns,
         parser_issues=parser_issues,
     )
     metrics = compute_metrics(
         cfg=cfg,
         guide_sections=guide_sections,
         projects=projects,
+        corpus_files=corpus_files,
         cpt_chunks=cpt_chunks,
+        cpt_dropped_dups=cpt_dropped_dups,
         sft_kept=assigned_examples,
         sft_dropped=dropped_examples,
         dup_pairs=dup_pairs,
@@ -178,6 +263,7 @@ def run_pipeline(
             output_dir,
             guide_sections=guide_sections,
             projects=projects,
+            corpus_files=corpus_files,
             symbols=symbols,
             file_annotations=file_annotations,
             cpt_chunks=cpt_chunks,
@@ -194,6 +280,7 @@ def run_pipeline(
     return PipelineResult(
         guide_sections=guide_sections,
         projects=projects,
+        corpus_files=corpus_files,
         symbols=symbols,
         file_annotations=file_annotations,
         cpt_chunks=cpt_chunks,

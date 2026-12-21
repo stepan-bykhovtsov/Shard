@@ -39,6 +39,16 @@ class SysTestsConfig:
 
 
 @dataclass(frozen=True)
+class CorpusSourceConfig:
+    enabled: bool
+    root: str
+    language_version: str
+    include_test_files: bool
+    include_in_cpt: bool
+    exclude_globs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class AnnotationsConfig:
     require_at_least_one_tag: bool
     strip_annotation_comments_from_code: bool
@@ -73,6 +83,8 @@ class DatasetConfig:
     paths: PathsConfig
     guides: GuidesConfig
     sys_tests: SysTestsConfig
+    examples: CorpusSourceConfig
+    stl: CorpusSourceConfig
     annotations: AnnotationsConfig
     dedup: DedupConfig
     split: SplitConfig
@@ -110,6 +122,8 @@ def load_config(config_path: Path) -> DatasetConfig:
     paths_raw = raw["paths"]
     guides_raw = raw["guides"]
     sys_tests_raw = raw["sys_tests"]
+    examples_raw = raw.get("examples", {})
+    stl_raw = raw.get("stl", {})
     ann_raw = raw["annotations"]
     dedup_raw = raw["dedup"]
     split_raw = raw["split"]
@@ -136,6 +150,16 @@ def load_config(config_path: Path) -> DatasetConfig:
     if approx_cpt <= 0:
         raise ValueError(f"guides.approx_chars_per_token must be > 0, got {approx_cpt}")
 
+    def load_corpus_cfg(section: dict, default_root: str) -> CorpusSourceConfig:
+        return CorpusSourceConfig(
+            enabled=bool(section.get("enabled", False)),
+            root=str(section.get("root", default_root)),
+            language_version=str(section.get("language_version", project_raw["default_language_version"])),
+            include_test_files=bool(section.get("include_test_files", True)),
+            include_in_cpt=bool(section.get("include_in_cpt", True)),
+            exclude_globs=tuple(str(g) for g in section.get("exclude_globs", [])),
+        )
+
     return DatasetConfig(
         project=ProjectConfig(
             name=str(project_raw["name"]),
@@ -158,6 +182,8 @@ def load_config(config_path: Path) -> DatasetConfig:
             include_test_files=bool(sys_tests_raw.get("include_test_files", False)),
             versions=tuple(str(v) for v in sys_tests_raw.get("versions", [])),
         ),
+        examples=load_corpus_cfg(examples_raw, "examples"),
+        stl=load_corpus_cfg(stl_raw, "Shard.Cli/stl"),
         annotations=AnnotationsConfig(
             require_at_least_one_tag=bool(ann_raw.get("require_at_least_one_tag", True)),
             strip_annotation_comments_from_code=bool(

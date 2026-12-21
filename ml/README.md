@@ -56,7 +56,8 @@ ml/
 │   ├── parsers/
 │   │   ├── guide_parser.py            # Markdown-пособия -> секции, <details> Q&A, CPT-чанки
 │   │   ├── shard_annotations.py       # Парсер `// # ...` тегов и границ объявлений Shard
-│   │   └── sys_tests_loader.py        # Загрузка sys_tests/ и sidecar-файлов (test.json, errors.txt, panic.txt)
+│   │   ├── sys_tests_loader.py        # Загрузка sys_tests/ и sidecar-файлов (test.json, errors.txt, panic.txt)
+│   │   └── corpus_loader.py           # Загрузка examples/ и Shard.Cli/stl/ -> CPT-чанки + индекс файлов
 │   ├── processing/
 │   │   ├── prompt_templates.py        # Детерминированные RU/EN шаблоны + outcome-aware роутинг
 │   │   ├── dedup.py                   # Точная (SHA-256) и нечёткая (word k-shingle Jaccard) дедупликация
@@ -74,7 +75,7 @@ ml/
 
 | Файл | Назначение | Формат строки |
 |---|---|---|
-| `ml/data/raw/*.jsonl` | Необработанные извлечённые записи (секции пособий, проекты, символы, файловые аннотации) | Полный dataclass dict |
+| `ml/data/raw/*.jsonl` | Необработанные извлечённые записи (секции пособий, проекты `sys_tests`, индекс `corpus_files.jsonl` для `examples/` и `Shard.Cli/stl/`, символы, файловые аннотации) | Полный dataclass dict |
 | `ml/data/cpt/cpt_chunks.jsonl` | Чанки для Continued Pre-Training / дообучения на корпусе языка | `{"text": "# Source: ...\n...", ...}` |
 | `ml/data/sft/sft_all.jsonl` | Все уникальные SFT-примеры с метаданными и назначенным `split` | `{"id", "task_type", "messages", "metadata", "split", ...}` |
 | `ml/data/sft/sft_dropped_dups.jsonl` | Отброшенные точные и почти точные дубликаты для прозрачной ревизии | Аналогично `sft_all.jsonl` |
@@ -114,6 +115,6 @@ $env:PYTHONPATH = "ml/src"; python -m unittest discover -s ml/tests -v; Remove-I
 
 ## Как добавлять новые источники данных
 
-- Включить `examples/` или `Shard.Cli/stl/` можно, добавив соответствующий загрузчик в `ml/src/shard_ml/parsers/` и секцию в `ml/configs/dataset.toml`.
-- Для строгого среза только `v0.2` задайте `versions = ["v0.2"]` в `configs/dataset.toml` или передайте `-Versions v0.2` в `build_dataset.ps1`.
+- Источники `examples/` и `Shard.Cli/stl/` уже подключены и настраиваются через секции `[examples]` и `[stl]` в [configs/dataset.toml](configs/dataset.toml) (`enabled`, `include_test_files`, `include_in_cpt`, `exclude_globs`). Файлы с `"DONE BY COMPILER"` (например `Shard.Cli/stl/string/string.shard`) автоматически помечаются флагом `is_intrinsic_stub` и тегом `(compiler-intrinsic-stub)` в заголовке CPT-чанка; если в `examples/` или `stl/` появятся `// # Description` / `// # Shard ...` комментарии, они автоматически попадут в SFT с `source_kind = "example"` / `"stl"`.
+- Для строгого среза `sys_tests` только по `v0.2` задайте `versions = ["v0.2"]` в `configs/dataset.toml` или передайте `-Versions v0.2` в `build_dataset.ps1`.
 - Синтетические данные в будущем лучше класть в отдельный каталог/файл с явным `source_kind = "synthetic"` и `provenance` (модель-генератор, дата, проверка компилятором `Shard.Cli` / `Shard.SysTests`), чтобы всегда контролировать долю синтетики относительно натуральных данных и не загрязнять `val`/`test` синтетикой.
