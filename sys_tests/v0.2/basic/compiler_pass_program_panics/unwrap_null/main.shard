@@ -1,7 +1,18 @@
 import stl/system
 
+// # Description
+// Demo function that returns "Shard" string when provided bool parameter `found` is true and returning null otherwise.
+// Takes one bool argument `found`, returns nullable `string?`.
 fun findName(bool found) -> string? = if (found) "Shard" else null
 
+// # Description
+// The program that panics because of null unwrapping.
+// # Shard explanation
+// Passing a console capability from sys.console field to virtual DI container
+// Then getting object via interface (Console) name. 
+// However, forced unwrapping of null will cause panic "unexpected null" on the `findName(false)!`
+// So, ! operator should NOT be used in the middle of the system. On the dependentless parts - in tests or one-time scripts - go on!
+// In the core of business logic you should prefer `?: panic("reason")` or `?: return SomeErrorResult` or handle it manually
 fun main(System sys) -> void {
     use sys.console
     Console.writeLine("before unwrap")

@@ -1,3 +1,5 @@
+// # Description
+// Code's syntax is incorrect. The code won't compile.
 fun main() -> void {
     val x =
 }

@@ -1,6 +1,16 @@
 ﻿import stl/*
 
+// # Description
+// Util library for json-parser project
+// # Shard
+// Use libraries to collect some functions together and use them anywhere!
 library StringManip {
+    
+    // # Description
+    // Function, that escapes a string using JSON standart escape rules. Takes a string, returns a string.
+    // Requires SerializationOptions passed via DI.
+    // # Shard
+    // Function requires SerializationOptions dependency provided by caller function, this is the idiomatic way to pass some configurations and options.
     fun escapeString(string str) -> string with SerializationOptions opt {
         fun isUnicode(char c) -> bool {
             return false

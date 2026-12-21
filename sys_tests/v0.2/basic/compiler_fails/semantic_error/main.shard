@@ -1,3 +1,5 @@
+// # Description
+// The function won't compile due to invokation of unknown function
 fun main() -> void {
     unknownFunction()
 }

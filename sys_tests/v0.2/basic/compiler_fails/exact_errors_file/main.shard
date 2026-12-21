@@ -1,3 +1,5 @@
+// # Description
+// Code is supposed to fail because of missed function invokation
 fun main() -> void {
     missingHelper()
 }

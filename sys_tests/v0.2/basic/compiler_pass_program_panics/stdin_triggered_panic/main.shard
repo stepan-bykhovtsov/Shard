@@ -1,5 +1,17 @@
 import stl/system
 
+// # Description
+// Test main function that reads a line from STDIN, panics if the line is "boom" and outputs "ok: {line}" otherwise
+// # Shard explanation
+// Using such a panic in real code is a bad habit. Panics shouldn't depend on a user's input, and they should indicate 
+// that code written is bad.
+// 
+// To use Console type (Console is a system interface) you should receive it's implementation
+// from System sys (sys field console `sys.console`)
+// Then you use `use expr` construction to add it into Virtual DI-container of language. When you write `Console` the real
+// Console implementation is substituted.
+//
+// The code uses string formatting "string and {code, returning string}"
 fun main(System sys) -> void {
     use sys.console
     val line = Console.readLine()

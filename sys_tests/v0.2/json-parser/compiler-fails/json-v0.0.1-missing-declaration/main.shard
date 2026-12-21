@@ -1,6 +1,10 @@
 ﻿import stl/system
 import stl/collections
 
+// # Description
+// Data type describing user: integer id, string name, integer age, list of integer friend ids. Everything is immutable.
+// # Shard analysis
+// Immutable data type user (as no var or mut) used for a business model
 data User {
     int id
     string name
@@ -8,6 +12,10 @@ data User {
     List<int> friendIds
 }
 
+// # Description
+// Function that will fail because Json library does not contain method deserialize.
+// # Shard
+// Yet library::method syntax is correct, the locally defined library Json (in file json.shard) doesn't contain method deserialize.
 fun main(System sys) {
     use sys.console
     

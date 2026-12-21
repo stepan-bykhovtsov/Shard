@@ -2,6 +2,10 @@ import stl/system
 import math/calc
 import models/pair
 
+// # Description
+// Function main that uses libraries, string formatting and data types!
+// # Shard analysis
+// `DataType::{ prop1 = value1, prop2 = value2 }` syntax to instantiate data object
 fun main(System sys) -> void {
     use sys.console
     val p = Pair::{ left = 3, right = 7 }

@@ -1,1 +1,3 @@
+// # Description
+// Main exits with code 42
 fun main() -> int = 42

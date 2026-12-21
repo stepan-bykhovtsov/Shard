@@ -1,8 +1,14 @@
+// # Description
+// Data type to store inforamation about 2D point
+// # Shard-explanation
+// `data` type is used for objects containing data but not behaviours. Point is it.
 data Point {
     int x
     int y
 }
 
+// # Description
+// Calculates manhattan distance from Point a to Point b and returns an int. Uses shard ternary if syntax.
 fun manhattan(Point a, Point b) -> int {
     val dx = if (a.x >= b.x) a.x - b.x else b.x - a.x
     val dy = if (a.y >= b.y) a.y - b.y else b.y - a.y

@@ -1,3 +1,8 @@
+
+// # File shard-analysis
+// The compiler selects first overload that matches type. `int` is `int?`, so the last one shadows `int` impl and it will never be called.
+// The compiler will warn you with W_COMPILE
+
 fun pick(int? x) -> int = x ?: 0
 fun pick(int x) -> int = x
 
