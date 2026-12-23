@@ -21,6 +21,7 @@
 - [Пайплайн, лексер, AST и парсер](architecture/compiler-pipeline-and-ast.md)
 - [Семантический анализ и система типов](architecture/semantics-and-type-system.md)
 - [Генерация C# кода и рантайм](architecture/codegen-csharp.md)
+- [Архитектурная спецификация целевого C11-бэкенда (проект)](architecture/codegen-c-design.md)
 - [CLI-раннер и стандартная библиотека (STL)](architecture/cli-and-stl.md)
 - [Плагин для IntelliJ IDEA](architecture/intellij-plugin.md)
 - [Тестирование и верификация](architecture/tests-and-verification.md)
