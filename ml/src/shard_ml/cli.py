@@ -42,7 +42,8 @@ def _print_summary(result: PipelineResult, mode: str) -> None:
     )
     print(
         f"Corpora      : examples={totals['example_files']} files, "
-        f"stl={totals['stl_files']} files (intrinsic stubs: {totals['intrinsic_stub_files']})"
+        f"stl={totals['stl_files']} files, "
+        f"synthetic={totals['synthetic_files']} files (intrinsic stubs: {totals['intrinsic_stub_files']})"
     )
     print(
         f"CPT chunks   : {totals['cpt_chunks']} {dist['cpt_by_source_kind']} "

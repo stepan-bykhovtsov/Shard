@@ -1,0 +1,107 @@
+import stl/collections
+import ast
+import parser
+
+// # File shard analysis
+// High-level evaluation orchestration and diagnostic formatting in namespace `eval` (seeing sibling `VariableStore` without `import`).
+// Showcases Shard's flagship composition idioms: `approxDoubleEq(double eps)` returning an anonymous `Eq<double>` policy (rule 3 of `with Eq<...>`), `evaluateExpression` chaining lexer -> parser -> evaluator with linear one-line `or CalcError.*(error)` boundary wrapping, and `library CalcFmt` unpacking nested error causes via `val cause = err.cause` before flow-narrowing `is` checks.
+
+// # Description
+// Factory function returning an `Eq<double>` policy that treats two `double` values as equal when `|a - b| <= eps`.
+// # Shard analysis
+// Returns an anonymous `Eq<double> { ... }` capturing `eps` lexically; callers activate it inside a scoped block via `use approxDoubleEq(0.001)` so `==`/`!=` inside `BinaryOp.eval()` use epsilon comparison without mutating outer scopes.
+fun approxDoubleEq(double eps) -> Eq<double> = Eq<double> {
+    fun eq(double a, double b) -> bool {
+        val diff = a - b
+        val absDiff = if (diff < 0.0) -diff else diff
+        return absDiff <= eps
+    }
+}
+
+// # Description
+// Lexes, parses, and evaluates `source` using the active `VariableStore` and `Eq<double>` capabilities, returning a `double` result (comparisons yield `1.0`/`0.0`) or a layered `CalcError`.
+// # Shard analysis
+// Idiomatic three-stage Shard pipeline keeping the happy path completely flat: each narrow layer error translates inline via one-line `or CalcError.Lex(error)`, `or CalcError.Parse(error)`, and `or CalcError.Eval(error)` while capabilities propagate automatically down to `expr.eval()`.
+fun evaluateExpression(string source) with VariableStore, Eq<double> -> double or CalcError {
+    val tokens = Lexer::tokenize(source) or CalcError.Lex(error)
+    val expr = Parser::parse(tokens) or CalcError.Parse(error)
+    return expr.eval() or CalcError.Eval(error)
+}
+
+// # Description
+// Lexes, parses, and evaluates `source` under `with VariableStore, Eq<double>`, returning an immutable `EvalReport` containing the source text, evaluated value, formatted AST, and `usedApproxEq` flag, or a layered `CalcError`.
+// # Shard analysis
+// Combines `or CalcError.*(error)` boundary wrapping with `EvalReport::{ ... }` construction, widening cleanly into immutable data once evaluation succeeds.
+fun evaluateWithReport(string source, bool usedApproxEq) with VariableStore, Eq<double> -> EvalReport or CalcError {
+    val tokens = Lexer::tokenize(source) or CalcError.Lex(error)
+    val expr = Parser::parse(tokens) or CalcError.Parse(error)
+    val value = expr.eval() or CalcError.Eval(error)
+    return EvalReport::{
+        source = source,
+        value = value,
+        formattedAst = expr.format(),
+        usedApproxEq = usedApproxEq
+    }
+}
+
+// # Description
+// Stateless formatting library converting `CalcError` unions and `EvalReport` records into readable single-line diagnostic strings.
+// # Shard analysis
+// Pure `library` keeping presentation logic decoupled from `data EvalReport` and `error CalcError`.
+library CalcFmt {
+    // # Description
+    // Formats any layered `CalcError` (`Lex`, `Parse`, or `Eval`) into a prefixed human-readable diagnostic containing its inner cause details and source position or symbol name.
+    // # Shard analysis
+    // Demonstrates Shard's flow-narrowing rule for nested error fields: `is` narrowing applies only to local identifiers (not `err.cause`), so each branch copies `val cause = err.cause` before inspecting variants.
+    fun formatError(CalcError err) -> string {
+        if (err is CalcError.Lex) {
+            val cause = err.cause
+            if (cause is LexError.UnexpectedChar) {
+                return "LEX_ERROR: unexpected char '{cause.ch}' at {cause.position}"
+            }
+            if (cause is LexError.InvalidNumber) {
+                return "LEX_ERROR: invalid number '{cause.raw}' at {cause.position}"
+            }
+        }
+        if (err is CalcError.Parse) {
+            val cause = err.cause
+            if (cause is ParseError.UnexpectedToken) {
+                return "PARSE_ERROR: unexpected token {cause.kind} ('{cause.lexeme}') at {cause.position}"
+            }
+            if (cause is ParseError.UnexpectedEnd) {
+                return "PARSE_ERROR: unexpected end of input at {cause.position}"
+            }
+            if (cause is ParseError.MissingClosingParen) {
+                return "PARSE_ERROR: missing ')' at {cause.position}"
+            }
+        }
+        if (err is CalcError.Eval) {
+            val cause = err.cause
+            if (cause is EvalError.UndefinedVariable) {
+                return "EVAL_ERROR: undefined variable '{cause.name}'"
+            }
+            if (cause is EvalError.DivisionByZero) {
+                return "EVAL_ERROR: division by zero ('{cause.op}')"
+            }
+            if (cause is EvalError.UnknownOperator) {
+                return "EVAL_ERROR: unknown operator '{cause.op}'"
+            }
+        }
+        return "CALC_ERROR: unknown"
+    }
+
+    // # Description
+    // Formats an `EvalReport` showing precision mode (`approx` or `exact`), original source, evaluated `double` value, and parenthesized AST.
+    // # Shard analysis
+    // Uses Shard's `if`-expression (`val mode = if (report.usedApproxEq) "approx" else "exact"`) with immutable `val` bindings and string interpolation.
+    fun formatReport(EvalReport report) -> string {
+        val mode = if (report.usedApproxEq) "approx" else "exact"
+        return "[{mode}] {report.source} = {report.value}   (ast: {report.formattedAst})"
+    }
+}
+
+// # Description
+// Convenience top-level wrapper delegating `CalcError` formatting to `CalcFmt::formatError(err)`.
+// # Shard analysis
+// Single-expression forwarding function offering concise call sites (`formatCalcError(error)`) alongside `CalcFmt::formatError`.
+fun formatCalcError(CalcError err) -> string = CalcFmt::formatError(err)

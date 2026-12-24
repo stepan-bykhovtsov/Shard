@@ -183,6 +183,97 @@ cpt_chunks = 10
             self.assertEqual(parsed_ex.symbols[0].source_kind, "example")
             self.assertIn("example", {ex.source_kind for ex in res.sft_kept})
 
+    def test_synthetic_examples_stay_in_train_split_only(self) -> None:
+        toml = """
+[project]
+name = "synthetic-test"
+schema_version = "1.0"
+default_language_version = "v0.2"
+target_model = "Qwen-3.5-Flash-9B"
+seed = 42
+
+[paths]
+output_dir = "ml/data"
+
+[guides]
+roots = ["docs/guides"]
+exclude_globs = ["**/README.md"]
+language_version = "v0.2"
+min_section_chars = 20
+max_cpt_chunk_chars = 1000
+approx_chars_per_token = 3.5
+
+[sys_tests]
+root = "sys_tests"
+include_test_files = false
+versions = []
+
+[examples]
+enabled = false
+root = "examples"
+
+[stl]
+enabled = false
+root = "Shard.Cli/stl"
+
+[synthetic_examples]
+enabled = true
+root = "synthetic_examples"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
+[annotations]
+require_at_least_one_tag = true
+strip_annotation_comments_from_code = true
+
+[dedup]
+enabled = true
+shingle_size = 4
+near_dup_report_threshold = 0.70
+near_dup_drop_threshold = 0.95
+
+[split]
+train_ratio = 0.80
+val_ratio = 0.10
+test_ratio = 0.10
+min_groups_for_three_way = 3
+
+[prompts]
+system_ru = "SYS_RU"
+system_en = "SYS_EN"
+generate_description_to_code = true
+
+[tokenizer]
+mode = "heuristic"
+
+[targets]
+cpt_chunks = 10
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "ml" / "configs" / "dataset.toml"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(toml, encoding="utf-8")
+
+            for idx in range(4):
+                proj = root / "synthetic_examples" / f"proj_{idx}"
+                proj.mkdir(parents=True)
+                (proj / "main.shard").write_text(
+                    f"// # Description\n// Computes value plus {idx} for synthetic project {idx}.\n"
+                    f"fun calc{idx}(int x) -> int = x + {idx}\n",
+                    encoding="utf-8",
+                )
+
+            cfg = load_config(cfg_path)
+            res = run_pipeline(root, cfg, output_dir_override=root / "out")
+
+            self.assertEqual(res.metrics["totals"]["synthetic_files"], 4)
+            self.assertGreater(len(res.sft_kept), 0)
+            self.assertEqual({ex.source_kind for ex in res.sft_kept}, {"synthetic"})
+            self.assertEqual({ex.split for ex in res.sft_kept}, {"train"})
+
 
 if __name__ == "__main__":
     unittest.main()

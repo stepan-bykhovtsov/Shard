@@ -1,0 +1,196 @@
+import stl/collections
+import stl/string
+
+// # File shard analysis
+// Houses stateless scheduling policies, anonymous `Ord<TaskSpec>` and `Display<TaskExecution>` capability factories, generic sorting, and pure formatting utilities for namespace `domain`.
+// Showcases four core Shard idioms in one file: `library interface` with `Lib:Interface` static delegation (`by Fifo:SchedulingPolicy`), external `Ord<TaskSpec>` (not auto-synthesized for `data`), `sortList<T>(mut List<T>) with Ord<T>`, and layered `error` formatting using local `val cause = err.cause` flow-narrowing.
+
+// # Description
+// Stateless static strategy contract defining how a scheduler names its policy, ranks task priority, and chooses between two ready `TaskSpec` candidates.
+// # Shard analysis
+// Modeled as a `library interface` (not an instance `interface`) because scheduling comparisons are pure and stateless; callers bind a concrete strategy lexically with `select Fifo:SchedulingPolicy` or `select DeadlineFirst:SchedulingPolicy`.
+library interface SchedulingPolicy {
+    // # Description
+    // Returns the short identifier name of the selected scheduling policy as a `string`.
+    // # Shard analysis
+    // Pure static member invoked as `SchedulingPolicy::policyName()` under the active lexical `select` scope.
+    fun policyName() -> string
+    // # Description
+    // Compares the urgency of `candidate` against `current`, returning `-1` if `candidate` has higher priority, `1` if `current` has higher priority, or `0` on equal priority.
+    // # Shard analysis
+    // Pure helper member shared by `DeadlineFirst:SchedulingPolicy` via static delegation (`by Fifo:SchedulingPolicy`).
+    fun comparePriority(TaskSpec candidate, TaskSpec current) -> int
+    // # Description
+    // Returns `true` if `candidate` should execute before `current` among ready tasks, or `false` to keep `current`.
+    // # Shard analysis
+    // Pure static dispatch target whose behavior depends strictly on the enclosing block's `select <Lib>:SchedulingPolicy`.
+    fun shouldRunBefore(TaskSpec candidate, TaskSpec current) -> bool
+}
+
+// # Description
+// Priority-tier FIFO implementation of `SchedulingPolicy` that runs higher-priority tasks first and preserves ready-queue insertion order on priority ties.
+// # Shard analysis
+// Uses composite `Lib:LibraryInterface` syntax (`library Fifo:SchedulingPolicy`); all members are pure and immutable with no state or `mut fun`.
+library Fifo:SchedulingPolicy {
+    // # Description
+    // Returns `"fifo"` as the identifier name of `Fifo:SchedulingPolicy`.
+    // # Shard analysis
+    // Expression-body static method in `library Fifo:SchedulingPolicy`.
+    fun policyName() -> string = "fifo"
+
+    // # Description
+    // Compares integer priorities in descending order so higher `priority` values return `-1`, lower return `1`, and ties return `0`.
+    // # Shard analysis
+    // Uses immutable read-only `TaskSpec` parameters with direct `if` early returns, avoiding subtraction overflow on extreme integers.
+    fun comparePriority(TaskSpec candidate, TaskSpec current) -> int {
+        if (candidate.priority > current.priority) return -1
+        if (candidate.priority < current.priority) return 1
+        return 0
+    }
+
+    // # Description
+    // Prefers `candidate` over `current` only when `candidate` has strictly higher priority, preserving FIFO order when priorities match.
+    // # Shard analysis
+    // Expression-body static method calling sibling `comparePriority` directly inside `library Fifo:SchedulingPolicy`.
+    fun shouldRunBefore(TaskSpec candidate, TaskSpec current) -> bool =
+        comparePriority(candidate, current) < 0
+}
+
+// # Description
+// Earliest-deadline-first implementation of `SchedulingPolicy` that delegates priority ranking to `Fifo:SchedulingPolicy` and breaks priority ties by smaller `deadline` then lexicographical `id`.
+// # Shard analysis
+// Demonstrates static library delegation (`by Fifo:SchedulingPolicy`): inherits `comparePriority` without boilerplate while overriding `policyName` and `shouldRunBefore`.
+library DeadlineFirst:SchedulingPolicy {
+    by Fifo:SchedulingPolicy
+
+    // # Description
+    // Returns `"deadline-first"` as the identifier name of `DeadlineFirst:SchedulingPolicy`.
+    // # Shard analysis
+    // Overrides `SchedulingPolicy.policyName()` while delegating `comparePriority` through `by Fifo:SchedulingPolicy`.
+    fun policyName() -> string = "deadline-first"
+
+    // # Description
+    // Returns `true` when `candidate` ranks ahead of `current` by higher priority, then earlier `deadline`, then lexicographically smaller `id`.
+    // # Shard analysis
+    // Reuses `Fifo:SchedulingPolicy::comparePriority` explicitly so priority semantics stay defined in one place, and calls `String::compare` for deterministic tie-breaking.
+    fun shouldRunBefore(TaskSpec candidate, TaskSpec current) -> bool {
+        val prioCmp = Fifo:SchedulingPolicy::comparePriority(candidate, current)
+        if (prioCmp != 0) return prioCmp < 0
+        if (candidate.deadline != current.deadline) return candidate.deadline < current.deadline
+        return String::compare(candidate.id, current.id) < 0
+    }
+}
+
+// # Description
+// Factory function returning an `Ord<TaskSpec>` comparator that orders tasks by descending `priority`, then ascending `deadline`, then ascending `id` (with `null` sorting first).
+// # Shard analysis
+// Supplies ordering externally via an anonymous `Ord<TaskSpec> { ... }` capability because Shard does not auto-synthesize `Ord` for `data` types; consecutive `if (a is null)` / `if (b is null)` guards flow-narrow both parameters to non-null `TaskSpec`.
+fun taskOrdByPriorityAndDeadline() -> Ord<TaskSpec> = Ord<TaskSpec> {
+    fun compare(TaskSpec? a, TaskSpec? b) -> int {
+        if (a is null && b is null) return 0
+        if (a is null) return -1
+        if (b is null) return 1
+        if (a.priority > b.priority) return -1
+        if (a.priority < b.priority) return 1
+        if (a.deadline < b.deadline) return -1
+        if (a.deadline > b.deadline) return 1
+        return String::compare(a.id, b.id)
+    }
+}
+
+// # Description
+// Factory function returning a custom `Display<TaskExecution>` policy that formats execution records via `TaskFmt::formatExecution`.
+// # Shard analysis
+// Overrides compiler-synthesized structural `Display<TaskExecution>` lexically when activated with `use taskExecutionDisplay()`.
+fun taskExecutionDisplay() -> Display<TaskExecution> = Display<TaskExecution> {
+    fun display(TaskExecution exec) -> string = TaskFmt::formatExecution(exec)
+}
+
+// # Description
+// Sorts a mutable `List<T>` in place in ascending order according to the caller's active `Ord<T>` capability using nested-loop pairwise swaps.
+// # Shard analysis
+// Idiomatic Shard replacement for `List.sort()`: signals in-place mutation via `mut List<T>`, requests ordering via `with Ord<T>`, and uses the `[]` indexing protocol for reads (`get`) and writes (`mut fun set`).
+fun sortList<T>(mut List<T> items) with Ord<T> {
+    val n = items.size()
+    for (var int i = 0; i < n; i++) {
+        for (var int j = i + 1; j < n; j++) {
+            if (Ord<T>.compare(items[i], items[j]) > 0) {
+                val tmp = items[i]
+                items[i] = items[j]
+                items[j] = tmp
+            }
+        }
+    }
+}
+
+// # Description
+// Stateless formatting utility library converting task models, summaries, and layered scheduler errors into human-readable strings.
+// # Shard analysis
+// Plain `library` holding pure functions over immutable `data` and `error` types, keeping formatting logic cleanly separated from data definitions and runtime services.
+library TaskFmt {
+    // # Description
+    // Formats a `TaskSpec` as `"[<id>] prio=<priority> deadline=<deadline> deps=[<csv>] retries=<maxRetries>"`.
+    // # Shard analysis
+    // Uses `String::join(",", spec.dependsOn)` together with string interpolation for zero-boilerplate formatting of read-only `List<string>`.
+    fun formatSpec(TaskSpec spec) -> string {
+        val deps = if (spec.dependsOn.isEmpty()) "none" else String::join(",", spec.dependsOn)
+        return "[{spec.id}] prio={spec.priority} deadline={spec.deadline} deps=[{deps}] retries={spec.maxRetries}"
+    }
+
+    // # Description
+    // Formats a `TaskExecution` as `"[<taskId>] t=<startedAt>..<finishedAt> attempts=<attempts> output=<output>"`.
+    // # Shard analysis
+    // Pure expression-body formatter accepting read-only `TaskExecution` with direct string interpolation.
+    fun formatExecution(TaskExecution exec) -> string =
+        "[{exec.taskId}] t={exec.startedAt}..{exec.finishedAt} attempts={exec.attempts} output={exec.output}"
+
+    // # Description
+    // Formats a `ScheduleSummary` as `"completed=<completedCount> failed=<failedCount> skipped=<skippedCount>"`.
+    // # Shard analysis
+    // Concise pure expression-body helper over immutable `ScheduleSummary`.
+    fun formatSummary(ScheduleSummary summary) -> string =
+        "completed={summary.completedCount} failed={summary.failedCount} skipped={summary.skippedCount}"
+
+    // # Description
+    // Converts any `ValidationError` variant into a descriptive diagnostic string identifying the offending task or dependency ID.
+    // # Shard analysis
+    // Uses `is` variant checks on the local parameter `err`, unlocking smart-cast access to payload fields (`err.taskId`, `err.dependencyId`).
+    fun formatValidationError(ValidationError err) -> string {
+        if (err is ValidationError.EmptyId) return "EMPTY_ID: task id must not be blank"
+        if (err is ValidationError.DuplicateTask) return "DUPLICATE_TASK: '{err.taskId}'"
+        if (err is ValidationError.MissingDependency) {
+            return "MISSING_DEPENDENCY: task '{err.taskId}' depends on unknown '{err.dependencyId}'"
+        }
+        if (err is ValidationError.CyclicDependency) return "CYCLIC_DEPENDENCY: cycle involves '{err.taskId}'"
+        return "VALIDATION_ERROR: unknown"
+    }
+
+    // # Description
+    // Converts any `ExecError` variant into a descriptive diagnostic string including task ID, reason, or deadline timestamps.
+    // # Shard analysis
+    // Exhaustive sequence of `is` flow-narrowing guards on `ExecError` variants without exception handling.
+    fun formatExecError(ExecError err) -> string {
+        if (err is ExecError.TransientFailure) return "TRANSIENT_FAILURE({err.taskId}): {err.reason}"
+        if (err is ExecError.FatalFailure) return "FATAL_FAILURE({err.taskId}): {err.reason}"
+        if (err is ExecError.DeadlineExceeded) {
+            return "DEADLINE_EXCEEDED({err.taskId}): deadline={err.deadline} now={err.now}"
+        }
+        return "EXEC_ERROR: unknown"
+    }
+
+    // # Description
+    // Converts any layered `ScheduleError` into a human-readable diagnostic string by delegating to `formatValidationError` or `formatExecError`.
+    // # Shard analysis
+    // Binds `val cause = err.cause` into a local identifier before passing it to layer formatters so Shard handles nested `error` payloads cleanly without smart-casting member chains directly.
+    fun formatScheduleError(ScheduleError err) -> string {
+        if (err is ScheduleError.InvalidPlan) {
+            val cause = err.cause
+            return "INVALID_PLAN -> {formatValidationError(cause)}"
+        }
+        if (err is ScheduleError.TaskFailed) {
+            val cause = err.cause
+            return "TASK_FAILED({err.taskId}) -> {formatExecError(cause)}"
+        }
+        return "SCHEDULE_ERROR: unknown"
+    }
+}

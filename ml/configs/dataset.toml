@@ -50,6 +50,14 @@ include_test_files = true
 include_in_cpt = true
 exclude_globs = []
 
+[synthetic_examples]
+enabled = true
+root = "synthetic_examples"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
 [annotations]
 # Правила распознавания тегов соответствуют docs/ml/README.md
 require_at_least_one_tag = true

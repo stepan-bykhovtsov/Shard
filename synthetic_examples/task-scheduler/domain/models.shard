@@ -1,0 +1,39 @@
+import stl/collections
+
+// # File shard analysis
+// Defines the immutable domain data models (`TaskSpec`, `TaskExecution`, `ScheduleSummary`) for `task-scheduler` in namespace `domain`.
+// Every type is a `PascalCase` `data` record with immutable `val` fields (default) and zero methods: Shard auto-synthesizes structural `Eq`, `Hash`, and `Display` while keeping policies, ordering, and formatting in `policies.shard`.
+
+// # Description
+// Immutable specification of a schedulable task with unique `id`, integer `priority` (higher values run first), integer epoch `deadline`, read-only `dependsOn` task IDs, and `maxRetries` defaulting to `0`.
+// # Shard analysis
+// Pure `data` record using default-value syntax (`int maxRetries = 0`) and read-only `List<string> dependsOn` so callers can construct tasks via `TaskSpec::{ ... }` without exposing mutable dependency lists.
+data TaskSpec {
+    string id
+    int priority
+    int deadline
+    List<string> dependsOn
+    int maxRetries = 0
+}
+
+// # Description
+// Immutable execution record capturing the completed `taskId`, start and finish timestamps (`startedAt`, `finishedAt`), scheduler-level `attempts` count, and executor `output` message.
+// # Shard analysis
+// Pure `data` carrier with no methods; custom human-readable formatting is supplied externally via `TaskFmt::formatExecution` and `taskExecutionDisplay()` rather than baked into the record.
+data TaskExecution {
+    string taskId
+    int startedAt
+    int finishedAt
+    int attempts
+    string output
+}
+
+// # Description
+// Immutable aggregate report summarizing a schedule run with `completedCount`, `failedCount`, and `skippedCount`.
+// # Shard analysis
+// Modeled as a flat `PascalCase` `data` record (avoiding Roslyn `CS8981` warnings) with automatic structural `Eq<ScheduleSummary>` for concise `expect(summary).toBe(...)` assertions in tests.
+data ScheduleSummary {
+    int completedCount
+    int failedCount
+    int skippedCount
+}

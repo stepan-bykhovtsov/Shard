@@ -1,0 +1,172 @@
+import stl/collections
+import stl/string
+import ast
+
+// # File shard analysis
+// Implements the recursive-descent `library Parser` in namespace `parser` translating `List<Token>` into an `Expr` AST or `ParseError`.
+// Demonstrates pure functional recursive descent using immutable `data ParseStep` values (`expr`, `nextPos`) passed between mutually recursive `library` methods (because Shard scopes local functions from declaration point forward — allowing self-recursion, but not mutual forward recursion between local functions), explicit operator-precedence stratification (`==`/`!=` < `<`/`<=`/`>`/`>=` < `+`/`-` < `*`/`/` < unary `-`/`+` < primary), safe `getOrNull` fallback to `EOF`, and `?: return ParseError.UnexpectedToken(...)` on `String::parseDouble`.
+
+// # Description
+// Immutable parser cursor result pairing a parsed `Expr` subtree with the index (`nextPos`) of the next unconsumed token.
+// # Shard analysis
+// Pure `data` type keeping every recursive-descent precedence method in `library Parser` completely stateless and free of mutable cursor objects.
+data ParseStep {
+    Expr expr
+    int nextPos
+}
+
+// # Description
+// Stateless recursive-descent parser transforming a token list into a strongly typed `Expr` syntax tree according to standard arithmetic and comparison precedence.
+// # Shard analysis
+// Modeled as a pure `library` exposing `Parser::parse(List<Token>) -> Expr or ParseError` alongside mutually recursive precedence methods; accepts read-only `List<Token>` so both `val` and `mut val` token lists pass seamlessly.
+library Parser {
+    // # Description
+    // Returns the token at `index` in `tokens`, or a synthesized `TokenKind::EOF` token positioned at `tokens.size()` when `index` is out of bounds.
+    // # Shard analysis
+    // Uses `tokens.getOrNull(index) ?:` so parsing never panics even if a caller passes an empty list or one missing a trailing `EOF` token.
+    fun peekAt(List<Token> tokens, int index) -> Token =
+        tokens.getOrNull(index) ?: Token::{ kind = TokenKind::EOF, lexeme = "", position = tokens.size() }
+
+    // # Description
+    // Parses `tokens` into an `Expr` AST with precedence `==`/`!=`, `<`/`<=`/`>`/`>=`, `+`/`-`, `*`/`/`, unary `-`/`+`, parentheses, numeric literals, and variable references, rejecting unexpected tokens, premature EOF, or missing `)`.
+    // # Shard analysis
+    // Entry point delegating to `parseEquality(tokens, 0)` with `or error` propagation and verifying no trailing non-`EOF` tokens remain.
+    fun parse(List<Token> tokens) -> Expr or ParseError {
+        val root = parseEquality(tokens, 0) or error
+        val trailing = peekAt(tokens, root.nextPos)
+        if (trailing.kind != TokenKind::EOF) {
+            return ParseError.UnexpectedToken(trailing.kind, trailing.lexeme, trailing.position)
+        }
+        return root.expr
+    }
+
+    // # Description
+    // Parses left-associative equality expressions (`==`, `!=`) starting at `startPos`, delegating operands to `parseComparison`.
+    // # Shard analysis
+    // Reassigns a `var ParseStep current` binding holding immutable `ParseStep` records while looping over chained equality operators and propagating inner failures with `or error`.
+    fun parseEquality(List<Token> tokens, int startPos) -> ParseStep or ParseError {
+        var ParseStep current = parseComparison(tokens, startPos) or error
+        while (true) {
+            val op = peekAt(tokens, current.nextPos)
+            if (op.kind != TokenKind::EQ && op.kind != TokenKind::NEQ) {
+                break
+            }
+            val right = parseComparison(tokens, current.nextPos + 1) or error
+            current = ParseStep::{
+                expr = BinaryOp:Expr(op.lexeme, current.expr, right.expr),
+                nextPos = right.nextPos
+            }
+        }
+        return current
+    }
+
+    // # Description
+    // Parses left-associative relational comparison expressions (`<`, `<=`, `>`, `>=`) starting at `startPos`, delegating operands to `parseAdditive`.
+    // # Shard analysis
+    // Uses a local helper `isComparisonOp(string kind)` capturing no state to keep the loop condition crisp and readable.
+    fun parseComparison(List<Token> tokens, int startPos) -> ParseStep or ParseError {
+        fun isComparisonOp(string kind) -> bool =
+            kind == TokenKind::LT
+            || kind == TokenKind::LTE
+            || kind == TokenKind::GT
+            || kind == TokenKind::GTE
+
+        var ParseStep current = parseAdditive(tokens, startPos) or error
+        while (true) {
+            val op = peekAt(tokens, current.nextPos)
+            if (!isComparisonOp(op.kind)) {
+                break
+            }
+            val right = parseAdditive(tokens, current.nextPos + 1) or error
+            current = ParseStep::{
+                expr = BinaryOp:Expr(op.lexeme, current.expr, right.expr),
+                nextPos = right.nextPos
+            }
+        }
+        return current
+    }
+
+    // # Description
+    // Parses left-associative additive expressions (`+`, `-`) starting at `startPos`, delegating operands to `parseMultiplicative`.
+    // # Shard analysis
+    // Propagates lower-level `ParseError` via `or error` and wraps combined subtrees into fresh immutable `ParseStep` records.
+    fun parseAdditive(List<Token> tokens, int startPos) -> ParseStep or ParseError {
+        var ParseStep current = parseMultiplicative(tokens, startPos) or error
+        while (true) {
+            val op = peekAt(tokens, current.nextPos)
+            if (op.kind != TokenKind::PLUS && op.kind != TokenKind::MINUS) {
+                break
+            }
+            val right = parseMultiplicative(tokens, current.nextPos + 1) or error
+            current = ParseStep::{
+                expr = BinaryOp:Expr(op.lexeme, current.expr, right.expr),
+                nextPos = right.nextPos
+            }
+        }
+        return current
+    }
+
+    // # Description
+    // Parses left-associative multiplicative expressions (`*`, `/`) starting at `startPos`, delegating operands to `parseUnary`.
+    // # Shard analysis
+    // Pure static method in `library Parser` matching the exact precedence layering above `parseAdditive`.
+    fun parseMultiplicative(List<Token> tokens, int startPos) -> ParseStep or ParseError {
+        var ParseStep current = parseUnary(tokens, startPos) or error
+        while (true) {
+            val op = peekAt(tokens, current.nextPos)
+            if (op.kind != TokenKind::STAR && op.kind != TokenKind::SLASH) {
+                break
+            }
+            val right = parseUnary(tokens, current.nextPos + 1) or error
+            current = ParseStep::{
+                expr = BinaryOp:Expr(op.lexeme, current.expr, right.expr),
+                nextPos = right.nextPos
+            }
+        }
+        return current
+    }
+
+    // # Description
+    // Parses right-recursive unary prefix expressions (`-expr`, `+expr`) starting at `startPos`, falling through to `parsePrimary`.
+    // # Shard analysis
+    // Handles chained unary prefixes (such as `--x`) cleanly via recursion and `or error` propagation.
+    fun parseUnary(List<Token> tokens, int startPos) -> ParseStep or ParseError {
+        val tok = peekAt(tokens, startPos)
+        if (tok.kind == TokenKind::MINUS || tok.kind == TokenKind::PLUS) {
+            val operand = parseUnary(tokens, startPos + 1) or error
+            return ParseStep::{
+                expr = UnaryOp:Expr(tok.lexeme, operand.expr),
+                nextPos = operand.nextPos
+            }
+        }
+        return parsePrimary(tokens, startPos)
+    }
+
+    // # Description
+    // Parses primary expressions (numeric literals, variable identifiers, and parenthesized sub-expressions) starting at `startPos`, returning `UnexpectedEnd`, `MissingClosingParen`, or `UnexpectedToken` on syntax errors.
+    // # Shard analysis
+    // Bridges nullable `String::parseDouble(tok.lexeme)` into `ParseError.UnexpectedToken` via `?: return`, and recurses mutually into `parseEquality` for parenthesized groups.
+    fun parsePrimary(List<Token> tokens, int startPos) -> ParseStep or ParseError {
+        val tok = peekAt(tokens, startPos)
+        if (tok.kind == TokenKind::EOF) {
+            return ParseError.UnexpectedEnd(tok.position)
+        }
+        if (tok.kind == TokenKind::NUMBER) {
+            val value = String::parseDouble(tok.lexeme)
+                ?: return ParseError.UnexpectedToken(tok.kind, tok.lexeme, tok.position)
+            return ParseStep::{ expr = NumberLit:Expr(value), nextPos = startPos + 1 }
+        }
+        if (tok.kind == TokenKind::IDENT) {
+            return ParseStep::{ expr = VarRef:Expr(tok.lexeme), nextPos = startPos + 1 }
+        }
+        if (tok.kind == TokenKind::LPAREN) {
+            val innerStep = parseEquality(tokens, startPos + 1) or error
+            val closing = peekAt(tokens, innerStep.nextPos)
+            if (closing.kind != TokenKind::RPAREN) {
+                return ParseError.MissingClosingParen(closing.position)
+            }
+            return ParseStep::{ expr = innerStep.expr, nextPos = innerStep.nextPos + 1 }
+        }
+        return ParseError.UnexpectedToken(tok.kind, tok.lexeme, tok.position)
+    }
+}

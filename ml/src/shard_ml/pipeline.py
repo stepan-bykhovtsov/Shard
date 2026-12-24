@@ -142,7 +142,11 @@ def run_pipeline(
     )
     corpus_projects: list[SysTestProject] = []
     corpus_cpt_projects: list[SysTestProject] = []
-    for source_kind, src_cfg in (("example", cfg.examples), ("stl", cfg.stl)):
+    for source_kind, src_cfg in (
+        ("example", cfg.examples),
+        ("stl", cfg.stl),
+        ("synthetic", cfg.synthetic_examples),
+    ):
         if not src_cfg.enabled:
             continue
         loaded = load_corpus_projects(

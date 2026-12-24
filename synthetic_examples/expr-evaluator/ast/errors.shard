@@ -1,0 +1,42 @@
+// # File shard analysis
+// Defines the layered `error` union hierarchy for `expr-evaluator` in namespace `ast` with zero external imports.
+// Follows Shard's idiomatic failure architecture: each pipeline stage (`Lexer`, `Parser`, `Expr.eval`) returns its own narrow `error` union, and `CalcError` wraps them at the boundary via one-line `or CalcError.*(error)` translations instead of throwing exceptions or using a flat catch-all error enum.
+
+// # Description
+// Closed error union for lexical failures reported by `Lexer::tokenize`: `UnexpectedChar(char ch, int position)` for unsupported characters or lone `=`/`!`, and `InvalidNumber(string raw, int position)` for malformed numeric literals such as multiple decimal points or trailing dots.
+// # Shard analysis
+// Uses payload-carrying `error` variants returned via `List<Token> or LexError` so untrusted user input never triggers `panic`.
+error LexError {
+    UnexpectedChar(char ch, int position)
+    InvalidNumber(string raw, int position)
+}
+
+// # Description
+// Closed error union for syntactic failures reported by `Parser::parse`: `UnexpectedToken(string kind, string lexeme, int position)`, `UnexpectedEnd(int position)`, and `MissingClosingParen(int position)`.
+// # Shard analysis
+// Keeps parser diagnostics typed and exact without relying on stringly-typed exceptions; each variant carries the source offset needed for clear error formatting.
+error ParseError {
+    UnexpectedToken(string kind, string lexeme, int position)
+    UnexpectedEnd(int position)
+    MissingClosingParen(int position)
+}
+
+// # Description
+// Closed error union for runtime expression evaluation failures reported by `Expr.eval()`: `UndefinedVariable(string name)`, `DivisionByZero(string op)`, and `UnknownOperator(string op)`.
+// # Shard analysis
+// Narrow evaluation-layer union returned via `double or EvalError`, keeping AST evaluation decoupled from lexing and parsing errors.
+error EvalError {
+    UndefinedVariable(string name)
+    DivisionByZero(string op)
+    UnknownOperator(string op)
+}
+
+// # Description
+// Top-level composite error union wrapping lower-layer failures for `evaluateExpression` and `evaluateWithReport`: `Lex(LexError cause)`, `Parse(ParseError cause)`, and `Eval(EvalError cause)`.
+// # Shard analysis
+// Enables linear one-line boundary wrapping (`or CalcError.Lex(error)`, `or CalcError.Parse(error)`, `or CalcError.Eval(error)`); formatters inspect wrapped causes by binding `val cause = err.cause` before `is` checks so flow-narrowing unlocks inner variant fields.
+error CalcError {
+    Lex(LexError cause)
+    Parse(ParseError cause)
+    Eval(EvalError cause)
+}

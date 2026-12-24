@@ -1,0 +1,101 @@
+import stl/collections
+import stl/system
+import domain
+
+// # File shard analysis
+// Concrete service implementations (`InMemory:TaskStore`, `Simulated:TaskExecutor`, `Memory:ExecutionLog`) in namespace `services`.
+// Demonstrates Shard's production service rules: short composite names (`InMemory:TaskStore`), explicit field types on generic factory initializers (`mut val Map<string, TaskSpec>`), honest `mut fun` without `inner`, and constructor-time capability capture (`uses Clock`).
+
+// # Description
+// In-memory `TaskStore` implementation backed by a `Map<string, TaskSpec>` for ID lookup and a `List<TaskSpec>` preserving registration order (including duplicates for validation).
+// # Shard analysis
+// Declares explicit types on both generic-factory fields (`mut val Map<string, TaskSpec> _byId` and `mut val List<TaskSpec> _ordered`); uses `mut val` because neither container binding is reassigned.
+InMemory:TaskStore {
+    mut val Map<string, TaskSpec> _byId = Map::empty<string, TaskSpec>()
+    mut val List<TaskSpec> _ordered = List::empty<TaskSpec>()
+
+    // # Description
+    // Returns `true` if `taskId` exists in `_byId`, or `false` otherwise.
+    // # Shard analysis
+    // Read-only `fun` delegating directly to `Map.containsKey`.
+    fun hasTask(string taskId) -> bool = _byId.containsKey(taskId)
+
+    // # Description
+    // Returns the stored `TaskSpec` for `taskId` as `TaskSpec?`, or `null` if not registered.
+    // # Shard analysis
+    // Expression-body safe lookup returning `ShardOption`/nullable `TaskSpec?` without panicking on unknown IDs.
+    fun getOrNull(string taskId) -> TaskSpec? = _byId.getOrNull(taskId)
+
+    // # Description
+    // Appends `task` to `_ordered` and indexes it by `task.id` in `_byId`; duplicates are kept in `_ordered` so downstream plan validation reports `ValidationError.DuplicateTask`.
+    // # Shard analysis
+    // Marked `mut fun` because it updates both internal collections (`_ordered.add` and `_byId.put`).
+    mut fun register(TaskSpec task) {
+        _ordered.add(task)
+        _byId.put(task.id, task)
+    }
+
+    // # Description
+    // Returns all registered tasks in insertion order as a read-only `List<TaskSpec>`.
+    // # Shard analysis
+    // Implicitly widens `mut List<TaskSpec>` (`_ordered`) to read-only `List<TaskSpec>` on return.
+    fun all() -> List<TaskSpec> = _ordered
+}
+
+// # Description
+// Simulated `TaskExecutor` that checks deadlines against `Clock`, injects configured transient failures per attempt count, fails fatal task IDs immediately, and tracks attempt counts per task.
+// # Shard analysis
+// Captures read-only `uses Clock` at construction time so callers of `execute` do not need `Clock` in their signatures; stores configuration as read-only `Map<string, int>` / `Set<string>` while keeping `_attempts` privately `mut val`.
+Simulated:TaskExecutor(Map<string, int> transientFailures, Set<string> fatalTasks) uses Clock {
+    mut val Map<string, int> _attempts = Map::empty<string, int>()
+
+    // # Description
+    // Returns `"simulated"` as the executor identifier of `Simulated:TaskExecutor`.
+    // # Shard analysis
+    // Expression-body read-only `fun` implementing `TaskExecutor.executorName()`.
+    fun executorName() -> string = "simulated"
+
+    // # Description
+    // Runs simulated execution for `task`: rejects expired deadlines (`now > task.deadline`), increments the attempt counter, returns `FatalFailure` for IDs in `fatalTasks`, returns `TransientFailure` until attempts exceed `transientFailures[task.id]`, or returns a formatted success output.
+    // # Shard analysis
+    // Uses safe map lookup (`_attempts.getOrNull(task.id) ?: 0` and `transientFailures.getOrNull(task.id) ?: 0`) and returns narrow `ExecError` variants without throwing exceptions.
+    mut fun execute(TaskSpec task) -> string or ExecError {
+        val now = Clock.now()
+        if (now > task.deadline) {
+            return ExecError.DeadlineExceeded(task.id, task.deadline, now)
+        }
+        val attempt = (_attempts.getOrNull(task.id) ?: 0) + 1
+        _attempts.put(task.id, attempt)
+
+        if (fatalTasks.contains(task.id)) {
+            return ExecError.FatalFailure(task.id, "configured fatal failure")
+        }
+        val failUntil = transientFailures.getOrNull(task.id) ?: 0
+        if (attempt <= failUntil) {
+            return ExecError.TransientFailure(task.id, "simulated blip {attempt}/{failUntil}")
+        }
+        return "executed:{task.id}:attempt={attempt}:t={now}"
+    }
+}
+
+// # Description
+// In-memory `List<string>`-backed implementation of `ExecutionLog` recording entries in insertion order.
+// # Shard analysis
+// Explicitly types `mut val List<string> _entries = List::empty<string>()` as an `Impl:Interface` field and returns it widened to read-only `List<string>`.
+Memory:ExecutionLog {
+    mut val List<string> _entries = List::empty<string>()
+
+    // # Description
+    // Appends `entry` to `_entries` in `Memory:ExecutionLog`.
+    // # Shard analysis
+    // Honest `mut fun` modifying `_entries` without using `inner`.
+    mut fun record(string entry) {
+        _entries.add(entry)
+    }
+
+    // # Description
+    // Returns all recorded execution log strings as a read-only `List<string>`.
+    // # Shard analysis
+    // Implicit `mut List<string> -> List<string>` widening prevents callers from mutating internal log state directly.
+    fun entries() -> List<string> = _entries
+}

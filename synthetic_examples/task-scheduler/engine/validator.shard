@@ -1,0 +1,56 @@
+import stl/collections
+import domain
+
+// # File shard analysis
+// Implements pure DAG validation (`validateTasks` and its recursive 3-color DFS helper `dfsVisitTask`) in namespace `engine`.
+// Uses Shard's exception-free `-> void or ValidationError` contract with `or error` propagation and zero external service capabilities.
+
+// # Description
+// Performs 3-color depth-first cycle detection (`0` unvisited, `1` visiting, `2` finished) starting at task `id`, returning `ValidationError.CyclicDependency(id)` if a back-edge is encountered.
+// # Shard analysis
+// Uses `-> void or ValidationError` where falling off the end returns success, propagates recursive errors in one line via `or error`, and guards internal lookup invariants with `?: panic(...)` rather than silent `!`.
+fun dfsVisitTask(string id, Map<string, TaskSpec> byId, mut Map<string, int> color) -> void or ValidationError {
+    val state = color.getOrNull(id) ?: 0
+    if (state == 1) {
+        return ValidationError.CyclicDependency(id)
+    }
+    if (state == 2) {
+        return
+    }
+    color.put(id, 1)
+    val task = byId.getOrNull(id) ?: panic("Task missing during cycle check: {id}")
+    for (dep in task.dependsOn) {
+        dfsVisitTask(dep, byId, color) or error
+    }
+    color.put(id, 2)
+}
+
+// # Description
+// Validates a list of `TaskSpec` records as an acyclic dependency graph, checking blank IDs, duplicate task IDs, missing dependencies, and dependency cycles in that order.
+// # Shard analysis
+// Pure function taking read-only `List<TaskSpec>` with zero `with` capabilities; allocates private `mut val Map<string, TaskSpec>` and `mut val Map<string, int>` structures and propagates `ValidationError` cleanly via `or error`.
+fun validateTasks(List<TaskSpec> tasks) -> void or ValidationError {
+    mut val Map<string, TaskSpec> byId = Map::empty<string, TaskSpec>()
+    for (task in tasks) {
+        if (task.id.isBlank()) {
+            return ValidationError.EmptyId
+        }
+        if (byId.containsKey(task.id)) {
+            return ValidationError.DuplicateTask(task.id)
+        }
+        byId.put(task.id, task)
+    }
+
+    for (task in tasks) {
+        for (dep in task.dependsOn) {
+            if (!byId.containsKey(dep)) {
+                return ValidationError.MissingDependency(task.id, dep)
+            }
+        }
+    }
+
+    mut val Map<string, int> color = Map::empty<string, int>()
+    for (task in tasks) {
+        dfsVisitTask(task.id, byId, color) or error
+    }
+}
