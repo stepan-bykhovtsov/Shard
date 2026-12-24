@@ -78,9 +78,29 @@ switch ($Action) {
                 Copy-Item -Path $src -Destination $dst -Recurse -Force
             }
             if (Test-Path $BundlePath) { Remove-Item $BundlePath -Force }
-            Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $BundlePath -CompressionLevel Optimal
+            $PythonExe = Join-Path $RepoRoot "ml\.venv\Scripts\python.exe"
+            if (-not (Test-Path $PythonExe)) { $PythonExe = "python" }
+            # Используем Python zipfile вместо PowerShell 5.1 Compress-Archive, потому что
+            # Compress-Archive пишет разделители '\', которые на Linux распаковываются как часть имени файла.
+            $ZipScript = @"
+import pathlib, sys, zipfile
+stage = pathlib.Path(sys.argv[1])
+out_zip = pathlib.Path(sys.argv[2])
+with zipfile.ZipFile(out_zip, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+    for path in sorted(stage.rglob('*')):
+        if not path.is_file():
+            continue
+        if '__pycache__' in path.parts or path.suffix == '.pyc':
+            continue
+        arcname = path.relative_to(stage).as_posix()
+        zf.write(path, arcname)
+"@
+            $ZipScript | & $PythonExe - $StageDir $BundlePath
+            if ($LASTEXITCODE -ne 0) {
+                throw "Не удалось создать ZIP-архив (код $LASTEXITCODE)"
+            }
             $SizeMb = [math]::Round((Get-Item $BundlePath).Length / 1MB, 2)
-            Write-Host "Архив создан: $BundlePath ($SizeMb MB)" -ForegroundColor Green
+            Write-Host "Архив создан (POSIX '/'-пути): $BundlePath ($SizeMb MB)" -ForegroundColor Green
         }
         finally {
             Remove-Item -Path $StageDir -Recurse -Force -ErrorAction SilentlyContinue
