@@ -162,6 +162,11 @@ ollama run shard-qwen35
 
 ---
 
-## Полезные замечания по качеству датасета
-- В текущем `val.jsonl` (191 пример) и `test.jsonl` (71 пример) почти нет `diagnostic_explain` и `warning_explain` (в `train` всего 6 и 1 пример). После первого прогона стоит дополнительно проверить модель вручную на задачах диагностики ошибок и компиляции сгенерированного кода через `Shard.Cli`.
-- Следующий логичный шаг после этого пайплайна — собрать авто-eval скрипт (прогон 20–30 задач через `Shard.Cli` с подсчётом доли компилируемых программ) и добрать примеры по ошибкам компилятора.
+## Полезные замечания по качеству датасета и результаты `2B`
+- Подробные результаты первого эксперимента `Qwen3.5-2B` (`SFT-only`: `val_loss = 1.0424`, `test_loss = 1.4261`; `CPT → SFT`: `val_loss = 1.0159`, `test_loss = 1.4138`, **CPT помог**) сохранены в [docs/ml/experiment-2026-12-24-qwen35-2b.md](../../docs/ml/experiment-2026-12-24-qwen35-2b.md).
+- План того, что добавить в датасет и пайплайн перед **`Qwen3.5-9B`**, лежит в [docs/ml/dataset-roadmap-v2.md](../../docs/ml/dataset-roadmap-v2.md).
+- Практические мелочи с живого Colab `L4`:
+  - `UNSLOTH_BLOCK_CUDAGRAPHS=0` ускорил `SFT` с `46.5` до `~36` мин (убирает неудачную запись/сброс CUDA-графов под `group_by_length=true`).
+  - Unsloth сохраняет `.gguf` и `Modelfile` в папку **`export/gguf_gguf/`** (добавляет суффикс `_gguf`).
+  - Для быстрого экспорта из уже сохранённого адаптера в Colab используйте `FastLanguageModel.from_pretrained(adapter_dir)` + `save_pretrained_gguf(...)` (standalone `export.py` использует fallback на `llama.cpp`).
+- В текущем `val.jsonl` (191 пример) и `test.jsonl` (71 пример) почти нет `diagnostic_explain` и `warning_explain` (в `train` всего 6 и 1 пример). Следующий логичный шаг — добрать контрастные `diagnostic_explain` / `valid vs invalid`, короткие RU/EN How-To Q&A и авто-eval через `Shard.Cli`.

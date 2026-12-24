@@ -30,3 +30,10 @@
 
 - [Стандартный контракт CLI компилятора (`shard build` / `shard run`)](testing/compiler-cli-contract.md) — независимый от бэкенда интерфейс сборки/запуска, стандартизированные диагностики и паники.
 - [Системные тесты `sys_tests/`](../sys_tests/README.md) — структура `sys_tests/<version>/<group>/<subgroup>/<test>/`, форматы ожиданий и запуск [`Shard.SysTests`](../Shard.SysTests/Shard.SysTests.csproj).
+
+## ML и дообучение LLM (`docs/ml/`, `ml/`)
+
+- [Правила разметки, отчёты и планы (`docs/ml/`)](ml/README.md) — контракт тегов `// # Description` / `// # Shard`.
+- [Отчёт об эксперименте `Qwen3.5-2B` (2026-12-24)](ml/experiment-2026-12-24-qwen35-2b.md) — метрики `SFT-only` vs `CPT → SFT` (A/B на L4), разбор ответов в LM Studio и техзаметки.
+- [План расширения датасета и запуска `Qwen3.5-9B` (v2)](ml/dataset-roadmap-v2.md) — что добавить в датасет перед `9B` и чеклист «продолжить завтра».
+- [Пайплайн обучения (`ml/training/README.md`)](../ml/training/README.md) — конфиги, Colab-ноутбук, экспорт `merged_bf16`/`GGUF` и скрипты для облака.
