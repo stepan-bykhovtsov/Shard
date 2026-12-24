@@ -1032,4 +1032,54 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Equal(0, exitCode);
         Assert.Contains("1 passed, 0 failed", testOutput);
     }
+
+    [Fact]
+    public void EndToEnd_GenericNullableErrorUnionReturn_AndLibraryCallingTopLevelFunction_Work()
+    {
+        const string source = """
+            error PutError {
+                InvalidTtl(int ttl)
+            }
+
+            interface Store<K, V> {
+                mut fun put(K key, V value, int ttl) -> V? or PutError
+            }
+
+            Mem<K, V>:Store<K, V>() uses Hash<K>, Eq<K> {
+                mut val Map<K, V> _data = Map::empty<K, V>()
+
+                mut fun put(K key, V value, int ttl) -> V? or PutError {
+                    if (ttl <= 0) return PutError.InvalidTtl(ttl)
+                    val prev = _data.put(key, value)
+                    if (prev is null) return null
+                    return prev
+                }
+            }
+
+            fun formatPct(int num, int den) -> string = if (den <= 0) "0%" else "{(num * 100) / den}%"
+
+            library Fmt {
+                fun render(int num, int den) -> string = "rate={formatPct(num, den)}"
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut Store<string, int> ints = Mem<string, int>:Store<string, int>()
+                val i1 = ints.put("a", 10, 60) or panic("i1")
+                val i2 = ints.put("a", 20, 60) or panic("i2")
+                val iBad = ints.put("b", 1, 0) or -1
+
+                mut Store<string, string?> strs = Mem<string, string?>:Store<string, string?>()
+                val s1 = strs.put("k", null, 60) or panic("s1")
+                val s2 = strs.put("k", "hi", 60) or panic("s2")
+                val s2Val = s2 ?: panic("expected Some(null)")
+
+                Console.writeLine("{i1 == null}:{i2 ?: -1}:{iBad}:{s1 == null}:{s2 == null}:{s2Val == null}:{Fmt::render(3, 4)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true:10:-1:true:false:true:rate=75%\n", output);
+    }
 }

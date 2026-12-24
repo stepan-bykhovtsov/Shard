@@ -192,6 +192,12 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                               public static T __UnwrapOptionIdentity<T>(ShardOption<T> opt) =>
                                   opt.HasValue ? opt.Value : default!;
 
+                              public static ShardResult<T?, E> __UnwrapOptionResultVal<T, E>(ShardResult<ShardOption<T>, E> res) where T : struct =>
+                                  res.IsOk ? ShardResult<T?, E>.Ok(__UnwrapOptionVal(res.Value)) : ShardResult<T?, E>.Err(res.Error);
+
+                              public static ShardResult<T?, E> __UnwrapOptionResultRef<T, E>(ShardResult<ShardOption<T>, E> res) where T : class =>
+                                  res.IsOk ? ShardResult<T?, E>.Ok(__UnwrapOptionRef(res.Value)) : ShardResult<T?, E>.Err(res.Error);
+
                               public static ShardOption<T> __ToOptionVal<T>(T? value) where T : struct =>
                                   value.HasValue ? ShardOption<T>.Some(value.Value) : ShardOption<T>.None;
 
