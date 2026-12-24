@@ -7,6 +7,14 @@ import services
 
 use Expect
 
+// # File shard analysis
+// Integration and unit test suite for `engine/` (`parseOrder`, `submitOrder`, `formatOrderError`), co-located in `engine/engine.tests.shard`.
+// Showcases Shard's test isolation model: stateless `use Clock { fun now() -> int = 1700000100 }` lives in the parent `test "OrderProcessor"` across the `immut` boundary, whereas stateful `mut` capabilities (`Seeded:Random(7)`, `Memory:AuditLog`, `InMemory:Inventory`, and an anonymous `PaymentGateway` spy with `inner var int calls = 0`) are instantiated fresh inside each leaf `test`.
+
+// # Description
+// Test group verifying `parseOrder` parses a valid multi-item VIP order into an `OrderDraft` and returns `ParseError.InvalidQuantity` on non-numeric quantities.
+// # Shard
+// Contrasts Shard's two test error idioms on `T or E`: `or panic("unexpected parse failure")` for the happy path and `or { expect(error is ParseError.InvalidQuantity).toBeTrue(); return }; panic("expected ...")` for expected errors (where `return` exits only the leaf `test`).
 test "OrderParser" {
     test "OrderParser.parseOrder: parses valid VIP order" {
         val draft = parseOrder("ORD-10|VIP|SKU-BOOK:2:1500,SKU-PEN:3:200") or panic("unexpected parse failure")
@@ -26,6 +34,10 @@ test "OrderParser" {
     }
 }
 
+// # Description
+// Test group verifying `submitOrder` end-to-end: VIP 10% discount calculation and stock/audit updates, `PaymentError` wrapping into `OrderError.PaymentFailed`, and zero-framework `PaymentGateway` spy substitution.
+// # Shard
+// Places read-only `use Clock { fun now() -> int = 1700000100 }` in the parent `test` while keeping `use Seeded:Random(7)`, `Memory:AuditLog()`, `InMemory:Inventory()`, and the `inner var int calls = 0` spy inside leaf `test` blocks so the compiler's `immut` test boundary prevents cross-test state leakage.
 test "OrderProcessor" {
     use Clock {
         fun now() -> int = 1700000100

@@ -1,3 +1,15 @@
-﻿interface Clock {
+﻿// # File shard analysis
+// Defines the standard `Clock` system capability in namespace `stl/system`.
+// In Shard, wall-clock time is never read from a hidden global singleton; callers must obtain a `Clock` from `System` (in `main`) or substitute a deterministic stub via `use Clock { ... }` in tests.
+
+// # Description
+// System capability interface providing access to the current timestamp as an integer.
+// # Shard
+// `Clock` is a pure read-only capability interface with no `mut fun` methods, so it can be safely shared across nested `test` blocks across the `immut` boundary and passed via `with Clock` or captured via `uses Clock`.
+interface Clock {
+    // # Description
+    // Returns the current timestamp as an `int`.
+    // # Shard
+    // Declared as read-only `fun` rather than `mut fun` because querying time does not mutate caller-owned state; implementations like deterministic test clocks can be registered with `use Clock { fun now() -> int = ... }`.
     fun now() -> int
 }

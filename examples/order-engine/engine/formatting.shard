@@ -1,11 +1,23 @@
 import stl/collections
 import domain
 
+// # File shard analysis
+// Presentation and error-formatting helpers for `OrderEngine` in namespace `engine`.
+// Demonstrates replacing default structural `Display<OrderReceipt>` with a domain-friendly anonymous capability (`receiptDisplay()`), and unpacking nested layered `error` unions via local bindings (`val cause = err.cause`) so Shard's flow-narrowing unlocks variant fields cleanly.
+
+// # Description
+// Factory function returning a custom `Display<OrderReceipt>` policy that formats receipts as `"[<orderId>] total=<USD> tx=<transactionId> ts=<createdAt>"`.
+// # Shard
+// Overrides compiler-synthesized structural `Display<OrderReceipt>` lexically when registered with `use receiptDisplay()`, delegating currency formatting to `MoneyFmt::formatCents` and keeping presentation out of `data OrderReceipt`.
 fun receiptDisplay() -> Display<OrderReceipt> = Display<OrderReceipt> {
     fun display(OrderReceipt r) -> string =
         "[{r.orderId}] total={MoneyFmt::formatCents(r.totalCents, "USD")} tx={r.transactionId} ts={r.createdAt}"
 }
 
+// # Description
+// Converts any layered `OrderError` (`InvalidInput`, `OutOfStock`, or `PaymentFailed`) into a human-readable diagnostic string including details from its wrapped `ParseError`, `InventoryError`, or `PaymentError`.
+// # Shard
+// Demonstrates a crucial flow-narrowing rule in Shard: `is`-narrowing only applies to local identifiers, not member chains like `err.cause`. Binding `val cause = err.cause` after `if (err is OrderError.InvalidInput)` enables smart-casting on `cause` (`cause.raw`, `cause.sku`, `cause.requested`, `cause.available`, `cause.reason`).
 fun formatOrderError(OrderError err) -> string {
     if (err is OrderError.InvalidInput) {
         val cause = err.cause

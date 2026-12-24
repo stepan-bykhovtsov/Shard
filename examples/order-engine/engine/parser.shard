@@ -2,6 +2,14 @@ import stl/collections
 import stl/string
 import domain
 
+// # File shard analysis
+// Pure input-parsing module for `OrderEngine` in namespace `engine`, with targeted imports (`stl/collections`, `stl/string`, `domain`) and zero side-effect capabilities.
+// Exemplifies Shard's `List`-first string API (`splitChar('|')`, `splitChar(',')`, `splitChar(':')`), combining nullable `String::parseInt(...) -> int?` with early error returns (`?: return ParseError...`), and widening `mut val items` into an immutable `OrderDraft`.
+
+// # Description
+// Parses a pipe-delimited order string (`"<orderId>|<VIP|STD>|<sku:qty:cents>,..."`) into an immutable `OrderDraft`, returning a descriptive `ParseError` on empty input, malformed structure, or invalid quantity/price.
+// # Shard
+// Combines Shard's error triad cleanly: `String::parseInt(...) -> int?` handles unambiguous integer parsing failure and immediately upgrades it into a rich domain error via `?: return ParseError.InvalidQuantity(...)` / `InvalidPrice(...)` (zero `!` operators, zero panics on bad user input). Uses `Money::{ cents = cents }` to rely on `Money`'s default `"USD"` currency, and widens `mut val items` into read-only `OrderDraft.items`.
 fun parseOrder(string raw) -> OrderDraft or ParseError {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) {

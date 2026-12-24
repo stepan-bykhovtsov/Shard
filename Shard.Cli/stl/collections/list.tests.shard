@@ -2,6 +2,14 @@
 
 use Expect
 
+// # File shard analysis
+// Built-in test suite for `List<T>` (`Array<T>:List<T>` and `library List`), co-located in `stl/collections` as `list.tests.shard` so sibling declarations are visible without explicit `import`.
+// Demonstrates Shard's `*.tests.shard` conventions: top-level `use Expect` to expose overloaded `expect(...)` matchers, nested `test` isolation with `mut val` created in leaf tests (respecting the `immut` boundary), lexical `use List::orderedEq<int>()` / `use Eq<int> { ... }`, shorthand `test on(...)` table-driven assertions, and `ShardOption<T>` coverage for `List<int?>`, `List<string?>`, and generic `List<T?>`.
+
+// # Description
+// Test group verifying `List::empty<int>()` returns a zero-sized empty list and allocates independent instances on each call.
+// # Shard
+// Keeps `mut val a` inside the leaf `test` block to respect nested `test` `immut` isolation and checks reference distinctness via `toNotRef` (`!==`).
 test "List::empty" {
     test "returns empty list with size 0" {
         val list = List::empty<int>()
@@ -23,6 +31,10 @@ test "List::empty" {
     }
 }
 
+// # Description
+// Test group verifying empty and non-empty list literals (`[]`, `[42]`, `[1, 2, 3]`) preserve order, infer element types from context, and grow past initial capacity 4.
+// # Shard
+// Registers `use List::orderedEq<int>()` in the parent `test` (safe across the `immut` boundary because `Eq<List<int>>` is read-only) so child tests can use both `toBe` (requiring `Eq<List<int>>`) and `toEqual` (needing only `Eq<int>`).
 test "List literals" {
     use List::orderedEq<int>()
 
@@ -52,6 +64,10 @@ test "List literals" {
     }
 }
 
+// # Description
+// Test group verifying `List.size()` and `List.isEmpty()` stay consistent across `add`, `insertBefore`, `removeAt`, and `clear`.
+// # Shard
+// Uses `mut val list = List::empty<int>()` locally in the leaf test and exercises `SizedExpectation` matchers (`toBeEmpty`, `toNotBeEmpty`, `toHaveSize`).
 test "List::size and isEmpty" {
     test "tracks size through mutations" {
         mut val list = List::empty<int>()
@@ -75,6 +91,10 @@ test "List::size and isEmpty" {
     }
 }
 
+// # Description
+// Test group verifying `List.get(int)` and subscript syntax `list[i]` return elements at valid indices and panic with `"Index out of bounds!"` on invalid indices or empty lists.
+// # Shard
+// Uses `ActionExpectation` (`expect({ ... }).toNotPanic()` / `toPanicWith(...)`) with `val _ = list.get(1)` inside the `() -> void` lambda so the non-void return value stays valid in a `void` block.
 test "List::get and indexing" {
     test "reads valid positions with get and subscript" {
         val list = [10, 20, 30]
@@ -98,6 +118,10 @@ test "List::get and indexing" {
     }
 }
 
+// # Description
+// Test group verifying nullable boundary accessors `getOrNull`, `first`, and `last` return `null` when empty or out of bounds and track updates through mutations.
+// # Shard
+// Exercises `NullableExpectation<int>` matchers (`toBeNull`, `toNotBeNull`, `toBeSome`) over `ShardOption<int>` returns.
 test "List::getOrNull, first, and last" {
     test "returns null on empty list and out-of-bounds indices" {
         val empty = List::empty<int>()
@@ -140,6 +164,10 @@ test "List::getOrNull, first, and last" {
     }
 }
 
+// # Description
+// Test group verifying `List.iterator()` idempotency of `hasNext()`, sequential `next()`, panic past end (`"Iterator out of bounds!"`), and `for (item in list)` traversal.
+// # Shard
+// Binds the returned iterator as `mut val it = list.iterator()` because `next()` is a `mut fun`, while `list` itself remains read-only `val`.
 test "List::iterator and for-in" {
     test "empty iterator has no next and panics on next" {
         val empty = List::empty<int>()
@@ -174,6 +202,10 @@ test "List::iterator and for-in" {
     }
 }
 
+// # Description
+// Test group verifying `List.contains(T)` checks membership with default equality and honors a locally overridden `Eq<int>` capability.
+// # Shard
+// Demonstrates why `Collection<T>.contains` takes `with Eq<T>` at call time: overriding `use Eq<int> { fun eq(int a, int b) -> bool = (a % 10) == (b % 10) }` inside a leaf test immediately changes `list.contains(...)` behavior without recreating the list.
 test "List::contains" {
     test "checks empty, head, middle, tail, duplicate, and absent elements" {
         val empty = List::empty<int>()
@@ -205,6 +237,10 @@ test "List::contains" {
     }
 }
 
+// # Description
+// Test group verifying `List.slice(int from, int to)` returns half-open sublists, returns empty lists for invalid ranges, and produces snapshots independent of subsequent source mutations.
+// # Shard
+// Validates that `slice` returns a separate `List<T>` instance (`toNotRef`) unaffected by later `mut fun` calls on the source list.
 test "List::slice" {
     test "returns partial, full, and single-element slices" {
         val list = [10, 20, 30, 40, 50]
@@ -237,6 +273,10 @@ test "List::slice" {
     }
 }
 
+// # Description
+// Test group verifying `List.add(T)` increments size, appends to the end, grows backing capacity past 4 and 8, and always increments size by 1 across multiple inputs.
+// # Shard
+// Combines a local helper `fun on(mut List<int> list)` (capturing `mut TestRunner` lexically) with Shard's shorthand `test on([...])` statement form for concise parameterized testing.
 test "List::add" {
     use List::orderedEq<int>()
 
@@ -286,6 +326,10 @@ test "List::add" {
     }
 }
 
+// # Description
+// Test group verifying `List.set(int, T)` and subscript assignment `list[i] = v` replace elements in place without changing size and panic on out-of-bounds indices.
+// # Shard
+// Exercises both method syntax (`list.set(...)`) and Shard's `[]` write indexing protocol (`list[1] = 20`) on a `mut val` list.
 test "List::set" {
     test "replaces head, middle, and tail without changing size" {
         mut val list = [1, 2, 3]
@@ -308,6 +352,10 @@ test "List::set" {
     }
 }
 
+// # Description
+// Test group verifying `List.removeAt(int)` deletes elements at head, middle, tail, and single-element positions while shifting remaining elements and panicking on invalid indices.
+// # Shard
+// Uses `ListExpectation.toEqual([...])` so element-wise list checks work with ambient `Eq<int>` without needing `use List::orderedEq<int>()`.
 test "List::removeAt" {
     test "removes head, middle, tail, and single element" {
         mut val list = [10, 20, 30, 40]
@@ -335,6 +383,10 @@ test "List::removeAt" {
     }
 }
 
+// # Description
+// Test group verifying `List.clear()` is idempotent on empty lists, empties populated lists, resets `first()` to `null`, and leaves the list reusable.
+// # Shard
+// Tests full lifecycle mutation on a leaf-scoped `mut val list`.
 test "List::clear" {
     test "is idempotent on empty list and reusable after clearing" {
         mut val list = List::empty<int>()
@@ -353,6 +405,10 @@ test "List::clear" {
     }
 }
 
+// # Description
+// Test group verifying `List.insertBefore(int, T)` inserts at empty index 0, head, middle, and tail, extends capacity when full, and panics on `< 0` or `> size()`.
+// # Shard
+// Verifies that `index == list.size()` is accepted as a tail append while `index > list.size()` panics with `"Index out of bounds!"`.
 test "List::insertBefore" {
     test "inserts at 0 on empty, head, middle, and tail" {
         mut val list = List::empty<int>()
@@ -391,6 +447,10 @@ test "List::insertBefore" {
     }
 }
 
+// # Description
+// Test group verifying `List::orderedEq<int>()` compares lists by size and element order and captures custom lexical `Eq<int>` capabilities.
+// # Shard
+// Demonstrates lexical capture of `use Eq<int> { ... }` by `List::orderedEq<int>()`: the returned `Eq<List<int>>` compares elements by parity (`a % 2 == b % 2`) rather than default equality.
 test "List::orderedEq" {
     use List::orderedEq<int>()
 
@@ -419,6 +479,10 @@ test "List::orderedEq" {
     }
 }
 
+// # Description
+// Test group verifying `List<int?>`, `List<string?>`, and generic `List<T?>` store, read, iterate, match with `contains`, update, and remove `null` elements without panicking.
+// # Shard
+// Directly verifies `ShardOption<T>` (`Some(null)` vs `None`) and automatic `Eq<T?>` adaptation in generic `fun checkNullable<T>(...) with Eq<T>, Display<T>`.
 test "List nullable elements" {
     test "List<int?> stores and reads null without panicking" {
         expect({
@@ -486,6 +550,10 @@ test "List nullable elements" {
     }
 }
 
+// # Description
+// Test group verifying compiler-synthesized ambient `Display<List<T>>` formatting for empty lists, integer lists, quoted string lists, and nested `List<List<int>>`.
+// # Shard
+// Tests recursive ambient `Display` synthesis where nested `string` elements are automatically double-quoted (`["a", "b"]`).
 test "List ambient Display" {
     test "formats int, quoted string, and nested lists" {
         val List<int> emptyInts = []

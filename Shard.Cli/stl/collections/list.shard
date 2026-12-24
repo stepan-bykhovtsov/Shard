@@ -1,21 +1,77 @@
-﻿interface List<T> : Collection<T>, Indexed<T, int> {
+﻿// # File shard analysis
+// Implements Shard's primary dynamic sequence collection: `interface List<T>`, its array-backed implementation `Array<T>:List<T>`, and its companion `library List` in `stl/collections`.
+// Showcases key Shard idioms: coexisting `interface List<T>` and `library List`, short composite naming (`Array<T>:List<T>`), explicit generic field types (`mut var RawArray<T?> _data`), `ShardOption<T>` for generic `T?`, anonymous `Iterator<T> { ... }`, `?: panic("...")` invariants, `with Eq<T>` on `contains` (instead of `uses`), and external `List::orderedEq<T>()` equality policy.
+
+// # Description
+// Ordered, dynamically resizable sequence interface extending `Collection<T>` and `Indexed<T, int>` with boundary access, slicing, and mutation operations.
+// # Shard
+// Idiomatic application-level sequence type (backed by `[...]` literals); separates read-only queries (`first`, `last`, `slice`) from `mut fun` mutations (`add`, `set`, `removeAt`, `clear`, `insertBefore`) and intentionally omits `.sort()` so sorting stays an external `with Ord<T>` function.
+interface List<T> : Collection<T>, Indexed<T, int> {
+    // # Description
+    // Returns the first element of the list as `T?`, or `null` if the list is empty.
+    // # Shard
+    // Returns generic `T?` (`ShardOption<T>`) instead of panicking on an empty list, matching Shard's failure triad for unambiguous absence.
     fun first() -> T?
+    // # Description
+    // Returns the last element of the list as `T?`, or `null` if the list is empty.
+    // # Shard
+    // Returns generic `T?` (`ShardOption<T>`) so empty-list checks compose cleanly with `?:` without throwing exceptions.
     fun last() -> T?
+    // # Description
+    // Returns a new read-only `List<T>` containing elements in the half-open index range `[from, to)`, or an empty list if bounds are invalid or `from >= to`.
+    // # Shard
+    // Read-only `fun` returning a snapshot `List<T>` independent of later mutations to the source list.
     fun slice(int from, int to) -> List<T> // if out of bounds or negative length, output list is empty
+    // # Description
+    // Appends `item` of type `T` to the end of the list, growing capacity if necessary.
+    // # Shard
+    // Declared `mut fun` so appending requires a `mut List<T>` reference.
     mut fun add(T item)
+    // # Description
+    // Replaces the element at 0-based `index` with `item`, panicking if `index` is out of bounds.
+    // # Shard
+    // Marked `mut fun` and paired with `Indexed.get(int)` to enable subscript write (`list[i] = x`) and compound assignment (`list[i] += 1`) via Shard's indexing protocol.
     mut fun set(int index, T item)
+    // # Description
+    // Removes the element at 0-based `index` and shifts subsequent elements left by one, panicking if out of bounds.
+    // # Shard
+    // Marked `mut fun` to restrict structural mutation to `mut List<T>` handles.
     mut fun removeAt(int index)
+    // # Description
+    // Removes all elements from the list, resetting its size to `0`.
+    // # Shard
+    // Declared `mut fun` because clearing mutates the list's contents in place.
     mut fun clear()
+    // # Description
+    // Inserts `item` immediately before 0-based `index` (allowing `index == size()` to append at the end), panicking if out of bounds.
+    // # Shard
+    // Marked `mut fun`; allows callers with `mut List<T>` to perform positional insertion while keeping read-only `List<T>` views immutable.
     mut fun insertBefore(int index, T item)
 }
 
+// # Description
+// Resizable array-backed implementation of `List<T>` storing elements in a doubling `RawArray<T?>` buffer (initial capacity 4).
+// # Shard
+// Uses short composite name `Array<T>:List<T>` (not `ArrayList<T>:List<T>`) and declares `mut var RawArray<T?> _data` with an explicit field type—one of the rare justified uses of `mut var` because `extend()` reassigns `_data` to a newly allocated backing array.
 Array<T>:List<T> {
     var _size = 0
     mut var RawArray<T?> _data = RawArray::alloc<T>(4)
     
+    // # Description
+    // Returns the current number of stored elements in `Array<T>:List<T>`.
+    // # Shard
+    // Expression-body read-only `fun` implementing `Sized.size()`.
     fun size() -> int = _size
+    // # Description
+    // Returns `true` when `Array<T>:List<T>` has zero elements (`_size == 0`), or `false` otherwise.
+    // # Shard
+    // Relies on local ambient `Eq<int>` without declaring `with Eq<int>`, following Shard's rule that internal data-structure invariants must never be exposed to caller `Eq<int>` overrides.
     fun isEmpty() -> bool = _size == 0
     
+    // # Description
+    // Returns the element at `index` in `Array<T>:List<T>`, panicking with `"Index out of bounds!"` if `index < 0 || index >= _size`.
+    // # Shard
+    // Uses explicit `?: panic("Unreachable state")` instead of silent `!` when unwrapping the internal `RawArray<T?>` slot (`ShardOption<T>`), preserving exact `Some(null)` values when `T` itself is nullable.
     fun get(int index) -> T {
         if (index < 0 || index >= _size) {
             panic("Index out of bounds!")
@@ -23,6 +79,10 @@ Array<T>:List<T> {
         return _data.get(index) ?: panic("Unreachable state")
     }
     
+    // # Description
+    // Returns the element at `index` in `Array<T>:List<T>` as `T?`, or `null` if `index < 0 || index >= _size`.
+    // # Shard
+    // Directly returns `_data.get(index)` (`ShardOption<T>`), cleanly distinguishing out-of-bounds `None` from a stored `Some(null)` element in `List<int?>` or `List<string?>`.
     fun getOrNull(int index) -> T? {
         if (index < 0 || index >= _size) {
             return null
@@ -30,6 +90,10 @@ Array<T>:List<T> {
         return _data.get(index)
     }
 
+    // # Description
+    // Creates and returns a fresh `mut Iterator<T>` that traverses elements of `Array<T>:List<T>` from index `0` to `_size - 1`.
+    // # Shard
+    // Uses an anonymous implementation expression `Iterator<T> { ... }` capturing `_size` and `_data`, keeping `iterator()` read-only while returning a fresh `mut Iterator<T>` with explicit panic messages on out-of-bounds `next()`.
     fun iterator() -> mut Iterator<T> = Iterator<T> {
         var int index = 0
         fun hasNext() -> bool = index < _size
@@ -39,16 +103,28 @@ Array<T>:List<T> {
         }
     }
     
+    // # Description
+    // Returns the first element of `Array<T>:List<T>` as `T?`, or `null` when `_size == 0`.
+    // # Shard
+    // Returns `T?` (`ShardOption<T>`) directly from `_data.get(0)` without forcing callers to guard against panics.
     fun first() -> T? {
         if (_size == 0) return null
         return _data.get(0)
     }
     
+    // # Description
+    // Returns the last element of `Array<T>:List<T>` as `T?`, or `null` when `_size == 0`.
+    // # Shard
+    // Read-only `fun` returning `T?` (`ShardOption<T>`) from `_data.get(_size - 1)`.
     fun last() -> T? {
         if (_size == 0) return null
         return _data.get(_size - 1)
     }
     
+    // # Description
+    // Doubles the capacity of the backing `RawArray<T?>` buffer in `Array<T>:List<T>`, copying existing slots into the newly allocated array.
+    // # Shard
+    // Internal helper marked `mut fun` because it reassigns `mut var _data`; uses `RawArray::alloc<T>` and `RawArray::copy`—the intended low-level STL use case for `RawArray`.
     mut fun extend() {
         int newAlloc = _data.length() * 2
         mut var newData = RawArray::alloc<T>(newAlloc)
@@ -56,6 +132,10 @@ Array<T>:List<T> {
         _data = newData
     }
     
+    // # Description
+    // Copies elements in `[from, to)` from `Array<T>:List<T>` into a new `List<T>`, returning an empty list if bounds are invalid (`from < 0 || to > _size || from >= to`).
+    // # Shard
+    // Builds into a local `mut var result = List::empty<T>()` and widens it implicitly to read-only `List<T>` on return (`mut T -> T`).
     fun slice(int from, int to) -> List<T> {
         mut var result = List::empty<T>()
         if (from < 0 || to > _size || from >= to) {
@@ -67,6 +147,10 @@ Array<T>:List<T> {
         return result
     }
     
+    // # Description
+    // Appends `item` to the tail of `Array<T>:List<T>`, doubling capacity via `extend()` when `_size == _data.length()`.
+    // # Shard
+    // Marked `mut fun` because it mutates `_data` and increments `var _size`.
     mut fun add(T item) {
         if (_size == _data.length()) {
             extend()
@@ -75,6 +159,10 @@ Array<T>:List<T> {
         _size++
     }
     
+    // # Description
+    // Overwrites the element at `index` in `Array<T>:List<T>` with `item`, panicking with `"Index out of bounds!"` if invalid.
+    // # Shard
+    // Uses `panic(...)` for contract violation (out-of-bounds index) per Shard's triad of failures.
     mut fun set(int index, T item) {
         if (index < 0 || index >= _size) {
             panic("Index out of bounds!")
@@ -82,6 +170,10 @@ Array<T>:List<T> {
         _data.set(index, item)
     }
 
+    // # Description
+    // Removes the element at `index` in `Array<T>:List<T>`, shifting trailing elements left and clearing the vacated slot to `null`.
+    // # Shard
+    // Clears `_data.set(_size, null)` after decrementing `_size` to avoid retaining stale object references while keeping `ShardOption<T>` slots clean.
     mut fun removeAt(int index) {
         if (index < 0 || index >= _size) {
             panic("Index out of bounds!")
@@ -93,6 +185,10 @@ Array<T>:List<T> {
         _data.set(_size, null)
     }
 
+    // # Description
+    // Clears all occupied slots in `Array<T>:List<T>` to `null` and resets `_size` to `0`.
+    // # Shard
+    // Uses classic C-style `for (var int i = 0; i < _size; i++)` for a half-open `[0, _size)` loop rather than inclusive `0.._size`.
     mut fun clear() {
         for (var int i = 0; i < _size; i++) {
             _data.set(i, null)
@@ -100,6 +196,10 @@ Array<T>:List<T> {
         _size = 0
     }
     
+    // # Description
+    // Inserts `item` at `index` (`0 <= index <= _size`) in `Array<T>:List<T>`, extending capacity if full and shifting elements right.
+    // # Shard
+    // Panics with `"Index out of bounds!"` when `index < 0 || index > _size` (allowing insertion at `index == _size` to append).
     mut fun insertBefore(int index, T item) {
         if (index < 0 || index > _size) {
             panic("Index out of bounds!")
@@ -114,6 +214,10 @@ Array<T>:List<T> {
         _size++
     }
 
+    // # Description
+    // Performs a linear scan over `Array<T>:List<T>`, returning `true` if any stored element equals `item` under the caller's `Eq<T>` capability.
+    // # Shard
+    // Takes `with Eq<T>` at call time (so `item == current` dispatches to the active `Eq<T>` and respects lexical `use Eq<T> { ... }` overrides, including auto-adapted `Eq<T?>` for nullable elements).
     fun contains(T item) with Eq<T> -> bool {
         for (var i = 0; i < _size; i++) {
             val current = _data.get(i) ?: panic("Unreachable state")
@@ -125,9 +229,21 @@ Array<T>:List<T> {
     }
 }
 
+// # Description
+// Companion factory and policy library for `List<T>`, providing `empty<T>()` and `orderedEq<T>()`.
+// # Shard
+// Coexists with `interface List<T>` in `stl/collections` (`List::...` targets the stateless `library`, while `List<T>` is the interface type). Because `library<T>` does not exist in Shard, methods are individually parameterized with `<T>`.
 library List {
+    // # Description
+    // Creates and returns a new empty mutable `List<T>` backed by `Array<T>:List<T>`.
+    // # Shard
+    // Follows Shard's "return `mut`" factory idiom (`-> mut List<T>`): callers bind `mut val xs = List::empty<int>()` to mutate or `val xs = List::empty<int>()` to freeze immediately.
     fun empty<T>() -> mut List<T> = Array<T>:List<T>()
 
+    // # Description
+    // Constructs an `Eq<List<T>>` policy that compares two lists element-by-element in order using the active `Eq<T>` capability.
+    // # Shard
+    // Because `List<T>` intentionally has no global ambient `Eq<List<T>>`, callers opt into structural ordered list equality lexically via `use List::orderedEq<T>()`; the returned anonymous `Eq<List<T>> { ... }` lexically captures the active `Eq<T>`.
     fun orderedEq<T>() with Eq<T> -> Eq<List<T>> = Eq<List<T>> {
         fun eq(List<T> a, List<T> b) -> bool {
             if (a.size() != b.size()) return false

@@ -2,6 +2,14 @@ import stl/testing/expectations
 
 use Expect
 
+// # File shard analysis
+// Built-in test suite for `Map<K, V>` (`HashMap<K, V>:Map<K, V>` and `library Map`), co-located in `stl/collections` as `map.tests.shard`.
+// Exercises key Shard mechanics: construction-time `uses Hash<K>, Eq<K>` injection via local `use Hash<string> { ... }` (forcing hash collisions and negative hashes), call-site `with Eq<V>` on `containsValue`, `[]` indexing compound assignment (`m["count"] += 3`), `ShardOption<V>` for nullable keys and values (`Map<string, int?>`, `Map<string?, int>`), and ambient `Display<Map<K, V>>`.
+
+// # Description
+// Test group verifying `Map::empty<string, int>()` creates a zero-sized empty map where lookups/removals return `null` or `false`, `clear()` is a no-op, and instances are independent.
+// # Shard
+// Uses `val` for read-only empty checks and `mut val` inside leaf tests when mutating, respecting nested `test` isolation.
 test "Map::empty" {
     test "returns empty map with zero size" {
         val m = Map::empty<string, int>()
@@ -43,6 +51,10 @@ test "Map::empty" {
     }
 }
 
+// # Description
+// Test group verifying `Map::of<string, int>(...)` constructs maps from empty, single, multiple, and duplicate-key `MapEntry` arrays (last duplicate wins).
+// # Shard
+// Activates read-only `use Map::eq<string, int>()` at the group level and constructs entries via `MapEntry<string, int>::{ key = ..., value = ... }` data literals.
 test "Map::of" {
     use Map::eq<string, int>()
 
@@ -90,6 +102,10 @@ test "Map::of" {
     }
 }
 
+// # Description
+// Test group verifying `put`, `set`, subscript assignment `m[k] = v`, and compound subscript assignment `m[k] += delta` insert, overwrite, and return previous values as `V?`.
+// # Shard
+// Verifies Shard's `[]` indexing protocol (`get` + `mut fun set`) including compound `+=` evaluation, and checks `ShardOption<int>` returns (`toBeNull` vs `toBeSome`).
 test "Map::put and set" {
     test "put inserts new key and returns null" {
         mut val m = Map::empty<string, int>()
@@ -143,6 +159,10 @@ test "Map::put and set" {
     }
 }
 
+// # Description
+// Test group verifying `get`, `m[k]`, and `getOrNull` return stored/updated values while missing, removed, or cleared keys return `null` from `getOrNull` and panic with `"Key not found in map!"` from `get`/`[]`.
+// # Shard
+// Contrasts Shard's two lookup modes: safe `getOrNull -> V?` vs panicking `get`/`[]` via `ActionExpectation.toPanicWith`.
 test "Map::get and getOrNull" {
     test "returns stored and overwritten values" {
         mut val m = Map::of<string, int>([
@@ -186,6 +206,10 @@ test "Map::get and getOrNull" {
     }
 }
 
+// # Description
+// Test group verifying `containsKey`, `containsValue` (with duplicate values and custom `Eq<V>`), and `MapExpectation` matchers (`toContainEntry`, `toNotContainEntry`, `toHaveValueAt`).
+// # Shard
+// Confirms that `Map.containsValue` takes `with Eq<V>` at call time, so overriding `use Eq<int> { ... }` after map construction changes `containsValue` without affecting key hashing.
 test "Map::containsKey and containsValue" {
     test "tracks key presence across insert, remove, and clear" {
         mut val m = Map::empty<string, int>()
@@ -248,6 +272,10 @@ test "Map::containsKey and containsValue" {
     }
 }
 
+// # Description
+// Test group verifying `Map.remove(K)` deletes existing keys, returns the removed value as `V?`, decrements size, and returns `null` for missing or already-removed keys.
+// # Shard
+// Validates non-panicking `V?` return semantics for absent keys using `toBeSome` and `toBeNull`.
 test "Map::remove" {
     test "removes existing key, returns previous value, decrements size" {
         mut val m = Map::of<string, int>([
@@ -280,6 +308,10 @@ test "Map::remove" {
     }
 }
 
+// # Description
+// Test group verifying `Map.clear()` removes all entries from a populated map (after growth) and leaves it cleanly reusable.
+// # Shard
+// Uses string interpolation `"k{i}"` in a C-style loop to populate past initial capacity before clearing.
 test "Map::clear" {
     test "empties populated map and allows clean reuse" {
         mut val m = Map::empty<string, int>()
@@ -300,6 +332,10 @@ test "Map::clear" {
     }
 }
 
+// # Description
+// Test group verifying open-addressing linear probing handles negative hashes, deletions in the middle of collision chains, updates past tombstones, and tombstone slot reuse on insert.
+// # Shard
+// Injects deterministic colliding/negative `use Hash<string> { fun hash(string value) -> int = ... }` right before `Map::empty<string, int>()` so `HashMap` captures it via `uses Hash<K>`—zero-framework capability testing of hash-table internals.
 test "Map probing and tombstones" {
     test "negative hashes normalize cleanly" {
         use Hash<string> {
@@ -373,6 +409,10 @@ test "Map probing and tombstones" {
     }
 }
 
+// # Description
+// Test group verifying `HashMap` grows cleanly past initial capacity 8 and compacts tombstones under repeated insert/remove churn without losing live entries.
+// # Shard
+// Exercises both growth (`nextCap = cap * 2`) and same-capacity tombstone compaction in `HashMap.rehash`.
 test "Map rehashing" {
     test "grows beyond initial capacity preserving all entries" {
         mut val m = Map::empty<string, int>()
@@ -406,6 +446,10 @@ test "Map rehashing" {
     }
 }
 
+// # Description
+// Test group verifying `iterator()`, `keys()`, and `values()` on empty and tombstone-containing maps, independent iterator cursors, `for-in` loops, and out-of-bounds `next()` panics.
+// # Shard
+// Verifies lazy anonymous `Iterable`/`Iterator` views skip tombstone slots (`_states == 2`) and require `mut val` iterators for `mut fun next()`.
 test "Map iteration" {
     test "empty map iterators have no elements and panic on next" {
         val m = Map::empty<string, int>()
@@ -466,6 +510,10 @@ test "Map iteration" {
     }
 }
 
+// # Description
+// Test group verifying `Map::eq<string, int>()` compares maps independent of insertion order, handles empty maps, detects size/key/value differences, and honors custom `Eq<V>`.
+// # Shard
+// Demonstrates lexical capture of `use Eq<int> { ... }` when constructing `use Map::eq<string, int>()` inside a nested test block.
 test "Map::eq" {
     use Map::eq<string, int>()
 
@@ -534,6 +582,10 @@ test "Map::eq" {
     }
 }
 
+// # Description
+// Test group verifying compiler-synthesized ambient `Display<Map<K, V>>` renders empty, single-entry, and multi-entry maps as `{(k: v)}` with quoted string keys/values.
+// # Shard
+// Uses escaped `\{` in string literals for literal braces and a colliding `use Hash<string>` override to guarantee deterministic iteration order for multi-entry formatting assertions.
 test "Map ambient Display" {
     test "formats empty and single-entry maps with quoted strings" {
         val empty = Map::empty<string, int>()
@@ -565,6 +617,10 @@ test "Map ambient Display" {
     }
 }
 
+// # Description
+// Test group verifying `Map<string, int?>` and `Map<string?, int>` store, read, iterate, and remove `null` values and `null` keys without panicking.
+// # Shard
+// Directly verifies `ShardOption<V>` (`put`/`remove` returning `None` vs `Some(null)`) and automatic `Hash<K?>`/`Eq<K?>` adaptation for nullable keys.
 test "Map nullable keys and values" {
     test "stores, reads, updates, iterates, and removes null values" {
         mut val m = Map::empty<string, int?>()
@@ -613,6 +669,10 @@ test "Map nullable keys and values" {
     }
 }
 
+// # Description
+// Test group verifying reference identity matchers (`toRef`/`toNotRef`) on aliased vs distinct maps and verifying a full valid map lifecycle completes without panicking.
+// # Shard
+// Contrasts reference identity (`===` via `toRef`, which needs no `Eq<Map>`) with structural equality (`Map::eq`), and exercises `ActionExpectation.toNotPanic()`.
 test "Map references and action assertions" {
     test "identity checks distinguish aliases from copies" {
         val m = Map::of<string, int>([

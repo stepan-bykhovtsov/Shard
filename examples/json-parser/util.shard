@@ -1,6 +1,18 @@
 ﻿import stl/*
 
+// # File shard analysis
+// Utility library module for the `json-parser` example containing string escaping and numeric formatting helpers in `library StringManip`.
+// Showcases stateless `library` grouping, local helper functions inside a function body (`isUnicode`, `escapeUnicode`), `Map` subscript indexing (`escapes['\n'] = "\\n"`), safe `getOrNull(...) ?: fallback`, and passing formatting configuration via `with SerializationOptions opt`. (Note: in larger production modules, targeted imports like `import stl/collections` and `import stl/string` are preferred over wildcard `import stl/*`.)
+
+// # Description
+// Stateless string and number formatting utility library for the `json-parser` example.
+// # Shard
+// Uses `library` for pure helper functions invoked via `StringManip::escapeString(...)` and `StringManip::numberToString(...)` without creating stateful instances.
 library StringManip {
+    // # Description
+    // Escapes JSON special characters (`"`, `\`, `/`, `\b`, `\f`, `\n`, `\r`, `\t`) in `str` using a `StringBuilder` and `Map<char, string>` lookup table, returning the escaped `string`.
+    // # Shard
+    // Requests `with SerializationOptions opt` through the capability container (with an explicit alias `opt`), declares nested local functions `isUnicode` and `escapeUnicode`, uses `mut val` for the `StringBuilder` and escape `Map`, and avoids panics on normal characters via `escapes.getOrNull(str[i]) ?: String::fromChar(str[i])`.
     fun escapeString(string str) -> string with SerializationOptions opt {
         fun isUnicode(char c) -> bool {
             return false
@@ -32,5 +44,9 @@ library StringManip {
         return result.compile()
     }
     
+    // # Description
+    // Converts a `double` numeric `value` into its JSON string representation via `String::fromDouble`.
+    // # Shard
+    // Single-expression stateless utility function inside `library StringManip`.
     fun numberToString(double value) -> string = String::fromDouble(value) // TODO: Temp
 }

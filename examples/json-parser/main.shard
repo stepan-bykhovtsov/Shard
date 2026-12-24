@@ -2,11 +2,23 @@
 import stl/collections
 import stl/reflection
 
+// # File shard analysis
+// Entry-point demo for the `json-parser` example project showcasing Shard's compile-time structural `Encode<T>` / `Decode<T>` capabilities in action.
+// Neither `Address` nor `User` defines any serialization methods or attributes: the compiler automatically synthesizes `Encode<User>` and `Decode<User>` (including nested `data Address`, nullable `string? street`, and `List<int> friendIds`), while `use PrettyOptions:SerializationOptions()` configures pretty-printed JSON output through the capability container.
+
+// # Description
+// Immutable postal address `data` model with a required `string city` and an optional nullable `string? street`.
+// # Shard
+// Pure `data` record with immutable `val` fields and no methods; compiler-synthesized `Decode<Address>` treats missing `"street"` JSON keys cleanly as `null` because `street` has nullable type `string?`.
 data Address {
     string city
     string? street
 }
 
+// # Description
+// Immutable user profile `data` model containing `id`, `name`, `age`, nested `Address address`, and read-only `List<int> friendIds`.
+// # Shard
+// Demonstrates nested `data` composition (`Address`) and read-only collection fields (`List<int>`) with automatic compile-time `Encode<User>` and `Decode<User>` synthesis—zero runtime reflection or manual serializer boilerplate.
 data User {
     int id
     string name
@@ -15,6 +27,10 @@ data User {
     List<int> friendIds
 }
 
+// # Description
+// Formats a `DecodeError` (`MissingField`, `UnexpectedType`, or `InvalidValue`) into a concise human-readable diagnostic `string`.
+// # Shard
+// Uses Shard's `if (err is DecodeError.<Variant>)` flow-narrowing on the local parameter `err` to access variant-specific fields (`err.field`, `err.expected`, `err.actual`, `err.message`) directly.
 fun formatDecodeError(DecodeError err) -> string {
     if (err is DecodeError.MissingField) return "missing field '{err.field}'"
     if (err is DecodeError.UnexpectedType) return "expected {err.expected}, got {err.actual}"
@@ -22,6 +38,10 @@ fun formatDecodeError(DecodeError err) -> string {
     return "decode error"
 }
 
+// # Description
+// Entry point demonstrating JSON round-trip deserialization and pretty-printed serialization of a `User` record using `JsonSerializer` and `Console`.
+// # Shard
+// Activates `use sys.console` and `use PrettyOptions:SerializationOptions()` in `main`'s capability container, escapes literal JSON braces via `\{`, handles `T or DecodeError` via `or { ...; return }`, and invokes `JsonSerializer::deserializeJson<User>` / `JsonSerializer::serialize<User>` relying on ambient compiler-synthesized `Decode<User>` and `Encode<User>`.
 fun main(System sys) {
     use sys.console
     use PrettyOptions:SerializationOptions()

@@ -1,9 +1,34 @@
-﻿interface ConsoleInput {
+﻿// # File shard analysis
+// Defines the split console I/O capabilities (`ConsoleInput`, `ConsoleOutput`) and their composite `Console` interface in `stl/system`.
+// Splitting read and write contracts lets functions request the narrowest capability (`with ConsoleOutput` instead of `with Console`), while `use sys.console` satisfies all three simultaneously.
+// Remember: when a composite `Console` is active in the capability container, you cannot partially `revoke ConsoleOutput` or overwrite `ConsoleOutput` alone—you must `revoke Console` first.
+
+// # Description
+// Capability interface for reading text input from the console.
+// # Shard
+// Separated from `ConsoleOutput` so functions that only read input declare `with ConsoleInput` without gaining output permissions.
+interface ConsoleInput {
+    // # Description
+    // Reads a single line of text from standard input and returns it as a `string`.
+    // # Shard
+    // Declared as `fun` (not `mut fun`) because console I/O is modeled as a read-only capability interface rather than mutable in-memory state; it can be stubbed via `use ConsoleInput { ... }`.
     fun readLine() -> string
 }
 
+// # Description
+// Capability interface for writing text output to the console.
+// # Shard
+// Idiomatic Shard functions that only print messages require `with ConsoleOutput` rather than the wider `Console` composite, keeping effect signatures minimal.
 interface ConsoleOutput {
+    // # Description
+    // Writes the given `string` followed by a newline to standard output; returns `void`.
+    // # Shard
+    // Uses `fun` so callers holding a read-only `ConsoleOutput` capability can log output; in tests, a spy stub uses `inner var` or `inner mut val` to record calls without changing this signature.
     fun writeLine(string str) -> void
 }
 
+// # Description
+// Composite console capability interface combining both `ConsoleInput` and `ConsoleOutput`.
+// # Shard
+// Empty composite interfaces in Shard omit `{}`. Registering `use sys.console` provides `Console`, `ConsoleInput`, and `ConsoleOutput` at once, and revoking or replacing one half requires `revoke Console` first.
 interface Console : ConsoleInput, ConsoleOutput

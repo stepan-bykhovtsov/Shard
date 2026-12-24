@@ -1,25 +1,65 @@
-﻿interface Set<T> : Collection<T> {
+﻿// # File shard analysis
+// Implements Shard's unique-element collection: `interface Set<T>`, its open-addressing hash-table implementation `Hash<T>:Set<T>`, and its companion `library Set` in `stl/collections`.
+// Highlights Shard's `uses` vs `with` architectural rule: `Hash<T>:Set<T> uses Hash<T>, Eq<T>` locks hashing and equality invariants at construction time so bucket placement can never be corrupted by a later lexical `use Eq<T> { ... }` override in a different scope.
+
+// # Description
+// Unordered collection interface storing unique elements of type `T`, extending `Collection<T>` with insertion, removal, and clearing operations.
+// # Shard
+// Separates read-only queries inherited from `Collection<T>` (`size`, `isEmpty`, `iterator`, `contains`) from `mut fun` modifiers (`add`, `remove`, `clear`).
+interface Set<T> : Collection<T> {
+    // # Description
+    // Inserts `item` into the set if not already present, returning `true` if added or `false` if it was already in the set.
+    // # Shard
+    // Marked `mut fun` so set mutations require a `mut Set<T>` reference; returns `bool` to report deduplication without needing a separate `contains` check.
     mut fun add(T item) -> bool
+    // # Description
+    // Removes `item` from the set if present, returning `true` if removed or `false` if absent.
+    // # Shard
+    // Declared `mut fun`; returning `bool` rather than panicking models normal absence cleanly.
     mut fun remove(T item) -> bool
+    // # Description
+    // Removes all elements from the set, resetting its size to `0`.
+    // # Shard
+    // Declared `mut fun` to mutate the set in place.
     mut fun clear() -> void
 }
 
 // _states: 0 = empty, 1 = occupied, 2 = tombstone
+// # Description
+// Open-addressing hash-set implementation of `Set<T>` using linear probing, tombstone slot states (`0` empty, `1` occupied, `2` tombstone), and automatic rehashing at 75% used load.
+// # Shard
+// Uses short composite name `Hash<T>:Set<T>` and captures `uses Hash<T>, Eq<T>` at construction time to preserve bucket invariants for the lifetime of the set; backing `RawArray` fields require explicit types (`mut var RawArray<T?> _keys`, `mut var RawArray<int> _states`).
 Hash<T>:Set<T> uses Hash<T>, Eq<T> {
     var _size = 0
     var _used = 0
     mut var RawArray<T?> _keys = RawArray::alloc<T>(8)
     mut var RawArray<int> _states = RawArray::filled<int>(8, 0)
 
+    // # Description
+    // Returns the number of live elements currently stored in `Hash<T>:Set<T>`.
+    // # Shard
+    // Expression-body read-only `fun` implementing `Sized.size()`.
     fun size() -> int = _size
+    // # Description
+    // Returns `true` if `Hash<T>:Set<T>` has zero live elements (`_size == 0`), or `false` otherwise.
+    // # Shard
+    // Uses ambient `Eq<int>` internally without exposing `with Eq<int>`, protecting the set's emptiness invariant.
     fun isEmpty() -> bool = _size == 0
 
+    // # Description
+    // Computes a non-negative starting bucket index in `[0, cap)` for `item` using the captured `Hash<T>` capability.
+    // # Shard
+    // Normalizes negative remainder values (`if (idx < 0) idx += cap`) so arbitrary user-provided `Hash<T>` implementations work safely.
     fun bucketIndex(T item, int cap) -> int {
         var idx = Hash<T>.hash(item) % cap
         if (idx < 0) idx += cap
         return idx
     }
 
+    // # Description
+    // Probes the hash table linearly for `item`, returning its occupied slot index or `-1` if not found.
+    // # Shard
+    // Unwraps occupied `RawArray<T?>` slots via `?: panic("Unreachable state")` (handling `Some(null)` safely via `ShardOption<T>`) and compares elements with `==` using the `Eq<T>` captured via `uses`.
     fun findSlot(T item) -> int {
         val cap = _keys.length()
         var idx = bucketIndex(item, cap)
@@ -35,6 +75,10 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
         return -1
     }
 
+    // # Description
+    // Reallocates `Hash<T>:Set<T>` backing arrays to `newCap`, clearing tombstones and reinserting all live elements.
+    // # Shard
+    // Reassigns `mut var _keys` and `mut var _states` using `RawArray::alloc<T>` and `RawArray::filled<int>`, compacting tombstone slots even when `newCap == cap`.
     mut fun rehash(int newCap) {
         val oldCap = _keys.length()
         val oldKeys = _keys
@@ -53,10 +97,18 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
         }
     }
 
+    // # Description
+    // Checks whether `item` is present in `Hash<T>:Set<T>` by probing via `findSlot(item)`.
+    // # Shard
+    // Matches `Collection<T>.contains(T) with Eq<T>` signature while probing against the hash table's construction-time `Hash<T>`/`Eq<T>` invariants via `findSlot`.
     fun contains(T item) with Eq<T> -> bool {
         return findSlot(item) != -1
     }
 
+    // # Description
+    // Inserts `item` into `Hash<T>:Set<T>`, rehashing if load reaches 75%, reusing the first tombstone slot when available, and returning `false` if already present.
+    // # Shard
+    // Uses Shard `if`-expressions (`val nextCap = if (...) cap * 2 else cap`, `val target = if (...) ... else ...`) to keep derived values immutable `val`.
     mut fun add(T item) -> bool {
         val cap = _keys.length()
         if ((_used + 1) * 4 >= cap * 3) {
@@ -89,6 +141,10 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
         return false
     }
 
+    // # Description
+    // Marks the slot holding `item` in `Hash<T>:Set<T>` as a tombstone (`2`), clears its key reference, decrements `_size`, and returns `true` (or `false` if absent).
+    // # Shard
+    // Keeps `_used` unchanged so probe chains across deleted elements remain intact until compaction during `rehash`.
     mut fun remove(T item) -> bool {
         val idx = findSlot(item)
         if (idx == -1) return false
@@ -98,6 +154,10 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
         return true
     }
 
+    // # Description
+    // Resets every slot in `Hash<T>:Set<T>` to empty (`0`) and `null`, zeroing both `_size` and `_used`.
+    // # Shard
+    // Clears tombstones as well as live entries so subsequent insertions do not trigger unnecessary rehashing.
     mut fun clear() {
         val cap = _keys.length()
         for (var int i = 0; i < cap; i++) {
@@ -108,6 +168,10 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
         _used = 0
     }
 
+    // # Description
+    // Returns a fresh `mut Iterator<T>` that skips empty and tombstone slots to yield all occupied elements of `Hash<T>:Set<T>`.
+    // # Shard
+    // Uses an anonymous `Iterator<T> { ... }` implementation capturing `_keys` and `_states`, with an internal `mut fun advance()` helper and idempotent read-only `hasNext()`.
     fun iterator() -> mut Iterator<T> = Iterator<T> {
         var int cursor = 0
         val cap = _keys.length()
@@ -136,9 +200,21 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
     }
 }
 
+// # Description
+// Companion factory and equality-policy library for `Set<T>`, providing `empty<T>()`, `of<T>(...)`, and `eq<T>()`.
+// # Shard
+// Coexists with `interface Set<T>` in `stl/collections`; propagates `with Hash<T>, Eq<T>` into `Hash<T>:Set<T>()` construction and follows Shard's "return `mut`" convention.
 library Set {
+    // # Description
+    // Creates and returns a new empty mutable `Set<T>` backed by `Hash<T>:Set<T>`, requiring `Hash<T>` and `Eq<T>` capabilities.
+    // # Shard
+    // Requests `with Hash<T>, Eq<T>` so the active hashing and equality policies (ambient defaults or lexical `use` overrides) are forwarded to `Hash<T>:Set<T> uses Hash<T>, Eq<T>`.
     fun empty<T>() with Hash<T>, Eq<T> -> mut Set<T> = Hash<T>:Set<T>()
 
+    // # Description
+    // Creates and returns a new mutable `Set<T>` populated with all unique elements from `RawArray<T> items`.
+    // # Shard
+    // Accepts `RawArray<T>` inside STL so array literals (`Set::of(["a", "b"])`) construct sets directly without an intermediate `List<T>` allocation; returns `mut Set<T>`.
     fun of<T>(RawArray<T> items) with Hash<T>, Eq<T> -> mut Set<T> {
         mut val result = Set::empty<T>()
         for (item in items) {
@@ -147,6 +223,10 @@ library Set {
         return result
     }
 
+    // # Description
+    // Constructs an order-independent `Eq<Set<T>>` policy that checks equal size and membership of every element in `a` within `b`.
+    // # Shard
+    // Because sets have no global ambient `Eq<Set<T>>`, callers opt into structural set equality lexically via `use Set::eq<T>()`, returning an anonymous `Eq<Set<T>> { ... }` capturing `Eq<T>`.
     fun eq<T>() with Eq<T> -> Eq<Set<T>> = Eq<Set<T>> {
         fun eq(Set<T> a, Set<T> b) -> bool {
             if (a.size() != b.size()) return false

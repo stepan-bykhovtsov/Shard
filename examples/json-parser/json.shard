@@ -1,125 +1,420 @@
 ﻿import stl/collections
 import stl/string
 
+// # File shard analysis
+// Implements the JSON DOM model (`SerializationOptions`, `JsonValue`, `JsonLiteral`, `JsonObject`, `JsonArray`), default/base implementations (`Base:JsonValue`, `Base:JsonLiteral`, `String`/`Null`/`Number`/`Bool:JsonLiteral`, `Default:JsonObject`, `Default:JsonArray`), and the `library Json` factories and recursive-descent parser.
+// Showcases all three forms of Shard's `by` delegation in real code: full implementation delegation (`by Base:JsonLiteral()`), sub-interface delegation (`JsonValue by Base:JsonValue()`), and per-method delegation (`fun size() -> int by map`, `mut fun add(...) by list`), plus local functions (`fun indent(...)`, recursive-descent helpers inside `parseJsonValue`), overloaded `Json::jsonLiteral(...)` factories, and `with SerializationOptions` formatting capabilities.
+
+// # Description
+// Capability interface controlling JSON serialization formatting options (compact vs pretty-printed).
+// # Shard
+// Idiomatic use of Shard's capability container for configuration: passed via `with SerializationOptions` into `serialize()` and `escapeString()` instead of threading an options flag through every method call.
 interface SerializationOptions {
+    // # Description
+    // Returns `true` if JSON output should be formatted with newlines and 4-space indentation, or `false` for compact single-line output.
+    // # Shard
+    // Read-only `fun` on a stateless configuration capability, implemented by `CompactOptions:SerializationOptions` and `PrettyOptions:SerializationOptions`.
     fun isPretty() -> bool
 }
 
+// # Description
+// Root polymorphic interface for any JSON DOM node (null, literal, object, or array) supporting kind queries, typed accessors, and serialization.
+// # Shard
+// Because Shard forbids runtime downcasting (`as` is upcast-only) and `is` checks on interfaces, polymorphic DOM inspection is modeled explicitly through `isJson*()` predicates and `asJson*()` accessors on the interface contract.
 interface JsonValue {
+    // # Description
+    // Returns `true` if this `JsonValue` represents JSON `null`, or `false` otherwise.
+    // # Shard
+    // Explicit interface predicate replacing runtime `is` checks, which Shard disallows on interfaces.
     fun isNull() -> bool
+    // # Description
+    // Returns `true` if this `JsonValue` is a `JsonLiteral` (string, number, bool, or null), or `false` otherwise.
+    // # Shard
+    // Read-only predicate checked before calling `asJsonLiteral()`.
     fun isJsonLiteral() -> bool
+    // # Description
+    // Returns `true` if this `JsonValue` is a `JsonObject`, or `false` otherwise.
+    // # Shard
+    // Read-only predicate checked before calling `asJsonObject()`.
     fun isJsonObject() -> bool
+    // # Description
+    // Returns `true` if this `JsonValue` is a `JsonArray`, or `false` otherwise.
+    // # Shard
+    // Read-only predicate checked before calling `asJsonArray()`.
     fun isJsonArray() -> bool
+    // # Description
+    // Returns this node narrowed to `JsonLiteral`, panicking if the node is not a literal.
+    // # Shard
+    // Safe explicit narrowing protocol on interfaces since Shard forbids interface downcasting (`val as JsonLiteral`).
     fun asJsonLiteral() -> JsonLiteral
+    // # Description
+    // Returns this node narrowed to `JsonObject`, panicking if the node is not an object.
+    // # Shard
+    // Explicit interface accessor paired with `isJsonObject()`; panics on contract misuse.
     fun asJsonObject() -> JsonObject
+    // # Description
+    // Returns this node narrowed to `JsonArray`, panicking if the node is not an array.
+    // # Shard
+    // Explicit interface accessor paired with `isJsonArray()`; panics on contract misuse.
     fun asJsonArray() -> JsonArray
+    // # Description
+    // Serializes this `JsonValue` into a JSON `string` using the active `SerializationOptions` capability.
+    // # Shard
+    // Takes `with SerializationOptions` at call time so the exact same `JsonValue` tree can be rendered compactly in one block (`use CompactOptions:SerializationOptions()`) and pretty-printed in another.
     fun serialize() with SerializationOptions -> string
 }
 
+// # Description
+// Sub-interface of `JsonValue` representing JSON scalar literals (`string`, `double` number, `bool`, or `null`) with scalar type predicates and accessors.
+// # Shard
+// Extends `JsonValue` via interface composition and models scalar extraction through `is*()` / `as*()` methods rather than runtime type casts.
 interface JsonLiteral : JsonValue {
+    // # Description
+    // Returns `true` if this `JsonLiteral` holds a JSON string, or `false` otherwise.
+    // # Shard
+    // Read-only predicate paired with `asString()`.
     fun isString() -> bool
+    // # Description
+    // Returns `true` if this `JsonLiteral` holds a JSON number, or `false` otherwise.
+    // # Shard
+    // Read-only predicate paired with `asNumber()`.
     fun isNumber() -> bool
+    // # Description
+    // Returns `true` if this `JsonLiteral` holds a JSON boolean, or `false` otherwise.
+    // # Shard
+    // Read-only predicate paired with `asBool()`.
     fun isBool() -> bool
+    // # Description
+    // Extracts the underlying `string` value from this `JsonLiteral`, panicking if it is not a string.
+    // # Shard
+    // Panics via `Base:JsonLiteral` if invoked on a non-string literal (caller contract violation).
     fun asString() -> string
+    // # Description
+    // Extracts the underlying `double` numeric value from this `JsonLiteral`, panicking if it is not a number.
+    // # Shard
+    // Panics via `Base:JsonLiteral` if invoked on a non-number literal.
     fun asNumber() -> double
+    // # Description
+    // Extracts the underlying `bool` value from this `JsonLiteral`, panicking if it is not a boolean.
+    // # Shard
+    // Panics via `Base:JsonLiteral` if invoked on a non-bool literal.
     fun asBool() -> bool
 }
 
+// # Description
+// Composite interface representing a JSON object that is both a `JsonValue` and a `Map<string, JsonValue>`.
+// # Shard
+// Demonstrates multiple interface inheritance in Shard: inheriting `Map<string, JsonValue>` automatically gives `JsonObject` subscript indexing (`obj["key"]`), `for-in` iteration, `keys()`, `values()`, and `Sized` without redefining a single map method.
 interface JsonObject : JsonValue, Map<string, JsonValue> {
 }
 
+// # Description
+// Composite interface representing a JSON array that is both a `JsonValue` and a `List<JsonValue>`.
+// # Shard
+// Composes `JsonValue` and `List<JsonValue>` so `JsonArray` works directly with `arr[i]`, `for (v in arr)`, `size()`, and `add(...)`.
 interface JsonArray : JsonValue, List<JsonValue> {
 }
 
+// # Description
+// Fallback base implementation of `JsonValue` returning `false` for all kind predicates and panicking on all `asJson*()` accessors and unimplemented `serialize()`.
+// # Shard
+// Shard has no class inheritance; instead, concrete implementations (`Base:JsonLiteral`, `Default:JsonObject`, `Default:JsonArray`) reuse these defaults cleanly via composition (`JsonValue by Base:JsonValue()`).
 Base:JsonValue {
+    // # Description
+    // Default `Base:JsonValue.isNull()` returning `false`.
+    // # Shard
+    // Expression-body default overridden only by `Null:JsonLiteral`.
     fun isNull() -> bool = false
+    // # Description
+    // Default `Base:JsonValue.isJsonLiteral()` returning `false`.
+    // # Shard
+    // Overridden to `true` in `Base:JsonLiteral`.
     fun isJsonLiteral() -> bool = false
+    // # Description
+    // Default `Base:JsonValue.isJsonObject()` returning `false`.
+    // # Shard
+    // Overridden to `true` in `Default:JsonObject`.
     fun isJsonObject() -> bool = false
+    // # Description
+    // Default `Base:JsonValue.isJsonArray()` returning `false`.
+    // # Shard
+    // Overridden to `true` in `Default:JsonArray`.
     fun isJsonArray() -> bool = false
+    // # Description
+    // Default `Base:JsonValue.asJsonLiteral()` that panics with `"Value is not json literal"`.
+    // # Shard
+    // Uses `panic(...)` (`Never` return type) directly as an expression-body method returning `JsonLiteral`.
     fun asJsonLiteral() -> JsonLiteral = panic("Value is not json literal")
+    // # Description
+    // Default `Base:JsonValue.asJsonObject()` that panics with `"Value is not json object"`.
+    // # Shard
+    // `panic(...)` has type `Never`, satisfying the `-> JsonObject` signature concisely.
     fun asJsonObject() -> JsonObject = panic("Value is not json object")
+    // # Description
+    // Default `Base:JsonValue.asJsonArray()` that panics with `"Value is not json array"`.
+    // # Shard
+    // `panic(...)` expression body enforcing contract violation checks on wrong-kind narrowing.
     fun asJsonArray() -> JsonArray = panic("Value is not json array")
+    // # Description
+    // Default `Base:JsonValue.serialize()` that panics with `"Serialization for type wasn't implemented"`.
+    // # Shard
+    // Matches `JsonValue.serialize() with SerializationOptions` while panicking if a concrete implementation forgets to override it.
     fun serialize() with SerializationOptions -> string = panic("Serialization for type wasn't implemented") 
 }
 
+// # Description
+// Fallback base implementation of `JsonLiteral` reporting `isJsonLiteral() -> true`, delegating remaining `JsonValue` methods to `Base:JsonValue()`, and panicking on unmatched scalar `as*()` accessors.
+// # Shard
+// Demonstrates sub-interface delegation (`JsonValue by Base:JsonValue()`) combined with explicit overrides (`fun isJsonLiteral() -> bool = true` takes precedence over the delegate).
 Base:JsonLiteral {
+    // # Description
+    // Overrides `isJsonLiteral()` to return `true` for all `JsonLiteral` implementations delegating to `Base:JsonLiteral`.
+    // # Shard
+    // Explicit methods in an `Impl` always win over delegated methods from `JsonValue by Base:JsonValue()`.
     fun isJsonLiteral() -> bool = true
+    // # Description
+    // Default `Base:JsonLiteral.isString()` returning `false`.
+    // # Shard
+    // Overridden by `String:JsonLiteral`.
     fun isString() -> bool = false
+    // # Description
+    // Default `Base:JsonLiteral.isNumber()` returning `false`.
+    // # Shard
+    // Overridden by `Number:JsonLiteral`.
     fun isNumber() -> bool = false
+    // # Description
+    // Default `Base:JsonLiteral.isBool()` returning `false`.
+    // # Shard
+    // Overridden by `Bool:JsonLiteral`.
     fun isBool() -> bool = false
+    // # Description
+    // Default `Base:JsonLiteral.asString()` panicking with `"Value is not a string"`.
+    // # Shard
+    // Uses `Never`-typed `panic(...)` as a concise expression body.
     fun asString() -> string = panic("Value is not a string")
+    // # Description
+    // Default `Base:JsonLiteral.asNumber()` panicking with `"Value is not a number"`.
+    // # Shard
+    // Uses `Never`-typed `panic(...)` to guard against wrong-kind scalar extraction.
     fun asNumber() -> double = panic("Value is not a number")
+    // # Description
+    // Default `Base:JsonLiteral.asBool()` panicking with `"Value is not a bool"`.
+    // # Shard
+    // Uses `Never`-typed `panic(...)` for type-mismatch contract violations.
     fun asBool() -> bool = panic("Value is not a bool")
     
     JsonValue by Base:JsonValue()
 }
 
+// # Description
+// `JsonLiteral` implementation wrapping a JSON `string` value `_val`, serializing it with double quotes and `StringManip::escapeString`.
+// # Shard
+// Uses short composite name `String:JsonLiteral` and full delegation `by Base:JsonLiteral()` so only `asJsonLiteral`, `isString`, `asString`, and `serialize` need to be declared.
 String:JsonLiteral(string _val) {
     string value = _val
 
+    // # Description
+    // Returns `this` `String:JsonLiteral` as a `JsonLiteral`.
+    // # Shard
+    // Overrides `Base:JsonValue.asJsonLiteral()` using `this` (read-only inside non-`mut` `fun`).
     fun asJsonLiteral() -> JsonLiteral = this
+    // # Description
+    // Returns `true` indicating `String:JsonLiteral` holds a JSON string.
+    // # Shard
+    // Overrides `Base:JsonLiteral.isString()` above `by Base:JsonLiteral()`.
     fun isString() -> bool = true
+    // # Description
+    // Returns the wrapped `string value` of `String:JsonLiteral`.
+    // # Shard
+    // Expression-body getter exposing the immutable `string value` field.
     fun asString() -> string = value
+    // # Description
+    // Serializes `String:JsonLiteral` as a quoted, JSON-escaped string using `StringManip::escapeString(value)`.
+    // # Shard
+    // Automatically forwards the active `with SerializationOptions` capability into `StringManip::escapeString(value)`.
     fun serialize() with SerializationOptions -> string = "\"" + StringManip::escapeString(value) + "\""
     
     by Base:JsonLiteral()
 }
 
+// # Description
+// `JsonLiteral` implementation representing JSON `null` and serializing to `"null"`.
+// # Shard
+// Delegates all remaining `JsonLiteral` and `JsonValue` members via `by Base:JsonLiteral()`.
 Null:JsonLiteral {
+    // # Description
+    // Returns `true` indicating `Null:JsonLiteral` represents JSON `null`.
+    // # Shard
+    // Overrides `Base:JsonValue.isNull()` while keeping `isJsonLiteral() -> true` from `Base:JsonLiteral`.
     fun isNull() -> bool = true
+    // # Description
+    // Returns `this` `Null:JsonLiteral` as a `JsonLiteral`.
+    // # Shard
+    // Explicit override preventing `Base:JsonValue.asJsonLiteral()` from panicking.
     fun asJsonLiteral() -> JsonLiteral = this
+    // # Description
+    // Serializes `Null:JsonLiteral` to the literal string `"null"`.
+    // # Shard
+    // Satisfies `with SerializationOptions` even though `"null"` is identical in compact and pretty modes.
     fun serialize() with SerializationOptions -> string = "null"
 
     by Base:JsonLiteral()
 }
 
+// # Description
+// `JsonLiteral` implementation wrapping a JSON `double` number `_val`.
+// # Shard
+// Uses short composite name `Number:JsonLiteral` and `by Base:JsonLiteral()` delegation.
 Number:JsonLiteral(double _val) {
     double value = _val
 
+    // # Description
+    // Returns `this` `Number:JsonLiteral` as a `JsonLiteral`.
+    // # Shard
+    // Overrides `asJsonLiteral()` on `Number:JsonLiteral` via `this`.
     fun asJsonLiteral() -> JsonLiteral = this
+    // # Description
+    // Returns `true` indicating `Number:JsonLiteral` holds a JSON number.
+    // # Shard
+    // Overrides `Base:JsonLiteral.isNumber()`.
     fun isNumber() -> bool = true
+    // # Description
+    // Returns the wrapped `double value` of `Number:JsonLiteral`.
+    // # Shard
+    // Expression-body read-only `fun` returning immutable `double value`.
     fun asNumber() -> double = value
+    // # Description
+    // Serializes `Number:JsonLiteral` by delegating numeric formatting to `StringManip::numberToString(value)`.
+    // # Shard
+    // Pure static library call inside `serialize() with SerializationOptions`.
     fun serialize() with SerializationOptions -> string = StringManip::numberToString(value)
 
     by Base:JsonLiteral()
 }
 
 
+// # Description
+// `JsonLiteral` implementation wrapping a JSON `bool` value `_val`.
+// # Shard
+// Uses short composite name `Bool:JsonLiteral`, Shard's `if`-expression for serialization (`if (value) "true" else "false"`), and `by Base:JsonLiteral()`.
 Bool:JsonLiteral(bool _val) {
     bool value = _val
 
+    // # Description
+    // Returns `this` `Bool:JsonLiteral` as a `JsonLiteral`.
+    // # Shard
+    // Overrides `asJsonLiteral()` on `Bool:JsonLiteral` via `this`.
     fun asJsonLiteral() -> JsonLiteral = this
+    // # Description
+    // Returns `true` indicating `Bool:JsonLiteral` holds a JSON boolean.
+    // # Shard
+    // Overrides `Base:JsonLiteral.isBool()`.
     fun isBool() -> bool = true
+    // # Description
+    // Returns the wrapped `bool value` of `Bool:JsonLiteral`.
+    // # Shard
+    // Expression-body getter for immutable `bool value`.
     fun asBool() -> bool = value
+    // # Description
+    // Serializes `Bool:JsonLiteral` as `"true"` or `"false"`.
+    // # Shard
+    // Uses Shard's `if`-expression (`if (value) "true" else "false"`) rather than a temporary `var`.
     fun serialize() with SerializationOptions -> string = if (value) "true" else "false"
 
     by Base:JsonLiteral()
 }
 
+// # Description
+// Default `Map<string, JsonValue>`-backed implementation of `JsonObject` delegating all map methods to `map`, fallback `JsonValue` methods to `Base:JsonValue()`, and rendering `{...}` JSON objects.
+// # Shard
+// Showcases method-level delegation (`fun ... by map`), sub-interface delegation (`JsonValue by Base:JsonValue()`), and explicit field typing (`mut val Map<string, JsonValue> map = Map::empty<string, JsonValue>()`).
 Default:JsonObject {
     mut val Map<string, JsonValue> map = Map::empty<string, JsonValue>() 
     
+    // # Description
+    // Returns `true` indicating `Default:JsonObject` is a JSON object.
+    // # Shard
+    // Overrides `Base:JsonValue.isJsonObject()` ahead of `JsonValue by Base:JsonValue()`.
     fun isJsonObject() -> bool = true
+    // # Description
+    // Returns `this` `Default:JsonObject` as a `JsonObject`.
+    // # Shard
+    // Overrides `Base:JsonValue.asJsonObject()` via `this`.
     fun asJsonObject() -> JsonObject = this
     
+    // # Description
+    // Returns the number of key-value properties in `Default:JsonObject` by delegating to `map.size()`.
+    // # Shard
+    // Method-level delegation (`by map`) avoids manual forwarding boilerplate.
     fun size() -> int by map
+    // # Description
+    // Returns `true` if `Default:JsonObject` has no properties by delegating to `map.isEmpty()`.
+    // # Shard
+    // Method-level delegation (`by map`) preserving read-only `fun`.
     fun isEmpty() -> bool by map
+    // # Description
+    // Returns an iterator over `(string, JsonValue)` `MapEntry` pairs of `Default:JsonObject` by delegating to `map.iterator()`.
+    // # Shard
+    // Method-level delegation (`by map`) returning `mut Iterator<MapEntry<string, JsonValue>>`.
     fun iterator() -> mut Iterator<MapEntry<string, JsonValue>> by map
 
+    // # Description
+    // Checks whether property `key` exists in `Default:JsonObject` by delegating to `map.containsKey(key)`.
+    // # Shard
+    // Method-level delegation (`by map`) for O(1) hash lookup.
     fun containsKey(string key) -> bool by map
+    // # Description
+    // Checks whether `Default:JsonObject` contains `value` under `Eq<JsonValue>` by delegating to `map.containsValue(value)`.
+    // # Shard
+    // Preserves `with Eq<JsonValue>` across method-level delegation (`by map`).
     fun containsValue(JsonValue value) with Eq<JsonValue> -> bool by map
+    // # Description
+    // Sets property `key` in `Default:JsonObject` to `value` by delegating to `map.set(key, value)`.
+    // # Shard
+    // Delegating a `mut fun` requires the target field `map` to be `mut` (`mut val Map<string, JsonValue> map`), and enables `obj["k"] = v` indexing syntax.
     mut fun set(string key, JsonValue value) -> void by map
+    // # Description
+    // Inserts or updates property `key` in `Default:JsonObject` and returns the previous `JsonValue?` by delegating to `map.put(key, value)`.
+    // # Shard
+    // Method-level `mut fun` delegation (`by map`) returning `JsonValue?`.
     mut fun put(string key, JsonValue value) -> JsonValue? by map
+    // # Description
+    // Removes property `key` from `Default:JsonObject` and returns its previous `JsonValue?` by delegating to `map.remove(key)`.
+    // # Shard
+    // Method-level `mut fun` delegation (`by map`).
     mut fun remove(string key) -> JsonValue? by map
+    // # Description
+    // Removes all properties from `Default:JsonObject` by delegating to `map.clear()`.
+    // # Shard
+    // Method-level `mut fun` delegation (`by map`).
     mut fun clear() -> void by map
     
+    // # Description
+    // Returns an `Iterable<string>` view of all property keys in `Default:JsonObject` by delegating to `map.keys()`.
+    // # Shard
+    // Method-level read-only delegation (`by map`).
     fun keys() -> Iterable<string> by map
+    // # Description
+    // Returns an `Iterable<JsonValue>` view of all property values in `Default:JsonObject` by delegating to `map.values()`.
+    // # Shard
+    // Method-level read-only delegation (`by map`).
     fun values() -> Iterable<JsonValue> by map
     
+    // # Description
+    // Returns the `JsonValue` for property `index` in `Default:JsonObject` by delegating to `map.get(index)`, panicking if missing.
+    // # Shard
+    // Method-level delegation (`by map`) enabling subscript read `obj[key]` via Shard's indexing protocol.
     fun get(string index) -> JsonValue by map
+    // # Description
+    // Returns the `JsonValue?` for property `index` in `Default:JsonObject`, or `null` if absent, by delegating to `map.getOrNull(index)`.
+    // # Shard
+    // Method-level delegation (`by map`) for non-panicking property lookup.
     fun getOrNull(string index) -> JsonValue? by map
     
-    
+    // # Description
+    // Serializes `Default:JsonObject` into a compact or pretty-printed JSON object string using `StringBuilder`, `StringManip::escapeString`, and the active `SerializationOptions opts`.
+    // # Shard
+    // Declares a local function `fun indent(string s) -> string` that lexically captures `nl` and `tab`, uses an explicit capability alias (`with SerializationOptions opts`), and forwards `SerializationOptions` automatically to nested `value.serialize()` calls.
     fun serialize() with SerializationOptions opts -> string {
         string tab = "    "
         string nl = "\n"
@@ -164,30 +459,102 @@ Default:JsonObject {
     JsonValue by Base:JsonValue()
 }
 
+// # Description
+// Default `List<JsonValue>`-backed implementation of `JsonArray` delegating all list methods to `list`, fallback `JsonValue` methods to `Base:JsonValue()`, and rendering `[...]` JSON arrays.
+// # Shard
+// Combines per-method delegation (`by list`), sub-interface delegation (`JsonValue by Base:JsonValue()`), and explicit `mut val List<JsonValue> list = List::empty<JsonValue>()` field typing.
 Default:JsonArray {
     mut val List<JsonValue> list = List::empty<JsonValue>()
 
+    // # Description
+    // Returns `true` indicating `Default:JsonArray` is a JSON array.
+    // # Shard
+    // Overrides `Base:JsonValue.isJsonArray()` ahead of `JsonValue by Base:JsonValue()`.
     fun isJsonArray() -> bool = true
+    // # Description
+    // Returns `this` `Default:JsonArray` as a `JsonArray`.
+    // # Shard
+    // Overrides `Base:JsonValue.asJsonArray()` via `this`.
     fun asJsonArray() -> JsonArray = this
 
+    // # Description
+    // Checks whether `Default:JsonArray` contains `item` under `Eq<JsonValue>` by delegating to `list.contains(item)`.
+    // # Shard
+    // Preserves `with Eq<JsonValue>` through method-level delegation (`by list`).
     fun contains(JsonValue item) with Eq<JsonValue> -> bool by list
+    // # Description
+    // Returns the number of elements in `Default:JsonArray` by delegating to `list.size()`.
+    // # Shard
+    // Method-level delegation (`by list`) implementing `Sized.size()`.
     fun size() -> int by list
+    // # Description
+    // Returns `true` if `Default:JsonArray` has no elements by delegating to `list.isEmpty()`.
+    // # Shard
+    // Method-level delegation (`by list`) implementing `Sized.isEmpty()`.
     fun isEmpty() -> bool by list
     
+    // # Description
+    // Returns a fresh `mut Iterator<JsonValue>` over `Default:JsonArray` by delegating to `list.iterator()`.
+    // # Shard
+    // Method-level delegation (`by list`) enabling `for (v in arr)`.
     fun iterator() -> mut Iterator<JsonValue> by list
     
+    // # Description
+    // Returns the first element of `Default:JsonArray` as `JsonValue?` by delegating to `list.first()`.
+    // # Shard
+    // Method-level delegation (`by list`) returning `null` when empty.
     fun first() -> JsonValue? by list
+    // # Description
+    // Returns the last element of `Default:JsonArray` as `JsonValue?` by delegating to `list.last()`.
+    // # Shard
+    // Method-level delegation (`by list`) returning `null` when empty.
     fun last() -> JsonValue? by list
+    // # Description
+    // Returns a sublist of `Default:JsonArray` for `[from, to)` by delegating to `list.slice(from, to)`.
+    // # Shard
+    // Method-level delegation (`by list`) preserving `List.slice` semantics.
     fun slice(int from, int to) -> List<JsonValue> by list // if out of bounds or negative length, output list is empty
+    // # Description
+    // Appends `item` to `Default:JsonArray` by delegating to `list.add(item)`.
+    // # Shard
+    // Method-level `mut fun` delegation backed by `mut val List<JsonValue> list`.
     mut fun add(JsonValue item) by list
+    // # Description
+    // Replaces the element at `index` in `Default:JsonArray` with `item` by delegating to `list.set(index, item)`.
+    // # Shard
+    // Method-level `mut fun` delegation enabling subscript write `arr[i] = val`.
     mut fun set(int index, JsonValue item) by list
+    // # Description
+    // Removes the element at `index` from `Default:JsonArray` by delegating to `list.removeAt(index)`.
+    // # Shard
+    // Method-level `mut fun` delegation (`by list`).
     mut fun removeAt(int index) by list
+    // # Description
+    // Removes all elements from `Default:JsonArray` by delegating to `list.clear()`.
+    // # Shard
+    // Method-level `mut fun` delegation (`by list`).
     mut fun clear() by list
+    // # Description
+    // Inserts `item` before `index` in `Default:JsonArray` by delegating to `list.insertBefore(index, item)`.
+    // # Shard
+    // Method-level `mut fun` delegation (`by list`).
     mut fun insertBefore(int index, JsonValue item) by list
     
+    // # Description
+    // Returns the element at `index` in `Default:JsonArray` by delegating to `list.get(index)`, panicking if out of bounds.
+    // # Shard
+    // Method-level delegation (`by list`) enabling subscript read `arr[i]`.
     fun get(int index) -> JsonValue by list
+    // # Description
+    // Returns the element at `index` in `Default:JsonArray` as `JsonValue?`, or `null` if out of bounds, by delegating to `list.getOrNull(index)`.
+    // # Shard
+    // Method-level delegation (`by list`) for non-panicking indexed lookup.
     fun getOrNull(int index) -> JsonValue? by list
     
+    // # Description
+    // Serializes `Default:JsonArray` into a compact or pretty-printed JSON array string using `StringBuilder` and `SerializationOptions opts`.
+    // # Shard
+    // Uses a local `fun indent(string s) -> string` helper capturing `nl` and `tab`, iterates `for (value in list)`, and automatically propagates `SerializationOptions` to `value.serialize()`.
     fun serialize() with SerializationOptions opts -> string {
         string tab = "    "
         string nl = "\n"
@@ -222,15 +589,51 @@ Default:JsonArray {
     JsonValue by Base:JsonValue()
 }
 
+// # Description
+// Stateless factory and parser library for constructing JSON DOM nodes (`jsonNull`, overloaded `jsonLiteral`, `jsonObject`, `jsonArray`) and parsing raw JSON text (`parseJsonValue`).
+// # Shard
+// Groups DOM constructors and the recursive-descent parser in a pure `library`: `jsonObject()`/`jsonArray()` return `mut` (following Shard's "return `mut`" factory rule), while `jsonLiteral` is overloaded across `string`, `bool`, `int`, and `double`.
 library Json {
+    // # Description
+    // Creates and returns a `JsonLiteral` representing JSON `null`.
+    // # Shard
+    // Expression-body factory in `library Json` returning read-only `JsonLiteral` (immutable scalar).
     fun jsonNull() -> JsonLiteral = Null:JsonLiteral()
+    // # Description
+    // Creates and returns a `JsonLiteral` wrapping `string value`.
+    // # Shard
+    // Overloaded `Json::jsonLiteral` factory for `string` arguments.
     fun jsonLiteral(string value) -> JsonLiteral = String:JsonLiteral(value)
+    // # Description
+    // Creates and returns a `JsonLiteral` wrapping `bool value`.
+    // # Shard
+    // Overloaded `Json::jsonLiteral` factory for `bool` arguments.
     fun jsonLiteral(bool value) -> JsonLiteral = Bool:JsonLiteral(value)
+    // # Description
+    // Creates and returns a numeric `JsonLiteral` converted from `int value` to `double`.
+    // # Shard
+    // Overloaded `Json::jsonLiteral` for `int`, explicitly converting `int -> double` via `String::parseDouble(String::fromInt(value)) ?: 0.0` due to Shard's strict numeric typing.
     fun jsonLiteral(int value) -> JsonLiteral = Number:JsonLiteral(String::parseDouble(String::fromInt(value)) ?: 0.0)
+    // # Description
+    // Creates and returns a numeric `JsonLiteral` wrapping `double value`.
+    // # Shard
+    // Overloaded `Json::jsonLiteral` factory for `double` arguments.
     fun jsonLiteral(double value) -> JsonLiteral = Number:JsonLiteral(value)
+    // # Description
+    // Creates and returns a new empty mutable `JsonObject` backed by `Default:JsonObject`.
+    // # Shard
+    // Follows Shard's "return `mut`" factory idiom (`-> mut JsonObject`) so callers can populate fields with `mut val obj = Json::jsonObject()`.
     fun jsonObject() -> mut JsonObject = Default:JsonObject()
+    // # Description
+    // Creates and returns a new empty mutable `JsonArray` backed by `Default:JsonArray`.
+    // # Shard
+    // Follows Shard's "return `mut`" factory idiom (`-> mut JsonArray`) so callers can append items before widening to `JsonValue`.
     fun jsonArray() -> mut JsonArray = Default:JsonArray()
     
+    // # Description
+    // Recursive-descent JSON parser converting raw JSON text `string s` into a `JsonValue` DOM tree (objects, arrays, strings with escapes, booleans, null, and numbers), rejecting trailing non-whitespace characters.
+    // # Shard
+    // Idiomatically structures the recursive-descent parser using nested local functions (`skipWhitespace`, `expectChar`, `consumeWord`, `parseString`, `isNumberChar`, `parseNumber`, `parseValue`) that share and mutate `var int pos` without threading cursor parameters or creating a stateful parser object. Note on Shard's failure triad: this demo calls `panic(...)` on syntax errors, whereas production Shard parsers handling untrusted input should return `JsonValue or JsonParseError` instead of panicking.
     fun parseJsonValue(string s) -> JsonValue {
         var int pos = 0
 

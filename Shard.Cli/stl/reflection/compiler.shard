@@ -1,5 +1,25 @@
-﻿interface Compiler {
+﻿// # File shard analysis
+// Declares the ambient `Compiler` call-site and type-name reflection capability in `stl/reflection`.
+// Shard avoids heavy runtime reflection; instead, the compiler automatically injects call-site argument metadata only for functions that reference `Compiler` (or declare `with Compiler`), keeping zero overhead elsewhere.
+
+// # Description
+// Ambient compiler-provided capability interface for inspecting call-site argument names, argument source expressions, and generic type names.
+// # Shard
+// Preloaded as a local ambient default in every function and implementation; like `Eq<T>` or `Display<T>`, it can still be overridden locally via `use Compiler { ... }` or disabled with `revoke Compiler`.
+interface Compiler {
+    // # Description
+    // Returns the identifier or member name passed as the 0-based `argumentNo`-th argument at the caller's call site, or `""` for compound expressions, literals, or out-of-range indices.
+    // # Shard
+    // Resolved statically at call sites by the compiler without runtime reflection overhead; useful for diagnostic helpers and assertion libraries.
     fun getMyArgumentName(int argumentNo) -> string
+    // # Description
+    // Returns the normalized source code expression text passed as the 0-based `argumentNo`-th argument at the caller's call site, or `""` if out of range.
+    // # Shard
+    // Powers `Expect::expect(...)` failure messages (such as `"receipt.totalCents should be 3240"`) without requiring callers to pass string labels manually.
     fun getMyArgumentExpression(int argumentNo) -> string
+    // # Description
+    // Returns the compile-time name of the type argument `T` as a `string`.
+    // # Shard
+    // Provides reflection-free type naming for generic code such as structural serializers (`beginStruct(Compiler.getTypeName<T>())`) and diagnostics.
     fun getTypeName<T>() -> string
 }

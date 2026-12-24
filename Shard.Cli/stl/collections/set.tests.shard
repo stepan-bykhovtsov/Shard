@@ -2,6 +2,14 @@ import stl/testing/expectations
 
 use Expect
 
+// # File shard analysis
+// Built-in test suite for `Set<T>` (`Hash<T>:Set<T>` and `library Set`), co-located in `stl/collections` as `set.tests.shard`.
+// Demonstrates Shard's capability-driven testing: overriding `Hash<int>` and `Eq<string>` via `use` before `Set::empty` to test hash-collision chains, tombstones, and construction-time `uses` capture, testing `Set::eq<int>()`, ambient `Display<Set<T>>`, and `ShardOption<T>` for `Set<int?>` and `Set<string?>`.
+
+// # Description
+// Test group verifying `Set::empty<int>()` returns a zero-sized empty set where `contains`/`remove`/`iterator().hasNext()` are false and separate calls return distinct instances.
+// # Shard
+// Verifies read-only `val` and leaf-scoped `mut val` usage plus reference distinctness via `toNotRef` (`!==`).
 test "Set::empty" {
     test "returns empty set with zero size" {
         val set = Set::empty<int>()
@@ -40,6 +48,10 @@ test "Set::empty" {
     }
 }
 
+// # Description
+// Test group verifying `Set::of` constructs empty, single-element, multi-element, and deduplicated `int` and `string` sets from array literals.
+// # Shard
+// Exercises type inference on `Set::of([42])`, explicit type arguments on empty `Set::of<int>([])`, and `CollectionExpectation.toContainExactlyUnordered`.
 test "Set::of" {
     test "creates empty set from empty literal" {
         val set = Set::of<int>([])
@@ -84,6 +96,10 @@ test "Set::of" {
     }
 }
 
+// # Description
+// Test group verifying `Set.add(T)` returns `true` for new or previously removed items, returns `false` for duplicates, and updates size accordingly.
+// # Shard
+// Validates `mut fun add(T) -> bool` deduplication semantics on leaf-scoped `mut val` sets.
 test "Set::add" {
     test "returns true for new elements and increases size" {
         mut val set = Set::empty<int>()
@@ -121,6 +137,10 @@ test "Set::add" {
     }
 }
 
+// # Description
+// Test group verifying `Set.remove(T)` removes existing items, returns `false` for absent or already-removed items, and leaves the set empty after removing the last element.
+// # Shard
+// Confirms `mut fun remove(T) -> bool` handles missing elements cleanly without panicking.
 test "Set::remove" {
     test "removes existing element and decrements size" {
         mut val set = Set::of([10, 20, 30])
@@ -158,6 +178,10 @@ test "Set::remove" {
     }
 }
 
+// # Description
+// Test group verifying `Set.clear()` is a safe no-op on empty sets, removes all items from populated sets, and leaves cleared sets reusable.
+// # Shard
+// Uses an explicit `return` inside the `() -> void` lambda passed to `expect({ ... }).toNotPanic()`.
 test "Set::clear" {
     test "is safe no-op on empty set" {
         mut val set = Set::empty<int>()
@@ -195,6 +219,10 @@ test "Set::clear" {
     }
 }
 
+// # Description
+// Test group verifying `Hash<T>:Set<T>` normalizes negative hashes, preserves probe chains across tombstones, reuses tombstone slots, and honors custom `Eq<string>`/`Hash<string>` captured at construction.
+// # Shard
+// Showcases construction-time capability capture (`Hash<T>:Set<T> uses Hash<T>, Eq<T>`): installing case-insensitive `use Eq<string>` and length-based `use Hash<string>` before `Set::empty<string>()` deterministically governs all subsequent `add`/`contains`/`remove` calls.
 test "Set hash probing and tombstones" {
     test "normalizes negative hashes" {
         use Hash<int> {
@@ -270,6 +298,10 @@ test "Set hash probing and tombstones" {
     }
 }
 
+// # Description
+// Test group verifying `Hash<T>:Set<T>` rehashes past initial capacity 8, compacts tombstones across insert/remove churn, and grows safely when all elements hash-collide.
+// # Shard
+// Uses a constant `use Hash<int> { fun hash(int value) -> int = 7 }` override to stress worst-case collision growth without modifying production code.
 test "Set rehashing" {
     test "grows past initial capacity preserving all elements" {
         mut val set = Set::empty<int>()
@@ -333,6 +365,10 @@ test "Set rehashing" {
     }
 }
 
+// # Description
+// Test group verifying `Set.iterator()` idempotency of `hasNext()`, skipping tombstones in `while` and `for-in` loops, panicking past end, and independence of concurrent iterators.
+// # Shard
+// Binds iterators as `mut val` for `mut fun next()` and uses `ActionExpectation.toPanicWith("Iterator out of bounds!")`.
 test "Set::iterator" {
     test "hasNext is idempotent and yields all live elements once" {
         mut val set = Set::of([1, 2, 3, 4, 5])
@@ -411,6 +447,10 @@ test "Set::iterator" {
     }
 }
 
+// # Description
+// Test group verifying `Set::eq<int>()` treats sets with identical elements in any insertion order as equal and rejects sets with different sizes or members.
+// # Shard
+// Activates read-only `use Set::eq<int>()` in the parent `test` so nested tests can compare sets via `toBe`/`toNotBe` (`==`/`!=`).
 test "Set::eq" {
     use Set::eq<int>()
 
@@ -443,6 +483,10 @@ test "Set::eq" {
     }
 }
 
+// # Description
+// Test group verifying compiler-synthesized ambient `Display<Set<T>>` formats empty, single-int, quoted single-string, and multi-element sets inside `{...}`.
+// # Shard
+// Uses escaped `\{` for literal braces in Shard string literals and asserts order-independent containment for multi-element hash-set output.
 test "Set ambient Display" {
     test "formats empty set" {
         val set = Set::empty<int>()
@@ -471,6 +515,10 @@ test "Set ambient Display" {
     }
 }
 
+// # Description
+// Test group verifying `Set<int?>` and `Set<string?>` deduplicate, iterate, query, and remove `null` elements alongside non-null values without panicking.
+// # Shard
+// Verifies automatic `Hash<T?>`/`Eq<T?>` adaptation and `ShardOption<T>` distinction between `None` empty slots and stored `Some(null)` elements.
 test "Set nullable elements" {
     test "supports null in Set<int?>" {
         mut val set = Set::empty<int?>()
@@ -550,6 +598,10 @@ test "Set nullable elements" {
     }
 }
 
+// # Description
+// Test group verifying a full valid lifecycle of `Set::of`, `add`, `remove`, `contains`, `for-in`, and `clear` completes without panicking.
+// # Shard
+// Wraps multi-statement mutation inside a `() -> void` lambda for `expect({ ... }).toNotPanic()` with an explicit trailing `return`.
 test "Set valid operations do not panic" {
     test "lifecycle operations succeed without panic" {
         expect({

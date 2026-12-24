@@ -130,6 +130,37 @@ fun third() -> void {
         self.assertEqual(parsed.symbols[0].end_line, 5)
         self.assertIn('return "{msg}:{num}"', parsed.symbols[0].code_clean)
 
+    def test_parses_nested_generic_impl_bounds_and_ignores_block_comment_decls(self) -> None:
+        source = """// # Description
+// Default implementation of IterableExpectation with nested generic constraint.
+// # Shard
+// Uses constrained type parameter `<V, T : Iterable<V>>`.
+Default<V, T : Iterable<V>>:IterableExpectation<V, T>(T actual) {
+    // # Description
+    // Checks whether actual contains expected item.
+    fun toContain(V expected) -> bool = true
+}
+
+/*
+interface CommentedOut {
+    fun fake() -> int
+}
+*/
+"""
+        parsed = parse_shard_file_annotations(source, "exp.shard", _make_project("compile_pass"))
+        self.assertEqual(parsed.issues, ())
+        self.assertEqual(parsed.total_declarations, 2)
+        self.assertEqual(parsed.annotated_declarations, 2)
+        by_name = {s.name: s for s in parsed.symbols}
+        self.assertIn("Default<V,T:Iterable<V>>:IterableExpectation", by_name)
+        self.assertIn("toContain", by_name)
+        self.assertEqual(
+            by_name["toContain"].parent_symbol,
+            "Default<V,T:Iterable<V>>:IterableExpectation",
+        )
+        self.assertNotIn("CommentedOut", by_name)
+        self.assertNotIn("fake", by_name)
+
 
 if __name__ == "__main__":
     unittest.main()

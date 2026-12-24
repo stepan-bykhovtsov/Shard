@@ -25,11 +25,48 @@ _LIB_IFACE_RE = re.compile(r"^library\s+interface\s+([A-Za-z_][A-Za-z0-9_]*)")
 _LIB_DECL_RE = re.compile(r"^library\s+([A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)?)")
 _IFACE_DECL_RE = re.compile(r"^interface\s+([A-Za-z_][A-Za-z0-9_]*)")
 _ERROR_DECL_RE = re.compile(r"^error\s+([A-Za-z_][A-Za-z0-9_]*)")
-_IMPL_DECL_RE = re.compile(
-    r"^([A-Za-z_][A-Za-z0-9_]*(?:<[^>]+>)?\s*(?<!:):(?!:)\s*[A-Za-z_][A-Za-z0-9_]*)"
-)
+_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _TEST_DECL_RE = re.compile(r'^test\s+"([^"]*)"')
 _SKIP_KEYWORDS = ("import ", "use ", "select ", "revoke ", "return ", "val ", "var ", "mut val ", "mut var ")
+
+
+def _match_impl_declaration(stripped: str) -> str | None:
+    """Match `Impl[<balanced type params>]:Interface` headers, including nested generic bounds."""
+    if stripped.startswith("mut "):
+        return None
+    m_impl = _IDENT_RE.match(stripped)
+    if not m_impl:
+        return None
+    pos = m_impl.end()
+    n = len(stripped)
+
+    if pos < n and stripped[pos] == "<":
+        depth = 0
+        while pos < n:
+            ch = stripped[pos]
+            if ch == "<":
+                depth += 1
+            elif ch == ">":
+                depth -= 1
+                if depth == 0:
+                    pos += 1
+                    break
+            pos += 1
+        else:
+            return None
+
+    while pos < n and stripped[pos].isspace():
+        pos += 1
+    if pos >= n or stripped[pos] != ":" or (pos + 1 < n and stripped[pos + 1] == ":"):
+        return None
+    pos += 1
+    while pos < n and stripped[pos].isspace():
+        pos += 1
+
+    m_iface = _IDENT_RE.match(stripped, pos)
+    if not m_iface:
+        return None
+    return re.sub(r"\s+", "", stripped[: m_iface.end()])
 
 
 @dataclass(frozen=True)
@@ -116,14 +153,15 @@ def _match_declaration(line: str) -> tuple[str, str] | None:
         ("interface", _IFACE_DECL_RE),
         ("error", _ERROR_DECL_RE),
         ("test", _TEST_DECL_RE),
-        ("impl", _IMPL_DECL_RE),
     ):
-        if decl_kind == "impl" and stripped.startswith("mut "):
-            continue
         match = pattern.match(stripped)
         if match:
             name = re.sub(r"\s+", "", match.group(1))
             return decl_kind, name
+
+    impl_name = _match_impl_declaration(stripped)
+    if impl_name is not None:
+        return "impl", impl_name
     return None
 
 
@@ -382,7 +420,7 @@ def parse_shard_file_annotations(
         parent_name, is_member_scope = current_parent()
 
         # Collect contiguous `//` comment blocks only at top level or direct container member scope
-        if is_member_scope and _LINE_COMMENT_RE.match(line):
+        if not in_block_comment and is_member_scope and _LINE_COMMENT_RE.match(line):
             block_lines: list[tuple[int, str]] = []
             while i < len(lines):
                 cm = _LINE_COMMENT_RE.match(lines[i])
@@ -450,7 +488,7 @@ def parse_shard_file_annotations(
             continue
 
         # Check declarations at top-level or direct member scope of library/interface/impl
-        decl_match = _match_declaration(line) if is_member_scope else None
+        decl_match = _match_declaration(line) if (not in_block_comment and is_member_scope) else None
         if decl_match is not None:
             decl_kind, name = decl_match
             span = _extract_declaration_span(lines, i, decl_kind, name, parent_name)
@@ -546,7 +584,7 @@ def parse_shard_file_annotations(
             continue
 
         # Any non-declaration line (e.g., `import ...`) invalidates pending symbol annotations.
-        if pending_tags and is_member_scope and not stripped.startswith("import "):
+        if pending_tags and not in_block_comment and is_member_scope and not stripped.startswith("import "):
             for tag in pending_tags:
                 issues.append(
                     QualityIssue(
