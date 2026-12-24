@@ -1,0 +1,69 @@
+import stl/collections
+import stl/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for namespace `domain` covering `FieldSpec` and `AppConfig` default values, `RawEntry` and `ValidationIssue` structural equality, `ValidationReport` construction, and `FieldPath::join`.
+// Follows Shard's `*.tests.shard` conventions: top-level `use Expect`, sibling visibility without `import domain`, and leaf tests named `<Subject>.<behavior>` with fresh `mut` collections inside each leaf.
+
+// # Description
+// Test suite verifying core domain `data` models, default field values, structural equality, and canonical `FieldPath::join` formatting.
+// # Shard analysis
+// Top-level `test` block organizing nested leaf tests (left unannotated per `shard_annotations.py` rules) where mutable `List<ValidationIssue>` instances live inside individual leaf tests to honor the `immut` test boundary.
+test "domain" {
+    test "FieldSpec: applies default required, defaultValue, and isSecret values" {
+        val spec = FieldSpec::{
+            section = "server",
+            key = "host",
+            valueType = "string"
+        }
+        expect(spec.section).toBe("server")
+        expect(spec.key).toBe("host")
+        expect(spec.valueType).toBe("string")
+        expect(spec.required).toBeTrue()
+        expect(spec.defaultValue).toBeNull()
+        expect(spec.isSecret).toBeFalse()
+    }
+
+    test "AppConfig: defaults optional apiKey and maxRetries to null" {
+        val cfg = AppConfig::{
+            appName = "demo",
+            host = "127.0.0.1",
+            port = 8080,
+            tlsEnabled = false,
+            timeoutSeconds = 5.0
+        }
+        expect(cfg.apiKey).toBeNull()
+        expect(cfg.maxRetries).toBeNull()
+    }
+
+    test "RawEntry: supports compiler-synthesized structural equality" {
+        val first = RawEntry::{ section = "app", key = "name", rawValue = "billing", lineNumber = 2 }
+        val second = RawEntry::{ section = "app", key = "name", rawValue = "billing", lineNumber = 2 }
+        val different = RawEntry::{ section = "app", key = "name", rawValue = "orders", lineNumber = 2 }
+        expect(first).toBe(second)
+        expect(first).toNotBe(different)
+    }
+
+    test "ValidationReport: preserves issues list and checkedFields count" {
+        mut val List<ValidationIssue> issues = [
+            ValidationIssue::{ path = "server.port", message = "out of range" }
+        ]
+        val report = ValidationReport::{
+            isValid = false,
+            issues = issues,
+            checkedFields = 7
+        }
+        expect(report.isValid).toBeFalse()
+        expect(report.checkedFields).toBe(7)
+        expect(report.issues).toHaveSize(1)
+        expect(report.issues[0].path).toBe("server.port")
+    }
+
+    test "FieldPath.join: omits dot for empty or blank section" {
+        expect(FieldPath::join("", "host")).toBe("host")
+        expect(FieldPath::join("   ", "port")).toBe("port")
+        expect(FieldPath::join("server", "port")).toBe("server.port")
+    }
+}

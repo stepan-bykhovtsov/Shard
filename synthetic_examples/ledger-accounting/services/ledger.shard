@@ -1,0 +1,351 @@
+import stl/collections
+import stl/system
+import domain
+
+// # File shard analysis
+// Defines the `Ledger` service interface, the `DoubleEntry:Ledger` core implementation (`uses mut AccountBook, Clock`), and the `Audited:Ledger` decorator (`by next`, `uses mut AuditTrail, Clock`) in namespace `services`.
+// Showcases four core Shard patterns working together: layered error translation (`or LedgerError.AccountIssue(error)` / `or LedgerError.PostingIssue(error)`), customizable `with Eq<Money>` policy checks on both `postEntry` and `reconcile`, constructor-time capability capture (`uses`), and zero-boilerplate decorator delegation (`by next`).
+
+// # Description
+// Service interface for managing a double-entry accounting ledger, posting balanced journal entries, reversing entries, computing trial balances, and reconciling account balances.
+// # Shard analysis
+// Separates read-only queries (`fun`) from state-changing commands (`mut fun`) and exposes `with Eq<Money>` on balance-checking operations so callers choose exact or tolerance-based equality lexically via `use`.
+interface Ledger {
+    // # Description
+    // Opens a new active account with `code`, `name`, and `kind`, returning `LedgerError.AccountIssue` on duplicate code or invalid kind.
+    // # Shard analysis
+    // Uses `-> Account or LedgerError` to represent expected domain rejections explicitly without exceptions.
+    mut fun openAccount(string code, string name, string kind) -> Account or LedgerError
+    // # Description
+    // Marks an existing account identified by `code` as inactive (`isActive = false`), returning `LedgerError.AccountIssue(UnknownAccount)` if missing.
+    // # Shard analysis
+    // Marked `mut fun` because freezing replaces the stored `Account` snapshot inside `AccountBook`.
+    mut fun freezeAccount(string code) -> Account or LedgerError
+    // # Description
+    // Looks up an account by `code`, returning `null` if absent.
+    // # Shard analysis
+    // Read-only lookup returning nullable `Account?` rather than an error union.
+    fun findAccount(string code) -> Account?
+    // # Description
+    // Validates and posts a balanced multi-line journal entry with `entryId`, `description`, `lines`, and `currency`, returning the stored `JournalEntry` or a `LedgerError`.
+    // # Shard analysis
+    // Declares `with Eq<Money>` so debit/credit balance convergence uses ambient exact `Eq<Money>` by default or a caller's scoped `use MoneyMath::approxEq(...)` policy.
+    mut fun postEntry(string entryId, string description, List<PostingLine> lines, string currency) with Eq<Money> -> JournalEntry or LedgerError
+    // # Description
+    // Posts a reversing entry with `reversalEntryId` that swaps debits and credits of `originalEntryId`, returning `LedgerError.EntryNotFound` if the original entry does not exist.
+    // # Shard analysis
+    // Carries `with Eq<Money>` forward to balance validation and records `reversesEntryId` on the resulting `JournalEntry`.
+    mut fun reverseEntry(string originalEntryId, string reversalEntryId) with Eq<Money> -> JournalEntry or LedgerError
+    // # Description
+    // Retrieves a previously posted journal entry by `entryId`, or `null` if missing.
+    // # Shard analysis
+    // Read-only query using nullable `JournalEntry?` for expected misses.
+    fun getEntry(string entryId) -> JournalEntry?
+    // # Description
+    // Computes the current normal-side balance for `accountCode`, or returns `LedgerError.AccountIssue(UnknownAccount)` if the account is not registered.
+    // # Shard analysis
+    // Read-only `fun` returning `double or LedgerError` so callers distinguish a zero balance from a missing account cleanly.
+    fun accountBalance(string accountCode) -> double or LedgerError
+    // # Description
+    // Computes an unsorted list of `TrialBalanceRow` summaries across all accounts in `AccountBook`.
+    // # Shard analysis
+    // Read-only `fun` returning freshly allocated `mut List<TrialBalanceRow>` so callers can immediately pass it to `sortRows(rows)` under any `Ord<TrialBalanceRow>` policy.
+    fun trialBalance() -> mut List<TrialBalanceRow>
+    // # Description
+    // Reconciles the computed balance of `accountCode` against `expected` using the active `Eq<Money>` capability and labels the report with `policyName`.
+    // # Shard analysis
+    // Exemplary use of `with Eq<Money>` (rule 3): callers compare using exact ambient `Eq<Money>` or activate `use MoneyMath::approxEq(0.01)` at the call site without altering `DoubleEntry:Ledger`.
+    fun reconcile(string accountCode, Money expected, string policyName) with Eq<Money> -> ReconciliationReport or LedgerError
+}
+
+// # Description
+// Core `Ledger` implementation enforcing double-entry balance invariants and single-currency accounting in `baseCurrency` using injected `AccountBook` and `Clock` capabilities.
+// # Shard analysis
+// Uses `uses mut AccountBook, Clock` to capture storage and time dependencies at construction time, keeping `Ledger` method signatures clean of infrastructure plumbing while separating validation helpers returning `AccountError` / `PostingError`.
+DoubleEntry:Ledger(string baseCurrency) uses mut AccountBook, Clock {
+    // # Description
+    // Validates that `kind` is recognized and `code` is not already registered, returning narrow `AccountError` on violation.
+    // # Shard analysis
+    // Internal validator returning `void or AccountError` (falling off the end signals success), letting `openAccount` wrap failures in one line via `or LedgerError.AccountIssue(error)`.
+    fun validateOpenAccount(string code, string kind) -> void or AccountError {
+        if (!MoneyMath::isValidKind(kind)) {
+            return AccountError.InvalidKind(kind)
+        }
+        if (AccountBook.getAccount(code) is not null) {
+            return AccountError.DuplicateCode(code)
+        }
+    }
+
+    // # Description
+    // Validates currency consistency, non-empty lines, non-negative amounts, single-sided lines, and debit/credit equality under `with Eq<Money>`, returning narrow `PostingError` on violation.
+    // # Shard analysis
+    // Uses `Money` equality (`debitMoney == creditMoney`) driven by the active `with Eq<Money>` capability so exact and tolerance-based posting share one validation path.
+    fun validateEntryLines(string entryId, List<PostingLine> lines, string currency) with Eq<Money> -> void or PostingError {
+        if (currency != baseCurrency) {
+            return PostingError.CurrencyMismatch(entryId, baseCurrency, currency)
+        }
+        if (lines.isEmpty()) {
+            return PostingError.EmptyEntry(entryId)
+        }
+        var double totalDebit = 0.0
+        var double totalCredit = 0.0
+        for (line in lines) {
+            if (line.debit < 0.0) {
+                return PostingError.NegativeAmount(line.accountCode, line.debit)
+            }
+            if (line.credit < 0.0) {
+                return PostingError.NegativeAmount(line.accountCode, line.credit)
+            }
+            if (line.debit > 0.0 && line.credit > 0.0) {
+                return PostingError.BothSidesSet(line.accountCode, line.debit, line.credit)
+            }
+            totalDebit += line.debit
+            totalCredit += line.credit
+        }
+        val debitMoney = Money::{ amount = totalDebit, currency = currency }
+        val creditMoney = Money::{ amount = totalCredit, currency = currency }
+        if (debitMoney != creditMoney) {
+            return PostingError.UnbalancedEntry(entryId, totalDebit, totalCredit)
+        }
+    }
+
+    // # Description
+    // Ensures every `PostingLine` references a registered and active account, returning `AccountError.UnknownAccount` or `AccountError.FrozenAccount` on violation.
+    // # Shard analysis
+    // Combines `?: return AccountError.UnknownAccount(...)` on nullable `AccountBook.getAccount` with immutable `account.isActive` checks.
+    fun validateLineAccounts(List<PostingLine> lines) -> void or AccountError {
+        for (line in lines) {
+            val account = AccountBook.getAccount(line.accountCode) ?: return AccountError.UnknownAccount(line.accountCode)
+            if (!account.isActive) {
+                return AccountError.FrozenAccount(line.accountCode)
+            }
+        }
+    }
+
+    // # Description
+    // Runs posting and account validators, wraps narrow failures into `LedgerError`, timestamps the new `JournalEntry` via `Clock.now()`, and appends it to `AccountBook`.
+    // # Shard analysis
+    // Keeps the happy path completely flat via `or LedgerError.PostingIssue(error)` and `or LedgerError.AccountIssue(error)` boundary translations.
+    mut fun validateAndAppend(
+        string entryId,
+        string description,
+        List<PostingLine> lines,
+        string currency,
+        string? reversesEntryId
+    ) with Eq<Money> -> JournalEntry or LedgerError {
+        validateEntryLines(entryId, lines, currency) or LedgerError.PostingIssue(error)
+        validateLineAccounts(lines) or LedgerError.AccountIssue(error)
+        val entry = JournalEntry::{
+            entryId = entryId,
+            timestamp = Clock.now(),
+            currency = currency,
+            description = description,
+            lines = lines,
+            reversesEntryId = reversesEntryId
+        }
+        AccountBook.appendEntry(entry)
+        return entry
+    }
+
+    // # Description
+    // Opens and stores a new active `Account`, wrapping any `AccountError` into `LedgerError.AccountIssue`.
+    // # Shard analysis
+    // Demonstrates linear `or LedgerError.AccountIssue(error)` error wrapping before immutable `Account::{ ... }` construction.
+    mut fun openAccount(string code, string name, string kind) -> Account or LedgerError {
+        validateOpenAccount(code, kind) or LedgerError.AccountIssue(error)
+        val account = Account::{ code = code, name = name, kind = kind, isActive = true }
+        AccountBook.putAccount(account)
+        return account
+    }
+
+    // # Description
+    // Freezes an existing account by replacing its snapshot in `AccountBook` with `isActive = false`, or returns `LedgerError.AccountIssue(UnknownAccount)`.
+    // # Shard analysis
+    // Unwraps nullable lookup via `?: return LedgerError.AccountIssue(AccountError.UnknownAccount(code))` and updates state immutably with a new `Account` value.
+    mut fun freezeAccount(string code) -> Account or LedgerError {
+        val existing = AccountBook.getAccount(code) ?: return LedgerError.AccountIssue(AccountError.UnknownAccount(code))
+        val frozen = Account::{
+            code = existing.code,
+            name = existing.name,
+            kind = existing.kind,
+            isActive = false
+        }
+        AccountBook.putAccount(frozen)
+        return frozen
+    }
+
+    // # Description
+    // Returns the account for `code` from `AccountBook`, or `null` if unknown.
+    // # Shard analysis
+    // Expression-body delegation to captured read-only `AccountBook.getAccount`.
+    fun findAccount(string code) -> Account? = AccountBook.getAccount(code)
+
+    // # Description
+    // Posts a new balanced journal entry (not a reversal) using `validateAndAppend` under the active `Eq<Money>` capability.
+    // # Shard analysis
+    // Passes `null` for `reversesEntryId` and forwards `currency` alongside `with Eq<Money>`.
+    mut fun postEntry(string entryId, string description, List<PostingLine> lines, string currency) with Eq<Money> -> JournalEntry or LedgerError =
+        validateAndAppend(entryId, description, lines, currency, null)
+
+    // # Description
+    // Creates and posts a reversing entry with inverted debits and credits referencing `originalEntryId`, or returns `LedgerError.EntryNotFound`.
+    // # Shard analysis
+    // Uses `?: return LedgerError.EntryNotFound(originalEntryId)` to unwrap `AccountBook.getEntry`, constructs a fresh `mut val List<PostingLine> reversed`, and reuses `validateAndAppend` to preserve frozen-account and balance invariants.
+    mut fun reverseEntry(string originalEntryId, string reversalEntryId) with Eq<Money> -> JournalEntry or LedgerError {
+        val original = AccountBook.getEntry(originalEntryId) ?: return LedgerError.EntryNotFound(originalEntryId)
+        mut val List<PostingLine> reversed = List::empty<PostingLine>()
+        for (line in original.lines) {
+            reversed.add(PostingLine::{
+                accountCode = line.accountCode,
+                debit = line.credit,
+                credit = line.debit,
+                memo = "Reversal: {line.memo}"
+            })
+        }
+        return validateAndAppend(
+            reversalEntryId,
+            "Reversal of {originalEntryId}: {original.description}",
+            reversed,
+            original.currency,
+            originalEntryId
+        )
+    }
+
+    // # Description
+    // Returns the posted journal entry with `entryId`, or `null` if not found.
+    // # Shard analysis
+    // Expression-body query forwarding to `AccountBook.getEntry(entryId)`.
+    fun getEntry(string entryId) -> JournalEntry? = AccountBook.getEntry(entryId)
+
+    // # Description
+    // Sums debits and credits across all journal entries for `accountCode` and returns its normal-side net balance, or `LedgerError.AccountIssue(UnknownAccount)`.
+    // # Shard analysis
+    // Uses `?: return` to fail explicitly for unknown accounts and accumulates primitive `var double` totals (without `mut`).
+    fun accountBalance(string accountCode) -> double or LedgerError {
+        val account = AccountBook.getAccount(accountCode) ?: return LedgerError.AccountIssue(AccountError.UnknownAccount(accountCode))
+        var double totalDebit = 0.0
+        var double totalCredit = 0.0
+        for (entry in AccountBook.listEntries()) {
+            for (line in entry.lines) {
+                if (line.accountCode == accountCode) {
+                    totalDebit += line.debit
+                    totalCredit += line.credit
+                }
+            }
+        }
+        return MoneyMath::netBalance(account.kind, totalDebit, totalCredit)
+    }
+
+    // # Description
+    // Aggregates total debits, total credits, and sign-normalized net balance for every account into a freshly built `mut List<TrialBalanceRow>`.
+    // # Shard analysis
+    // Uses two local `Map<string, double>` accumulators to avoid nested scans per account and returns `mut List<TrialBalanceRow>` per Shard's "return `mut`" idiom for fresh collections.
+    fun trialBalance() -> mut List<TrialBalanceRow> {
+        mut val Map<string, double> debits = Map::empty<string, double>()
+        mut val Map<string, double> credits = Map::empty<string, double>()
+        for (entry in AccountBook.listEntries()) {
+            for (line in entry.lines) {
+                val prevDebit = debits.getOrNull(line.accountCode) ?: 0.0
+                val prevCredit = credits.getOrNull(line.accountCode) ?: 0.0
+                debits.put(line.accountCode, prevDebit + line.debit)
+                credits.put(line.accountCode, prevCredit + line.credit)
+            }
+        }
+        mut val List<TrialBalanceRow> rows = List::empty<TrialBalanceRow>()
+        for (account in AccountBook.listAccounts()) {
+            val totalDebit = debits.getOrNull(account.code) ?: 0.0
+            val totalCredit = credits.getOrNull(account.code) ?: 0.0
+            rows.add(TrialBalanceRow::{
+                accountCode = account.code,
+                accountName = account.name,
+                kind = account.kind,
+                totalDebit = totalDebit,
+                totalCredit = totalCredit,
+                netBalance = MoneyMath::netBalance(account.kind, totalDebit, totalCredit)
+            })
+        }
+        return rows
+    }
+
+    // # Description
+    // Compares the computed balance of `accountCode` (in `baseCurrency`) against `expected` using the caller's active `Eq<Money>` policy and returns a `ReconciliationReport` or `LedgerError`.
+    // # Shard analysis
+    // Evaluates `actual == expected` through `with Eq<Money>`, so callers switch seamlessly between exact equality and tolerance-based `use MoneyMath::approxEq(...)`.
+    fun reconcile(string accountCode, Money expected, string policyName) with Eq<Money> -> ReconciliationReport or LedgerError {
+        val bal = accountBalance(accountCode) or error
+        val actual = Money::{ amount = bal, currency = baseCurrency }
+        val diff = Money::{ amount = actual.amount - expected.amount, currency = baseCurrency }
+        return ReconciliationReport::{
+            accountCode = accountCode,
+            expected = expected,
+            actual = actual,
+            difference = diff,
+            matched = actual == expected,
+            policyName = policyName
+        }
+    }
+}
+
+// # Description
+// Decorator implementation of `Ledger` wrapping `mut Ledger next` to log timestamped outcomes of every mutating command into `AuditTrail`.
+// # Shard analysis
+// Idiomatic Shard decorator: delegates all read-only queries (`findAccount`, `getEntry`, `accountBalance`, `trialBalance`, `reconcile`) automatically via `by next`, captures `uses mut AuditTrail, Clock` at construction time, and records both successes and failures before propagating the exact `LedgerError` via `or { ...; return error }`.
+Audited:Ledger(mut Ledger next) uses mut AuditTrail, Clock {
+    by next
+
+    // # Description
+    // Delegates `openAccount` to `next`, recording `"account-opened"` or `"account-open-failed"` with the current timestamp in `AuditTrail`, and propagates the exact result or `LedgerError`.
+    // # Shard analysis
+    // Uses `or { AuditTrail.record(...); return error }` to attach audit logging without swallowing or altering `LedgerError`.
+    mut fun openAccount(string code, string name, string kind) -> Account or LedgerError {
+        val ts = Clock.now()
+        val account = next.openAccount(code, name, kind) or {
+            AuditTrail.record("[{ts}] open-failed {code}")
+            return error
+        }
+        AuditTrail.record("[{ts}] open-ok {account.code} ({account.kind})")
+        return account
+    }
+
+    // # Description
+    // Delegates `freezeAccount` to `next`, recording `"freeze-ok"` or `"freeze-failed"` with timestamp in `AuditTrail`, and propagates the exact result or `LedgerError`.
+    // # Shard analysis
+    // Requires `mut fun` both to invoke `next.freezeAccount` and to mutate the captured `uses mut AuditTrail`.
+    mut fun freezeAccount(string code) -> Account or LedgerError {
+        val ts = Clock.now()
+        val account = next.freezeAccount(code) or {
+            AuditTrail.record("[{ts}] freeze-failed {code}")
+            return error
+        }
+        AuditTrail.record("[{ts}] freeze-ok {account.code}")
+        return account
+    }
+
+    // # Description
+    // Delegates `postEntry` to `next` under the active `with Eq<Money>` policy, logging `"post-ok"` or `"post-rejected"` with entry ID and line count, and propagates the exact result or `LedgerError`.
+    // # Shard analysis
+    // Forwards `with Eq<Money>` and `currency` transparently through the decorator boundary while preserving the exact `LedgerError`.
+    mut fun postEntry(string entryId, string description, List<PostingLine> lines, string currency) with Eq<Money> -> JournalEntry or LedgerError {
+        val ts = Clock.now()
+        val entry = next.postEntry(entryId, description, lines, currency) or {
+            AuditTrail.record("[{ts}] post-rejected {entryId}")
+            return error
+        }
+        AuditTrail.record("[{ts}] post-ok {entry.entryId} ({entry.lines.size()} lines, {entry.currency})")
+        return entry
+    }
+
+    // # Description
+    // Delegates `reverseEntry` to `next` under `with Eq<Money>`, logging `"reverse-ok"` or `"reverse-failed"`, and propagates the exact result or `LedgerError`.
+    // # Shard analysis
+    // Uses `or { AuditTrail.record(...); return error }` to preserve `LedgerError.EntryNotFound`, `AccountIssue`, or `PostingIssue` variants unchanged.
+    mut fun reverseEntry(string originalEntryId, string reversalEntryId) with Eq<Money> -> JournalEntry or LedgerError {
+        val ts = Clock.now()
+        val entry = next.reverseEntry(originalEntryId, reversalEntryId) or {
+            AuditTrail.record("[{ts}] reverse-failed {originalEntryId}->{reversalEntryId}")
+            return error
+        }
+        AuditTrail.record("[{ts}] reverse-ok {reversalEntryId} of {originalEntryId}")
+        return entry
+    }
+}

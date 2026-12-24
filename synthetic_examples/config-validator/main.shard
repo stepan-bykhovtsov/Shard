@@ -1,0 +1,95 @@
+import stl/collections
+import stl/string
+import stl/system
+import domain
+import parser
+import validator
+
+// # File shard analysis
+// Composition root for `config-validator` in the root namespace, wiring `stl/system`, `domain`, `parser`, and `validator`.
+// Demonstrates Shard's lexical dependency injection (`use sys.console`, `use audit`, `use parser`), scoped secret-masking policies (`use Redacted:SecretMasker()` vs `use Plain:SecretMasker()`), lexical `select` format switching (`SummaryBox:OutputFormat` vs `EnvLines:OutputFormat`), structural `Display`/`Encode` rendering (including a scoped `Encode<AppConfig>` masking override), and graceful `or` handling of layered `ConfigError` failures.
+
+// # Description
+// Entry point of the `config-validator` demo application: parses a multi-section service `.ini` config through `Audited:ConfigParser`, validates it against `defaultAppSchema()`, renders masked and plain views, demonstrates `Display`/`Encode`, reports both schema-invalid and syntax-invalid configs via `or`, and prints cumulative `ParseAudit` stats.
+// # Shard analysis
+// Accepts `System sys` rather than touching globals, scopes `SecretMasker` and `OutputFormat` selections inside dedicated `{ ... }` blocks so overrides roll back automatically on block exit, and handles invalid inputs inline without exceptions or panics.
+fun main(System sys) {
+    use sys.console
+
+    mut val audit = Memory:ParseAudit()
+    use audit
+    mut val baseParser = Ini:ConfigParser()
+    mut val parser = Audited:ConfigParser(baseParser)
+    use parser
+
+    val validSource = "# Production billing service config\n; Comments outside quotes are stripped\n\n[app]\nname = \"billing-api # primary\"\n\n[server]\nhost = 0.0.0.0\nport = 8443\ntls_enabled = true\ntimeout_seconds = 15.5\n\n[auth]\napi_key = \"sk_live_demo_secret_9876\" ; sensitive credential\n\n[retry]\nmax_retries = 3\n"
+
+    Console.writeLine("=== Schema Validation (Valid Config) ===")
+    val schema = ConfigValidator::defaultAppSchema()
+    val validEntries = parser.parse(validSource) or {
+        Console.writeLine(ConfigFmt::formatSyntaxError(error))
+        return
+    }
+    Console.writeLine(ConfigFmt::formatReport(ConfigValidator::validateAgainstSchema(validEntries, schema)))
+
+    val config = ConfigValidator::buildAppConfig(validSource) or {
+        Console.writeLine(ConfigFmt::formatConfigError(error))
+        return
+    }
+
+    Console.writeLine("\n=== Masked Summary (Redacted:SecretMasker + SummaryBox) ===")
+    {
+        use Redacted:SecretMasker()
+        select SummaryBox:OutputFormat
+        Console.writeLine(OutputFormat::renderConfig(config))
+    }
+
+    Console.writeLine("\n=== Masked Env (Redacted:SecretMasker + EnvLines) ===")
+    {
+        use Redacted:SecretMasker()
+        select EnvLines:OutputFormat
+        Console.writeLine(OutputFormat::renderConfig(config))
+    }
+
+    Console.writeLine("\n=== Plain Env (Plain:SecretMasker + EnvLines) ===")
+    {
+        use Plain:SecretMasker()
+        select EnvLines:OutputFormat
+        Console.writeLine(OutputFormat::renderConfig(config))
+    }
+
+    Console.writeLine("\n=== Display & Structural Encode ===")
+    Console.writeLine("Display: {ConfigFmt::formatDisplay<AppConfig>(config)}")
+    Console.writeLine("Encode (default): {ConfigFmt::encodeText<AppConfig>(config)}")
+    {
+        use ConfigFmt::maskedConfigEncoder(Redacted:SecretMasker())
+        Console.writeLine("Encode (redacted): {ConfigFmt::encodeText<AppConfig>(config)}")
+    }
+
+    Console.writeLine("\n=== Schema Validation (Multi-Issue Config) ===")
+    val invalidSchemaSource = "[server]\nport = 70000\ntls_enabled = maybe\ntimeout_seconds = -1.0\n[retry]\nmax_retries = 20\n"
+    val badEntries = parser.parse(invalidSchemaSource) or {
+        Console.writeLine(ConfigFmt::formatSyntaxError(error))
+        return
+    }
+    Console.writeLine(ConfigFmt::formatReport(ConfigValidator::validateAgainstSchema(badEntries, schema)))
+
+    Console.writeLine("\n=== Invalid Configs (Layered ConfigError) ===")
+    val invalidConfigs = [
+        invalidSchemaSource,
+        "[app]\nname = broken\n[server\nhost = localhost\n",
+        "[app]\nname = bad-quote\n[server]\nhost = \"unclosed # comment\n"
+    ]
+    for (src in invalidConfigs) {
+        val rejected = ConfigValidator::buildAppConfig(src) or {
+            Console.writeLine("REJECTED -> {ConfigFmt::formatConfigError(error)}")
+            continue
+        }
+        Console.writeLine("UNEXPECTED -> {rejected.appName}")
+    }
+
+    Console.writeLine("\n=== Parse Audit Summary ===")
+    val lastLine = audit.lastFailedLine()
+    val lastLineText = if (lastLine is not null) "{lastLine}" else "none"
+    Console.writeLine("parser={parser.parserName()}, parses={audit.parseCount()}, failures={audit.failureCount()}, totalEntries={audit.totalEntries()}, lastFailedLine={lastLineText}")
+}

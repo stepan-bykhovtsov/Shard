@@ -1,0 +1,106 @@
+import stl/collections
+import stl/string
+
+// # File shard analysis
+// Houses pure monetary helpers, accounting classification rules, custom `Eq<Money>` tolerance policies, `Ord<TrialBalanceRow>` comparators, and generic list sorting in namespace `domain`.
+// Keeps all pure stateless logic in `library MoneyMath` (never mutating state), supplies `Eq<Money>` as an overridable policy factory (rule 3 of `with Eq<...>`), and provides external `Ord<T>` sorting because `List<T>` intentionally omits `.sort()`.
+
+// # Description
+// Stateless utility library providing floating-point helpers, account-kind classification, balance normalization, formatting, and tolerance-based `Eq<Money>` policy construction.
+// # Shard analysis
+// Uses a plain `library` because every member is pure and stateless with no runtime swapping needed; callers invoke members via `MoneyMath::...` without activating a capability.
+library MoneyMath {
+    // # Description
+    // Returns the absolute value of `double value` without calling external math intrinsics.
+    // # Shard analysis
+    // Expression-body pure function using Shard's `if` expression (`if (value < 0.0) -value else value`).
+    fun abs(double value) -> double = if (value < 0.0) -value else value
+
+    // # Description
+    // Constructs an `Eq<Money>` policy treating two `Money` values as equal when they share the exact same `currency` and `|a.amount - b.amount| <= tolerance`.
+    // # Shard analysis
+    // Returns an anonymous `Eq<Money> { ... }` capturing `tolerance` lexically; callers activate it in a scoped block with `use MoneyMath::approxEq(0.01)` to customize `==` on `Money` during posting or reconciliation without altering outer scopes.
+    fun approxEq(double tolerance) -> Eq<Money> = Eq<Money> {
+        fun eq(Money a, Money b) -> bool {
+            if (a.currency != b.currency) return false
+            return MoneyMath::abs(a.amount - b.amount) <= tolerance
+        }
+    }
+
+    // # Description
+    // Formats a `Money` value as `"<amount> <currency>"` using Shard's invariant-culture double interpolation.
+    // # Shard analysis
+    // Accepts read-only `Money` in a stateless `library`, keeping `data Money` free of methods while rendering the raw amount honestly with no lossy truncation.
+    fun formatMoney(Money m) -> string = "{m.amount} {m.currency}"
+
+    // # Description
+    // Returns `true` if `kind` is one of the five supported accounting categories (`"ASSET"`, `"LIABILITY"`, `"EQUITY"`, `"REVENUE"`, `"EXPENSE"`).
+    // # Shard analysis
+    // Pure predicate over immutable `string` using ambient `Eq<string>` rather than leaking `with Eq<string>`.
+    fun isValidKind(string kind) -> bool =
+        kind == "ASSET"
+        || kind == "LIABILITY"
+        || kind == "EQUITY"
+        || kind == "REVENUE"
+        || kind == "EXPENSE"
+
+    // # Description
+    // Returns `true` for debit-normal account kinds (`"ASSET"` and `"EXPENSE"`) and `false` for credit-normal kinds (`"LIABILITY"`, `"EQUITY"`, and `"REVENUE"`).
+    // # Shard analysis
+    // Pure boolean helper separating accounting sign convention from storage and formatting layers.
+    fun isDebitNormal(string kind) -> bool = kind == "ASSET" || kind == "EXPENSE"
+
+    // # Description
+    // Computes an account's normal-side net balance from `totalDebit` and `totalCredit` based on `kind` (`debit - credit` for assets/expenses, `credit - debit` otherwise).
+    // # Shard analysis
+    // Uses Shard's `if` expression so callers receive a single signed `double` without mutable accumulator variables.
+    fun netBalance(string kind, double totalDebit, double totalCredit) -> double =
+        if (MoneyMath::isDebitNormal(kind)) totalDebit - totalCredit else totalCredit - totalDebit
+}
+
+// # Description
+// Returns an `Ord<TrialBalanceRow>` policy sorting rows ascending by `accountCode` using lexicographical `String::compare` (with `null` values sorted first).
+// # Shard analysis
+// Supplies an anonymous `Ord<TrialBalanceRow> { ... }` because Shard does not auto-synthesize `Ord` for `data` types; consecutive `is null` early returns flow-narrow `TrialBalanceRow?` parameters to non-null before reading `accountCode`.
+fun trialBalanceOrdByCode() -> Ord<TrialBalanceRow> = Ord<TrialBalanceRow> {
+    fun compare(TrialBalanceRow? a, TrialBalanceRow? b) -> int {
+        if (a is null && b is null) return 0
+        if (a is null) return -1
+        if (b is null) return 1
+        return String::compare(a.accountCode, b.accountCode)
+    }
+}
+
+// # Description
+// Returns an `Ord<TrialBalanceRow>` policy sorting rows by descending `netBalance` magnitude and breaking ties ascending by `accountCode` (with `null` values sorted first).
+// # Shard analysis
+// Demonstrates interchangeable `Ord<TrialBalanceRow>` capability factories: callers swap ordering solely by changing `use trialBalanceOrdByCode()` to `use trialBalanceOrdByAbsBalance()`.
+fun trialBalanceOrdByAbsBalance() -> Ord<TrialBalanceRow> = Ord<TrialBalanceRow> {
+    fun compare(TrialBalanceRow? a, TrialBalanceRow? b) -> int {
+        if (a is null && b is null) return 0
+        if (a is null) return -1
+        if (b is null) return 1
+        val absA = MoneyMath::abs(a.netBalance)
+        val absB = MoneyMath::abs(b.netBalance)
+        if (absA > absB) return -1
+        if (absA < absB) return 1
+        return String::compare(a.accountCode, b.accountCode)
+    }
+}
+
+// # Description
+// Sorts a mutable `List<TrialBalanceRow>` in place according to the active `Ord<TrialBalanceRow>` capability using swap sort.
+// # Shard analysis
+// Idiomatic Shard alternative to a built-in `List.sort()`: explicitly marks in-place mutation via `mut List<TrialBalanceRow>`, requests `with Ord<TrialBalanceRow>` at the call site, and accesses elements via Shard's `rows[i]` indexing protocol.
+fun sortRows(mut List<TrialBalanceRow> rows) with Ord<TrialBalanceRow> {
+    val n = rows.size()
+    for (var int i = 0; i < n; i++) {
+        for (var int j = i + 1; j < n; j++) {
+            if (Ord<TrialBalanceRow>.compare(rows[i], rows[j]) > 0) {
+                val tmp = rows[i]
+                rows[i] = rows[j]
+                rows[j] = tmp
+            }
+        }
+    }
+}

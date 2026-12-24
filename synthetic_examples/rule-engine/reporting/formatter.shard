@@ -1,0 +1,88 @@
+import stl/collections
+import stl/string
+import core
+
+// # File shard analysis
+// Formatting helpers for `EvaluationDecision`, `RuleHit`, execution traces, and layered `RuleError`/`EvalError` unions in namespace `reporting`.
+// Demonstrates overriding compiler-synthesized `Display<RuleHit>` via an anonymous capability factory (`ruleHitDisplay()`), building multi-line audit output with `StringBuilder`, and narrowing wrapped errors through local `val cause = err.cause` bindings.
+
+// # Description
+// Returns a custom `Display<RuleHit>` policy rendering hits as `"[HIT  +<weight>] <ruleName> (<reason>)"` and misses as `"[MISS +0] <ruleName>"`.
+// # Shard analysis
+// Supplies a domain-friendly anonymous `Display<RuleHit>` implementation activated lexically via `use ruleHitDisplay()` without adding formatting logic to `data RuleHit`.
+fun ruleHitDisplay() -> Display<RuleHit> = Display<RuleHit> {
+    fun display(RuleHit hit) -> string {
+        if (hit.matched) return "[HIT  +{hit.weight}] {hit.ruleName} ({hit.reason})"
+        return "[MISS +0] {hit.ruleName}"
+    }
+}
+
+// # Description
+// Pure formatting library converting `EvaluationDecision`, trace lists, `RuleError`, and `EvalError` values into structured audit-report strings.
+// # Shard analysis
+// Uses `library DecisionFmt` with `StringBuilder` accumulation and lexical `use ruleHitDisplay()`, keeping presentation pure and stateless.
+library DecisionFmt {
+    // # Description
+    // Formats an `EvaluationDecision` into a multi-line audit report showing subject ID, verdict, total score, timestamp, matched-rule count, and per-rule `Display<RuleHit>` breakdown.
+    // # Shard analysis
+    // Activates `use ruleHitDisplay()` locally inside the function body and builds the output incrementally through `mut val sb = StringBuilder::empty()`.
+    fun formatDecision(EvaluationDecision decision) -> string {
+        use ruleHitDisplay()
+
+        var int matchedCount = 0
+        for (hit in decision.hits) {
+            if (hit.matched) matchedCount++
+        }
+
+        mut val sb = StringBuilder::empty()
+        sb.append("Decision [{decision.subjectId}] => {decision.verdict} (score={decision.totalScore}, matched={matchedCount}/{decision.hits.size()}, ts={decision.evaluatedAt})")
+        for (hit in decision.hits) {
+            sb.append('\n')
+            sb.append("  ")
+            sb.append(Display<RuleHit>.display(hit))
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a list of rule-execution trace strings as numbered lines, or returns `"(no trace entries)"` when `traceEntries` is empty.
+    // # Shard analysis
+    // Accumulates trace output using `StringBuilder::empty()` and an explicit half-open index loop `for (var int i = 0; i < n; i++)` to avoid trailing newlines.
+    fun formatTrace(List<string> traceEntries) -> string {
+        val n = traceEntries.size()
+        if (n == 0) return "(no trace entries)"
+
+        mut val sb = StringBuilder::empty()
+        for (var int i = 0; i < n; i++) {
+            if (i > 0) sb.append('\n')
+            sb.append("  {i + 1}. {traceEntries[i]}")
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Converts any `RuleError` variant (`EmptyRuleName`, `NegativeWeight`, `EmptyRuleSet`) into a descriptive message string.
+    // # Shard analysis
+    // Exhaustively narrows each `RuleError` variant on the local parameter `err` using `is`.
+    fun formatRuleError(RuleError err) -> string {
+        if (err is RuleError.EmptyRuleName) return "empty rule name"
+        if (err is RuleError.NegativeWeight) return "negative weight {err.weight} for rule '{err.ruleName}'"
+        if (err is RuleError.EmptyRuleSet) return "rule set must not be empty"
+        return "unknown rule setup error"
+    }
+
+    // # Description
+    // Converts any layered `EvalError` (`InvalidTransaction` or `RuleSetupFailed`) into a readable diagnostic string, delegating wrapped causes to `formatRuleError`.
+    // # Shard analysis
+    // Binds `val cause = err.cause` locally after `if (err is EvalError.RuleSetupFailed)` because Shard's `is`-narrowing operates on local identifiers rather than member chains.
+    fun formatError(EvalError err) -> string {
+        if (err is EvalError.InvalidTransaction) {
+            return "INVALID_TRANSACTION: {err.reason}"
+        }
+        if (err is EvalError.RuleSetupFailed) {
+            val cause = err.cause
+            return "RULE_SETUP_FAILED: {formatRuleError(cause)}"
+        }
+        return "EVAL_ERROR: unknown"
+    }
+}

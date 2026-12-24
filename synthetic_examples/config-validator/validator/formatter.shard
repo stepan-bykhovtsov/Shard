@@ -1,0 +1,388 @@
+import stl/collections
+import stl/reflection
+import stl/string
+import domain
+
+// # File shard analysis
+// Provides output-format strategies (`library interface OutputFormat` with `EnvLines:OutputFormat` and `SummaryBox:OutputFormat` for lexical `select`), a compact streaming `Encoder` backend (`KvTextEncoder` and its scoped helpers), and pure formatting utilities (`library ConfigFmt`) in namespace `validator`.
+// Demonstrates how `select` strategies combine cleanly with dynamic `with SecretMasker` capabilities, `StringBuilder` assembly, layered `ConfigError` unwrapping (`val cause = err.cause`), ambient `Display<T>`, and custom `Encode<T>` overrides.
+
+// # Description
+// Stateless strategy contract for rendering an `AppConfig` into a specific text layout while honoring the caller's active `SecretMasker` capability.
+// # Shard analysis
+// Declared as a `library interface` selected strictly lexically via `select EnvLines:OutputFormat` or `select SummaryBox:OutputFormat`, while `renderConfig` pulls `SecretMasker` dynamically via `with`.
+library interface OutputFormat {
+    // # Description
+    // Returns the identifier name of the currently selected output format.
+    // # Shard analysis
+    // Pure static method called as `OutputFormat::formatName()` inside a `select` block.
+    fun formatName() -> string
+    // # Description
+    // Renders `config` into a formatted `string`, masking secret fields via the caller's active `SecretMasker` capability.
+    // # Shard analysis
+    // Combines static `library interface` selection with dynamic `with SecretMasker` dependency injection.
+    fun renderConfig(AppConfig config) with SecretMasker -> string
+}
+
+// # Description
+// `.env`-style line-oriented implementation of `OutputFormat` rendering uppercase `KEY=VALUE` lines using `StringBuilder`.
+// # Shard analysis
+// Pure stateless `library EnvLines:OutputFormat` omitting optional `AUTH_API_KEY`/`RETRY_MAX_RETRIES` lines when `null` and masking `auth.api_key` via `SecretMasker`.
+library EnvLines:OutputFormat {
+    // # Description
+    // Returns `"env-lines"` as the identifier name of `EnvLines:OutputFormat`.
+    // # Shard analysis
+    // Expression-body static method in `library EnvLines:OutputFormat`.
+    fun formatName() -> string = "env-lines"
+
+    // # Description
+    // Renders `config` as newline-separated `APP_*`, `SERVER_*`, optional `AUTH_API_KEY`, and optional `RETRY_MAX_RETRIES` lines, passing `apiKey` through `SecretMasker.mask("auth.api_key", key, true)`.
+    // # Shard analysis
+    // Uses `mut val sb = StringBuilder::empty()` and flow-narrowing local bindings `val key = config.apiKey` / `val retries = config.maxRetries` (since narrowing applies to locals, not field accesses).
+    fun renderConfig(AppConfig config) with SecretMasker -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("APP_NAME={config.appName}\n")
+        sb.append("SERVER_HOST={config.host}\n")
+        sb.append("SERVER_PORT={config.port}\n")
+        sb.append("SERVER_TLS_ENABLED={config.tlsEnabled}\n")
+        sb.append("SERVER_TIMEOUT_SECONDS={config.timeoutSeconds}")
+
+        val key = config.apiKey
+        if (key is not null) {
+            val shown = SecretMasker.mask("auth.api_key", key, true)
+            sb.append("\nAUTH_API_KEY={shown}")
+        }
+
+        val retries = config.maxRetries
+        if (retries is not null) {
+            sb.append("\nRETRY_MAX_RETRIES={retries}")
+        }
+
+        return sb.compile()
+    }
+}
+
+// # Description
+// Multi-line ASCII summary box implementation of `OutputFormat` designed for human-readable CLI startup banners and inspection logs.
+// # Shard analysis
+// Pure stateless `library SummaryBox:OutputFormat` contrasting visually with `EnvLines:OutputFormat` under `select`, while delegating secret masking to call-site `with SecretMasker`.
+library SummaryBox:OutputFormat {
+    // # Description
+    // Returns `"summary-box"` as the identifier name of `SummaryBox:OutputFormat`.
+    // # Shard analysis
+    // Expression-body static method in `library SummaryBox:OutputFormat`.
+    fun formatName() -> string = "summary-box"
+
+    // # Description
+    // Renders `config` inside a titled ASCII box displaying app name, URL-style host/port endpoint, TLS status, timeout, masked API key (or `"(none)"`), and retry limit (or `"(default)"`).
+    // # Shard analysis
+    // Builds multi-line output with `StringBuilder` and narrows nullable `apiKey` / `maxRetries` through local `val` bindings before invoking `SecretMasker.mask`.
+    fun renderConfig(AppConfig config) with SecretMasker -> string {
+        val scheme = if (config.tlsEnabled) "https" else "http"
+        val key = config.apiKey
+        val keyDisplay = if (key is not null) SecretMasker.mask("auth.api_key", key, true) else "(none)"
+        val retries = config.maxRetries
+        val retriesDisplay = if (retries is not null) "{retries}" else "(default)"
+
+        mut val sb = StringBuilder::empty()
+        sb.append("+-- App Config: {config.appName} --+\n")
+        sb.append("| endpoint: {scheme}://{config.host}:{config.port}\n")
+        sb.append("| tls:      {config.tlsEnabled}\n")
+        sb.append("| timeout:  {config.timeoutSeconds}s\n")
+        sb.append("| api_key:  {keyDisplay}\n")
+        sb.append("| retries:  {retriesDisplay}\n")
+        sb.append("+------------------------------+")
+        return sb.compile()
+    }
+}
+
+// # Description
+// Scoped `StructEncoder` writing `name = <encoded>` fields separated by `", "` into a shared `mut StringBuilder` for `KvTextEncoder`.
+// # Shard analysis
+// Uses `var int _count = 0` to track comma placement and dispatches recursive field encoding generically via `with Encode<T>`.
+KvTextStructEncoder:StructEncoder(mut StringBuilder _out) {
+    var int _count = 0
+
+    // # Description
+    // Writes field `name` and its structurally encoded `value` of type `T` into `_out`, prepending `", "` before every field after the first.
+    // # Shard analysis
+    // Delegates value rendering to a fresh `KvTextEncoder:Encoder()` via `Encode<T>.encode(value, child)` so nested structs, collections, and nullables reuse the same backend.
+    mut fun field<T>(string name, T value) with Encode<T> -> void {
+        if (_count > 0) _out.append(", ")
+        mut val child = KvTextEncoder:Encoder()
+        Encode<T>.encode(value, child)
+        _out.append("{name} = {child.compile()}")
+        _count++
+    }
+}
+
+// # Description
+// Scoped `SeqEncoder` writing sequential items separated by `", "` into a shared `mut StringBuilder` for `KvTextEncoder`.
+// # Shard analysis
+// Implements `SeqEncoder` over a constructor-injected `mut StringBuilder` handle and generic `with Encode<T>`.
+KvTextSeqEncoder:SeqEncoder(mut StringBuilder _out) {
+    var int _count = 0
+
+    // # Description
+    // Encodes sequence element `value` of type `T` via `Encode<T>` and appends it to `_out` with comma separation.
+    // # Shard analysis
+    // Marked `mut fun` because appending mutates `_out` and increments `_count`.
+    mut fun item<T>(T value) with Encode<T> -> void {
+        if (_count > 0) _out.append(", ")
+        mut val child = KvTextEncoder:Encoder()
+        Encode<T>.encode(value, child)
+        _out.append(child.compile())
+        _count++
+    }
+}
+
+// # Description
+// Scoped `MapEncoder` writing `key = value` entries separated by `", "` into a shared `mut StringBuilder` for `KvTextEncoder`.
+// # Shard analysis
+// Requests dual `with Encode<K>, Encode<V>` capabilities on `entry<K, V>` to serialize arbitrary map keys and values cleanly.
+KvTextMapEncoder:MapEncoder(mut StringBuilder _out) {
+    var int _count = 0
+
+    // # Description
+    // Encodes map `key` (`K`) and `value` (`V`) with `Encode<K>` and `Encode<V>`, appending `"{key} = {value}"` to `_out`.
+    // # Shard analysis
+    // Uses independent child `KvTextEncoder` instances for key and value formatting without runtime reflection.
+    mut fun entry<K, V>(K key, V value) with Encode<K>, Encode<V> -> void {
+        if (_count > 0) _out.append(", ")
+        mut val keyEnc = KvTextEncoder:Encoder()
+        Encode<K>.encode(key, keyEnc)
+        mut val valEnc = KvTextEncoder:Encoder()
+        Encode<V>.encode(value, valEnc)
+        _out.append("{keyEnc.compile()} = {valEnc.compile()}")
+        _count++
+    }
+}
+
+// # Description
+// Streaming `Encoder` implementation emitting compact key-value text representations for primitives, nulls, `data` structs, sequences, and maps.
+// # Shard analysis
+// Implements Shard's compile-time codec protocol (`stl/reflection/codec.shard`) with `mut val StringBuilder _out`, exposing read-only `fun compile() -> string` and returning fresh mutable scoped encoders from `begin*`.
+KvTextEncoder:Encoder {
+    mut val StringBuilder _out = StringBuilder::empty()
+
+    // # Description
+    // Returns the accumulated encoded text from `_out` without mutating encoder state.
+    // # Shard analysis
+    // Read-only `fun` observer matching `StringBuilder.compile()`.
+    fun compile() -> string = _out.compile()
+
+    // # Description
+    // Appends `"null"` to `_out`.
+    // # Shard analysis
+    // Invoked by compiler-synthesized `Encode<T?>` when an optional field holds `null`.
+    mut fun writeNull() -> void {
+        _out.append("null")
+    }
+
+    // # Description
+    // Appends decimal `int value` to `_out`.
+    // # Shard analysis
+    // Uses string interpolation inside `mut fun` to match `Encoder.writeInt`.
+    mut fun writeInt(int value) -> void {
+        _out.append("{value}")
+    }
+
+    // # Description
+    // Appends `double value` to `_out`.
+    // # Shard analysis
+    // Invoked by ambient `Encode<double>` during structural encoding.
+    mut fun writeDouble(double value) -> void {
+        _out.append("{value}")
+    }
+
+    // # Description
+    // Appends `bool value` (`true` or `false`) to `_out`.
+    // # Shard analysis
+    // Invoked by ambient `Encode<bool>` during structural encoding.
+    mut fun writeBool(bool value) -> void {
+        _out.append("{value}")
+    }
+
+    // # Description
+    // Appends single-quoted `char value` to `_out`.
+    // # Shard analysis
+    // Invoked by ambient `Encode<char>` during structural encoding.
+    mut fun writeChar(char value) -> void {
+        _out.append("'{value}'")
+    }
+
+    // # Description
+    // Appends double-quoted `string value` to `_out`, escaping backslashes, quotes, newlines, tabs, and carriage returns.
+    // # Shard analysis
+    // Iterates `for (ch in value)` directly over characters so encoded strings remain single-line and unambiguous.
+    mut fun writeString(string value) -> void {
+        _out.append('"')
+        for (ch in value) {
+            if (ch == '\\') {
+                _out.append("\\\\")
+            } else if (ch == '"') {
+                _out.append("\\\"")
+            } else if (ch == '\n') {
+                _out.append("\\n")
+            } else if (ch == '\t') {
+                _out.append("\\t")
+            } else if (ch == '\r') {
+                _out.append("\\r")
+            } else {
+                _out.append(ch)
+            }
+        }
+        _out.append('"')
+    }
+
+    // # Description
+    // Begins encoding struct `typeName` by writing `"{typeName} { "` and returning a `KvTextStructEncoder` sharing `_out`.
+    // # Shard analysis
+    // Uses escaped opening brace `\{` inside Shard string interpolation and follows the "return `mut`" factory contract.
+    mut fun beginStruct(string typeName) -> mut StructEncoder {
+        _out.append("{typeName} \{ ")
+        return KvTextStructEncoder:StructEncoder(_out)
+    }
+
+    // # Description
+    // Finalizes struct encoding opened by `beginStruct` by appending `" }"`.
+    // # Shard analysis
+    // Pairs with `beginStruct` to delimit structured output without destructors.
+    mut fun endStruct(mut StructEncoder structOut) -> void {
+        _out.append(" }")
+    }
+
+    // # Description
+    // Begins encoding a sequence by appending `"["` and returning a `KvTextSeqEncoder` sharing `_out`.
+    // # Shard analysis
+    // Returns `mut SeqEncoder` for compiler-synthesized `Encode<List<T>>` / `Encode<Iterable<T>>`.
+    mut fun beginSeq() -> mut SeqEncoder {
+        _out.append("[")
+        return KvTextSeqEncoder:SeqEncoder(_out)
+    }
+
+    // # Description
+    // Finalizes sequence encoding opened by `beginSeq` by appending `"]"`.
+    // # Shard analysis
+    // Pairs with `beginSeq` to close sequential output.
+    mut fun endSeq(mut SeqEncoder seqOut) -> void {
+        _out.append("]")
+    }
+
+    // # Description
+    // Begins encoding a map by appending `"{"` and returning a `KvTextMapEncoder` sharing `_out`.
+    // # Shard analysis
+    // Returns `mut MapEncoder` for compiler-synthesized `Encode<Map<K, V>>`.
+    mut fun beginMap() -> mut MapEncoder {
+        _out.append("\{")
+        return KvTextMapEncoder:MapEncoder(_out)
+    }
+
+    // # Description
+    // Finalizes map encoding opened by `beginMap` by appending `"}"`.
+    // # Shard analysis
+    // Pairs with `beginMap` to close map output.
+    mut fun endMap(mut MapEncoder mapOut) -> void {
+        _out.append("}")
+    }
+}
+
+// # Description
+// Pure formatting utility library for `SyntaxError`, `SchemaError`, layered `ConfigError`, `ValidationReport`, `Display<T>`, and `Encode<T>` text serialization.
+// # Shard analysis
+// Keeps style-independent diagnostics and codec entry points inside a stateless `library` without relying on `select` propagating across call boundaries.
+library ConfigFmt {
+    // # Description
+    // Formats any `SyntaxError` variant into a structured single-line diagnostic containing its error code and 1-based line number.
+    // # Shard analysis
+    // Uses `is` checks on local parameter `err` so Shard flow-narrows `err.line` safely across all four variants.
+    fun formatSyntaxError(SyntaxError err) -> string {
+        if (err is SyntaxError.MissingEquals) return "SYNTAX[line {err.line}]: missing '=' separator"
+        if (err is SyntaxError.EmptyKey) return "SYNTAX[line {err.line}]: key must not be empty"
+        if (err is SyntaxError.UnclosedSection) return "SYNTAX[line {err.line}]: invalid or unclosed [section] header"
+        if (err is SyntaxError.UnclosedQuote) return "SYNTAX[line {err.line}]: unclosed quote or trailing characters"
+        return "SYNTAX: unknown error"
+    }
+
+    // # Description
+    // Formats any `SchemaError` variant into a structured single-line diagnostic naming the failing configuration path and invalid value or constraint detail.
+    // # Shard analysis
+    // Flow-narrows `err` across all five `SchemaError` variants via `is` checks instead of stringly-typed error matching.
+    fun formatSchemaError(SchemaError err) -> string {
+        if (err is SchemaError.MissingRequired) return "SCHEMA[{err.path}]: missing required field"
+        if (err is SchemaError.InvalidInt) return "SCHEMA[{err.path}]: invalid int \"{err.raw}\""
+        if (err is SchemaError.InvalidDouble) return "SCHEMA[{err.path}]: invalid double \"{err.raw}\""
+        if (err is SchemaError.InvalidBool) return "SCHEMA[{err.path}]: invalid bool \"{err.raw}\""
+        if (err is SchemaError.OutOfRange) return "SCHEMA[{err.path}]: {err.detail}"
+        return "SCHEMA: unknown error"
+    }
+
+    // # Description
+    // Formats a composite `ConfigError` by unwrapping its nested `SyntaxError` or `SchemaError` cause and delegating to `formatSyntaxError` or `formatSchemaError`.
+    // # Shard analysis
+    // Copies `val cause = err.cause` into a local identifier before passing it onward because Shard flow-narrowing applies to local variables rather than nested error fields.
+    fun formatConfigError(ConfigError err) -> string {
+        if (err is ConfigError.SyntaxFailed) {
+            val cause = err.cause
+            return "CONFIG_ERROR -> {formatSyntaxError(cause)}"
+        }
+        if (err is ConfigError.SchemaFailed) {
+            val cause = err.cause
+            return "CONFIG_ERROR -> {formatSchemaError(cause)}"
+        }
+        return "CONFIG_ERROR: unknown error"
+    }
+
+    // # Description
+    // Formats a `ValidationReport` as a single `"VALID (...)"` summary line or a multi-line `"INVALID (...)"` listing detailing every accumulated `ValidationIssue`.
+    // # Shard analysis
+    // Builds multi-line output incrementally with `StringBuilder` and iterates read-only `report.issues` by index.
+    fun formatReport(ValidationReport report) -> string {
+        if (report.isValid) {
+            return "VALID ({report.checkedFields} fields checked, 0 issues)"
+        }
+        mut val sb = StringBuilder::empty()
+        sb.append("INVALID ({report.checkedFields} fields checked, {report.issues.size()} issues)")
+        for (var int i = 0; i < report.issues.size(); i++) {
+            val issue = report.issues[i]
+            sb.append("\n  - {issue.path}: {issue.message}")
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Renders any `value` of type `T` using the caller's active `Display<T>` capability.
+    // # Shard analysis
+    // Exposes compiler-synthesized or custom lexical `Display<T>` directly through `with Display<T>`.
+    fun formatDisplay<T>(T value) with Display<T> -> string = Display<T>.display(value)
+
+    // # Description
+    // Encodes any `value` of type `T` into compact key-value text via `KvTextEncoder` using the caller's active `Encode<T>` capability.
+    // # Shard analysis
+    // Combines generic `with Encode<T>` with `KvTextEncoder:Encoder` so callers receive structural serialization for `data` records out of the box or apply custom `use Encode<AppConfig>` overrides locally.
+    fun encodeText<T>(T value) with Encode<T> -> string {
+        mut val encoder = KvTextEncoder:Encoder()
+        Encode<T>.encode(value, encoder)
+        return encoder.compile()
+    }
+
+    // # Description
+    // Builds a custom `Encode<AppConfig>` policy that applies `masker` to `apiKey` (when non-null) while encoding all other `AppConfig` fields directly.
+    // # Shard analysis
+    // Returns an anonymous `Encode<AppConfig> { ... }` implementation capturing `masker` for lexical activation via `use ConfigFmt::maskedConfigEncoder(...)`, overriding compiler-synthesized `Encode<AppConfig>` cleanly.
+    fun maskedConfigEncoder(SecretMasker masker) -> Encode<AppConfig> = Encode<AppConfig> {
+        fun encode(AppConfig cfg, mut Encoder target) -> void {
+            mut val s = target.beginStruct("AppConfig")
+            s.field<string>("appName", cfg.appName)
+            s.field<string>("host", cfg.host)
+            s.field<int>("port", cfg.port)
+            s.field<bool>("tlsEnabled", cfg.tlsEnabled)
+            s.field<double>("timeoutSeconds", cfg.timeoutSeconds)
+            val key = cfg.apiKey
+            val maskedKey = if (key is not null) masker.mask("auth.api_key", key, true) else null
+            s.field<string?>("apiKey", maskedKey)
+            s.field<int?>("maxRetries", cfg.maxRetries)
+            target.endStruct(s)
+        }
+    }
+}

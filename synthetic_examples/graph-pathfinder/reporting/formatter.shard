@@ -1,0 +1,163 @@
+import stl/collections
+import stl/string
+import graph
+import algorithms
+
+// # File shard analysis
+// Presentation layer for `graph-pathfinder` in namespace `reporting`.
+// Contrasts Shard's two strategy mechanisms: `library interface RouteStyle` (`Compact:RouteStyle`, `Detailed:RouteStyle`) is selected lexically via `select` at the formatting site (since stateless formatting does not need to flow down a call stack), while `library GraphFmt` renders topological orders, reachable sets, graph stats, metrics, and `GraphError` diagnostics via `StringBuilder`.
+
+// # Description
+// Stateless library interface for rendering a `PathResult` in a selectable ASCII format.
+// # Shard analysis
+// Modeled as a `library interface` (unlike runtime `interface EdgeCost`) because formatting is pure and stateless and chosen directly at the output site via `select Compact:RouteStyle` or `select Detailed:RouteStyle`.
+library interface RouteStyle {
+    // # Description
+    // Returns the identifier name of the selected route style as a `string`.
+    // # Shard analysis
+    // Pure static member dispatched lexically via `RouteStyle::styleName()`.
+    fun styleName() -> string
+    // # Description
+    // Formats a `PathResult` into a single- or multi-line ASCII string.
+    // # Shard analysis
+    // Pure static member reading immutable `PathResult` fields without capabilities or mutation.
+    fun formatPath(PathResult result) -> string
+}
+
+// # Description
+// Single-line compact implementation of `RouteStyle` formatting paths as `"A -> B -> C (cost=5, hops=2)"`.
+// # Shard analysis
+// Uses composite `library Compact:RouteStyle` naming and builds output incrementally via `StringBuilder::empty()`.
+library Compact:RouteStyle {
+    // # Description
+    // Returns `"compact"` as the style identifier of `Compact:RouteStyle`.
+    // # Shard analysis
+    // Expression-body pure static member.
+    fun styleName() -> string = "compact"
+
+    // # Description
+    // Formats `result` on a single line joining nodes with `" -> "` followed by cost and hop summary.
+    // # Shard analysis
+    // Uses `mut val sb = StringBuilder::empty()` locally and widens nothing on return because `sb.compile()` returns immutable `string`.
+    fun formatPath(PathResult result) -> string {
+        mut val sb = StringBuilder::empty()
+        for (var int i = 0; i < result.nodes.size(); i++) {
+            if (i > 0) sb.append(" -> ")
+            sb.append(result.nodes[i])
+        }
+        sb.append(" (cost={result.totalCost}, hops={result.hops})")
+        return sb.compile()
+    }
+}
+
+// # Description
+// Multi-line detailed implementation of `RouteStyle` formatting start, goal, hops, cost, and indexed ASCII path steps.
+// # Shard analysis
+// Alternate `library Detailed:RouteStyle` implementation selectable lexically via `select Detailed:RouteStyle`; guards empty node lists cleanly via `first()`/`last()` nullable results and `?:`.
+library Detailed:RouteStyle {
+    // # Description
+    // Returns `"detailed"` as the style identifier of `Detailed:RouteStyle`.
+    // # Shard analysis
+    // Expression-body pure static member.
+    fun styleName() -> string = "detailed"
+
+    // # Description
+    // Renders `result` as a structured multi-line ASCII route card using `StringBuilder`.
+    // # Shard analysis
+    // Uses `first() ?: "(none)"` and `last() ?: "(none)"` instead of unchecked indexing so even an empty `PathResult` renders safely without panicking.
+    fun formatPath(PathResult result) -> string {
+        val start = result.nodes.first() ?: "(none)"
+        val goal = result.nodes.last() ?: "(none)"
+
+        mut val sb = StringBuilder::empty()
+        sb.append("Route [detailed]\n")
+        sb.append("  Start : {start}\n")
+        sb.append("  Goal  : {goal}\n")
+        sb.append("  Hops  : {result.hops}\n")
+        sb.append("  Cost  : {result.totalCost}\n")
+        sb.append("  Path  :")
+        for (var int i = 0; i < result.nodes.size(); i++) {
+            sb.append("\n    [{i}] {result.nodes[i]}")
+        }
+        return sb.compile()
+    }
+}
+
+// # Description
+// Stateless formatting library for topological orders, reachability sets, graph stats, metrics snapshots, and `GraphError` values.
+// # Shard analysis
+// Pure `library` keeping all presentation logic outside `data` records and domain errors, building strings through `StringBuilder` and `is`-narrowing over `GraphError`.
+library GraphFmt {
+    // # Description
+    // Formats a topological node sequence as `"a -> b -> c"`, or `"(empty graph)"` when `order` is empty.
+    // # Shard analysis
+    // Uses `StringBuilder` with a half-open `[0, size)` index loop to insert `" -> "` delimiters cleanly.
+    fun formatTopoOrder(List<string> order) -> string {
+        if (order.isEmpty()) return "(empty graph)"
+        mut val sb = StringBuilder::empty()
+        for (var int i = 0; i < order.size(); i++) {
+            if (i > 0) sb.append(" -> ")
+            sb.append(order[i])
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a reachable `Set<string>` in deterministic sorted order as `"{a, b, c}"`.
+    // # Shard analysis
+    // Copies set elements into a local `mut List<string>` and calls `sortStrings` so rendered output never depends on hash-bucket iteration order.
+    fun formatReachable(Set<string> nodes) -> string {
+        mut val sorted = List::empty<string>()
+        for (node in nodes) {
+            sorted.add(node)
+        }
+        StringOrder::sortStrings(sorted)
+        mut val sb = StringBuilder::empty()
+        sb.append('{')
+        for (var int i = 0; i < sorted.size(); i++) {
+            if (i > 0) sb.append(", ")
+            sb.append(sorted[i])
+        }
+        sb.append('}')
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a `GraphStats` snapshot into `"nodes=<N>, edges=<E>, cycle=<yes|no>"`.
+    // # Shard analysis
+    // Uses Shard's `if`-expression (`if (stats.hasCycle) "yes" else "no"`) with `StringBuilder`.
+    fun formatStats(GraphStats stats) -> string {
+        val cycleText = if (stats.hasCycle) "yes" else "no"
+        mut val sb = StringBuilder::empty()
+        sb.append("nodes={stats.nodeCount}, edges={stats.edgeCount}, cycle={cycleText}")
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a read-only `GraphMetrics` summary into `"nodesAdded=<N>, edgesAdded=<E>, queries=<Q>"`.
+    // # Shard analysis
+    // Accepts read-only `GraphMetrics` so formatting cannot mutate telemetry counters.
+    fun formatMetrics(GraphMetrics metrics) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("nodesAdded={metrics.nodesAdded()}, edgesAdded={metrics.edgesAdded()}, queries={metrics.queries()}")
+        return sb.compile()
+    }
+
+    // # Description
+    // Converts any `GraphError` variant into a descriptive diagnostic string suitable for console logs and user reports.
+    // # Shard analysis
+    // Exhaustively checks each `GraphError` variant via `is` flow-narrowing on parameter `err`, joining `CycleDetected.remainingNodes` with `String::join`.
+    fun formatError(GraphError err) -> string {
+        if (err is GraphError.EmptyNodeId) return "EMPTY_NODE_ID: node identifier must not be blank"
+        if (err is GraphError.NegativeWeight) {
+            return "NEGATIVE_WEIGHT: edge {err.from} -> {err.to} has invalid weight {err.weight}"
+        }
+        if (err is GraphError.UnknownNode) return "UNKNOWN_NODE: '{err.node}' is not in the graph"
+        if (err is GraphError.Unreachable) return "UNREACHABLE: no path from '{err.start}' to '{err.goal}'"
+        if (err is GraphError.CycleDetected) {
+            val joined = String::join(", ", err.remainingNodes)
+            return "CYCLE_DETECTED: unresolved nodes [{joined}]"
+        }
+        return "GRAPH_ERROR: unknown"
+    }
+}

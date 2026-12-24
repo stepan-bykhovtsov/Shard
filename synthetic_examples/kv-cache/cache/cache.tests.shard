@@ -1,0 +1,364 @@
+import stl/collections
+import stl/system
+import stl/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit test suite for namespace `cache`, verifying `Cache::create`, `Cache::withDefaultCapacity`, `Cache::getOrError`, `Ttl<K, V>:Cache<K, V>`, deterministic `Manual:ManualClock`-based TTL expiration, LRU capacity eviction, invalidation, snapshots, and nested optionality (`(string?)?` / `ShardOption<string?>`) distinguishing `Some(null)` from `None`.
+// Each leaf `test` constructs its own `mut` cache and `Manual:ManualClock` instances to respect Shard's `immut` boundary between parent and nested `test` blocks.
+
+// # Description
+// Test group verifying `Cache::create`, `Cache::withDefaultCapacity`, and direct `Ttl` construction enforce positive capacity bounds via `CacheError.InvalidCapacity` or constructor `panic`.
+// # Shard analysis
+// Contrasts Shard's recoverable error boundary (`Cache::create -> mut Cache or CacheError`) with invariant-violation panics (`ActionExpectation.toPanicWith`) when calling `Ttl` directly.
+test "Cache creation" {
+    use Clock {
+        fun now() -> int = 100
+    }
+
+    test "Cache::create rejects zero capacity" {
+        var rejected = false
+        val zeroRes = Cache::create<string, int>(0) or {
+            val err = error
+            if (err is CacheError.InvalidCapacity) {
+                expect(err.capacity).toBe(0)
+                rejected = true
+            }
+            return
+        }
+        expect(rejected).toBeTrue()
+        expect(zeroRes.capacity()).toBe(-1)
+    }
+
+    test "Cache::create rejects negative capacity" {
+        var rejected = false
+        val negRes = Cache::create<string, int>(-5) or {
+            val err = error
+            if (err is CacheError.InvalidCapacity) {
+                expect(err.capacity).toBe(-5)
+                rejected = true
+            }
+            return
+        }
+        expect(rejected).toBeTrue()
+        expect(negRes.capacity()).toBe(-1)
+    }
+
+    test "Cache::create and withDefaultCapacity initialize empty caches" {
+        val custom = Cache::create<string, int>(4) or panic("expected valid cache")
+        val defaults = Cache::withDefaultCapacity<string, int>()
+
+        expect(custom.capacity()).toBe(4)
+        expect(custom).toBeEmpty()
+        expect(custom).toHaveSize(0)
+        expect(defaults.capacity()).toBe(16)
+        expect(defaults.isEmpty()).toBeTrue()
+    }
+
+    test "direct Ttl construction panics on non-positive capacity" {
+        expect({
+            val bad = Ttl<string, int>:Cache<string, int>(0)
+            expect(bad.capacity()).toBe(0)
+        }).toPanicWith("Cache capacity must be positive")
+    }
+}
+
+// # Description
+// Test group verifying `put`, `get`, `peek`, `invalidate`, `purgeExpired`, `clear`, and `snapshot` under a deterministic `Manual:ManualClock`.
+// # Shard analysis
+// Creates and registers `mut val clock = Manual:ManualClock(...)` with `use clock` inside each leaf `test` so advancing virtual time mutates the clock captured by `Ttl:Cache` via `uses Clock`.
+test "Ttl:Cache expiration and lifecycle" {
+    test "put validates positive ttl and returns previous live value" {
+        mut val clock = Manual:ManualClock(100)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(3)
+
+        var badZero = false
+        val zeroPut = cache.put("k", 1, 0) or {
+            val err = error
+            if (err is CacheError.InvalidTtl) {
+                expect(err.ttlSeconds).toBe(0)
+                badZero = true
+            }
+            null
+        }
+        expect(badZero).toBeTrue()
+        expect(zeroPut).toBeNull()
+
+        var badNeg = false
+        val negPut = cache.put("k", 1, -10) or {
+            val err = error
+            if (err is CacheError.InvalidTtl) {
+                expect(err.ttlSeconds).toBe(-10)
+                badNeg = true
+            }
+            null
+        }
+        expect(badNeg).toBeTrue()
+        expect(negPut).toBeNull()
+
+        val first = cache.put("k", 10, 30) or panic("put should succeed")
+        val second = cache.put("k", 20, 30) or panic("overwrite should succeed")
+
+        expect(first).toBeNull()
+        expect(second).toBeSome(10)
+        expect(cache.get("k")).toBeSome(20)
+        expect(cache).toHaveSize(1)
+    }
+
+    test "entries expire exactly at expiresAt boundary" {
+        mut val clock = Manual:ManualClock(100)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(3)
+
+        val inserted = cache.put("a", 1, 10) or panic("put failed")
+        expect(inserted).toBeNull()
+        clock.setTime(109)
+        expect(cache.peek("a")).toBeSome(1)
+        expect(cache.get("a")).toBeSome(1)
+
+        clock.setTime(110)
+        expect(cache.peek("a")).toBeNull()
+        expect(cache.size()).toBe(1)
+
+        val snapBefore = cache.snapshot()
+        expect(snapBefore.liveCount).toBe(0)
+        expect(snapBefore.expiredCount).toBe(1)
+        expect(snapBefore.evictedCount).toBe(0)
+
+        expect(cache.get("a")).toBeNull()
+        expect(cache).toBeEmpty()
+
+        val history = cache.evictionHistory()
+        expect(history).toHaveSize(1)
+        expect(history[0].key).toBe("a")
+        expect(history[0].reason).toBe("expired")
+        expect(history[0].evictedAt).toBe(110)
+    }
+
+    test "put over expired entry returns None and records expiration" {
+        mut val clock = Manual:ManualClock(50)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(2)
+
+        val initial = cache.put("a", 1, 5) or panic("put failed")
+        expect(initial).toBeNull()
+        clock.setTime(60)
+        val prev = cache.put("a", 2, 10) or panic("put failed")
+
+        expect(prev).toBeNull()
+        expect(cache.get("a")).toBeSome(2)
+        expect(cache.evictionHistory()).toHaveSize(1)
+        expect(cache.evictionHistory()[0].reason).toBe("expired")
+    }
+
+    test "purgeExpired sweeps only expired entries and clear preserves history" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(4)
+
+        val r1 = cache.put("short", 1, 10) or panic("put failed")
+        val r2 = cache.put("medium", 2, 20) or panic("put failed")
+        val r3 = cache.put("long", 3, 50) or panic("put failed")
+        expect(r1).toBeNull()
+        expect(r2).toBeNull()
+        expect(r3).toBeNull()
+
+        clock.setTime(25)
+        expect(cache.purgeExpired()).toBe(2)
+        expect(cache).toHaveSize(1)
+        expect(cache.peek("short")).toBeNull()
+        expect(cache.peek("medium")).toBeNull()
+        expect(cache.peek("long")).toBeSome(3)
+        expect(cache.evictionHistory()).toHaveSize(2)
+
+        cache.clear()
+        expect(cache).toBeEmpty()
+        expect(cache.capacity()).toBe(4)
+        expect(cache.evictionHistory()).toHaveSize(2)
+    }
+
+    test "invalidate distinguishes live, expired, and missing entries" {
+        mut val clock = Manual:ManualClock(10)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(3)
+
+        val rLive = cache.put("live", 42, 30) or panic("put failed")
+        val rStale = cache.put("stale", 99, 5) or panic("put failed")
+        expect(rLive).toBeNull()
+        expect(rStale).toBeNull()
+
+        clock.setTime(20)
+        expect(cache.invalidate("missing")).toBeNull()
+        expect(cache.invalidate("stale")).toBeNull()
+        expect(cache.invalidate("live")).toBeSome(42)
+        expect(cache.invalidate("live")).toBeNull()
+        expect(cache).toBeEmpty()
+        expect(cache.evictionHistory()).toHaveSize(1)
+        expect(cache.evictionHistory()[0].key).toBe("stale")
+        expect(cache.evictionHistory()[0].reason).toBe("expired")
+    }
+}
+
+// # Description
+// Test group verifying least-recently-used capacity eviction prefers purging expired entries first, refreshes recency on `get` and `put`, and leaves recency untouched on `peek`.
+// # Shard analysis
+// Uses deterministic `Manual:ManualClock` injection and inspects `EvictionRecord<string>` entries returned as a defensive read-only `List`.
+test "Ttl:Cache capacity eviction" {
+    test "get refreshes recency while peek does not" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(2)
+
+        val ra = cache.put("a", 1, 100) or panic("put failed")
+        val rb = cache.put("b", 2, 100) or panic("put failed")
+        expect(ra).toBeNull()
+        expect(rb).toBeNull()
+
+        expect(cache.get("a")).toBeSome(1)
+        expect(cache.peek("b")).toBeSome(2)
+
+        val rc = cache.put("c", 3, 100) or panic("put failed")
+        expect(rc).toBeNull()
+
+        expect(cache).toHaveSize(2)
+        expect(cache.peek("a")).toBeSome(1)
+        expect(cache.peek("b")).toBeNull()
+        expect(cache.peek("c")).toBeSome(3)
+
+        val evictions = cache.evictionHistory()
+        expect(evictions).toHaveSize(1)
+        expect(evictions[0].key).toBe("b")
+        expect(evictions[0].reason).toBe("capacity")
+    }
+
+    test "capacity insert purges expired entries before evicting live ones" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val cache = Ttl<string, int>:Cache<string, int>(2)
+
+        val re = cache.put("expiring", 1, 10) or panic("put failed")
+        val rf = cache.put("fresh", 2, 100) or panic("put failed")
+        expect(re).toBeNull()
+        expect(rf).toBeNull()
+
+        clock.setTime(15)
+        val rn = cache.put("newcomer", 3, 100) or panic("put failed")
+        expect(rn).toBeNull()
+
+        expect(cache).toHaveSize(2)
+        expect(cache.peek("fresh")).toBeSome(2)
+        expect(cache.peek("newcomer")).toBeSome(3)
+        expect(cache.evictionHistory()).toHaveSize(1)
+        expect(cache.evictionHistory()[0].key).toBe("expiring")
+        expect(cache.evictionHistory()[0].reason).toBe("expired")
+    }
+}
+
+// # Description
+// Test group verifying `Cache<string, string?>` preserves nested optionality `(string?)?` (`ShardOption<string?>`) across `put`, `peek`, `get`, `invalidate`, `?:`, `is null`, `Expect` matchers, and `Cache::getOrError`.
+// # Shard analysis
+// Regression-level verification of `LR-002`: ensures a live cached `null` (`Some(null)`) is never collapsed into a miss (`None`) and that `?:` strips exactly one outer optional layer, leaving `string?`.
+test "Ttl:Cache nullable values" {
+    test "distinguishes Some(null) from None across peek, get, put, and invalidate" {
+        mut val clock = Manual:ManualClock(100)
+        use clock
+        mut val cache = Ttl<string, string?>:Cache<string, string?>(3)
+
+        val inserted = cache.put("present-null", null, 30) or panic("put failed")
+        expect(inserted).toBeNull()
+        expect(cache).toHaveSize(1)
+
+        val peeked = cache.peek("present-null")
+        expect(peeked).toNotBeNull()
+        expect(peeked).toBeSome(null)
+        expect(peeked is null).toBeFalse()
+        val unwrappedPeek = peeked ?: "fallback"
+        expect(unwrappedPeek).toBeNull()
+
+        val missingPeek = cache.peek("absent")
+        expect(missingPeek).toBeNull()
+        expect(missingPeek is null).toBeTrue()
+        val missingFallback = missingPeek ?: "fallback"
+        expect(missingFallback).toBe("fallback")
+
+        val fetched = cache.get("present-null")
+        expect(fetched).toNotBeNull()
+        expect(fetched).toBeSome(null)
+        val unwrappedGet = fetched ?: "fallback"
+        expect(unwrappedGet).toBeNull()
+
+        val overwritten = cache.put("present-null", "value", 30) or panic("put failed")
+        expect(overwritten).toNotBeNull()
+        expect(overwritten).toBeSome(null)
+
+        val replacedWithNull = cache.put("present-null", null, 30) or panic("put failed")
+        expect(replacedWithNull).toBeSome("value")
+
+        val removed = cache.invalidate("present-null")
+        expect(removed).toNotBeNull()
+        expect(removed).toBeSome(null)
+        expect(cache.invalidate("present-null")).toBeNull()
+    }
+
+    test "expired null value returns None rather than Some(null)" {
+        mut val clock = Manual:ManualClock(100)
+        use clock
+        mut val cache = Ttl<string, string?>:Cache<string, string?>(2)
+
+        val inserted = cache.put("nullable", null, 10) or panic("put failed")
+        expect(inserted).toBeNull()
+        expect(cache.peek("nullable")).toNotBeNull()
+        expect(cache.peek("nullable")).toBeSome(null)
+
+        clock.setTime(110)
+        expect(cache.peek("nullable")).toBeNull()
+        expect(cache.get("nullable")).toBeNull()
+    }
+
+    test "Cache::getOrError treats Some(null) as success and None as KeyNotFound" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val cache = Ttl<string, string?>:Cache<string, string?>(2)
+
+        val inserted = cache.put("present-null", null, 30) or panic("put failed")
+        expect(inserted).toBeNull()
+        val ok = Cache::getOrError<string, string?>(cache, "present-null") or panic("expected cached null success")
+        expect(ok).toBeNull()
+
+        var missingErr = false
+        val missingRes = Cache::getOrError<string, string?>(cache, "missing") or {
+            val err = error
+            if (err is CacheError.KeyNotFound) {
+                expect(err.key).toBe("missing")
+                missingErr = true
+            }
+            null
+        }
+        expect(missingErr).toBeTrue()
+        expect(missingRes).toBeNull()
+    }
+
+    test "or-block null fallback returns None rather than Some(null) for nullable cache put" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val cache = Ttl<string, string?>:Cache<string, string?>(2)
+
+        var sawInvalidTtl = false
+        val failedPut = cache.put("bad", "x", 0) or {
+            val err = error
+            if (err is CacheError.InvalidTtl) {
+                sawInvalidTtl = true
+            }
+            null
+        }
+        expect(sawInvalidTtl).toBeTrue()
+        expect(failedPut).toBeNull()
+        expect(failedPut is null).toBeTrue()
+
+        val failedPutShort = cache.put("bad2", "x", -1) or null
+        expect(failedPutShort).toBeNull()
+        expect(failedPutShort is null).toBeTrue()
+    }
+}

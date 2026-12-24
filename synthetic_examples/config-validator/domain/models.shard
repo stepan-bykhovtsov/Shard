@@ -1,0 +1,77 @@
+import stl/collections
+
+// # File shard analysis
+// Declares the core immutable domain models (`RawEntry`, `FieldSpec`, `ValidationIssue`, `AppConfig`, `ValidationReport`) and the stateless `library FieldPath` helper in namespace `domain`.
+// Every model uses Shard's `PascalCase` `data` records with default `val` fields, optional defaults (`T? = null`), and zero embedded methods—relying on compiler-synthesized `Eq`, `Hash`, `Display`, `Encode`, and `Decode`.
+
+// # Description
+// Immutable parsed configuration entry holding its normalized `section` name (`""` for global root keys), `key`, unquoted `rawValue`, and 1-based source `lineNumber`.
+// # Shard analysis
+// Pure `data` record with no methods and immutable `val` fields by default; automatically derives structural `Eq<RawEntry>`, `Display<RawEntry>`, `Encode<RawEntry>`, and `Decode<RawEntry>`.
+data RawEntry {
+    string section
+    string key
+    string rawValue
+    int lineNumber
+}
+
+// # Description
+// Schema rule describing a single configuration field: `section`, `key`, expected `valueType` (`"string"`, `"int"`, `"double"`, or `"bool"`), `required` flag (default `true`), optional `defaultValue` (default `null`), and `isSecret` flag (default `false`).
+// # Shard analysis
+// Uses Shard `data` field defaults so callers specify only non-default attributes in `FieldSpec::{ ... }` literals; nullable `string? defaultValue = null` encodes the absence of a fallback value without sentinel strings.
+data FieldSpec {
+    string section
+    string key
+    string valueType
+    bool required = true
+    string? defaultValue = null
+    bool isSecret = false
+}
+
+// # Description
+// Immutable record representing a single schema validation failure at a dotted configuration `path` with a human-readable diagnostic `message`.
+// # Shard analysis
+// Plain value record collected inside `ValidationReport.issues` to accumulate all schema defects in one pass rather than stopping at the first error.
+data ValidationIssue {
+    string path
+    string message
+}
+
+// # Description
+// Strongly typed application configuration extracted from `.ini`/`.env` entries: required `appName`, `host`, `port`, `tlsEnabled`, `timeoutSeconds`, and optional `apiKey` and `maxRetries` (both defaulting to `null`).
+// # Shard analysis
+// Encodes optionality directly in the type system via `string?` and `int?` with `null` defaults; supports compiler-synthesized `Display<AppConfig>` and `Encode<AppConfig>` without boilerplate.
+data AppConfig {
+    string appName
+    string host
+    int port
+    bool tlsEnabled
+    double timeoutSeconds
+    string? apiKey = null
+    int? maxRetries = null
+}
+
+// # Description
+// Aggregated outcome of validating configuration entries against a schema: `isValid` summary flag, collected `List<ValidationIssue> issues`, and total `checkedFields` count.
+// # Shard analysis
+// Stores read-only `List<ValidationIssue>` so callers can inspect validation results without mutating the report; freshly constructed mutable lists widen seamlessly via `mut T -> T`.
+data ValidationReport {
+    bool isValid
+    List<ValidationIssue> issues
+    int checkedFields
+}
+
+// # Description
+// Stateless utility library for normalizing configuration section and key names into canonical lookup paths.
+// # Shard analysis
+// Implemented as a pure `library` invoked via `FieldPath::join(...)`, centralizing key canonicalization across parser, validator, and formatter layers.
+library FieldPath {
+    // # Description
+    // Formats `section` and `key` into a canonical path string: returns `key` when `section` is empty or whitespace-only, or `"{section}.{key}"` otherwise.
+    // # Shard analysis
+    // Pure expression-style helper using `string.isBlank()` and Shard string interpolation instead of manual concatenation.
+    fun join(string section, string key) -> string {
+        if (section.isBlank()) return key
+        return "{section}.{key}"
+    }
+}

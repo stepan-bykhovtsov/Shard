@@ -1,0 +1,186 @@
+import stl/collections
+import stl/string
+
+// # File shard analysis
+// Generic rule abstraction, boolean combinators (`AllOf`, `AnyOf`, `Not`), tracing capability (`TraceCollector` + `Memory:TraceCollector`), and generic `Traced<T>:Rule<T>` decorator in namespace `core`.
+// Highlights Shard's idiomatic replacement for `Map<string, (T) -> bool>` (avoiding `LR-004`) via `interface Rule<T>`, showcases `LR-001` generic delegation (`by next` on `Traced<T>:Rule<T>(Rule<T> next)`), and applies `inner uses mut TraceCollector` on a leaf tracing adapter so `Rule<T>.evaluate` stays read-only.
+
+// # Description
+// Generic predicate contract representing a named, self-describing business rule evaluated read-only against a subject of type `T`.
+// # Shard analysis
+// Uses a generic `interface Rule<T>` instead of stored function-type maps (`LR-004`), keeping all three members pure read-only `fun` methods so composed rule trees can be shared immutably.
+interface Rule<T> {
+    // # Description
+    // Returns the unique logical identifier of this rule.
+    // # Shard analysis
+    // Read-only `fun` callable on frozen `Rule<T>` references and delegated automatically by `by next` decorators.
+    fun name() -> string
+    // # Description
+    // Returns a human-readable structural description of this rule or combinator expression.
+    // # Shard analysis
+    // Kept as a pure `fun` query separate from `evaluate` so diagnostic formatting never triggers side effects.
+    fun describe() -> string
+    // # Description
+    // Evaluates this rule against `subject` and returns `true` if the rule matches or `false` otherwise.
+    // # Shard analysis
+    // Non-`mut` `fun` contract ensures business rules are side-effect free at the API level; leaf tracing adapts this via `inner uses mut TraceCollector`.
+    fun evaluate(T subject) -> bool
+}
+
+// # Description
+// Generic boolean conjunction combinator implementing `Rule<T>` that succeeds only when every child rule in `children` matches (vacuously `true` when `children` is empty).
+// # Shard analysis
+// Uses composite generic `Impl<T>:Interface<T>` syntax (`AllOf<T>:Rule<T>`) over an immutable `List<Rule<T>>` and captures constructor parameters directly without mutable state.
+AllOf<T>:Rule<T>(string ruleName, List<Rule<T>> children) {
+    // # Description
+    // Returns the configured `ruleName` of this conjunction rule.
+    // # Shard analysis
+    // Expression-body implementation of `Rule<T>.name()`.
+    fun name() -> string = ruleName
+
+    // # Description
+    // Formats this conjunction as `"AND(<child1>, <child2>, ...)"` using each child rule's `describe()` output.
+    // # Shard analysis
+    // Accumulates descriptions into an explicitly typed `mut val List<string>` and joins them with STL `String::join`.
+    fun describe() -> string {
+        mut val List<string> parts = List::empty<string>()
+        for (child in children) {
+            parts.add(child.describe())
+        }
+        return "AND({String::join(", ", parts)})"
+    }
+
+    // # Description
+    // Evaluates each child rule sequentially against `subject`, returning `false` on the first non-matching child and `true` if all match.
+    // # Shard analysis
+    // Short-circuiting loop over read-only `List<Rule<T>>` preserving pure `fun` semantics.
+    fun evaluate(T subject) -> bool {
+        for (child in children) {
+            if (!child.evaluate(subject)) return false
+        }
+        return true
+    }
+}
+
+// # Description
+// Generic boolean disjunction combinator implementing `Rule<T>` that succeeds when at least one child rule in `children` matches (`false` when `children` is empty).
+// # Shard analysis
+// Mirrors `AllOf<T>:Rule<T>` with short-circuiting OR evaluation across a shared read-only `List<Rule<T>>`.
+AnyOf<T>:Rule<T>(string ruleName, List<Rule<T>> children) {
+    // # Description
+    // Returns the configured `ruleName` of this disjunction rule.
+    // # Shard analysis
+    // Expression-body override of `Rule<T>.name()`.
+    fun name() -> string = ruleName
+
+    // # Description
+    // Formats this disjunction as `"OR(<child1>, <child2>, ...)"` using each child rule's `describe()` output.
+    // # Shard analysis
+    // Uses `mut val List<string>` with explicit type annotation plus `String::join` instead of manual separator branching.
+    fun describe() -> string {
+        mut val List<string> parts = List::empty<string>()
+        for (child in children) {
+            parts.add(child.describe())
+        }
+        return "OR({String::join(", ", parts)})"
+    }
+
+    // # Description
+    // Evaluates each child rule sequentially against `subject`, returning `true` on the first match and `false` if none match.
+    // # Shard analysis
+    // Short-circuiting OR loop returning early as soon as any child rule evaluates to `true`.
+    fun evaluate(T subject) -> bool {
+        for (child in children) {
+            if (child.evaluate(subject)) return true
+        }
+        return false
+    }
+}
+
+// # Description
+// Generic boolean negation combinator implementing `Rule<T>` that inverts the outcome of `innerRule`.
+// # Shard analysis
+// Names the wrapped parameter `innerRule` to avoid shadowing Shard's contextual `inner` modifier keyword while remaining a concise generic wrapper.
+Not<T>:Rule<T>(string ruleName, Rule<T> innerRule) {
+    // # Description
+    // Returns the configured `ruleName` of this negation rule.
+    // # Shard analysis
+    // Expression-body implementation of `Rule<T>.name()`.
+    fun name() -> string = ruleName
+
+    // # Description
+    // Formats this negation as `"NOT(<innerRule.describe()>)"`.
+    // # Shard analysis
+    // Expression-body string interpolation over the wrapped `Rule<T>` description.
+    fun describe() -> string = "NOT({innerRule.describe()})"
+
+    // # Description
+    // Evaluates `innerRule` against `subject` and returns the logical negation of its boolean result.
+    // # Shard analysis
+    // Pure single-expression delegation negating `innerRule.evaluate(subject)`.
+    fun evaluate(T subject) -> bool = !innerRule.evaluate(subject)
+}
+
+// # Description
+// Capability interface for recording rule-execution trace entries and reading the accumulated log immutably.
+// # Shard analysis
+// Separates mutating `record` from read-only `entries()` so decorators capture `mut TraceCollector` while reporting code receives an immutable view.
+interface TraceCollector {
+    // # Description
+    // Appends a trace record capturing `ruleName` and whether it `matched` the evaluated subject.
+    // # Shard analysis
+    // Marked `mut fun` because recording modifies the collector's internal history.
+    mut fun record(string ruleName, bool matched)
+    // # Description
+    // Returns a read-only snapshot list of all formatted trace entries recorded so far.
+    // # Shard analysis
+    // Read-only `fun` returning `List<string>` so callers cannot append to or clear the collector's internal buffer.
+    fun entries() -> List<string>
+}
+
+// # Description
+// In-memory `TraceCollector` implementation storing formatted `"<ruleName> -> HIT|MISS"` entries in execution order.
+// # Shard analysis
+// Uses short composite name `Memory:TraceCollector` and explicitly types generic factory field `mut val List<string> _entries = List::empty<string>()`.
+Memory:TraceCollector() {
+    mut val List<string> _entries = List::empty<string>()
+
+    // # Description
+    // Formats `ruleName` and `matched` as `"<ruleName> -> HIT"` or `"<ruleName> -> MISS"` and appends it to `_entries`.
+    // # Shard analysis
+    // Uses Shard's `if`-expression (`val status = if (matched) "HIT" else "MISS"`) inside `mut fun`.
+    mut fun record(string ruleName, bool matched) {
+        val status = if (matched) "HIT" else "MISS"
+        _entries.add("{ruleName} -> {status}")
+    }
+
+    // # Description
+    // Returns a defensive copy of `_entries` as a read-only `List<string>` preserving insertion order.
+    // # Shard analysis
+    // Copies `_entries` into a new list so subsequent `record` calls never mutate a previously retrieved snapshot.
+    fun entries() -> List<string> {
+        mut val List<string> copy = List::empty<string>()
+        for (entry in _entries) {
+            copy.add(entry)
+        }
+        return copy
+    }
+}
+
+// # Description
+// Generic `Rule<T>` decorator that delegates `name()` and `describe()` to `next` while recording every `evaluate` outcome in `TraceCollector`.
+// # Shard analysis
+// Showcases two advanced Shard idioms together: (1) `LR-001` generic `by next` delegation inside `Traced<T>:Rule<T>(Rule<T> next)` so `name()` and `describe()` require zero boilerplate, and (2) `inner uses mut TraceCollector` on a leaf tracing adapter so `evaluate` can record telemetry while preserving `Rule<T>`'s non-`mut` signature.
+Traced<T>:Rule<T>(Rule<T> next) inner uses mut TraceCollector {
+    by next
+
+    // # Description
+    // Evaluates `next.evaluate(subject)`, records `(next.name(), matched)` into `TraceCollector`, and returns `matched`.
+    // # Shard analysis
+    // Overrides only `evaluate` while `by next` handles `name()` and `describe()`; mutates the captured `TraceCollector` legally from a non-`mut` `fun` thanks to `inner uses mut TraceCollector`.
+    fun evaluate(T subject) -> bool {
+        val matched = next.evaluate(subject)
+        TraceCollector.record(next.name(), matched)
+        return matched
+    }
+}

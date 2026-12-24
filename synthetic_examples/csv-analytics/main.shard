@@ -1,0 +1,87 @@
+import stl/collections
+import stl/system
+import csv
+import analytics
+import reporting
+
+// # File shard analysis
+// Composition root for `csv-analytics` residing in the root namespace and wiring `csv`, `analytics`, and `reporting` with `stl/system` and `stl/collections`.
+// Demonstrates end-to-end Shard orchestration: parsing an RFC-4180 multi-region CSV (containing quoted commas and escaped `""` quotes), filtering through the `RegionFiltered:RecordSource` decorator, grouping and sorting via `Ord<GroupSummary>`, checking tolerance equality via lexical `use SalesAnalytics::approxDoubleEq(0.01)`, rendering both ASCII and Markdown tables via `select`, and handling malformed CSV inputs cleanly via `or`.
+
+// # Description
+// Entry point executing the full `csv-analytics` demo: parses sample sales CSV data, prints region and category summaries in ASCII and Markdown formats, applies `RegionFiltered:RecordSource`, compares revenue with scoped `approxDoubleEq`, and demonstrates malformed CSV error reporting.
+// # Shard analysis
+// Keeps `main(System sys)` strictly as an orchestration shell using `use sys.console`, `or { Console.writeLine(...); return }` error boundaries, scoped `use SalesAnalytics::ordByRevenueDesc()`, and lexical `use SalesAnalytics::approxDoubleEq(0.01)`.
+fun main(System sys) {
+    use sys.console
+
+    val sampleCsv =
+        "region,category,product,quantity,unit_price,promo_code\n" +
+        "North,Books,\"Atlas, World \"\"2026\"\"\",2,25.5,READ10\n" +
+        "North,Tech,\"USB-C Hub, 7-Port\",1,49.99,\n" +
+        "South,Books,\"Field Guide \"\"Pro\"\"\",3,18.0,\n" +
+        "South,Office,\"Chair, Ergonomic\",1,220.0,OFFICE5\n" +
+        "East,Tech,\"Keyboard, Mechanical\",2,85.0,\n" +
+        "East,Books,\"Shard Handbook, Vol 1\",4,19.5,SHARD\n" +
+        "North,Office,\"Lamp, Desk \"\"LED\"\"\",2,30.0,"
+
+    val source = RecordLoader::loadSource(sampleCsv, ',', "inline-sales.csv") or {
+        Console.writeLine(ReportFmt::formatAnalyticsError(error))
+        return
+    }
+
+    Console.writeLine("Loaded {source.size()} records from {source.sourceName()}")
+    Console.writeLine("")
+
+    use SalesAnalytics::ordByRevenueDesc()
+
+    val byRegion = SalesAnalytics::groupByRegion(source.allRecords())
+    mut val regionSummaries = SalesAnalytics::summarizeGroups(byRegion)
+    SalesAnalytics::sortSummaries(regionSummaries)
+    Console.writeLine(ReportFmt::formatSummaries("Revenue by Region", regionSummaries, false))
+    Console.writeLine("")
+
+    val northSource = RegionFiltered:RecordSource(source, "North")
+    val northByCategory = SalesAnalytics::groupByCategory(northSource.allRecords())
+    mut val northSummaries = SalesAnalytics::summarizeGroups(northByCategory)
+    SalesAnalytics::sortSummaries(northSummaries)
+    Console.writeLine("Filtered source '{northSource.sourceName()}' (North): {northSource.size()} records")
+    Console.writeLine(ReportFmt::formatSummaries("North Revenue by Category", northSummaries, true))
+    Console.writeLine("")
+
+    val expectedNorth = GroupSummary::{
+        groupKey = "Target",
+        orderCount = 1,
+        totalUnits = 1,
+        totalRevenue = 160.994,
+        avgOrderValue = 160.994,
+        minOrderValue = 160.994,
+        maxOrderValue = 160.994
+    }
+    for (summary in regionSummaries) {
+        if (summary.groupKey == "North") {
+            val strictMatch = SalesAnalytics::hasMatchingRevenue(summary, expectedNorth)
+            var bool tolerantMatch = false
+            {
+                use SalesAnalytics::approxDoubleEq(0.01)
+                tolerantMatch = SalesAnalytics::hasMatchingRevenue(summary, expectedNorth)
+            }
+            Console.writeLine("Compare North revenue ({summary.totalRevenue}) vs {expectedNorth.totalRevenue}: strict={strictMatch}, tol(0.01)={tolerantMatch}")
+            Console.writeLine("")
+        }
+    }
+
+    val badInputs = [
+        "region,category,product,quantity,unit_price\nNorth,Books,\"Unclosed quote,1,10.0",
+        "region,category,product,quantity\nNorth,Books,Atlas,1",
+        "region,category,product,quantity,unit_price\nNorth,Books,Atlas,not-an-int,10.0"
+    ]
+
+    Console.writeLine("Malformed CSV diagnostics:")
+    for (raw in badInputs) {
+        val _ = RecordLoader::loadFromCsv(raw) or {
+            Console.writeLine("  {ReportFmt::formatAnalyticsError(error)}")
+            continue
+        }
+    }
+}

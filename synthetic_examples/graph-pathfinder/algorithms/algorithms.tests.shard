@@ -1,0 +1,246 @@
+import stl/collections
+import stl/testing/expectations
+import graph
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `algorithms/` verifying `EdgeCost` policies, `sortStrings`, Dijkstra shortest paths (direct, multi-hop, diamond tie-breaking, unreachable, unknown node, custom policy, negative custom cost), BFS shortest hops vs weighted cost, Kahn's topological sort, `CycleDetected`, `reachableFrom`, and `Pathfinder::stats`.
+// Uses nested `test` blocks with fresh `mut` graphs per mutating test to respect Shard's `immut` test boundary and binds `val err = error` inside `or { ... }` for safe variant smart-casting.
+
+// # Description
+// Test suite covering `Pathfinder::dijkstra` across direct edges, multi-hop routes, lexicographical tie-breaking, error paths, and lexical `use EdgeCost` policy overrides.
+// # Shard analysis
+// Demonstrates swapping `Distance:EdgeCost`, `TrafficAdjusted:EdgeCost`, and an inline anonymous negative `EdgeCost` purely through lexical `use` blocks.
+test "Pathfinder.dijkstra" {
+    test "Pathfinder.dijkstra: finds direct edge and zero-hop self path" {
+        mut val g = Graph::empty()
+        g.addEdge("A", "B", 3.5, 1.0) or panic("addEdge failed")
+        use Distance:EdgeCost()
+
+        val selfPath = Pathfinder::dijkstra(g, "A", "A") or panic("expected self path")
+        expect(selfPath.nodes).toEqual(["A"])
+        expect(selfPath.totalCost).toBe(0.0)
+        expect(selfPath.hops).toBe(0)
+
+        val direct = Pathfinder::dijkstra(g, "A", "B") or panic("expected direct path")
+        expect(direct.nodes).toEqual(["A", "B"])
+        expect(direct.totalCost).toBe(3.5)
+        expect(direct.hops).toBe(1)
+    }
+
+    test "Pathfinder.dijkstra: chooses cheaper multi-hop path over heavy direct edge" {
+        mut val g = Graph::empty()
+        g.addEdge("S", "T", 10.0, 1.0) or panic("addEdge failed")
+        g.addEdge("S", "M1", 2.0, 1.0) or panic("addEdge failed")
+        g.addEdge("M1", "M2", 3.0, 1.0) or panic("addEdge failed")
+        g.addEdge("M2", "T", 2.0, 1.0) or panic("addEdge failed")
+        use Distance:EdgeCost()
+
+        val path = Pathfinder::dijkstra(g, "S", "T") or panic("expected multi-hop path")
+        expect(path.nodes).toEqual(["S", "M1", "M2", "T"])
+        expect(path.totalCost).toBe(7.0)
+        expect(path.hops).toBe(3)
+    }
+
+    test "Pathfinder.dijkstra: breaks diamond ties deterministically by lexicographical order" {
+        mut val g = Graph::empty()
+        g.addEdge("S", "B", 2.0, 1.0) or panic("addEdge failed")
+        g.addEdge("B", "T", 2.0, 1.0) or panic("addEdge failed")
+        g.addEdge("S", "A", 2.0, 1.0) or panic("addEdge failed")
+        g.addEdge("A", "T", 2.0, 1.0) or panic("addEdge failed")
+        use Distance:EdgeCost()
+
+        val path = Pathfinder::dijkstra(g, "S", "T") or panic("expected diamond path")
+        expect(path.nodes).toEqual(["S", "A", "T"])
+        expect(path.totalCost).toBe(4.0)
+        expect(path.hops).toBe(2)
+    }
+
+    test "Pathfinder.dijkstra: swaps optimal route under TrafficAdjusted:EdgeCost" {
+        mut val g = Graph::empty()
+        g.addEdge("home", "highway", 5.0, 4.0) or panic("addEdge failed")
+        g.addEdge("highway", "office", 5.0, 1.0) or panic("addEdge failed")
+        g.addEdge("home", "side", 6.0, 1.0) or panic("addEdge failed")
+        g.addEdge("side", "office", 7.0, 1.0) or panic("addEdge failed")
+
+        {
+            use Distance:EdgeCost()
+            val distanceResult = Pathfinder::dijkstra(g, "home", "office") or panic("expected distance path")
+            expect(distanceResult.nodes).toEqual(["home", "highway", "office"])
+            expect(distanceResult.totalCost).toBe(10.0)
+        }
+
+        {
+            use TrafficAdjusted:EdgeCost()
+            val trafficResult = Pathfinder::dijkstra(g, "home", "office") or panic("expected traffic path")
+            expect(trafficResult.nodes).toEqual(["home", "side", "office"])
+            expect(trafficResult.totalCost).toBe(13.0)
+        }
+    }
+
+    test "Pathfinder.dijkstra: reports Unreachable when goal is disconnected" {
+        mut val g = Graph::empty()
+        g.addEdge("A", "B", 1.0, 1.0) or panic("addEdge failed")
+        g.addNode("ISLAND") or panic("addNode failed")
+        use Distance:EdgeCost()
+
+        val _ = Pathfinder::dijkstra(g, "A", "ISLAND") or {
+            val err = error
+            var bool isUnreachable = false
+            if (err is GraphError.Unreachable) {
+                isUnreachable = err.start == "A" && err.goal == "ISLAND"
+            }
+            expect(isUnreachable).toBeTrue()
+            return
+        }
+        panic("expected GraphError.Unreachable")
+    }
+
+    test "Pathfinder.dijkstra: reports UnknownNode when start is missing" {
+        mut val g = Graph::empty()
+        g.addEdge("A", "B", 1.0, 1.0) or panic("addEdge failed")
+        use Distance:EdgeCost()
+
+        val _ = Pathfinder::dijkstra(g, "MISSING", "B") or {
+            val err = error
+            var bool isUnknown = false
+            if (err is GraphError.UnknownNode) {
+                isUnknown = err.node == "MISSING"
+            }
+            expect(isUnknown).toBeTrue()
+            return
+        }
+        panic("expected GraphError.UnknownNode")
+    }
+
+    test "Pathfinder.dijkstra: rejects negative cost produced by custom EdgeCost policy" {
+        mut val g = Graph::empty()
+        g.addEdge("A", "B", 2.0, 1.0) or panic("addEdge failed")
+        use EdgeCost {
+            fun cost(Edge edge) -> double = -edge.distance
+        }
+
+        val _ = Pathfinder::dijkstra(g, "A", "B") or {
+            val err = error
+            var bool isNeg = false
+            if (err is GraphError.NegativeWeight) {
+                isNeg = err.weight == -2.0
+            }
+            expect(isNeg).toBeTrue()
+            return
+        }
+        panic("expected GraphError.NegativeWeight")
+    }
+}
+
+// # Description
+// Test suite verifying `Pathfinder::bfsShortestHops` prefers fewer hops over lower weighted cost and handles parallel edges and errors.
+// # Shard analysis
+// Compares BFS hop minimization directly against Dijkstra cost minimization on the same graph fixture.
+test "Pathfinder.bfsShortestHops" {
+    test "Pathfinder.bfsShortestHops: prefers fewer hops even when total distance is higher" {
+        mut val g = Graph::empty()
+        g.addEdge("S", "T", 20.0, 1.0) or panic("addEdge failed")
+        g.addEdge("S", "A", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("A", "B", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("B", "T", 1.0, 1.0) or panic("addEdge failed")
+
+        val bfs = Pathfinder::bfsShortestHops(g, "S", "T") or panic("expected bfs path")
+        expect(bfs.nodes).toEqual(["S", "T"])
+        expect(bfs.hops).toBe(1)
+        expect(bfs.totalCost).toBe(20.0)
+
+        use Distance:EdgeCost()
+        val dij = Pathfinder::dijkstra(g, "S", "T") or panic("expected dijkstra path")
+        expect(dij.nodes).toEqual(["S", "A", "B", "T"])
+        expect(dij.hops).toBe(3)
+        expect(dij.totalCost).toBe(3.0)
+    }
+
+    test "Pathfinder.bfsShortestHops: uses smallest parallel edge distance and detects unreachable" {
+        mut val g = Graph::empty()
+        g.addEdge("S", "T", 8.0, 1.0) or panic("addEdge failed")
+        g.addEdge("S", "T", 3.0, 1.0) or panic("addEdge failed")
+        g.addNode("Z") or panic("addNode failed")
+
+        val bfs = Pathfinder::bfsShortestHops(g, "S", "T") or panic("expected bfs path")
+        expect(bfs.totalCost).toBe(3.0)
+        expect(bfs.hops).toBe(1)
+
+        val _ = Pathfinder::bfsShortestHops(g, "S", "Z") or {
+            val err = error
+            var bool ok = false
+            if (err is GraphError.Unreachable) {
+                ok = true
+            }
+            expect(ok).toBeTrue()
+            return
+        }
+        panic("expected GraphError.Unreachable")
+    }
+}
+
+// # Description
+// Test suite verifying `Pathfinder::topologicalSort`, `Pathfinder::reachableFrom`, and `Pathfinder::stats` on DAGs and cyclic graphs.
+// # Shard analysis
+// Checks `GraphError.CycleDetected.remainingNodes` ordering explicitly and asserts `Set<string>` membership via `toContainExactlyUnordered`.
+test "Pathfinder.topologicalSort and reachability" {
+    test "Pathfinder.topologicalSort: produces canonical order for a DAG" {
+        mut val g = Graph::empty()
+        g.addEdge("build", "test", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("core", "build", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("core", "docs", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("lint", "test", 1.0, 1.0) or panic("addEdge failed")
+
+        val order = Pathfinder::topologicalSort(g) or panic("expected valid topo order")
+        expect(order).toEqual(["core", "build", "docs", "lint", "test"])
+
+        val st = Pathfinder::stats(g)
+        expect(st.nodeCount).toBe(5)
+        expect(st.edgeCount).toBe(4)
+        expect(st.hasCycle).toBeFalse()
+    }
+
+    test "Pathfinder.topologicalSort: returns CycleDetected with remaining cyclic nodes" {
+        mut val g = Graph::empty()
+        g.addEdge("init", "a", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("a", "b", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("b", "c", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("c", "a", 1.0, 1.0) or panic("addEdge failed")
+
+        val st = Pathfinder::stats(g)
+        expect(st.hasCycle).toBeTrue()
+
+        val _ = Pathfinder::topologicalSort(g) or {
+            val err = error
+            if (err is GraphError.CycleDetected) {
+                expect(err.remainingNodes).toEqual(["a", "b", "c"])
+                return
+            }
+            panic("expected GraphError.CycleDetected")
+        }
+        panic("expected cycle error")
+    }
+
+    test "Pathfinder.reachableFrom: returns transitive closure and rejects unknown start" {
+        mut val g = Graph::empty()
+        g.addEdge("a", "b", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("b", "c", 1.0, 1.0) or panic("addEdge failed")
+        g.addEdge("x", "y", 1.0, 1.0) or panic("addEdge failed")
+
+        val reached = Pathfinder::reachableFrom(g, "a") or panic("expected reachable set")
+        expect(reached).toContainExactlyUnordered(["a", "b", "c"])
+
+        val _ = Pathfinder::reachableFrom(g, "ghost") or {
+            val err = error
+            var bool isUnknown = false
+            if (err is GraphError.UnknownNode) {
+                isUnknown = err.node == "ghost"
+            }
+            expect(isUnknown).toBeTrue()
+            return
+        }
+        panic("expected GraphError.UnknownNode")
+    }
+}

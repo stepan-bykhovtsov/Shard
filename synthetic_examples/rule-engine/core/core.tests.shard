@@ -1,0 +1,143 @@
+import stl/collections
+import stl/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for generic rule combinators (`AllOf<T>`, `AnyOf<T>`, `Not<T>`), `Memory:TraceCollector`, and the generic `Traced<T>:Rule<T>` decorator in `core/core.tests.shard`.
+// Uses a local `IntRange:Rule<int>` test implementation to verify true genericity beyond `Transaction`, respecting Shard's `immut` test boundary by creating `Memory:TraceCollector` inside each leaf `test`.
+
+// # Description
+// Test-only `Rule<int>` matching integers strictly within the inclusive bounds `[minValue, maxValue]`.
+// # Shard analysis
+// Demonstrates defining a small domain-independent `Rule<int>` implementation directly in a test file to exercise generic combinators and `Traced<int>:Rule<int>`.
+IntBetween:Rule<int>(string ruleName, int minValue, int maxValue) {
+    // # Description
+    // Returns the identifier `ruleName` assigned to this integer range rule.
+    // # Shard analysis
+    // Expression-body override of `Rule<int>.name()`.
+    fun name() -> string = ruleName
+    // # Description
+    // Formats the inclusive range condition as `"<ruleName>:[<minValue>..<maxValue>]"`.
+    // # Shard analysis
+    // Pure string interpolation implementing `Rule<int>.describe()`.
+    fun describe() -> string = "{ruleName}:[{minValue}..{maxValue}]"
+    // # Description
+    // Returns `true` when `subject` satisfies `subject >= minValue && subject <= maxValue`.
+    // # Shard analysis
+    // Read-only predicate implementation for generic `int` subjects.
+    fun evaluate(int subject) -> bool = subject >= minValue && subject <= maxValue
+}
+
+// # Description
+// Test group exercising `AllOf<int>`, `AnyOf<int>`, `Not<int>`, empty combinators, and nested boolean rule trees.
+// # Shard analysis
+// Annotates list literals as `List<Rule<int>>` so concrete `IntBetween:Rule<int>` instances widen cleanly into the interface element type.
+test "RuleCombinators" {
+    test "AllOf: matches only when all children match and formats AND description" {
+        val List<Rule<int>> children = [
+            IntBetween:Rule<int>("positive", 1, 100),
+            IntBetween:Rule<int>("small", 0, 10)
+        ]
+        val rule = AllOf<int>:Rule<int>("pos-small", children)
+
+        expect(rule.name()).toBe("pos-small")
+        expect(rule.describe()).toBe("AND(positive:[1..100], small:[0..10])")
+        expect(rule.evaluate(5)).toBeTrue()
+        expect(rule.evaluate(25)).toBeFalse()
+        expect(rule.evaluate(0)).toBeFalse()
+    }
+
+    test "AllOf: empty child list evaluates vacuously to true" {
+        val List<Rule<int>> empty = List::empty<Rule<int>>()
+        val rule = AllOf<int>:Rule<int>("empty-all", empty)
+        expect(rule.evaluate(42)).toBeTrue()
+        expect(rule.describe()).toBe("AND()")
+    }
+
+    test "AnyOf: matches when at least one child matches and returns false when empty" {
+        val List<Rule<int>> children = [
+            IntBetween:Rule<int>("low", 0, 5),
+            IntBetween:Rule<int>("high", 95, 100)
+        ]
+        val rule = AnyOf<int>:Rule<int>("edge", children)
+
+        expect(rule.describe()).toBe("OR(low:[0..5], high:[95..100])")
+        expect(rule.evaluate(3)).toBeTrue()
+        expect(rule.evaluate(99)).toBeTrue()
+        expect(rule.evaluate(50)).toBeFalse()
+
+        val List<Rule<int>> empty = List::empty<Rule<int>>()
+        val emptyRule = AnyOf<int>:Rule<int>("empty-any", empty)
+        expect(emptyRule.evaluate(3)).toBeFalse()
+    }
+
+    test "Not: inverts child outcome and composes cleanly inside AllOf and AnyOf" {
+        val blocked = IntBetween:Rule<int>("blocked", 40, 60)
+        val notBlocked = Not<int>:Rule<int>("not-blocked", blocked)
+        val inBounds = IntBetween:Rule<int>("bounds", 0, 100)
+        val List<Rule<int>> children = [inBounds, notBlocked]
+        val allowed = AllOf<int>:Rule<int>("allowed", children)
+
+        expect(notBlocked.describe()).toBe("NOT(blocked:[40..60])")
+        expect(notBlocked.evaluate(50)).toBeFalse()
+        expect(notBlocked.evaluate(10)).toBeTrue()
+        expect(allowed.evaluate(20)).toBeTrue()
+        expect(allowed.evaluate(50)).toBeFalse()
+        expect(allowed.evaluate(120)).toBeFalse()
+    }
+}
+
+// # Description
+// Test group verifying `Memory:TraceCollector` snapshot isolation and `Traced<T>:Rule<T>` generic `by next` delegation and trace capture.
+// # Shard analysis
+// Creates a fresh `mut val collector = Memory:TraceCollector()` inside each leaf `test` to obey Shard's `immut` test boundary and verifies `by next` preserves `name()` and `describe()`.
+test "TracedRule" {
+    test "Traced: delegates name and describe via by next and records HIT and MISS" {
+        mut val collector = Memory:TraceCollector()
+        use collector
+        val innerRule = IntBetween:Rule<int>("teen", 13, 19)
+        val traced = Traced<int>:Rule<int>(innerRule)
+
+        expect(traced.name()).toBe("teen")
+        expect(traced.describe()).toBe("teen:[13..19]")
+        expect(traced.evaluate(15)).toBeTrue()
+        expect(traced.evaluate(25)).toBeFalse()
+
+        val entries = collector.entries()
+        expect(entries).toHaveSize(2)
+        expect(entries[0]).toBe("teen -> HIT")
+        expect(entries[1]).toBe("teen -> MISS")
+    }
+
+    test "Traced: traces nested combinator evaluations in short-circuit order" {
+        mut val collector = Memory:TraceCollector()
+        use collector
+        val List<Rule<int>> children = [
+            Traced<int>:Rule<int>(IntBetween:Rule<int>("gt-zero", 1, 1000)),
+            Traced<int>:Rule<int>(IntBetween:Rule<int>("under-ten", -10, 9))
+        ]
+        val combo = Traced<int>:Rule<int>(AllOf<int>:Rule<int>("single-digit-pos", children))
+
+        expect(combo.evaluate(0)).toBeFalse()
+        expect(combo.evaluate(5)).toBeTrue()
+
+        val entries = collector.entries()
+        expect(entries).toHaveSize(5)
+        expect(entries[0]).toBe("gt-zero -> MISS")
+        expect(entries[1]).toBe("single-digit-pos -> MISS")
+        expect(entries[2]).toBe("gt-zero -> HIT")
+        expect(entries[3]).toBe("under-ten -> HIT")
+        expect(entries[4]).toBe("single-digit-pos -> HIT")
+    }
+
+    test "Memory:TraceCollector.entries: returns snapshot unaffected by later records" {
+        mut val collector = Memory:TraceCollector()
+        collector.record("r1", true)
+        val snapshot = collector.entries()
+        collector.record("r2", false)
+
+        expect(snapshot).toHaveSize(1)
+        expect(collector.entries()).toHaveSize(2)
+    }
+}

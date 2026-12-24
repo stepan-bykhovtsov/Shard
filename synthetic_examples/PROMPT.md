@@ -50,6 +50,7 @@
   - `val v = parseInt(s) ?: return MyError.BadInt(s)`
   - `val v = maybe ?: panic("Explain invariant violation")`
   - `if (x is not null) { ... }` / `if (x is null) return` (flow-narrowing работает **только на локальных идентификаторах**, НЕ на полях `obj.field` — сначала сделай `val f = obj.field`).
+  - `T?` в обобщённых контейнерах (`List<int?>.getOrNull`, `Map<string, string?>.put/remove/getOrNull`, `Cache<string, string?>.peek`) сохраняет вложенную опциональность `(T?)?` (`ShardOption<T?>`): `Some(null)` отличается от `None` (`== null` / `is null` / `expect(x).toNotBeNull()` / `expect(x).toBeSome(null)`), а `?:` и `!` и `if (x is not null)` снимают ровно один внешний слой, возвращая `T?`.
   - Не используй немой `!` в боевом коде (только в тестах или сразу после `if (x == null)` там, где narrowing недоступен).
 - Ошибки `error`:
   ```shard
@@ -213,21 +214,23 @@ dotnet run --no-build --project Shard.Cli -- --test ..\synthetic_examples\<proje
 
 ## 6. Банк идей проектов (реализуемых текущими силами `shard-v0.2`)
 
-### Волна 1 (запущены первыми 3 субагентами)
+### Волна 1 (завершена)
 
-1. **`task-scheduler`** — Планировщик задач с приоритетами, дедлайнами, зависимостями и политиками планирования.
+1. **`task-scheduler`** *(ACCEPTED — 12 файлов, 25/25 тестов)* — Планировщик задач с приоритетами, дедлайнами, зависимостями и политиками планирования.
    - *Слои:* `domain/` (`TaskSpec`, `TaskResult`, `ScheduleReport`, `ScheduleError`/`ValidationError`/`ExecError`, `library interface SchedulingPolicy` с `Fifo:SchedulingPolicy` и `DeadlineFirst:SchedulingPolicy` + `select`, `Ord<TaskSpec>`, `sortList`), `services/` (`TaskStore`, `TaskExecutor`, `ExecutionLog`, `InMemory:TaskStore`, `Retrying:TaskExecutor` декоратор с `by next`), `engine/` (валидация DAG/циклов, выполнение очереди с `Clock`), `main.shard`.
-2. **`expr-evaluator`** — Лексер, рекурсивный парсер и вычислитель арифметических/логических выражений с переменными и окружением.
+2. **`expr-evaluator`** *(ACCEPTED — 11 файлов, 29/29 тестов)* — Лексер, рекурсивный парсер и вычислитель арифметических/логических выражений с переменными и окружением.
    - *Слои:* `ast/` (`interface Expr` + `Literal:Expr`, `Var:Expr`, `Unary:Expr`, `Binary:Expr` + `Base:Expr` с `by`, `error LexError`/`ParseError`/`EvalError`/`CalcError`), `parser/` (`library Lexer`, `library Parser` с локальными функциями и `StringBuilder`), `eval/` (`Environment` на `Map<string, double>`, вычисление с настраиваемой точностью `with Eq<double>` для сравнения `==`, послойное оборачивание `or CalcError.*(error)`), `main.shard`.
-3. **`kv-cache`** *(FROZEN / удалён — см. `LR-001`, `LR-002` в [`LANG_REQUIRMENTS.md`](LANG_REQUIRMENTS.md))* — Обобщённый TTL-кэш с ограничением ёмкости, вытеснением, статистикой и декоратором метрик.
-   - *Слои:* `cache/` (`CacheEntry<V>`, `interface Cache<K, V>`, `Ttl:Cache<K, V> uses Hash<K>, Eq<K>, Clock`, `library Cache` фабрики, `ShardOption<V>` для `Cache<string, string?>`), `metrics/` (`interface CacheMetrics`, `Memory:CacheMetrics`, декоратор `Metered:Cache<K, V>(mut Cache<K, V> next) uses mut CacheMetrics` с `by next`), `codec/` (текстовый/структурный дамп и `Display` политики), `main.shard`.
 
-### Идеи для следующих волн (бэклог)
+### Волна 2 (завершена — 8 принято, 2 заморожено/удалено)
 
-4. **`ledger-accounting`** — Двойная бухгалтерия (счета, проводки, баланс, проверка сходимости дебета/кредита, послойные ошибки `AccountError`/`PostingError`/`LedgerError`, `with Eq<Money>` допуск сверки).
-5. **`rate-limiter`** — Ограничители частоты запросов (Fixed Window и Token Bucket через `interface RateLimiter` + `uses Clock`, декоратор аудита с `by next`, симуляция трафика с детерминированным `Clock` в тестах).
-6. **`state-machine`** — Движок конечного автомата (переходы состояний заказа/тикета, `TransitionError`, таблица правил на `Map`, аудит-лог переходов, валидация достижимости).
-7. **`graph-pathfinder`** — Поиск кратчайших путей и топологическая сортировка взвешенного графа (`Graph`, `Edge`, `PathResult`, Dijkstra / BFS, детекция циклов через `GraphError.CycleDetected`).
-8. **`markdown-toc`** — Парсер заголовков Markdown и генератор оглавления (slug-нормализация на `stl/string`, дедупликация якорей через `Map<string, int>`, `library interface SlugStyle` + `select`).
-9. **`config-validator`** — Парсер и валидатор `.ini`/`.env`-подобной конфигурации с типизированной схемой, обязательными/опциональными полями (`T?`), накопителем ошибок `ConfigError` и `Encode`/`Decode`.
-10. **`csv-analytics`** — Парсер CSV (с экранированием кавычек) и агрегатор табличных метрик (группировка через `Map<string, List<Row>>`, `Ord<Row>` сортировка, форматирование сводной таблицы через `StringBuilder`).
+3. **`kv-cache`** *(ACCEPTED — воскрешён после фикса `LR-001`/`LR-002`, 9 файлов, 24/24 тестов)* — Обобщённый TTL-кэш с ограничением ёмкости, вытеснением, статистикой и декоратором метрик.
+   - *Слои:* `cache/` (`CacheEntry<V>`, `interface Cache<K, V>`, `Ttl<K, V>:Cache<K, V> uses Hash<K>, Eq<K>, Clock`, `Manual:ManualClock`, `library Cache` фабрики, вложенный `ShardOption<V>` для `Cache<string, string?>`), `metrics/` (`interface CacheMetrics`, `Memory:CacheMetrics`, декоратор `Metered<K, V>:Cache<K, V>(mut Cache<K, V> next) uses mut CacheMetrics` с `by next`), `codec/` (текстовый дамп и `select` форматы), `main.shard`.
+4. **`ledger-accounting`** *(ACCEPTED — 10 файлов, 27/27 тестов)* — Двойная бухгалтерия (счета, проводки, баланс, проверка сходимости дебета/кредита, послойные ошибки `AccountError`/`PostingError`/`LedgerError`, `with Eq<Money>` допуск сверки).
+5. **`rate-limiter`** *(FROZEN / удалён — см. `LR-003` в [`LANG_REQUIRMENTS.md`](LANG_REQUIRMENTS.md))* — Ограничители частоты запросов (Fixed Window и Token Bucket через `interface RateLimiter` + `uses Clock`, декоратор аудита с `by next`, симуляция трафика с детерминированным `Clock` в тестах).
+6. **`state-machine`** *(FROZEN / удалён — см. `LR-004` в [`LANG_REQUIRMENTS.md`](LANG_REQUIRMENTS.md))* — Движок конечного автомата (переходы состояний заказа/тикета, `TransitionError`, таблица правил на `Map`, аудит-лог переходов, валидация достижимости).
+7. **`graph-pathfinder`** *(ACCEPTED — 9 файлов, 25/25 тестов)* — Поиск кратчайших путей и топологическая сортировка взвешенного графа (`Graph`, `Edge`, `PathResult`, Dijkstra / BFS, детекция циклов через `GraphError.CycleDetected`).
+8. **`markdown-toc`** *(ACCEPTED — 8 файлов, 26/26 тестов)* — Парсер заголовков Markdown и генератор оглавления (slug-нормализация на `stl/string`, дедупликация якорей через `Map<string, int>`, `library interface SlugStyle` + `select`).
+9. **`config-validator`** *(ACCEPTED — 9 файлов, 25/25 тестов)* — Парсер и валидатор `.ini`/`.env`-подобной конфигурации с типизированной схемой, обязательными/опциональными полями (`T?`), накопителем ошибок `ConfigError` и `Encode`/`Decode`.
+10. **`csv-analytics`** *(ACCEPTED — 9 файлов, 24/24 тестов)* — Парсер CSV (с экранированием кавычек) и агрегатор табличных метрик (группировка через `Map<string, List<SalesRecord>>`, `Ord<GroupSummary>` сортировка, форматирование сводной таблицы через `StringBuilder`).
+11. **`booking-calendar`** *(ACCEPTED — 10 файлов, 37/37 тестов)* — Движок бронирования переговорных комнат и временных интервалов (поиск пересечений, `Ord<Reservation>`, `BookingError`, `RoomCatalog` + `Audited:BookingService` декоратор с `by next` и `Clock`).
+12. **`rule-engine`** *(ACCEPTED — 9 файлов, 21/21 тестов)* — Конвейер бизнес-правил и скоринга заявок/антифрода (композируемый `interface Rule<T>`, комбинаторы `AllOf`/`AnyOf`/`Not`, generic `Traced<T>:Rule<T>` с `by next`, `library interface DecisionPolicy` + `select`, трассировка сработавших правил).

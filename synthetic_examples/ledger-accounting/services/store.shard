@@ -1,0 +1,184 @@
+import stl/collections
+import domain
+
+// # File shard analysis
+// Declares the storage and audit-trail interfaces (`AccountBook`, `AuditTrail`) and their in-memory implementations (`InMemory:AccountBook`, `InMemory:AuditTrail`) in namespace `services`.
+// Exemplifies Shard's production implementation discipline: `AccountBook` extends `Sized`, composite names omit interface repetition (`InMemory:AccountBook`, not `InMemoryAccountBook:AccountBook`), generic factory fields carry explicit types (`mut val Map<string, Account> _accounts = Map::empty<string, Account>()`), and no `inner` is used in core storage services.
+
+// # Description
+// Persistent-style storage contract extending `Sized` for accounts and append-only journal entries; `size()` and `isEmpty()` reflect the number of registered accounts.
+// # Shard analysis
+// Separates read-only queries (`fun`) from mutating operations (`mut fun`) and returns nullable `Account?` / `JournalEntry?` for expected lookup misses instead of panicking or inventing error variants.
+interface AccountBook : Sized {
+    // # Description
+    // Looks up an account by `code`, returning `null` if no account with that code exists.
+    // # Shard analysis
+    // Returns nullable `Account?` under Shard's failure triad because key absence in a lookup has a single obvious cause.
+    fun getAccount(string code) -> Account?
+    // # Description
+    // Returns all stored accounts as a read-only `List<Account>`.
+    // # Shard analysis
+    // Exposes read-only `List<Account>` so callers cannot mutate book state outside `putAccount`.
+    fun listAccounts() -> List<Account>
+    // # Description
+    // Inserts a new `Account` or replaces an existing account sharing `account.code`.
+    // # Shard analysis
+    // Marked `mut fun` because writing to the backing map mutates store state.
+    mut fun putAccount(Account account)
+    // # Description
+    // Looks up a journal entry by `entryId`, returning `null` if absent.
+    // # Shard analysis
+    // Uses `JournalEntry?` for expected missing-entry lookups without throwing exceptions.
+    fun getEntry(string entryId) -> JournalEntry?
+    // # Description
+    // Returns all posted journal entries in insertion order as a read-only `List<JournalEntry>`.
+    // # Shard analysis
+    // Read-only `fun` allowing trial balance computation across an immutable view of the journal.
+    fun listEntries() -> List<JournalEntry>
+    // # Description
+    // Appends a validated `JournalEntry` to the ledger history and indexes it by `entry.entryId`.
+    // # Shard analysis
+    // Declared `mut fun` to record state mutation explicitly in capability signatures (`uses mut AccountBook`).
+    mut fun appendEntry(JournalEntry entry)
+    // # Description
+    // Returns the total number of journal entries stored in this book.
+    // # Shard analysis
+    // Read-only `fun` complementing `Sized.size()` (which counts accounts).
+    fun entryCount() -> int
+}
+
+// # Description
+// In-memory implementation of `AccountBook` backed by `Map<string, Account>`, `Map<string, JournalEntry>`, and an insertion-ordered `List<JournalEntry>`.
+// # Shard analysis
+// Declares explicit field types on every generic factory initializer (`mut val Map<string, Account> _accounts = Map::empty<string, Account>()`) and keeps bindings `mut val` because only container contents change, never the container references.
+InMemory:AccountBook {
+    mut val Map<string, Account> _accounts = Map::empty<string, Account>()
+    mut val Map<string, JournalEntry> _entriesById = Map::empty<string, JournalEntry>()
+    mut val List<JournalEntry> _entries = List::empty<JournalEntry>()
+
+    // # Description
+    // Returns the number of accounts registered in `_accounts`.
+    // # Shard analysis
+    // Satisfies `Sized.size()` using `_accounts.size()` directly with no external capabilities.
+    fun size() -> int = _accounts.size()
+
+    // # Description
+    // Returns `true` when `_accounts` holds zero accounts.
+    // # Shard analysis
+    // Satisfies `Sized.isEmpty()` via `_accounts.isEmpty()` without exposing `with Eq<int>`.
+    fun isEmpty() -> bool = _accounts.isEmpty()
+
+    // # Description
+    // Returns the `Account` stored under `code`, or `null` if not registered.
+    // # Shard analysis
+    // Idiomatic safe lookup delegating directly to `Map.getOrNull`.
+    fun getAccount(string code) -> Account? = _accounts.getOrNull(code)
+
+    // # Description
+    // Materializes and returns all accounts currently stored in `_accounts` as a read-only `List<Account>`.
+    // # Shard analysis
+    // Collects `_accounts.values()` into a fresh `mut List<Account>` and widens implicitly to read-only `List<Account>` on return.
+    fun listAccounts() -> List<Account> {
+        mut val List<Account> result = List::empty<Account>()
+        for (account in _accounts.values()) {
+            result.add(account)
+        }
+        return result
+    }
+
+    // # Description
+    // Stores `account` in `_accounts` keyed by `account.code`, overwriting any previous snapshot with the same code.
+    // # Shard analysis
+    // Marked `mut fun` because `Map.put` mutates `_accounts`.
+    mut fun putAccount(Account account) {
+        _accounts.put(account.code, account)
+    }
+
+    // # Description
+    // Returns the `JournalEntry` stored under `entryId`, or `null` if no entry has that identifier.
+    // # Shard analysis
+    // Safe nullable lookup backed by `_entriesById.getOrNull(entryId)`.
+    fun getEntry(string entryId) -> JournalEntry? = _entriesById.getOrNull(entryId)
+
+    // # Description
+    // Returns all posted journal entries in posting order as a read-only `List<JournalEntry>`.
+    // # Shard analysis
+    // Implicitly widens internal `mut List<JournalEntry>` (`_entries`) to read-only `List<JournalEntry>`, preventing callers from modifying journal history.
+    fun listEntries() -> List<JournalEntry> = _entries
+
+    // # Description
+    // Appends `entry` to `_entries` and records it in `_entriesById` under `entry.entryId`.
+    // # Shard analysis
+    // Declared `mut fun` because it mutates both internal collections atomically within the single-threaded service call.
+    mut fun appendEntry(JournalEntry entry) {
+        _entries.add(entry)
+        _entriesById.put(entry.entryId, entry)
+    }
+
+    // # Description
+    // Returns the number of posted journal entries in `_entries`.
+    // # Shard analysis
+    // Expression-body read-only query forwarding to `_entries.size()`.
+    fun entryCount() -> int = _entries.size()
+}
+
+// # Description
+// Append-only audit trail interface for recording chronological accounting ledger events without overlapping `Sized` capability slots with `AccountBook`.
+// # Shard analysis
+// Intentionally omits `: Sized` so `AccountBook : Sized` and `AuditTrail` remain orthogonal capabilities that can be active simultaneously in the same container via `use book; use audit` without sharing a `Sized` parent slot.
+interface AuditTrail {
+    // # Description
+    // Returns the total number of recorded audit events.
+    // # Shard analysis
+    // Read-only query kept directly on `AuditTrail` rather than inherited from `Sized` to prevent composite-capability overlap with `AccountBook : Sized`.
+    fun size() -> int
+    // # Description
+    // Returns `true` if no audit events have been recorded yet.
+    // # Shard analysis
+    // Read-only emptiness check on `AuditTrail` using internal ambient `Eq<int>`.
+    fun isEmpty() -> bool
+    // # Description
+    // Appends a formatted event message to the audit log.
+    // # Shard analysis
+    // Marked `mut fun` so audit writes are visible in `uses mut AuditTrail` capability requirements.
+    mut fun record(string event)
+    // # Description
+    // Returns all recorded audit events in chronological order as a read-only `List<string>`.
+    // # Shard analysis
+    // Read-only `fun` widening internal mutable storage to `List<string>`.
+    fun events() -> List<string>
+}
+
+// # Description
+// In-memory `List<string>`-backed implementation of `AuditTrail` recording ledger events in insertion order.
+// # Shard analysis
+// Uses an explicitly typed `mut val List<string> _events = List::empty<string>()` field and exposes honest `mut fun record` with no `inner` escape hatch.
+InMemory:AuditTrail {
+    mut val List<string> _events = List::empty<string>()
+
+    // # Description
+    // Returns the total number of recorded events stored in `InMemory:AuditTrail._events`.
+    // # Shard analysis
+    // Expression-body implementation of `AuditTrail.size()`.
+    fun size() -> int = _events.size()
+
+    // # Description
+    // Returns `true` if `InMemory:AuditTrail._events` contains zero recorded events.
+    // # Shard analysis
+    // Expression-body implementation of `AuditTrail.isEmpty()`.
+    fun isEmpty() -> bool = _events.isEmpty()
+
+    // # Description
+    // Appends `event` to the internal `_events` list.
+    // # Shard analysis
+    // Marked `mut fun` because `add` mutates `_events`.
+    mut fun record(string event) {
+        _events.add(event)
+    }
+
+    // # Description
+    // Returns the recorded audit events as a read-only `List<string>`.
+    // # Shard analysis
+    // Implicitly widens `mut List<string>` to read-only `List<string>`, preventing external callers from tampering with audit history.
+    fun events() -> List<string> = _events
+}

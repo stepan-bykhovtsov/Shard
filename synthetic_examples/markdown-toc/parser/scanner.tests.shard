@@ -1,0 +1,183 @@
+import stl/collections
+import stl/testing/expectations
+import domain
+
+use Expect
+
+// # File shard analysis
+// Unit tests for the `parser` namespace covering ATX heading levels H1..H6, trailing `#` stripping, fenced code-block skipping (` ``` ` and `~~~`), malformed input errors, empty heading suppression, and `Tracing:HeadingParser` telemetry delegation.
+// Demonstrates Shard's `immut` test boundary by creating fresh `Markdown:HeadingParser`, `Memory:ParseStats`, and `Tracing:HeadingParser` instances inside each leaf `test`, and unpacking `error` into local `val err = error` inside `or { ... }` before `is` narrowing.
+
+// # Description
+// Test group verifying `Markdown:HeadingParser` handles H1..H6 headings, closing hash sequences, literal `#` inside titles, non-heading lines, and empty headings cleanly.
+// # Shard analysis
+// Allocates `mut val parser = Markdown:HeadingParser()` per leaf test and checks `expect(parsed.headings).toHaveSize(...)` alongside explicit `or { ... }` failure guards.
+test "MarkdownHeadingParser" {
+    test "Markdown:HeadingParser.parse: parses H1 through H6 headings with line numbers" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "# One\n## Two\n### Three\n#### Four\n##### Five\n###### Six"
+        val parsed = parser.parse(md) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.totalLines).toBe(6)
+        expect(parsed.skippedCodeLines).toBe(0)
+        expect(parsed.headings).toHaveSize(6)
+        expect(parsed.headings[0].level).toBe(1)
+        expect(parsed.headings[0].title).toBe("One")
+        expect(parsed.headings[0].lineNumber).toBe(1)
+        expect(parsed.headings[5].level).toBe(6)
+        expect(parsed.headings[5].title).toBe("Six")
+        expect(parsed.headings[5].lineNumber).toBe(6)
+    }
+
+    test "Markdown:HeadingParser.parse: strips closing hashes while preserving literal hashes" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "## Setup Guide ##\n### C# Basics\n#### Issue #42 ###   \n# C# #"
+        val parsed = parser.parse(md) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.headings).toHaveSize(4)
+        expect(parsed.headings[0].title).toBe("Setup Guide")
+        expect(parsed.headings[1].title).toBe("C# Basics")
+        expect(parsed.headings[2].title).toBe("Issue #42")
+        expect(parsed.headings[3].title).toBe("C#")
+    }
+
+    test "Markdown:HeadingParser.parse: ignores empty headings hashtags and indented lines" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "#\n##   \n### ####\n#hashtag\n    # indented\n# Real Heading"
+        val parsed = parser.parse(md) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.headings).toHaveSize(1)
+        expect(parsed.headings[0].title).toBe("Real Heading")
+        expect(parsed.headings[0].lineNumber).toBe(6)
+    }
+
+    test "Markdown:HeadingParser.parse: ignores headings inside backtick and tilde fences" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "# Top\n```bash\n# comment 1\n## comment 2\n```\n~~~\n# tilde comment\n~~~\n## After"
+        val parsed = parser.parse(md) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.totalLines).toBe(9)
+        expect(parsed.skippedCodeLines).toBe(3)
+        expect(parsed.headings).toHaveSize(2)
+        expect(parsed.headings[0].title).toBe("Top")
+        expect(parsed.headings[1].title).toBe("After")
+    }
+
+    test "Markdown:HeadingParser.parse: requires matching fence character and minimum length to close" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "````md\n```bash\n# still inside\n~~~\n````\n# Outside"
+        val parsed = parser.parse(md) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.skippedCodeLines).toBe(3)
+        expect(parsed.headings).toHaveSize(1)
+        expect(parsed.headings[0].title).toBe("Outside")
+    }
+
+    test "Markdown:HeadingParser.parse: fails with UnclosedCodeFence and opening line number" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "# Intro\n\n```shard\n# never closed"
+        val _ = parser.parse(md) or {
+            val err = error
+            expect(err is ParseError.UnclosedCodeFence).toBeTrue()
+            if (err is ParseError.UnclosedCodeFence) {
+                expect(err.openLine).toBe(3)
+            }
+            return
+        }
+        expect(true).toBeFalse()
+    }
+
+    test "Markdown:HeadingParser.parse: fails with InvalidHeadingLevel on seven hashes" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "# Valid\n####### Too Deep"
+        val _ = parser.parse(md) or {
+            val err = error
+            expect(err is ParseError.InvalidHeadingLevel).toBeTrue()
+            if (err is ParseError.InvalidHeadingLevel) {
+                expect(err.lineNumber).toBe(2)
+                expect(err.level).toBe(7)
+            }
+            return
+        }
+        expect(true).toBeFalse()
+    }
+
+    test "Markdown:HeadingParser.parse: returns empty summary for empty input" {
+        mut val parser = Markdown:HeadingParser()
+        val parsed = parser.parse("") or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.totalLines).toBe(0)
+        expect(parsed.skippedCodeLines).toBe(0)
+        expect(parsed.headings).toBeEmpty()
+    }
+
+    test "Markdown:HeadingParser.parse: handles CRLF line endings without trailing carriage returns" {
+        mut val parser = Markdown:HeadingParser()
+        val md = "# First\r\n```sh\r\n# skip\r\n```\r\n## Second"
+        val parsed = parser.parse(md) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(parsed.skippedCodeLines).toBe(1)
+        expect(parsed.headings).toHaveSize(2)
+        expect(parsed.headings[0].title).toBe("First")
+        expect(parsed.headings[1].title).toBe("Second")
+    }
+}
+
+// # Description
+// Test group verifying `Tracing:HeadingParser` delegates `parserName()` via `by next`, records telemetry on valid parses, and skips recording when the underlying parser returns `ParseError`.
+// # Shard analysis
+// Demonstrates lexical `use stats` before constructing `Tracing:HeadingParser(Markdown:HeadingParser())` so construction-time `uses mut ParseStats` resolves deterministically inside each leaf test.
+test "TracingHeadingParser" {
+    test "Tracing:HeadingParser.parse: delegates parserName and records stats on success" {
+        mut val stats = Memory:ParseStats()
+        use stats
+        mut val parser = Tracing:HeadingParser(Markdown:HeadingParser())
+
+        expect(parser.parserName()).toBe("markdown")
+        val _ = parser.parse("# A\n```\n# skip\n```\n## B") or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        val snap = stats.snapshot()
+        expect(snap.documentsScanned).toBe(1)
+        expect(snap.headingsFound).toBe(2)
+        expect(snap.codeLinesSkipped).toBe(1)
+    }
+
+    test "Tracing:HeadingParser.parse: does not increment stats when parse fails" {
+        mut val stats = Memory:ParseStats()
+        use stats
+        mut val parser = Tracing:HeadingParser(Markdown:HeadingParser())
+
+        val _ = parser.parse("~~~\n# unclosed") or {
+            val snap = stats.snapshot()
+            expect(snap.documentsScanned).toBe(0)
+            expect(snap.headingsFound).toBe(0)
+            expect(snap.codeLinesSkipped).toBe(0)
+            return
+        }
+        expect(true).toBeFalse()
+    }
+}

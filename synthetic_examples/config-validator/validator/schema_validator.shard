@@ -1,0 +1,284 @@
+import stl/collections
+import stl/string
+import domain
+import parser
+
+// # File shard analysis
+// Implements secret-masking policies (`interface SecretMasker`, `Redacted:SecretMasker`, `Plain:SecretMasker`) and the typed schema validator (`library ConfigValidator`) in namespace `validator`.
+// Demonstrates Shard's call-site capability injection (`with SecretMasker`, `with mut ConfigParser`), nullable optional extraction (`T?`) vs typed `T or SchemaError` unions, multi-issue report accumulation, and linear boundary error wrapping (`or ConfigError.*(error)`).
+
+// # Description
+// Policy capability interface controlling whether sensitive configuration values are redacted or preserved verbatim during rendering and encoding.
+// # Shard analysis
+// Modeled as a read-only capability `interface` rather than a `library interface` so masking policies flow dynamically down the call stack via `with SecretMasker` and can be swapped lexically with `use`.
+interface SecretMasker {
+    // # Description
+    // Transforms configuration `value` for entry `key` according to whether `isSecret` is `true`, returning the display-safe string.
+    // # Shard analysis
+    // Pure read-only `fun` so any active `SecretMasker` capability works identically inside `val` contexts and stateless `OutputFormat` renderers.
+    fun mask(string key, string value, bool isSecret) -> string
+}
+
+// # Description
+// Production-safe `SecretMasker` implementation that replaces any secret value (`isSecret == true`) with the fixed token `"***"` regardless of length, leaving non-secret values unchanged.
+// # Shard analysis
+// Stateless named implementation (`Redacted:SecretMasker`) activated in a lexical scope via `use Redacted:SecretMasker()`.
+Redacted:SecretMasker {
+    // # Description
+    // Returns `"***"` when `isSecret` is `true`, or returns `value` unmodified otherwise (`key` is accepted per the `SecretMasker` contract).
+    // # Shard analysis
+    // Uses a fixed-width redaction mask so secret length is not leaked through formatted output.
+    fun mask(string key, string value, bool isSecret) -> string {
+        if (isSecret) return "***"
+        return value
+    }
+}
+
+// # Description
+// Unmasked `SecretMasker` implementation for trusted local debugging that returns every configuration value verbatim even when `isSecret` is `true`.
+// # Shard analysis
+// Stateless named implementation (`Plain:SecretMasker`) contrasting with `Redacted:SecretMasker` inside scoped `use` blocks in composition roots and tests.
+Plain:SecretMasker {
+    // # Description
+    // Returns `value` unchanged regardless of `key` and `isSecret`.
+    // # Shard analysis
+    // Single-expression read-only implementation of `SecretMasker.mask(...)`.
+    fun mask(string key, string value, bool isSecret) -> string = value
+}
+
+// # Description
+// Stateless schema definition, typed field extraction, range validation, multi-issue reporting, and end-to-end `AppConfig` construction library.
+// # Shard analysis
+// Pure `library` whose methods distinguish absence (`T?` in `readOptionalString`), expected validation failures (`T or SchemaError`), and composite pipeline failures (`AppConfig or ConfigError` with `with mut ConfigParser`).
+library ConfigValidator {
+    // # Description
+    // Returns the canonical schema list of seven `FieldSpec` rules defining `AppConfig`: required `app.name`, `server.host`, `server.port`, `server.tls_enabled`, `server.timeout_seconds`, and optional `auth.api_key` (secret) and `retry.max_retries`.
+    // # Shard analysis
+    // Annotates the mutable list literal explicitly (`mut val List<FieldSpec> schema = [ ... ]`) so Shard widens each `mut FieldSpec` constructor result to immutable `FieldSpec` instead of inferring `mut List<mut FieldSpec>`.
+    fun defaultAppSchema() -> List<FieldSpec> {
+        mut val List<FieldSpec> schema = [
+            FieldSpec::{ section = "app", key = "name", valueType = "string" },
+            FieldSpec::{ section = "server", key = "host", valueType = "string" },
+            FieldSpec::{ section = "server", key = "port", valueType = "int" },
+            FieldSpec::{ section = "server", key = "tls_enabled", valueType = "bool" },
+            FieldSpec::{ section = "server", key = "timeout_seconds", valueType = "double" },
+            FieldSpec::{ section = "auth", key = "api_key", valueType = "string", required = false, isSecret = true },
+            FieldSpec::{ section = "retry", key = "max_retries", valueType = "int", required = false }
+        ]
+        return schema
+    }
+
+    // # Description
+    // Extracts a required non-blank `string` entry at `FieldPath::join(section, key)` from `entries`, returning `MissingRequired` if absent or `OutOfRange` if blank.
+    // # Shard analysis
+    // Uses `entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)` to convert nullable map lookup directly into a typed `SchemaError`.
+    fun readRequiredString(Map<string, RawEntry> entries, string section, string key) -> string or SchemaError {
+        val path = FieldPath::join(section, key)
+        val entry = entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)
+        if (entry.rawValue.isBlank()) return SchemaError.OutOfRange(path, "must not be blank")
+        return entry.rawValue
+    }
+
+    // # Description
+    // Extracts an optional `string?` entry at `FieldPath::join(section, key)` from `entries`, returning `null` if the key is absent.
+    // # Shard analysis
+    // Returns plain `string?` rather than `string? or SchemaError` because optional string lookup has no parse failure mode.
+    fun readOptionalString(Map<string, RawEntry> entries, string section, string key) -> string? {
+        val path = FieldPath::join(section, key)
+        val entry = entries.getOrNull(path) ?: return null
+        return entry.rawValue
+    }
+
+    // # Description
+    // Extracts and parses a required `int` entry at `FieldPath::join(section, key)` from `entries`, returning `MissingRequired` if absent or `InvalidInt` if `String::parseInt` fails.
+    // # Shard analysis
+    // Chains two nullable lookups (`Map.getOrNull` and `String::parseInt`) with `?: return SchemaError.*`, avoiding nested branches and silent `!` unwrapping.
+    fun readRequiredInt(Map<string, RawEntry> entries, string section, string key) -> int or SchemaError {
+        val path = FieldPath::join(section, key)
+        val entry = entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)
+        val parsed = String::parseInt(entry.rawValue) ?: return SchemaError.InvalidInt(path, entry.rawValue)
+        return parsed
+    }
+
+    // # Description
+    // Extracts and parses an optional `int?` entry at `FieldPath::join(section, key)` from `entries`, returning `null` if absent or `InvalidInt` if present with non-integer text.
+    // # Shard analysis
+    // Uses `-> int? or SchemaError` to keep "key omitted" (`null`) cleanly separated from "key present with malformed integer" (`SchemaError.InvalidInt`).
+    fun readOptionalInt(Map<string, RawEntry> entries, string section, string key) -> int? or SchemaError {
+        val path = FieldPath::join(section, key)
+        val entry = entries.getOrNull(path) ?: return null
+        val parsed = String::parseInt(entry.rawValue) ?: return SchemaError.InvalidInt(path, entry.rawValue)
+        return parsed
+    }
+
+    // # Description
+    // Extracts and parses a required `double` entry at `FieldPath::join(section, key)` from `entries`, returning `MissingRequired` if absent or `InvalidDouble` if `String::parseDouble` fails.
+    // # Shard analysis
+    // Bridges STL `String::parseDouble -> double?` into the richer `SchemaError` domain union via `?: return`.
+    fun readRequiredDouble(Map<string, RawEntry> entries, string section, string key) -> double or SchemaError {
+        val path = FieldPath::join(section, key)
+        val entry = entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)
+        val parsed = String::parseDouble(entry.rawValue) ?: return SchemaError.InvalidDouble(path, entry.rawValue)
+        return parsed
+    }
+
+    // # Description
+    // Extracts and parses a required `bool` entry at `FieldPath::join(section, key)` from `entries`, returning `MissingRequired` if absent or `InvalidBool` if `String::parseBool` fails.
+    // # Shard analysis
+    // Translates STL `bool?` parse failure into `SchemaError.InvalidBool(path, entry.rawValue)` so error diagnostics preserve the offending path and text.
+    fun readRequiredBool(Map<string, RawEntry> entries, string section, string key) -> bool or SchemaError {
+        val path = FieldPath::join(section, key)
+        val entry = entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)
+        val parsed = String::parseBool(entry.rawValue) ?: return SchemaError.InvalidBool(path, entry.rawValue)
+        return parsed
+    }
+
+    // # Description
+    // Checks that TCP `port` lies in `[1, 65535]`, returning `port` when valid or `SchemaError.OutOfRange` otherwise.
+    // # Shard analysis
+    // Reusable single-constraint validator returning `int or SchemaError` so both `validateAgainstSchema` and `buildAppConfig` share one source of truth.
+    fun validatePort(string path, int port) -> int or SchemaError {
+        if (port < 1 || port > 65535) {
+            return SchemaError.OutOfRange(path, "must be between 1 and 65535, got {port}")
+        }
+        return port
+    }
+
+    // # Description
+    // Checks that timeout `seconds` lies in `(0.0, 300.0]`, returning `seconds` when valid or `SchemaError.OutOfRange` otherwise.
+    // # Shard analysis
+    // Keeps numeric bounds validation explicit and exception-free via `double or SchemaError`.
+    fun validateTimeout(string path, double seconds) -> double or SchemaError {
+        if (seconds <= 0.0 || seconds > 300.0) {
+            return SchemaError.OutOfRange(path, "must be in (0.0, 300.0], got {seconds}")
+        }
+        return seconds
+    }
+
+    // # Description
+    // Checks that optional `retries` is either `null` or within `[0, 10]`, returning `retries` when valid or `SchemaError.OutOfRange` otherwise.
+    // # Shard analysis
+    // Uses `if (retries is null) return null` flow-narrowing so the subsequent bounds check operates directly on non-null `int`.
+    fun validateMaxRetries(string path, int? retries) -> int? or SchemaError {
+        if (retries is null) return null
+        if (retries < 0 || retries > 10) {
+            return SchemaError.OutOfRange(path, "must be between 0 and 10, got {retries}")
+        }
+        return retries
+    }
+
+    // # Description
+    // Validates a single `FieldSpec` against `entries` (applying `spec.defaultValue` when the key is absent), returning a `ValidationIssue` for missing, blank, mistyped, unknown-type, or out-of-range values, or `null` when valid.
+    // # Shard analysis
+    // Converts typed `SchemaError` results from `validatePort`/`validateTimeout`/`validateMaxRetries` into accumulated `ValidationIssue` records via `or { val err = error; ... }`, preserving exact `path` and detail messages without aborting schema traversal.
+    fun validateField(Map<string, RawEntry> entries, FieldSpec spec) -> ValidationIssue? {
+        val path = FieldPath::join(spec.section, spec.key)
+        val entry = entries.getOrNull(path)
+        val effectiveRaw = if (entry is not null) entry.rawValue else spec.defaultValue
+
+        if (effectiveRaw is null) {
+            if (spec.required) {
+                return ValidationIssue::{ path = path, message = "missing required field" }
+            }
+            return null
+        }
+
+        if (spec.valueType == "string") {
+            if (spec.required && effectiveRaw.isBlank()) {
+                return ValidationIssue::{ path = path, message = "must not be blank" }
+            }
+            return null
+        }
+
+        if (spec.valueType == "int") {
+            val parsed = String::parseInt(effectiveRaw) ?: return ValidationIssue::{ path = path, message = "invalid int \"{effectiveRaw}\"" }
+            if (path == "server.port") {
+                val _ = validatePort(path, parsed) or {
+                    val err = error
+                    if (err is SchemaError.OutOfRange) {
+                        return ValidationIssue::{ path = path, message = err.detail }
+                    }
+                    return ValidationIssue::{ path = path, message = "port out of range" }
+                }
+            } else if (path == "retry.max_retries") {
+                val _ = validateMaxRetries(path, parsed) or {
+                    val err = error
+                    if (err is SchemaError.OutOfRange) {
+                        return ValidationIssue::{ path = path, message = err.detail }
+                    }
+                    return ValidationIssue::{ path = path, message = "max_retries out of range" }
+                }
+            }
+            return null
+        }
+
+        if (spec.valueType == "double") {
+            val parsed = String::parseDouble(effectiveRaw) ?: return ValidationIssue::{ path = path, message = "invalid double \"{effectiveRaw}\"" }
+            if (path == "server.timeout_seconds") {
+                val _ = validateTimeout(path, parsed) or {
+                    val err = error
+                    if (err is SchemaError.OutOfRange) {
+                        return ValidationIssue::{ path = path, message = err.detail }
+                    }
+                    return ValidationIssue::{ path = path, message = "timeout out of range" }
+                }
+            }
+            return null
+        }
+
+        if (spec.valueType == "bool") {
+            val _ = String::parseBool(effectiveRaw) ?: return ValidationIssue::{ path = path, message = "invalid bool \"{effectiveRaw}\"" }
+            return null
+        }
+
+        return ValidationIssue::{ path = path, message = "unsupported schema type \"{spec.valueType}\"" }
+    }
+
+    // # Description
+    // Validates every `FieldSpec` in `schema` against `entries` without short-circuiting, returning a `ValidationReport` with `isValid == issues.isEmpty()`, all collected issues, and `checkedFields == schema.size()`.
+    // # Shard analysis
+    // Accepts read-only `Map<string, RawEntry>` and `List<FieldSpec>`, accumulates errors into a local `mut val List<ValidationIssue>`, and widens the list into immutable `ValidationReport.issues`.
+    fun validateAgainstSchema(Map<string, RawEntry> entries, List<FieldSpec> schema) -> ValidationReport {
+        mut val List<ValidationIssue> issues = List::empty<ValidationIssue>()
+        for (spec in schema) {
+            val issue = validateField(entries, spec)
+            if (issue is not null) {
+                issues.add(issue)
+            }
+        }
+        return ValidationReport::{
+            isValid = issues.isEmpty(),
+            issues = issues,
+            checkedFields = schema.size()
+        }
+    }
+
+    // # Description
+    // Parses raw `.ini`/`.env` `text` using the active `mut ConfigParser`, extracts and validates every `AppConfig` field (including port, timeout, and optional retry bounds), and returns `AppConfig` or a wrapped `ConfigError`.
+    // # Shard analysis
+    // Showcases linear pipeline error wrapping in Shard: `or ConfigError.SyntaxFailed(error)` and `or ConfigError.SchemaFailed(error)` lift two lower-layer `error` unions into `ConfigError` with zero nested `try/catch`.
+    fun buildAppConfig(string text) with mut ConfigParser -> AppConfig or ConfigError {
+        val entries = ConfigParser.parse(text) or ConfigError.SyntaxFailed(error)
+
+        val appName = readRequiredString(entries, "app", "name") or ConfigError.SchemaFailed(error)
+        val host = readRequiredString(entries, "server", "host") or ConfigError.SchemaFailed(error)
+        val rawPort = readRequiredInt(entries, "server", "port") or ConfigError.SchemaFailed(error)
+        val port = validatePort("server.port", rawPort) or ConfigError.SchemaFailed(error)
+        val tlsEnabled = readRequiredBool(entries, "server", "tls_enabled") or ConfigError.SchemaFailed(error)
+        val rawTimeout = readRequiredDouble(entries, "server", "timeout_seconds") or ConfigError.SchemaFailed(error)
+        val timeoutSeconds = validateTimeout("server.timeout_seconds", rawTimeout) or ConfigError.SchemaFailed(error)
+        val apiKey = readOptionalString(entries, "auth", "api_key")
+        val rawRetries = readOptionalInt(entries, "retry", "max_retries") or ConfigError.SchemaFailed(error)
+        val maxRetries = validateMaxRetries("retry.max_retries", rawRetries) or ConfigError.SchemaFailed(error)
+
+        return AppConfig::{
+            appName = appName,
+            host = host,
+            port = port,
+            tlsEnabled = tlsEnabled,
+            timeoutSeconds = timeoutSeconds,
+            apiKey = apiKey,
+            maxRetries = maxRetries
+        }
+    }
+}

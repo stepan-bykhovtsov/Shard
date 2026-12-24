@@ -1,0 +1,53 @@
+import stl/system
+
+// # File shard analysis
+// Defines the deterministic `ManualClock` interface (extending `Clock`) and its mutable in-memory implementation `Manual:ManualClock` in namespace `cache`.
+// Because Shard anonymous implementations capture scalar `var int` locals by value (`private readonly int`), deterministic TTL simulations and unit tests use an explicit mutable clock object registered via `use clock` to satisfy `uses Clock`.
+
+// # Description
+// Controllable clock interface extending `Clock` with mutating operations to advance or jump the current timestamp deterministically.
+// # Shard analysis
+// Sub-interfaces `Clock` so registering a `ManualClock` instance with `use` satisfies both `ManualClock` and `Clock` in Shard's composite capability container while keeping production `Ttl:Cache` dependent only on read-only `Clock`.
+interface ManualClock : Clock {
+    // # Description
+    // Advances the clock's current timestamp forward by `seconds`, returning `void`.
+    // # Shard analysis
+    // Declared `mut fun` because advancing virtual time modifies clock state; callers holding only the base `Clock` capability cannot mutate time.
+    mut fun advance(int seconds) -> void
+    // # Description
+    // Sets the clock's current timestamp directly to `timestamp`, returning `void`.
+    // # Shard analysis
+    // Marked `mut fun` to allow explicit boundary testing (such as jumping straight to `expiresAt`) in deterministic tests.
+    mut fun setTime(int timestamp) -> void
+}
+
+// # Description
+// Mutable in-memory implementation of `ManualClock` initialized at `startTime` for deterministic TTL demonstrations and tests.
+// # Shard analysis
+// Uses short composite name `Manual:ManualClock` and plain `var int _current` (never `mut var int`, since Shard forbids `mut` on primitive types).
+Manual:ManualClock(int startTime) {
+    var int _current = startTime
+
+    // # Description
+    // Returns the current virtual timestamp stored in `Manual:ManualClock`.
+    // # Shard analysis
+    // Expression-body read-only `fun` implementing base `Clock.now()`.
+    fun now() -> int = _current
+
+    // # Description
+    // Increments `Manual:ManualClock`'s timestamp by `seconds`.
+    // # Shard analysis
+    // Uses compound assignment `+=` inside `mut fun`; validates non-negative steps with `panic` so test clocks never accidentally rewind via `advance`.
+    mut fun advance(int seconds) {
+        if (seconds < 0) panic("ManualClock.advance requires non-negative seconds, got {seconds}")
+        _current += seconds
+    }
+
+    // # Description
+    // Replaces `Manual:ManualClock`'s current timestamp with `timestamp`.
+    // # Shard analysis
+    // Direct scalar reassignment on `var int _current` inside `mut fun`.
+    mut fun setTime(int timestamp) {
+        _current = timestamp
+    }
+}

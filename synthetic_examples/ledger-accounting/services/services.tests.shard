@@ -1,0 +1,394 @@
+import stl/collections
+import stl/system
+import stl/testing/expectations
+import domain
+
+use Expect
+
+// # File shard analysis
+// Co-located unit tests for `services/` (`InMemory:AccountBook`, `InMemory:AuditTrail`, `DoubleEntry:Ledger`, `Audited:Ledger`) in namespace `services`.
+// Demonstrates Shard's testing idioms: fresh mutable stores inside every leaf `test` (respecting the `immut` boundary), deterministic inline `Clock` capability, `val err = error` + `val cause = err.cause` before flow-narrowing `is` checks, `or panic(...)` on unexpected failures, and an anonymous spy `Ledger` using minimal-radius `inner`.
+
+// # Description
+// Test group covering `DoubleEntry:Ledger` account creation, duplicate rejection, invalid kind rejection, and freezing accounts.
+// # Shard analysis
+// Keeps the deterministic `Clock` stub in the parent `test` (since `Clock` is read-only) while creating fresh `InMemory:AccountBook` and `DoubleEntry:Ledger` inside each leaf `test` to obey the `immut` boundary.
+test "DoubleEntry:Ledger accounts" {
+    use Clock {
+        fun now() -> int = 1700000100
+    }
+
+    test "DoubleEntry:Ledger.openAccount: stores valid account and rejects duplicate" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+
+        val cash = ledger.openAccount("1000", "Cash", "ASSET") or panic("expected valid account")
+        expect(cash.isActive).toBeTrue()
+        expect(book.size()).toBe(1)
+
+        ledger.openAccount("1000", "Duplicate Cash", "ASSET") or {
+            val err = error
+            if (err is LedgerError.AccountIssue) {
+                val cause = err.cause
+                if (cause is AccountError.DuplicateCode) {
+                    expect(cause.code).toBe("1000")
+                    return
+                }
+            }
+            panic("expected DuplicateCode")
+        }
+        panic("expected error for duplicate code")
+    }
+
+    test "DoubleEntry:Ledger.openAccount: rejects invalid account kind" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+
+        ledger.openAccount("9000", "Misc", "UNKNOWN") or {
+            val err = error
+            if (err is LedgerError.AccountIssue) {
+                val cause = err.cause
+                if (cause is AccountError.InvalidKind) {
+                    expect(cause.kind).toBe("UNKNOWN")
+                    return
+                }
+            }
+            panic("expected InvalidKind")
+        }
+        panic("expected error for invalid kind")
+    }
+
+    test "DoubleEntry:Ledger.freezeAccount: marks account inactive and blocks posting" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openEquity = ledger.openAccount("3000", "Equity", "EQUITY") or panic("open equity")
+        val frozen = ledger.freezeAccount(openCash.code) or panic("freeze cash")
+        expect(frozen.isActive).toBeFalse()
+
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = openCash.code, debit = 50.0, credit = 0.0 },
+            PostingLine::{ accountCode = openEquity.code, debit = 0.0, credit = 50.0 }
+        ]
+        ledger.postEntry("JE-1", "Blocked", lines, "USD") or {
+            val err = error
+            if (err is LedgerError.AccountIssue) {
+                val cause = err.cause
+                if (cause is AccountError.FrozenAccount) {
+                    expect(cause.code).toBe("1000")
+                    return
+                }
+            }
+            panic("expected FrozenAccount")
+        }
+        panic("expected error for frozen account")
+    }
+}
+
+// # Description
+// Test group covering `DoubleEntry:Ledger.postEntry` invariants: balanced postings, empty entry, negative amount, both sides set, unbalanced entry under exact vs tolerance `Eq<Money>`, currency mismatch, and unknown account.
+// # Shard analysis
+// Verifies layered `LedgerError.PostingIssue` and `LedgerError.AccountIssue` wrapping using two-step local narrowing (`val err = error` then `val cause = err.cause`), plus scoped `use MoneyMath::approxEq(0.01)` inside the floating-point tolerance test.
+test "DoubleEntry:Ledger posting" {
+    use Clock {
+        fun now() -> int = 1700000200
+    }
+
+    test "DoubleEntry:Ledger.postEntry: posts balanced multi-line entry and computes balance" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openEquity = ledger.openAccount("3000", "Equity", "EQUITY") or panic("open equity")
+        val openSales = ledger.openAccount("4000", "Sales", "REVENUE") or panic("open sales")
+
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = openCash.code, debit = 300.0, credit = 0.0, memo = "Deposit" },
+            PostingLine::{ accountCode = openEquity.code, debit = 0.0, credit = 200.0, memo = "Capital" },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 100.0, memo = "Sale" }
+        ]
+        val entry = ledger.postEntry("JE-1", "Initial funding and sale", lines, "USD") or panic("expected balanced post")
+        expect(entry.timestamp).toBe(1700000200)
+        expect(book.entryCount()).toBe(1)
+
+        val cashBal = ledger.accountBalance("1000") or panic("cash balance")
+        val salesBal = ledger.accountBalance("4000") or panic("sales balance")
+        expect(cashBal).toBe(300.0)
+        expect(salesBal).toBe(100.0)
+    }
+
+    test "DoubleEntry:Ledger.postEntry: rejects empty entry" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        mut val List<PostingLine> empty = List::empty<PostingLine>()
+        ledger.postEntry("JE-EMPTY", "Nothing", empty, "USD") or {
+            val err = error
+            if (err is LedgerError.PostingIssue) {
+                val cause = err.cause
+                if (cause is PostingError.EmptyEntry) {
+                    expect(cause.entryId).toBe("JE-EMPTY")
+                    return
+                }
+            }
+            panic("expected EmptyEntry")
+        }
+        panic("expected error for empty entry")
+    }
+
+    test "DoubleEntry:Ledger.postEntry: rejects negative amount" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = "1000", debit = -10.0, credit = 0.0 }
+        ]
+        ledger.postEntry("JE-NEG", "Negative", lines, "USD") or {
+            val err = error
+            if (err is LedgerError.PostingIssue) {
+                val cause = err.cause
+                if (cause is PostingError.NegativeAmount) {
+                    expect(cause.accountCode).toBe("1000")
+                    expect(cause.amount).toBe(-10.0)
+                    return
+                }
+            }
+            panic("expected NegativeAmount")
+        }
+        panic("expected error for negative amount")
+    }
+
+    test "DoubleEntry:Ledger.postEntry: rejects line with both debit and credit set" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = "1000", debit = 25.0, credit = 25.0 }
+        ]
+        ledger.postEntry("JE-BOTH", "Both sides", lines, "USD") or {
+            val err = error
+            if (err is LedgerError.PostingIssue) {
+                val cause = err.cause
+                if (cause is PostingError.BothSidesSet) {
+                    expect(cause.debit).toBe(25.0)
+                    expect(cause.credit).toBe(25.0)
+                    return
+                }
+            }
+            panic("expected BothSidesSet")
+        }
+        panic("expected error for both sides set")
+    }
+
+    test "DoubleEntry:Ledger.postEntry: rejects unbalanced entry under exact Eq<Money> and accepts tiny drift under approxEq" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openSales = ledger.openAccount("4000", "Sales", "REVENUE") or panic("open sales")
+
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = openCash.code, debit = 0.1, credit = 0.0 },
+            PostingLine::{ accountCode = openCash.code, debit = 0.2, credit = 0.0 },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 0.3 }
+        ]
+        fun attemptExactFloat() -> bool {
+            val _ = ledger.postEntry("JE-FLOAT", "Float sum", lines, "USD") or {
+                val err = error
+                if (err is LedgerError.PostingIssue) {
+                    val cause = err.cause
+                    if (cause is PostingError.UnbalancedEntry) {
+                        return true
+                    }
+                }
+                return false
+            }
+            return false
+        }
+        val rejectedExact = attemptExactFloat()
+        expect(rejectedExact).toBeTrue()
+
+        use MoneyMath::approxEq(0.01)
+        val posted = ledger.postEntry("JE-FLOAT", "Float sum tolerated", lines, "USD") or panic("expected tolerance match")
+        expect(posted.entryId).toBe("JE-FLOAT")
+    }
+
+    test "DoubleEntry:Ledger.postEntry: rejects currency mismatch" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = "1000", debit = 10.0, credit = 0.0 },
+            PostingLine::{ accountCode = "4000", debit = 0.0, credit = 10.0 }
+        ]
+        ledger.postEntry("JE-FX", "Euro entry", lines, "EUR") or {
+            val err = error
+            if (err is LedgerError.PostingIssue) {
+                val cause = err.cause
+                if (cause is PostingError.CurrencyMismatch) {
+                    expect(cause.expectedCurrency).toBe("USD")
+                    expect(cause.actualCurrency).toBe("EUR")
+                    return
+                }
+            }
+            panic("expected CurrencyMismatch")
+        }
+        panic("expected error for currency mismatch")
+    }
+
+    test "DoubleEntry:Ledger.postEntry: rejects unknown account" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = "9999", debit = 10.0, credit = 0.0 },
+            PostingLine::{ accountCode = "1000", debit = 0.0, credit = 10.0 }
+        ]
+        ledger.postEntry("JE-UNK", "Missing account", lines, "USD") or {
+            val err = error
+            if (err is LedgerError.AccountIssue) {
+                val cause = err.cause
+                if (cause is AccountError.UnknownAccount) {
+                    expect(cause.code).toBe("9999")
+                    return
+                }
+            }
+            panic("expected UnknownAccount")
+        }
+        panic("expected error for unknown account")
+    }
+}
+
+// # Description
+// Test group verifying `reverseEntry`, `trialBalance`, `reconcile`, and `Audited:Ledger` decorator delegation and error logging.
+// # Shard analysis
+// Uses deterministic `Clock` for repeatable audit messages and includes an anonymous spy `Ledger` implementing `inner var int calls = 0` at the test edge to confirm `by next` delegation without touching production code.
+test "Reversal, trial balance, and Audited:Ledger" {
+    use Clock {
+        fun now() -> int = 1700000500
+    }
+
+    test "DoubleEntry:Ledger.reverseEntry: zeroes net balance and links original entry" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openSales = ledger.openAccount("4000", "Sales", "REVENUE") or panic("open sales")
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = openCash.code, debit = 75.0, credit = 0.0, memo = "Sale" },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 75.0, memo = "Sale" }
+        ]
+        val orig = ledger.postEntry("JE-1", "Sale", lines, "USD") or panic("post")
+        val rev = ledger.reverseEntry(orig.entryId, "JE-1R") or panic("reverse")
+        expect(rev.reversesEntryId).toBeSome("JE-1")
+        val cashBal = ledger.accountBalance("1000") or panic("cash bal")
+        expect(cashBal).toBe(0.0)
+
+        ledger.reverseEntry("JE-MISSING", "JE-MISS-R") or {
+            val err = error
+            if (err is LedgerError.EntryNotFound) {
+                expect(err.entryId).toBe("JE-MISSING")
+                return
+            }
+            panic("expected EntryNotFound")
+        }
+        panic("expected error for missing entry")
+    }
+
+    test "DoubleEntry:Ledger.trialBalance and reconcile respect active Eq<Money>" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openSales = ledger.openAccount("4000", "Sales", "REVENUE") or panic("open sales")
+        mut val List<PostingLine> lines = [
+            PostingLine::{ accountCode = openCash.code, debit = 0.1, credit = 0.0 },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 0.1 }
+        ]
+        val entryA = ledger.postEntry("JE-A", "Part A", lines, "USD") or panic("post A")
+        mut val List<PostingLine> lines2 = [
+            PostingLine::{ accountCode = openCash.code, debit = 0.2, credit = 0.0 },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 0.2 }
+        ]
+        val entryB = ledger.postEntry("JE-B", "Part B", lines2, "USD") or panic("post B")
+        expect(entryA.entryId).toBe("JE-A")
+        expect(entryB.entryId).toBe("JE-B")
+
+        val rows = ledger.trialBalance()
+        expect(rows).toHaveSize(2)
+
+        val exactRep = ledger.reconcile("1000", Money::{ amount = 0.3 }, "exact") or panic("reconcile exact")
+        expect(exactRep.matched).toBeFalse()
+
+        use MoneyMath::approxEq(0.01)
+        val tolRep = ledger.reconcile("1000", Money::{ amount = 0.3 }, "tol-0.01") or panic("reconcile tol")
+        expect(tolRep.matched).toBeTrue()
+    }
+
+    test "Audited:Ledger: logs ok and rejected commands and delegates reads via by next" {
+        mut val book = InMemory:AccountBook()
+        mut val audit = InMemory:AuditTrail()
+        use book
+        use audit
+        mut val ledger = Audited:Ledger(DoubleEntry:Ledger("USD"))
+
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openSales = ledger.openAccount("4000", "Sales", "REVENUE") or panic("open sales")
+        expect(ledger.findAccount(openCash.code)).toNotBeNull()
+
+        mut val List<PostingLine> badLines = [
+            PostingLine::{ accountCode = openCash.code, debit = 100.0, credit = 0.0 },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 50.0 }
+        ]
+        fun attemptUnbalanced() -> bool {
+            val _ = ledger.postEntry("JE-BAD", "Bad", badLines, "USD") or {
+                val err = error
+                if (err is LedgerError.PostingIssue) {
+                    val cause = err.cause
+                    if (cause is PostingError.UnbalancedEntry) {
+                        return true
+                    }
+                }
+                return false
+            }
+            return false
+        }
+        expect(attemptUnbalanced()).toBeTrue()
+        expect(audit.size()).toBe(3)
+        expect(audit.events()[0]).toBe("[1700000500] open-ok 1000 (ASSET)")
+        expect(audit.events()[2]).toBe("[1700000500] post-rejected JE-BAD")
+    }
+
+    test "Audited:Ledger: wraps anonymous spy using inner without breaking delegation" {
+        mut val audit = InMemory:AuditTrail()
+        use audit
+        mut val spy = Ledger {
+            inner var int calls = 0
+            mut fun openAccount(string code, string name, string kind) -> Account or LedgerError {
+                calls++
+                return Account::{ code = code, name = name, kind = kind }
+            }
+            mut fun freezeAccount(string code) -> Account or LedgerError = LedgerError.AccountIssue(AccountError.UnknownAccount(code))
+            fun findAccount(string code) -> Account? = null
+            mut fun postEntry(string entryId, string description, List<PostingLine> lines, string currency) with Eq<Money> -> JournalEntry or LedgerError =
+                LedgerError.EntryNotFound(entryId)
+            mut fun reverseEntry(string originalEntryId, string reversalEntryId) with Eq<Money> -> JournalEntry or LedgerError =
+                LedgerError.EntryNotFound(originalEntryId)
+            fun getEntry(string entryId) -> JournalEntry? = null
+            fun accountBalance(string accountCode) -> double or LedgerError = 0.0
+            fun trialBalance() -> mut List<TrialBalanceRow> = List::empty<TrialBalanceRow>()
+            fun reconcile(string accountCode, Money expected, string policyName) with Eq<Money> -> ReconciliationReport or LedgerError =
+                LedgerError.EntryNotFound(accountCode)
+        }
+
+        mut val audited = Audited:Ledger(spy)
+        val acc = audited.openAccount("1010", "Petty Cash", "ASSET") or panic("open spy")
+        expect(acc.code).toBe("1010")
+        expect(audited.trialBalance()).toBeEmpty()
+        expect(audit.events()[0]).toBe("[1700000500] open-ok 1010 (ASSET)")
+    }
+}

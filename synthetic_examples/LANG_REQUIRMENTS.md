@@ -9,13 +9,15 @@
 
 | Проект | Статус | Причина заморозки | Связанное требование |
 | --- | --- | --- | --- |
-| `kv-cache` | **FROZEN (удалён)** | Декоратор `Metered<K, V>:Cache<K, V>` с `by next` падает на генерации C# (`CS0305`), а вложенный `V?` для `Cache<string, string?>` схлопывает `(string?)?` в `string?`, не позволяя отличить `Some(null)` от промаха `None` без костыльной обёртки. | `LR-001`, `LR-002` |
+| `kv-cache` | **UNFROZEN (воскрешён в Волне 2)** | Ранее заморожен из-за `CS0305` в `Metered<K, V>:Cache<K, V>` с `by next` и схлопывания `(string?)?` в `string?`. Оба ограничения исправлены в коммите `d3ce74a`. | `LR-001` *(resolved)*, `LR-002` *(resolved)* |
+| `rate-limiter` | **FROZEN (удалён)** | Token Bucket с дробной скоростью пополнения (`double refillPerSecond`) требует `floor`/`ceil` и конвертации `double -> int` (`remaining`, `retryAfterSeconds`), которых нет в языке и STL. | `LR-003` |
+| `state-machine` | **FROZEN (удалён)** | Парсер (`ParsingHelpers.TryStepGenericDepth`) не допускает функциональные типы `(T) -> R` внутри обобщённых аргументов `<...>` (например `Map::empty<string, (TransitionContext) -> bool>()`). | `LR-004` |
 
 ---
 
 ## Зафиксированные требования к языку и STL
 
-### `LR-001` — Делегирование `by` в обобщённых реализациях `Impl<...>:Interface<...>`
+### `LR-001` — Делегирование `by` в обобщённых реализациях `Impl<...>:Interface<...>` *(RESOLVED — commit `d3ce74a`)*
 
 - **Источник:** `synthetic_examples/kv-cache` (заморожен и удалён).
 - **Проблема в компиляторе:** в `Shard.Compiler/CodeGen/Statements/CSharpImplementationEmitter.cs` (`EmitDelegateAllField`, а также `EmitDelegatedMethods` / `EmitDelegatedInterfaceMethods` / `EmitDelegatedProxyMethod`) передаётся голое имя `string interfaceName` без аргументов типа `TypeRef`. В результате для `Metered<K, V>:Cache<K, V>(mut Cache<K, V> next) { by next ... }` генерируется невалидный C#:
@@ -40,7 +42,7 @@
 
 ---
 
-### `LR-002` — Различимая вложенная опциональность `(T?)?` / `Option<T>` на конкретных вызовах дженериков
+### `LR-002` — Различимая вложенная опциональность `(T?)?` / `Option<T>` на конкретных вызовах дженериков *(RESOLVED — commit `d3ce74a`)*
 
 - **Источник:** `synthetic_examples/kv-cache` (заморожен и удалён).
 - **Проблема в компиляторе:**
@@ -56,3 +58,44 @@
   ```
 - **Почему без фичи возникают костыли:** для контейнеров и кэшей с nullable-значениями (`Cache<string, string?>`, `Map<string, string?>`) невозможно отличить `Some(null)` от `None` в вызывающем коде без создания искусственных обёрток `data Box<V> { V value }`.
 - **Требуемый дизайн:** либо отслеживать глубину вложенной опциональности (`NullableDepth` / `OptionType`) в `ShardType`, не вызывая `__UnwrapOptionIdentity` поверх уже nullable `T?` и снимая `?:` только один внешний слой, либо ввести явный STL-тип `Option<T>` (`Some(T)` / `None`) для generic-контейнеров.
+
+---
+
+### `LR-003` — Числовые конвертации (`double -> int`, `int -> double`) и `stl/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`)
+
+- **Источник:** `synthetic_examples/rate-limiter` (заморожен и удалён в Волне 2).
+- **Проблема в компиляторе / STL:**
+  1. В `Shard.Cli/stl/` отсутствует библиотека `stl/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`).
+  2. В `Shard.Compiler/Semantics/Types/TypeCompatibility.cs` (`IsNamedAssignable`) `int` и `double` строго несовместимы, а `as` (`OperatorAndCastAnalyzer.CanCastUp`) разрешён только для апкастов интерфейсов/реализаций. В итоге при наличии арифметического промоушена `(int, double) -> double` нет ни одного легального способа конвертировать `double` обратно в `int` (кроме O(n)-циклов или парсинга `String::fromDouble`).
+- **Минимальный repro:**
+  ```shard
+  fun testNumericGaps(int capacity, double refillPerSecond, int elapsed) -> int {
+      val double capAsDouble = capacity         // Error: Cannot assign 'int' to 'double'
+      val double tokens = capacity * 1.0 + elapsed * refillPerSecond
+      val int flooredByAssign = tokens          // Error: Cannot assign 'double' to 'int'
+      val int flooredByCast = tokens as int     // Error: Cannot cast 'double' to 'int' with 'as'
+      return flooredByCast
+  }
+  ```
+- **Почему без фичи возникают костыли:** для алгоритмов с дробными скоростями/округлением (`TokenBucket` с `double refillPerSecond` и целочисленными `remaining`/`retryAfterSeconds`, финансовые расчёты с центами) приходится либо писать O(value)-циклы `while (n + 1 <= x) n++`, либо парсить `String::fromDouble(x)` (ломается на `1E-05`/`1E+12`).
+- **Требуемый дизайн:** добавить компиляторный интринсик `Shard.Cli/stl/math/math.shard` (`library Math`: `floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`, а также явные `floorToInt`/`ceilToInt`/`roundToInt`/`truncToInt` с проверкой `NaN`/`Infinity`/overflow или `int?`, и `Double::fromInt(int) -> double`), сохраняя `as` исключительно для апкастов интерфейсов/реализаций.
+
+---
+
+### `LR-004` — Функциональные типы `(T) -> R` внутри обобщённых аргументов `<...>` в lookahead парсера
+
+- **Источник:** `synthetic_examples/state-machine` (заморожен и удалён в Волне 2).
+- **Проблема в компиляторе:** `Shard.Compiler/Parsing/ParsingHelpers.cs` (`TryStepGenericDepth` / `TryFindClosingGenericBracket`) не пропускает токены функциональных типов (`LParen`, `RParen`, `Arrow`) внутри `<...>`. Из-за этого `LooksLikeGenericArgs` в `ExpressionParser.cs`, `IsDelegateMemberStart` в `DeclarationParser.cs`, `ParseUseTarget` в `StatementParser.cs` и `TrySkipPrimaryTypeRef` возвращают `false` и `<` парсится как оператор сравнения.
+- **Минимальный repro:**
+  ```shard
+  import stl/collections
+
+  data TransitionContext { string actor }
+
+  Map:GuardRegistry {
+      mut val Map<string, (TransitionContext) -> bool> _guards = Map::empty<string, (TransitionContext) -> bool>()
+  }
+  ```
+  Ошибка: `Expected end of statement (new line, ';' or '}') at ... (got Comma ',')`.
+- **Почему без фичи возникают костыли:** нельзя хранить first-class функции/предикаты в `Map<string, (Ctx) -> bool>` или `List<(T) -> void>` (нет `typealias` и нет обратного вывода типовых аргументов `Map::empty()`), приходится плодить искусственные однометодные интерфейсы-обёртки вместо лямбд.
+- **Требуемый дизайн:** заменить плоский whitelist токенов в `ParsingHelpers.TryFindClosingGenericBracket` на рекурсивный пропуск типовых аргументов через `TrySkipTypeRef` (который уже поддерживает `(T, U) -> R` и `((T) -> R)?`), не путая обычные сравнения `a < (b - c)` с дженериками; добавить тесты для `Map::empty<string, (T) -> bool>()`, `List::empty<(T) -> void>()`, `((T) -> bool)?` и `use I<(T) -> R> { ... }`.

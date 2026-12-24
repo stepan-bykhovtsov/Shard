@@ -1,0 +1,81 @@
+import stl/collections
+import stl/testing/expectations
+import graph
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `reporting/` verifying lexical `select` dispatch on `Compact:RouteStyle` and `Detailed:RouteStyle`, as well as `GraphFmt` formatting for topological orders, reachability sets, graph stats, metrics, and all five `GraphError` variants.
+
+// # Description
+// Test suite verifying both `select Compact:RouteStyle` and `select Detailed:RouteStyle` produce expected ASCII route layouts.
+// # Shard analysis
+// Demonstrates Shard's strictly lexical `select`: each child `test` block selects its own `RouteStyle` implementation without leaking into sibling blocks.
+test "RouteStyle" {
+    val sample = PathResult::{
+        nodes = ["gateway", "auth", "orders"],
+        totalCost = 7.5,
+        hops = 2
+    }
+
+    test "Compact:RouteStyle.formatPath: formats single-line route summary" {
+        select Compact:RouteStyle
+        expect(RouteStyle::styleName()).toBe("compact")
+        val rendered = RouteStyle::formatPath(sample)
+        expect(rendered.contains("gateway -> auth -> orders")).toBeTrue()
+        expect(rendered.contains("hops=2")).toBeTrue()
+        expect(rendered.contains("cost=7.5")).toBeTrue()
+    }
+
+    test "Detailed:RouteStyle.formatPath: formats multi-line ASCII route breakdown" {
+        select Detailed:RouteStyle
+        expect(RouteStyle::styleName()).toBe("detailed")
+        val rendered = RouteStyle::formatPath(sample)
+        expect(rendered.contains("Route [detailed]")).toBeTrue()
+        expect(rendered.contains("Start : gateway")).toBeTrue()
+        expect(rendered.contains("Goal  : orders")).toBeTrue()
+        expect(rendered.contains("[0] gateway")).toBeTrue()
+        expect(rendered.contains("[1] auth")).toBeTrue()
+        expect(rendered.contains("[2] orders")).toBeTrue()
+    }
+}
+
+// # Description
+// Test suite verifying `GraphFmt` renders topological orders, sorted reachable sets, stats, metrics, and all `GraphError` variants.
+// # Shard analysis
+// Exercises every variant of `error GraphError` explicitly and verifies deterministic set formatting independent of hash order.
+test "GraphFmt" {
+    test "GraphFmt.formatTopoOrder: handles empty and non-empty orders" {
+        expect(GraphFmt::formatTopoOrder(List::empty<string>())).toBe("(empty graph)")
+        expect(GraphFmt::formatTopoOrder(["db", "api", "web"])).toBe("db -> api -> web")
+    }
+
+    test "GraphFmt.formatReachable: sorts nodes deterministically" {
+        mut val s = Set::empty<string>()
+        s.add("web")
+        s.add("api")
+        s.add("db")
+        expect(GraphFmt::formatReachable(s)).toBe("\{api, db, web}")
+    }
+
+    test "GraphFmt.formatStats and formatMetrics: render concise summaries" {
+        val st = GraphStats::{ nodeCount = 4, edgeCount = 3, hasCycle = false }
+        expect(GraphFmt::formatStats(st)).toBe("nodes=4, edges=3, cycle=no")
+
+        mut val metrics = Memory:GraphMetrics()
+        metrics.recordNodeAdded()
+        metrics.recordNodeAdded()
+        metrics.recordEdgeAdded()
+        metrics.recordQuery()
+        expect(GraphFmt::formatMetrics(metrics)).toBe("nodesAdded=2, edgesAdded=1, queries=1")
+    }
+
+    test "GraphFmt.formatError: formats every GraphError variant" {
+        expect(GraphFmt::formatError(GraphError.EmptyNodeId).startsWith("EMPTY_NODE_ID")).toBeTrue()
+        expect(GraphFmt::formatError(GraphError.NegativeWeight("a", "b", -3.0)).contains("a -> b")).toBeTrue()
+        expect(GraphFmt::formatError(GraphError.UnknownNode("x")).contains("'x'")).toBeTrue()
+        expect(GraphFmt::formatError(GraphError.Unreachable("a", "z")).contains("'a' to 'z'")).toBeTrue()
+        val cycleMsg = GraphFmt::formatError(GraphError.CycleDetected(["m", "n"]))
+        expect(cycleMsg).toBe("CYCLE_DETECTED: unresolved nodes [m, n]")
+    }
+}
