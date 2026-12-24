@@ -512,3 +512,5 @@ ml/outputs/
 ml/runs/
 ml/training/*.zip
 ml/wandb/
+
+ml/models_trained/
