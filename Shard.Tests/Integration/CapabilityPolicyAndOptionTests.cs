@@ -1074,12 +1074,69 @@ public sealed class CapabilityPolicyAndOptionTests
                 val s1 = strs.put("k", null, 60) or panic("s1")
                 val s2 = strs.put("k", "hi", 60) or panic("s2")
                 val s2Val = s2 ?: panic("expected Some(null)")
+                val sBad = strs.put("bad", "x", 0) or {
+                    val _err = error
+                    null
+                }
 
-                Console.writeLine("{i1 == null}:{i2 ?: -1}:{iBad}:{s1 == null}:{s2 == null}:{s2Val == null}:{Fmt::render(3, 4)}")
+                Console.writeLine("{i1 == null}:{i2 ?: -1}:{iBad}:{s1 == null}:{s2 == null}:{s2Val == null}:{sBad is null}:{Fmt::render(3, 4)}")
             }
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("true:10:-1:true:false:true:rate=75%\n", output);
+        Assert.Equal("true:10:-1:true:false:true:true:rate=75%\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_CrossNamespaceNullableErrorUnionReturnNull_Works()
+    {
+        var files = new Shard.Compiler.Pipeline.SourceFile[]
+        {
+            new("domain/models.shard", """
+                data Heading {
+                    int level
+                    string title
+                }
+
+                error ParseError {
+                    InvalidHeadingLevel(int level)
+                }
+                """),
+            new("parser/scanner.shard", """
+                import domain
+                import stl/string
+
+                library HeadingScanner {
+                    fun parseAtxHeading(string line) -> Heading? or ParseError {
+                        if (line.isEmpty()) return null
+                        if (line == "bad") return ParseError.InvalidHeadingLevel(7)
+                        return Heading::{ level = 1, title = line }
+                    }
+                }
+                """),
+            new("main.shard", """
+                import domain
+                import parser
+                import stl/system
+
+                fun main(System sys) -> void {
+                    use sys.console
+
+                    val emptyRes = HeadingScanner::parseAtxHeading("") or panic("empty")
+                    val okRes = HeadingScanner::parseAtxHeading("Intro") or panic("ok")
+                    var string errTag = "none"
+                    val badRes = HeadingScanner::parseAtxHeading("bad") or {
+                        val e = error
+                        if (e is ParseError.InvalidHeadingLevel) errTag = "level:{e.level}"
+                        null
+                    }
+                    val okTitle = if (okRes is not null) okRes.title else "none"
+                    Console.writeLine("{emptyRes is null}:{okTitle}:{badRes is null}:{errTag}")
+                }
+                """)
+        };
+
+        string output = ShardTestHarness.CompileAndRunProject(files);
+        Assert.Equal("true:Intro:true:level:7\n", output);
     }
 }

@@ -72,10 +72,10 @@ internal sealed class CSharpExpressionLowerer
         var lowered = Lower(value, output, scope, symbols, context, indent);
         if (value is NullLiteralExpr && retType is not null)
         {
-            if (retType.ErrorType is not null && CSharpOptionHelper.IsTypeParamNullableRef(retType with { ErrorType = null }, symbols))
+            if (retType.ErrorType is not null && CSharpOptionHelper.IsTypeParamNullableRef(retType, symbols, ignoreErrorType: true))
             {
                 string resultCs = _typeMapper.MapType(retType, symbols);
-                string optionCs = _typeMapper.MapType(retType with { ErrorType = null }, symbols);
+                string optionCs = _typeMapper.MapValueType(retType, symbols);
                 AppendLine(output, indent, $"return {resultCs}.Ok({optionCs}.None);");
                 return;
             }

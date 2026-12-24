@@ -555,28 +555,33 @@ public sealed class CSharpImplementationEmitter(
     private string FormatDelegatedType(
         TypeRef? typeRef,
         IReadOnlyDictionary<string, ShardType>? memberMap,
-        ISymbolTable symbols)
+        ISymbolTable symbols,
+        bool ignoreErrorType = false)
     {
         if (typeRef is null)
             return "void";
         if (memberMap is null or { Count: 0 })
-            return typeMapper.MapType(typeRef, symbols);
+            return ignoreErrorType ? typeMapper.MapValueType(typeRef, symbols) : typeMapper.MapType(typeRef, symbols);
 
-        if (typeRef.ErrorType is { } errRef)
+        if (!ignoreErrorType && typeRef.ErrorType is { } errRef)
         {
-            var valueRef = typeRef with { ErrorType = null };
-            string valCs = valueRef.Name == "void" ? "ShardUnit" : FormatDelegatedType(valueRef, memberMap, symbols);
+            string valCs = typeRef.Name == "void" && !typeRef.IsNullable && !typeRef.IsFunctionType
+                ? "ShardUnit"
+                : FormatDelegatedType(typeRef, memberMap, symbols, ignoreErrorType: true);
             string errCs = FormatDelegatedType(errRef, memberMap, symbols);
             return $"ShardResult<{valCs}, {errCs}>";
         }
 
-        if (CSharpOptionHelper.IsTypeParamNullableRef(typeRef, symbols)
+        if (CSharpOptionHelper.IsTypeParamNullableRef(typeRef, symbols, ignoreErrorType)
             && memberMap.TryGetValue(typeRef.Name, out var bound))
         {
             return $"ShardOption<{typeMapper.MapShardType(bound, symbols)}>";
         }
 
-        var substituted = GenericTypeSubstitution.Substitute(ShardType.FromTypeRef(typeRef, symbols), memberMap);
+        var shardType = ShardType.FromTypeRef(typeRef, symbols);
+        if (ignoreErrorType && shardType is ShardType.ErrorUnionType eu)
+            shardType = eu.ValueType;
+        var substituted = GenericTypeSubstitution.Substitute(shardType, memberMap);
         return typeMapper.MapShardType(substituted, symbols);
     }
 }

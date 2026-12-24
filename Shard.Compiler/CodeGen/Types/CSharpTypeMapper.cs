@@ -157,14 +157,18 @@ public sealed class CSharpTypeMapper : ITypeMapper
         if (typeRef is null) return "void";
         if (typeRef.ErrorType is { } errRef)
         {
-            var valueRef = typeRef with { ErrorType = null };
-            string valCs = valueRef.Name == "void" ? "ShardUnit" : MapTypeCore(typeRef, symbols, ignoreErrorType: true);
+            string valCs = typeRef.Name == "void" && !typeRef.IsNullable && !typeRef.IsFunctionType
+                ? "ShardUnit"
+                : MapTypeCore(typeRef, symbols, ignoreErrorType: true);
             string errCs = MapType(errRef, symbols);
             return $"ShardResult<{valCs}, {errCs}>";
         }
 
         return MapTypeCore(typeRef, symbols, ignoreErrorType: false);
     }
+
+    public string MapValueType(TypeRef typeRef, ISymbolTable symbols) =>
+        MapTypeCore(typeRef, symbols, ignoreErrorType: true);
 
     private string MapTypeCore(TypeRef typeRef, ISymbolTable symbols, bool ignoreErrorType)
     {

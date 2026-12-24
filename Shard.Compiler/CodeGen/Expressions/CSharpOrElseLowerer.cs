@@ -115,7 +115,7 @@ internal sealed class CSharpOrElseLowerer(ITypeMapper typeMapper, CSharpExpressi
         CSharpExpressionLowerer.AppendLine(preamble, indent, $"if (!{resVar}.IsOk)");
         CSharpExpressionLowerer.AppendLine(preamble, indent, "{");
         var handlerScope = CreateHandlerScope(orElse.Handler, resVar, res.SourceErrorTypeName, scope, preamble, context, indent + 1);
-        EmitFallbackBranch(orElse.Handler, valVar, handlerScope, symbols, preamble, context, indent + 1);
+        EmitFallbackBranch(orElse.Handler, valVar, res.ValueType, handlerScope, symbols, preamble, context, indent + 1);
         CSharpExpressionLowerer.AppendLine(preamble, indent, "}");
         if (!isVoid)
         {
@@ -131,6 +131,7 @@ internal sealed class CSharpOrElseLowerer(ITypeMapper typeMapper, CSharpExpressi
     private void EmitFallbackBranch(
         Expr handler,
         string? valVar,
+        ShardType targetType,
         EmitterScope handlerScope,
         ISymbolTable symbols,
         StringBuilder preamble,
@@ -139,11 +140,11 @@ internal sealed class CSharpOrElseLowerer(ITypeMapper typeMapper, CSharpExpressi
     {
         if (handler is BlockExpr blockExpr)
         {
-            lowerer.EmitBlockExprContent(blockExpr, valVar, handlerScope, symbols, preamble, context, indent);
+            lowerer.EmitBlockExprContent(blockExpr, valVar, handlerScope, symbols, preamble, context, indent, targetType);
             return;
         }
 
-        lowerer.EmitResultExpr(handler, valVar, handlerScope, symbols, preamble, context, indent);
+        lowerer.EmitResultExpr(handler, valVar, handlerScope, symbols, preamble, context, indent, targetType);
     }
 
     private static EmitterScope CreateHandlerScope(

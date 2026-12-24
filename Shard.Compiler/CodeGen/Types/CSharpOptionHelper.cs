@@ -7,8 +7,10 @@ namespace Shard.Compiler.CodeGen.Types;
 
 internal static class CSharpOptionHelper
 {
-    public static bool IsTypeParamNullableRef(TypeRef? typeRef, ISymbolTable symbols) =>
-        typeRef is { IsNullable: true, TypeArgs.Count: 0, ErrorType: null } && !symbols.IsKnownType(symbols.ResolveTypeRefName(typeRef));
+    public static bool IsTypeParamNullableRef(TypeRef? typeRef, ISymbolTable symbols, bool ignoreErrorType = false) =>
+        typeRef is { IsNullable: true, TypeArgs.Count: 0 }
+        && (ignoreErrorType || typeRef.ErrorType is null)
+        && !symbols.IsKnownType(symbols.ResolveTypeRefName(typeRef));
 
     public static bool IsTypeParamNullableShard(ShardType? type, ISymbolTable symbols) =>
         type is ShardType.NamedType { IsNullable: true, TypeArgs: null or { Count: 0 } } n && !symbols.IsKnownType(n.Name);
@@ -75,8 +77,7 @@ internal static class CSharpOptionHelper
     {
         if (unsubstitutedType?.ErrorType is not null)
         {
-            var valueRef = unsubstitutedType with { ErrorType = null };
-            if (!TryResolveBoundType(valueRef, typeMap, symbols, out var errBoundType))
+            if (!TryResolveBoundType(unsubstitutedType, typeMap, symbols, out var errBoundType, ignoreErrorType: true))
                 return csExpr;
 
             if (errBoundType.IsNullableType)
@@ -166,10 +167,11 @@ internal static class CSharpOptionHelper
         TypeRef? typeRef,
         IReadOnlyDictionary<string, ShardType> typeMap,
         ISymbolTable symbols,
-        out ShardType boundType)
+        out ShardType boundType,
+        bool ignoreErrorType = false)
     {
         boundType = null!;
-        if (!IsTypeParamNullableRef(typeRef, symbols))
+        if (!IsTypeParamNullableRef(typeRef, symbols, ignoreErrorType))
             return false;
 
         if (!typeMap.TryGetValue(typeRef!.Name, out var resolved))

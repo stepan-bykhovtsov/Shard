@@ -40,6 +40,12 @@ public interface ITypeMapper
     string MapType(TypeRef? typeRef, ISymbolTable symbols);
 
     /// <summary>
+    /// Maps the value portion of a <see cref="TypeRef"/> while ignoring any attached <c>or Error</c> clause,
+    /// preserving AST reference identity for symbol resolution lookups.
+    /// </summary>
+    string MapValueType(TypeRef typeRef, ISymbolTable symbols) => MapType(typeRef, symbols);
+
+    /// <summary>
     /// Formats a function's explicit parameters followed by its synthesized <c>with</c> capability parameters.
     /// </summary>
     string FormatMethodParams(FunctionDecl fn, ISymbolTable symbols);
