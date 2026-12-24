@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Sequence
 
 from shard_train.config import TrainConfig
+from shard_train.data_prep import unwrap_text_tokenizer
 
 VISION_OR_NON_LORA_PARTS = (
     "visual",
@@ -185,7 +186,13 @@ def load_model_and_tokenizer(
     import torch
 
     cuda_available = torch.cuda.is_available() and not is_cpu_smoke
-    bf16_supported = bool(cuda_available and torch.cuda.is_bf16_supported())
+    # PyTorch can report is_bf16_supported()=True via emulation on Turing (T4, sm_75);
+    # require Ampere+ (major >= 8) for true hardware bfloat16.
+    bf16_supported = bool(
+        cuda_available
+        and torch.cuda.is_bf16_supported()
+        and torch.cuda.get_device_capability(0)[0] >= 8
+    )
     unsloth_available = importlib.util.find_spec("unsloth") is not None
 
     backend = resolve_backend(cfg.model.backend, cuda_available=cuda_available, unsloth_available=unsloth_available)
@@ -205,6 +212,8 @@ def load_model_and_tokenizer(
             dtype=torch_dtype,
             load_in_4bit=cfg.model.load_in_4bit,
         )
+        # Unsloth returns Qwen3VLProcessor for Qwen3.5; unwrap to its underlying text tokenizer.
+        tokenizer = unwrap_text_tokenizer(tokenizer)
         if getattr(tokenizer, "pad_token_id", None) is None:
             endoftext_id = tokenizer.convert_tokens_to_ids("<|endoftext|>")
             if isinstance(endoftext_id, int) and endoftext_id >= 0:
@@ -255,6 +264,22 @@ def load_model_and_tokenizer(
         model = get_peft_model(model, peft_cfg)
 
     frozen_vision_params = _freeze_vision_parameters(model)
+    # Sync runtime precision with the dominant floating-point parameter dtype so Unsloth's
+    # automatic fp16 -> fp32 promotion on T4 (sm_75) is reflected in TrainingArguments,
+    # while ignoring small fp32 LoRA/norm layers on bf16 A100/L4 runs.
+    if not (cfg.model.load_in_4bit and cuda_available):
+        dtype_numel: Counter[Any] = Counter()
+        for name, param in model.named_parameters():
+            if param.is_floating_point() and "lora_" not in name:
+                dtype_numel[param.dtype] += param.numel()
+        actual_dtype = dtype_numel.most_common(1)[0][0] if dtype_numel else None
+        if actual_dtype == torch.float32:
+            precision = "fp32"
+        elif actual_dtype == torch.bfloat16:
+            precision = "bf16"
+        elif actual_dtype == torch.float16:
+            precision = "fp16"
+
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
 

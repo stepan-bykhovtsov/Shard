@@ -14,6 +14,7 @@ from shard_train.data_prep import (
     prepare_sft_split,
     split_cpt_rows,
     tokenize_sft_messages,
+    unwrap_text_tokenizer,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -127,6 +128,23 @@ class TrainDataPrepTests(unittest.TestCase):
         # <|im_end|> must be supervised so the model learns to stop cleanly.
         im_end_id = tok.convert_tokens_to_ids("<|im_end|>")
         self.assertIn(im_end_id, sample_mask.labels)
+
+    def test_unwrap_text_tokenizer_handles_multimodal_processor(self) -> None:
+        tok = _FakeTokenizer()
+
+        class _FakeProcessor:
+            def __init__(self, inner: _FakeTokenizer) -> None:
+                self.tokenizer = inner
+
+        proc = _FakeProcessor(tok)
+        self.assertIs(unwrap_text_tokenizer(proc), tok)
+        self.assertIs(unwrap_text_tokenizer(tok), tok)
+
+        sample = tokenize_sft_messages(
+            proc,
+            [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "ok"}],
+        )
+        self.assertGreater(sample.supervised_tokens, 0)
 
 
 if __name__ == "__main__":

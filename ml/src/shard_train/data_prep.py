@@ -182,6 +182,13 @@ def load_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def unwrap_text_tokenizer(tokenizer_or_processor: Any) -> Any:
+    """Extract the underlying text tokenizer when a multimodal processor (e.g. Qwen3VLProcessor) is returned."""
+    if not hasattr(tokenizer_or_processor, "encode") and hasattr(tokenizer_or_processor, "tokenizer"):
+        return tokenizer_or_processor.tokenizer
+    return tokenizer_or_processor
+
+
 def _render_sft_pair(
     tokenizer: TokenizerLike,
     messages: list[dict[str, str]],
@@ -224,6 +231,7 @@ def tokenize_sft_messages(
     mask_empty_think: bool = False,
 ) -> TokenizedSample:
     """Tokenize a chat example and mask all prompt tokens with `-100` in `labels`."""
+    tokenizer = unwrap_text_tokenizer(tokenizer)
     prompt_text, full_text = _render_sft_pair(
         tokenizer,
         messages,
@@ -335,6 +343,7 @@ def prepare_cpt_split(
     limit: int | None = None,
 ) -> PreparedSplit:
     """Tokenize CPT text chunks with full causal LM labels (`labels == input_ids`)."""
+    tokenizer = unwrap_text_tokenizer(tokenizer)
     samples: list[TokenizedSample] = []
     dropped: list[DroppedSample] = []
     boundary_id = _resolve_cpt_boundary_token_id(tokenizer)
