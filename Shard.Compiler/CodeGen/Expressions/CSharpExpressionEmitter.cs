@@ -80,16 +80,16 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
 
     internal static string FormatInterpolatedExpr(string csExpr, ShardType? exprType = null) => exprType switch
     {
-        ShardType.NamedType { IsNullable: false, Name: "bool" } => $"{{(({csExpr}) ? \"true\" : \"false\")}}",
-        ShardType.NamedType { IsNullable: true, Name: "bool" } => $"{{{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FormatBool({csExpr})}}",
-        ShardType.NamedType { IsNullable: false, Name: "double" or "int" } => $"{{({csExpr}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)}}",
+        ShardType.NamedType { Depth: 0, Name: "bool" } => $"{{(({csExpr}) ? \"true\" : \"false\")}}",
+        ShardType.NamedType { Depth: 1, Name: "bool" } => $"{{{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FormatBool({csExpr})}}",
+        ShardType.NamedType { Depth: 0, Name: "double" or "int" } => $"{{({csExpr}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)}}",
         _ => csExpr.Contains(':') ? $"{{({csExpr})}}" : $"{{{csExpr}}}"
     };
 
     internal static bool NeedsInvariantInterpolatedWrapper(InterpolatedStringExpr interp, ISymbolTable symbols) =>
         interp.Parts.OfType<ExprPart>().Any(p => symbols.GetExprType(p.Expression) switch
         {
-            ShardType.NamedType { IsNullable: true, Name: "double" or "int" } => true,
+            ShardType.NamedType { Depth: 1, Name: "double" or "int" } => true,
             ShardType.UnknownType => true,
             _ => false
         });
@@ -199,8 +199,8 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         {
             var leftT = symbols.GetExprType(bin.Left);
             var rightT = symbols.GetExprType(bin.Right);
-            if (CSharpOptionHelper.IsTypeParamNullableShard(leftT, symbols)
-                || CSharpOptionHelper.IsTypeParamNullableShard(rightT, symbols))
+            if (CSharpOptionHelper.IsOptionRepresented(leftT, symbols)
+                || CSharpOptionHelper.IsOptionRepresented(rightT, symbols))
             {
                 if (bin.Left is NullLiteralExpr && bin.Right is NullLiteralExpr)
                 {
@@ -217,7 +217,21 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         if (symbols.GetEqualityResolution(bin) is not { } eqRes)
             return false;
 
-        string capVar = ResolveCapabilityVar(eqRes.CapabilityKey, scope);
+        string capVar;
+        if (scope.FindProvider(eqRes.CapabilityKey) is { } directEq)
+        {
+            capVar = directEq.CsVar;
+        }
+        else if (symbols.FindBuiltinInterfaceKey("Eq") is { } eqIface
+            && _callEmitter.TryFormatNullablePolicyCapabilityArg(
+                ShardType.Named(eqIface, typeArgs: [eqRes.OperandType]), scope, symbols, out string adaptedEq))
+        {
+            capVar = $"({adaptedEq})";
+        }
+        else
+        {
+            capVar = ResolveCapabilityVar(eqRes.CapabilityKey, scope);
+        }
         var leftType = symbols.GetExprType(bin.Left);
         var rightType = symbols.GetExprType(bin.Right);
         bool anyNullable = (leftType?.IsNullableType ?? false) || (rightType?.IsNullableType ?? false);
@@ -261,7 +275,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         string csElemType,
         ISymbolTable symbols)
     {
-        bool isOptionElem = CSharpOptionHelper.IsTypeParamNullableShard(elemShard, symbols);
+        bool isOptionElem = CSharpOptionHelper.IsOptionRepresented(elemShard, symbols);
         var items = new List<string>(elemCsList.Count);
         for (int i = 0; i < elemCsList.Count; i++)
         {
@@ -368,7 +382,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         if (branch is NullLiteralExpr && resultType is not null && resultType is not ShardType.UnknownType)
         {
             string csType = _typeMapper.MapShardType(resultType, symbols);
-            return CSharpOptionHelper.IsTypeParamNullableShard(resultType, symbols)
+            return CSharpOptionHelper.IsOptionRepresented(resultType, symbols)
                 ? $"{csType}.None"
                 : $"(({csType})null)";
         }
@@ -434,9 +448,9 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         UnaryExpr un => $"{un.Operator}{Emit(un.Operand, scope, symbols)}",
         PostfixUnaryExpr post => EmitPostfixWithArgs(post, EmitPostfixOperand(post.Operand, scope, symbols), symbols),
         BinaryExpr bin => EmitBinaryWithArgs(bin, Emit(bin.Left, scope, symbols), Emit(bin.Right, scope, symbols), scope, symbols),
-        IsExpr isExpr when isExpr.TypeOrNull is NullLiteralExpr && CSharpOptionHelper.IsTypeParamNullableShard(symbols.GetExprType(isExpr.Target), symbols)
-            => $"{(isExpr.IsNegated ? "" : "!")}({EmitUnnarrowed(isExpr.Target, scope, symbols)}).HasValue",
-        IsExpr isExpr => $"{EmitUnnarrowed(isExpr.Target, scope, symbols)} {(isExpr.IsNegated ? "is not" : "is")} {EmitIsTypePattern(isExpr.TypeOrNull, symbols)}",
+        IsExpr isExpr when isExpr.TypeOrNull is NullLiteralExpr && CSharpOptionHelper.IsOptionRepresented(symbols.GetExprType(isExpr.Target), symbols)
+            => $"{(isExpr.IsNegated ? "" : "!")}({EmitIsTarget(isExpr.Target, scope, symbols)}).HasValue",
+        IsExpr isExpr => $"{EmitIsTarget(isExpr.Target, scope, symbols)} {(isExpr.IsNegated ? "is not" : "is")} {EmitIsTypePattern(isExpr.TypeOrNull, symbols)}",
         AsExpr asExpr => EmitAsWithArg(asExpr, Emit(asExpr.Target, scope, symbols), scope, symbols),
         _ => throw new NotSupportedException($"Unsupported expression in emitter: {expr.GetType().Name}")
     };
@@ -514,7 +528,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
     private string ResolveIdentifier(IdentifierExpr id, EmitterScope scope, ISymbolTable symbols, bool allowNarrowing)
     {
         if (scope.LookupLocal(id.Name) is { } binding)
-            return allowNarrowing ? ApplyNarrowing(id, binding.CsExpression, symbols) : binding.CsExpression;
+            return allowNarrowing ? ApplyNarrowing(id, binding.CsExpression, binding.FullType, symbols) : binding.CsExpression;
 
         string key = symbols.GetResolvedExprSymbol(id) ?? id.Name;
         if (TryResolveGlobalSymbol(key, scope, symbols, out string resolved))
@@ -547,15 +561,42 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         return false;
     }
 
-    private string ApplyNarrowing(IdentifierExpr id, string csExpr, ISymbolTable symbols) =>
-        symbols.GetNarrowedType(id) switch
+    internal string EmitIsTarget(Expr target, EmitterScope scope, ISymbolTable symbols) =>
+        target is IdentifierExpr id && symbols.GetNarrowedType(id) is { IsNullableType: true }
+            ? Emit(target, scope, symbols)
+            : EmitUnnarrowed(target, scope, symbols);
+
+    private string ApplyNarrowing(IdentifierExpr id, string csExpr, ShardType? declaredType, ISymbolTable symbols)
+    {
+        var narrowed = symbols.GetNarrowedType(id);
+        if (narrowed is null)
+            return csExpr;
+
+        if (narrowed is ShardType.ErrorVariantType ev)
+            return $"(({_typeMapper.MapTypeName(ev.ErrorName, symbols)}.{_typeMapper.EscapeIdentifier(ev.VariantName)}){csExpr})";
+
+        if (declaredType is not null && narrowed.NullableDepth < declaredType.NullableDepth)
+        {
+            var cur = declaredType;
+            string result = csExpr;
+            while (cur.NullableDepth > narrowed.NullableDepth)
+            {
+                bool useValue = CSharpOptionHelper.IsOptionRepresented(cur, symbols)
+                    || (cur.NullableDepth == 1 && cur is ShardType.NamedType cn && CSharpTypeMapper.IsValueTypeName(cn.Name));
+                result = useValue ? $"({result}).Value" : $"{result}!";
+                cur = cur.UnwrapOptional();
+            }
+            return result;
+        }
+
+        return narrowed switch
         {
             ShardType.NamedType n when !n.IsNullable && (CSharpTypeMapper.IsValueTypeName(n.Name) || !symbols.IsKnownType(n.Name)) => $"({csExpr}).Value",
             ShardType.NamedType n when !n.IsNullable => $"{csExpr}!",
             ShardType.ImplType i when !i.IsNullable => $"{csExpr}!",
-            ShardType.ErrorVariantType ev => $"(({_typeMapper.MapTypeName(ev.ErrorName, symbols)}.{_typeMapper.EscapeIdentifier(ev.VariantName)}){csExpr})",
             _ => csExpr
         };
+    }
 
     private static string EscapeCharLiteral(char value) => value switch
     {

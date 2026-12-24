@@ -84,7 +84,7 @@ internal static class FlowNarrowing
         if (scope.LookupLocalShardType(name) is not { IsNullableType: true } current)
             return NarrowingSet.Empty;
 
-        var nonNull = current.AsNonNullable();
+        var nonNull = current.UnwrapOptional();
         return isNegated ? new([(name, nonNull)], []) : new([], [(name, nonNull)]);
     }
 

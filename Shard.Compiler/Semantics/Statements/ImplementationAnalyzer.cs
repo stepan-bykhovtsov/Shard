@@ -436,5 +436,6 @@ public sealed class ImplementationAnalyzer(
         delegatedInterfaces.Any(di =>
             symbols.Interfaces.TryGetValue(di, out var decl)
             && decl.Members.OfType<MemberMethodDecl>().Any(m =>
-                OverloadResolver.MatchesInterfaceContractForOptionalTarget(m.Method, reqMethod, ifaceTarget, symbols)));
+                ReferenceEquals(m.Method, reqMethod)
+                || OverloadResolver.MatchesInterfaceContractForOptionalTarget(m.Method, reqMethod, ifaceTarget, symbols)));
 }

@@ -71,7 +71,7 @@ internal static class GenericTypeSubstitution
         return type switch
         {
             ShardType.NamedType n when typeMap.TryGetValue(n.Name, out var sub)
-                => ApplyModifiers(sub, n.IsNullable, n.IsMutable),
+                => ApplyModifiers(sub, n.Depth, n.IsMutable),
             ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
                 => n with { TypeArgs = args.Select(a => Substitute(a, typeMap)).ToList() },
             ShardType.ErrorUnionType u
@@ -218,9 +218,11 @@ internal static class GenericTypeSubstitution
         return matches;
     }
 
-    private static ShardType ApplyModifiers(ShardType sub, bool isNullable, bool isMutable)
+    private static ShardType ApplyModifiers(ShardType sub, int addedNullableDepth, bool isMutable)
     {
-        var result = isNullable ? sub.AsNullable() : sub;
+        var result = addedNullableDepth > 0
+            ? sub.WithNullableDepth(sub.NullableDepth + addedNullableDepth)
+            : sub;
         return isMutable ? result.AsMutable() : result;
     }
 
@@ -235,7 +237,7 @@ internal static class GenericTypeSubstitution
 
         if (typeParams.Contains(paramType.Name))
         {
-            var baseArg = paramType.IsNullable ? argType.AsNonNullable() : argType;
+            var baseArg = paramType.IsNullable ? argType.UnwrapOptional() : argType;
             map.TryAdd(paramType.Name, baseArg.AsReadOnly());
             return;
         }

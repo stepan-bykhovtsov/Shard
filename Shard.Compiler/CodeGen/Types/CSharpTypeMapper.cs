@@ -194,28 +194,34 @@ public sealed class CSharpTypeMapper : ITypeMapper
         return typeRef.IsNullable && baseName != "void" ? baseName + "?" : baseName;
     }
 
-    public string MapShardType(ShardType type, ISymbolTable symbols) => type switch
+    public string MapShardType(ShardType type, ISymbolTable symbols)
     {
-        ShardType.VoidType => "void",
-        ShardType.NamedType { Name: var rawName, TypeArgs: [var rawElemType] } n when symbols.IsRawArrayName(rawName)
-            => $"{MapShardType(rawElemType, symbols)}[]{(n.IsNullable ? "?" : "")}",
-        ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
-            => $"{MapTypeName(n.Name, symbols)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(n.IsNullable ? "?" : "")}",
-        ShardType.NamedType n when n.IsNullable && !symbols.IsKnownType(n.Name)
-            => $"ShardOption<{EscapeIdentifier(n.Name)}>",
-        ShardType.NamedType n => MapTypeName(n.Name, symbols) + (n.IsNullable ? "?" : ""),
-        ShardType.ImplType { TypeArgs: { Count: > 0 } args } i
-            => $"{GetImplClassName(i.ImplName, i.InterfaceName)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(i.IsNullable ? "?" : "")}",
-        ShardType.ImplType i => GetImplClassName(i.ImplName, i.InterfaceName) + (i.IsNullable ? "?" : ""),
-        ShardType.ErrorFamilyType e => MapTypeName(e.Name, symbols),
-        ShardType.ErrorVariantType v => $"{MapTypeName(v.ErrorName, symbols)}.{EscapeIdentifier(v.VariantName)}",
-        ShardType.ErrorUnionType u => $"ShardResult<{(u.ValueType is ShardType.VoidType ? "ShardUnit" : MapShardType(u.ValueType, symbols))}, {MapTypeName(u.ErrorTypeName, symbols)}>",
-        ShardType.FunctionType f => MapFunctionType(
-            f.ParamTypes.Select(p => MapShardType(p, symbols)).ToList(),
-            MapShardType(f.ReturnType, symbols),
-            f.ReturnType is ShardType.VoidType) + (f.IsNullable ? "?" : ""),
-        _ => "object?"
-    };
+        if (type.NullableDepth >= 2)
+            return $"ShardOption<{MapShardType(type.UnwrapOptional(), symbols)}>";
+
+        return type switch
+        {
+            ShardType.VoidType => "void",
+            ShardType.NamedType { Name: var rawName, TypeArgs: [var rawElemType] } n when symbols.IsRawArrayName(rawName)
+                => $"{MapShardType(rawElemType, symbols)}[]{(n.IsNullable ? "?" : "")}",
+            ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
+                => $"{MapTypeName(n.Name, symbols)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(n.IsNullable ? "?" : "")}",
+            ShardType.NamedType n when n.IsNullable && !symbols.IsKnownType(n.Name)
+                => $"ShardOption<{EscapeIdentifier(n.Name)}>",
+            ShardType.NamedType n => MapTypeName(n.Name, symbols) + (n.IsNullable ? "?" : ""),
+            ShardType.ImplType { TypeArgs: { Count: > 0 } args } i
+                => $"{GetImplClassName(i.ImplName, i.InterfaceName)}<{string.Join(", ", args.Select(a => MapShardType(a, symbols)))}>{(i.IsNullable ? "?" : "")}",
+            ShardType.ImplType i => GetImplClassName(i.ImplName, i.InterfaceName) + (i.IsNullable ? "?" : ""),
+            ShardType.ErrorFamilyType e => MapTypeName(e.Name, symbols),
+            ShardType.ErrorVariantType v => $"{MapTypeName(v.ErrorName, symbols)}.{EscapeIdentifier(v.VariantName)}",
+            ShardType.ErrorUnionType u => $"ShardResult<{(u.ValueType is ShardType.VoidType ? "ShardUnit" : MapShardType(u.ValueType, symbols))}, {MapTypeName(u.ErrorTypeName, symbols)}>",
+            ShardType.FunctionType f => MapFunctionType(
+                f.ParamTypes.Select(p => MapShardType(p, symbols)).ToList(),
+                MapShardType(f.ReturnType, symbols),
+                f.ReturnType is ShardType.VoidType) + (f.IsNullable ? "?" : ""),
+            _ => "object?"
+        };
+    }
 
     private static string MapFunctionType(IReadOnlyList<string> paramTypes, string returnType, bool isVoidReturn)
     {

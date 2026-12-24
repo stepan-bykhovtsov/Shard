@@ -20,6 +20,9 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
         if (symbols.FindBuiltinInterfaceKey("Hash") is { } hashKey)
             EmitNullableHashAdapters(output, typeMapper.MapTypeName(hashKey, symbols));
 
+        if (symbols.FindBuiltinInterfaceKey("Display") is { } displayKey)
+            EmitNullableDisplayAdapters(output, typeMapper.MapTypeName(displayKey, symbols));
+
         if (symbols.FindBuiltinInterfaceKey("Console") is { } consoleKey)
             EmitConsoleShim(output, typeMapper.MapTypeName(consoleKey, symbols));
 
@@ -274,6 +277,25 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                           internal sealed class __NullableHashOption<T>({{hashType}}<T> inner) : {{hashType}}<ShardOption<T>>
                           {
                               public int hash(ShardOption<T> value) => value.HasValue ? inner.hash(value.Value) : 0;
+                          }
+
+                          """);
+
+    private static void EmitNullableDisplayAdapters(StringBuilder output, string displayType) =>
+        output.AppendLine($$"""
+                          internal sealed class __NullableDisplayVal<T>({{displayType}}<T> inner) : {{displayType}}<T?> where T : struct
+                          {
+                              public string display(T? value) => value.HasValue ? inner.display(value.Value) : "null";
+                          }
+
+                          internal sealed class __NullableDisplayRef<T>({{displayType}}<T> inner) : {{displayType}}<T?> where T : class
+                          {
+                              public string display(T? value) => value is not null ? inner.display(value) : "null";
+                          }
+
+                          internal sealed class __NullableDisplayOption<T>({{displayType}}<T> inner) : {{displayType}}<ShardOption<T>>
+                          {
+                              public string display(ShardOption<T> value) => value.HasValue ? inner.display(value.Value) : "null";
                           }
 
                           """);

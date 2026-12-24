@@ -622,7 +622,10 @@ public sealed class CapabilityPolicyAndOptionTests
                 ints.add(30)
 
                 Console.writeLine("{ints[0] == 10}:{ints[1] == null}:{ints[2] == 30}")
-                Console.writeLine("{ints.getOrNull(1) == null}:{ints.getOrNull(99) == null}")
+                val presentNull = ints.getOrNull(1)
+                val missingSlot = ints.getOrNull(99)
+                val unwrappedNull = presentNull ?: panic("expected Some(null)")
+                Console.writeLine("{presentNull == null}:{unwrappedNull == null}:{missingSlot == null}")
                 Console.writeLine("{ints.contains(null)}:{ints.contains(30)}:{ints.contains(99)}")
 
                 var int sum = 0
@@ -646,7 +649,7 @@ public sealed class CapabilityPolicyAndOptionTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("true:true:true\ntrue:true\ntrue:true:false\n40:1\n2:false\ntrue:true:true\n", output);
+        Assert.Equal("true:true:true\nfalse:true:true\ntrue:true:false\n40:1\n2:false\ntrue:true:true\n", output);
     }
 
     [Fact]
@@ -886,5 +889,147 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Contains(errors, m => m.Contains("Library 'Standalone' does not implement a 'library interface'"));
         Assert.Contains(errors, m => m.Contains("Cannot 'select' library interface 'Math' directly"));
         Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:Math'"));
+    }
+
+    [Fact]
+    public void EndToEnd_GenericDelegation_OpenAndSpecialized_WithInheritedGenericInterface_Works()
+    {
+        const string source = """
+            interface Cache<K, V> : Indexed<V, K>, Sized {
+                mut fun put(K key, V value) -> V?
+                fun peek(K key) -> V?
+                fun hasValue(K key, V expected) with Eq<V> -> bool
+            }
+
+            MapCache<K, V>:Cache<K, V>() uses Hash<K>, Eq<K> {
+                mut val _store = Map::empty<K, V>()
+
+                fun size() -> int = _store.size()
+                fun isEmpty() -> bool = _store.isEmpty()
+                fun get(K index) -> V = _store.get(index)
+                fun getOrNull(K index) -> V? = _store.getOrNull(index)
+                fun peek(K key) -> V? = _store.getOrNull(key)
+                mut fun put(K key, V value) -> V? = _store.put(key, value)
+                fun hasValue(K key, V expected) with Eq<V> -> bool {
+                    val found = _store.getOrNull(key)
+                    if (found is null) return false
+                    return found == expected
+                }
+            }
+
+            Metered<K, V>:Cache<K, V>(mut Cache<K, V> next) {
+                by next
+
+                var int _peeks = 0
+
+                fun peek(K key) -> V? = next.peek(key)
+                mut fun put(K key, V value) -> V? {
+                    _peeks++
+                    return next.put(key, value)
+                }
+            }
+
+            IntCache:Cache<string, int>(mut Cache<string, int> next) {
+                by next
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut Cache<string, int> inner = MapCache<string, int>:Cache<string, int>()
+                mut Cache<string, int> metered = Metered<string, int>:Cache<string, int>(inner)
+                mut Cache<string, int> specialized = IntCache:Cache<string, int>(metered)
+
+                val p1 = specialized.put("a", 10)
+                val p2 = specialized.put("a", 20)
+                val got = specialized.getOrNull("a")
+                val miss = specialized.getOrNull("z")
+
+                Console.writeLine("{p1 == null}:{p2 ?: -1}:{got ?: -1}:{miss == null}:{specialized.size()}:{specialized.hasValue("a", 20)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true:10:20:true:1:true\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_NestedOptionality_DistinguishesSomeNullFromNone_AcrossElvisNarrowingAndExpect()
+    {
+        const string source = """
+            interface Cache<K, V> {
+                mut fun put(K key, V value) -> V?
+                fun peek(K key) -> V?
+            }
+
+            Simple<K, V>:Cache<K, V>() uses Hash<K>, Eq<K> {
+                mut val _store = Map::empty<K, V>()
+
+                mut fun put(K key, V value) -> V? = _store.put(key, value)
+                fun peek(K key) -> V? = _store.getOrNull(key)
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut Cache<string, string?> cache = Simple<string, string?>:Cache<string, string?>()
+                val firstInsert = cache.put("null-key", null)
+                val overwriteNull = cache.put("null-key", "filled")
+                val backToNull = cache.put("null-key", null)
+
+                val peekPresentNull = cache.peek("null-key")
+                val peekMissing = cache.peek("missing")
+                val unwrappedElvis = peekPresentNull ?: panic("expected Some(null)")
+                val unwrappedBang = peekPresentNull!
+
+                var string narrowed = "miss"
+                if (peekPresentNull is not null) {
+                    if (peekPresentNull is null) {
+                        narrowed = "some-null"
+                    } else {
+                        narrowed = peekPresentNull
+                    }
+                }
+
+                val sameNullEntries = peekPresentNull == cache.peek("null-key")
+                val nullVsMiss = peekPresentNull == peekMissing
+
+                Console.writeLine("{firstInsert == null}:{overwriteNull == null}:{(overwriteNull ?: panic("x")) == null}:{backToNull ?: "none"}")
+                Console.writeLine("{peekPresentNull == null}:{peekMissing == null}:{unwrappedElvis == null}:{unwrappedBang == null}:{narrowed}:{sameNullEntries}:{nullVsMiss}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true:false:true:filled\nfalse:true:true:true:some-null:true:false\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_NestedOptionality_WorksWithExpectMatchers()
+    {
+        const string source = """
+            use Expect
+
+            test "nested optionality in Map<string, string?> with Expect" {
+                mut val m = Map::empty<string, string?>()
+                val inserted = m.put("k", null)
+                expect(inserted).toBeNull()
+
+                val peeked = m.getOrNull("k")
+                expect(peeked).toNotBeNull()
+                expect(peeked).toBeSome(null)
+
+                val unwrapped = peeked ?: panic("expected Some(null)")
+                expect(unwrapped).toBeNull()
+
+                val removed = m.remove("k")
+                expect(removed).toNotBeNull()
+                expect(removed).toBeSome(null)
+                expect(m.remove("k")).toBeNull()
+            }
+            """;
+
+        var (exitCode, testOutput) = ShardTestHarness.CompileAndRunTests(source);
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 passed, 0 failed", testOutput);
     }
 }

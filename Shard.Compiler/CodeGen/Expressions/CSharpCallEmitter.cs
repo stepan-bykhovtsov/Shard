@@ -100,7 +100,7 @@ internal sealed class CSharpCallEmitter(
         }
     }
 
-    private bool TryFormatNullablePolicyCapabilityArg(
+    internal bool TryFormatNullablePolicyCapabilityArg(
         ShardType capType,
         EmitterScope scope,
         ISymbolTable symbols,
@@ -111,22 +111,35 @@ internal sealed class CSharpCallEmitter(
             return false;
 
         string shortCap = ModulePathHelper.ShortName(capName);
-        if (shortCap is not ("Eq" or "Hash")
-            || !innerArg.IsNullableType
-            || innerArg.AsNonNullable() is not ShardType.NamedType innerNamed)
+        if (shortCap is not ("Eq" or "Hash" or "Display")
+            || !innerArg.IsNullableType)
         {
             return false;
         }
 
-        string baseKey = $"{capName}<{innerNamed.ToCapabilityKey()}>";
-        string capVar = exprEmitter.ResolveCapabilityVar(baseKey, scope);
-        string nonNullCs = typeMapper.MapShardType(innerNamed, symbols);
-        string adapterPrefix = shortCap == "Eq" ? "__NullableEq" : "__NullableHash";
-        argCs = CSharpOptionHelper.IsTypeParamNullableShard(innerArg, symbols)
-            ? $"new {adapterPrefix}Option<{nonNullCs}>({capVar})"
-            : CSharpOptionHelper.IsValueType(innerNamed)
-                ? $"new {adapterPrefix}Val<{nonNullCs}>({capVar})"
-                : $"new {adapterPrefix}Ref<{nonNullCs}>({capVar})";
+        var unwrapped = innerArg.UnwrapOptional();
+        var innerCapType = ShardType.Named(capName, typeArgs: [unwrapped]);
+        string baseKey = innerCapType.ToCapabilityKey();
+        string capVar;
+        if (scope.FindProvider(baseKey) is { } directInner)
+            capVar = directInner.CsVar;
+        else if (TryFormatNullablePolicyCapabilityArg(innerCapType, scope, symbols, out string nestedInner))
+            capVar = nestedInner;
+        else
+            capVar = exprEmitter.ResolveCapabilityVar(baseKey, scope);
+
+        string unwrappedCs = typeMapper.MapShardType(unwrapped, symbols);
+        string adapterPrefix = shortCap switch
+        {
+            "Eq" => "__NullableEq",
+            "Hash" => "__NullableHash",
+            _ => "__NullableDisplay"
+        };
+        argCs = CSharpOptionHelper.IsOptionRepresented(innerArg, symbols)
+            ? $"new {adapterPrefix}Option<{unwrappedCs}>({capVar})"
+            : CSharpOptionHelper.IsValueType(unwrapped)
+                ? $"new {adapterPrefix}Val<{unwrappedCs}>({capVar})"
+                : $"new {adapterPrefix}Ref<{unwrappedCs}>({capVar})";
         return true;
     }
 
@@ -443,7 +456,7 @@ internal sealed class CSharpCallEmitter(
             && rawArgs.Count >= 2
             && rawArgs[1] is NullLiteralExpr
             && symbols.GetExprType(targetExpr)?.AsNonNullable() is ShardType.NamedType { TypeArgs: [var elemType] }
-            && CSharpOptionHelper.IsTypeParamNullableShard(elemType, symbols))
+            && CSharpOptionHelper.IsOptionRepresented(elemType, symbols))
         {
             string valCs = $"{typeMapper.MapShardType(elemType, symbols)}.None";
             return $"({targetCs})[{args[0]}] = {valCs}";
@@ -552,7 +565,7 @@ internal sealed class CSharpCallEmitter(
     private string EmitRawArrayLibraryCall(string memberName, ShardType elemType, List<string> args, ISymbolTable symbols) =>
         memberName switch
         {
-            "alloc" => $"new {typeMapper.MapShardType(elemType.AsNullable(), symbols)}[{args[0]}]",
+            "alloc" => $"new {typeMapper.MapShardType(elemType.WrapOptional(), symbols)}[{args[0]}]",
             "filled" => $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FillArray<{typeMapper.MapShardType(elemType, symbols)}>({args[0]}, {args[1]})",
             "copy" => $"global::System.Array.Copy({args[0]}, {args[1]}, {args[2]}, {args[3]}, {args[4]})",
             _ => throw new NotSupportedException($"Unsupported RawArray::{memberName} method.")

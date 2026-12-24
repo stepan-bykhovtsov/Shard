@@ -487,7 +487,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             ? _concreteExprEmitter.EmitUnnarrowed(assign.Target, scope, symbols)
             : _lowerer.Lower(assign.Target, output, scope, symbols, context, indent).CsExpr;
         string valueCs = assign.Value is NullLiteralExpr
-            && CSharpOptionHelper.IsTypeParamNullableShard(symbols.GetExprType(assign.Target), symbols)
+            && CSharpOptionHelper.IsOptionRepresented(symbols.GetExprType(assign.Target), symbols)
                 ? $"{_typeMapper.MapShardType(symbols.GetExprType(assign.Target)!, symbols)}.None"
                 : _lowerer.Lower(assign.Value, output, scope, symbols, context, indent).CsExpr;
         AppendIndent(output, indent);
@@ -523,7 +523,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         }
         else if (op == "="
             && valueExpr is NullLiteralExpr
-            && CSharpOptionHelper.IsTypeParamNullableShard(symbols.GetExprType(ma), symbols))
+            && CSharpOptionHelper.IsOptionRepresented(symbols.GetExprType(ma), symbols))
         {
             valueCs = $"{_typeMapper.MapShardType(symbols.GetExprType(ma)!, symbols)}.None";
         }
@@ -549,7 +549,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         {
             string rawValueCs = valueExpr is NullLiteralExpr
                 && symbols.GetExprType(idx.Target)?.AsNonNullable() is ShardType.NamedType { TypeArgs: [var elemType] }
-                && CSharpOptionHelper.IsTypeParamNullableShard(elemType, symbols)
+                && CSharpOptionHelper.IsOptionRepresented(elemType, symbols)
                     ? $"{_typeMapper.MapShardType(elemType, symbols)}.None"
                     : _lowerer.Lower(valueExpr, output, scope, symbols, context, indent).CsExpr;
             AppendIndent(output, indent);

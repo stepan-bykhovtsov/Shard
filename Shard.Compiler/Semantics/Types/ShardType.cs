@@ -17,12 +17,15 @@ public abstract record ShardType
         string Name,
         bool IsNullable = false,
         bool IsMutable = false,
-        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType
+        IReadOnlyList<ShardType>? TypeArgs = null,
+        int? ExplicitNullableDepth = null) : ShardType
     {
+        public int Depth => ExplicitNullableDepth ?? (IsNullable ? 1 : 0);
+
         public bool Equals(NamedType? other) =>
             other is not null
             && Name == other.Name
-            && IsNullable == other.IsNullable
+            && Depth == other.Depth
             && IsMutable == other.IsMutable
             && TypeArgsEqual(TypeArgs, other.TypeArgs);
 
@@ -30,7 +33,7 @@ public abstract record ShardType
         {
             var hash = new HashCode();
             hash.Add(Name);
-            hash.Add(IsNullable);
+            hash.Add(Depth);
             hash.Add(IsMutable);
             if (TypeArgs is not null)
             {
@@ -53,25 +56,57 @@ public abstract record ShardType
         string InterfaceName,
         bool IsNullable = false,
         bool IsMutable = false,
-        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType;
+        IReadOnlyList<ShardType>? TypeArgs = null,
+        int? ExplicitNullableDepth = null) : ShardType
+    {
+        public int Depth => ExplicitNullableDepth ?? (IsNullable ? 1 : 0);
+
+        public bool Equals(ImplType? other) =>
+            other is not null
+            && ImplName == other.ImplName
+            && InterfaceName == other.InterfaceName
+            && Depth == other.Depth
+            && IsMutable == other.IsMutable
+            && ((TypeArgs is null && other.TypeArgs is null)
+                || (TypeArgs is not null && other.TypeArgs is not null && TypeArgs.SequenceEqual(other.TypeArgs))
+                || ((TypeArgs?.Count ?? 0) == 0 && (other.TypeArgs?.Count ?? 0) == 0));
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(ImplName);
+            hash.Add(InterfaceName);
+            hash.Add(Depth);
+            hash.Add(IsMutable);
+            if (TypeArgs is not null)
+            {
+                foreach (var arg in TypeArgs)
+                    hash.Add(arg);
+            }
+            return hash.ToHashCode();
+        }
+    }
     public sealed record ErrorUnionType(ShardType ValueType, string ErrorTypeName) : ShardType;
     public sealed record ErrorFamilyType(string Name) : ShardType;
     public sealed record ErrorVariantType(string ErrorName, string VariantName) : ShardType;
     public sealed record FunctionType(
         IReadOnlyList<ShardType> ParamTypes,
         ShardType ReturnType,
-        bool IsNullable = false) : ShardType
+        bool IsNullable = false,
+        int? ExplicitNullableDepth = null) : ShardType
     {
+        public int Depth => ExplicitNullableDepth ?? (IsNullable ? 1 : 0);
+
         public bool Equals(FunctionType? other) =>
             other is not null
-            && IsNullable == other.IsNullable
+            && Depth == other.Depth
             && ReturnType.Equals(other.ReturnType)
             && ParamTypes.SequenceEqual(other.ParamTypes);
 
         public override int GetHashCode()
         {
             var hash = new HashCode();
-            hash.Add(IsNullable);
+            hash.Add(Depth);
             hash.Add(ReturnType);
             foreach (var p in ParamTypes)
                 hash.Add(p);
@@ -108,14 +143,16 @@ public abstract record ShardType
     public static ShardType ErrorVariant(string errorName, string variantName) =>
         new ErrorVariantType(errorName, variantName);
 
-    public bool IsNullableType => this switch
+    public int NullableDepth => this switch
     {
-        NullType => true,
-        NamedType n => n.IsNullable,
-        ImplType i => i.IsNullable,
-        FunctionType f => f.IsNullable,
-        _ => false
+        NullType => 1,
+        NamedType n => n.Depth,
+        ImplType i => i.Depth,
+        FunctionType f => f.Depth,
+        _ => 0
     };
+
+    public bool IsNullableType => NullableDepth > 0;
 
     public bool IsMutableType => this switch
     {
@@ -124,21 +161,27 @@ public abstract record ShardType
         _ => false
     };
 
-    public ShardType AsNullable() => this switch
-    {
-        NamedType n => n with { IsNullable = true },
-        ImplType i => i with { IsNullable = true },
-        FunctionType f => f with { IsNullable = true },
-        _ => this
-    };
+    public ShardType AsNullable() => WithNullableDepth(Math.Max(1, NullableDepth));
 
-    public ShardType AsNonNullable() => this switch
+    public ShardType WrapOptional() => WithNullableDepth(NullableDepth + 1);
+
+    public ShardType UnwrapOptional() => WithNullableDepth(Math.Max(0, NullableDepth - 1));
+
+    public ShardType AsNonNullable() => WithNullableDepth(0);
+
+    public ShardType WithNullableDepth(int depth)
     {
-        NamedType n => n with { IsNullable = false },
-        ImplType i => i with { IsNullable = false },
-        FunctionType f => f with { IsNullable = false },
-        _ => this
-    };
+        int clamped = Math.Max(0, depth);
+        bool isNullable = clamped > 0;
+        int? explicitDepth = clamped > 1 ? clamped : null;
+        return this switch
+        {
+            NamedType n => n with { IsNullable = isNullable, ExplicitNullableDepth = explicitDepth },
+            ImplType i => i with { IsNullable = isNullable, ExplicitNullableDepth = explicitDepth },
+            FunctionType f => f with { IsNullable = isNullable, ExplicitNullableDepth = explicitDepth },
+            _ => this
+        };
+    }
 
     public ShardType AsMutable(bool isMutable = true) => this switch
     {
@@ -215,11 +258,16 @@ public abstract record ShardType
             name = name[4..];
         }
 
-        bool isNullable = name.EndsWith('?');
-        string core = isNullable ? name[..^1] : name;
-        return SymbolTable.TryParseImplKey(core, out var key)
-            ? Impl(key.ImplName, key.IfaceName, isNullable, isMutable)
-            : Named(core, isNullable, isMutable);
+        int nullDepth = 0;
+        while (name.EndsWith('?'))
+        {
+            nullDepth++;
+            name = name[..^1];
+        }
+        var baseType = SymbolTable.TryParseImplKey(name, out var key)
+            ? Impl(key.ImplName, key.IfaceName, nullDepth > 0, isMutable)
+            : Named(name, nullDepth > 0, isMutable);
+        return nullDepth > 1 ? baseType.WithNullableDepth(nullDepth) : baseType;
     }
 
     public string DisplayName => this switch
@@ -229,7 +277,7 @@ public abstract record ShardType
         VoidType => "void",
         NeverType => "never",
         NamedType n => FormatNamedDisplay(n),
-        ImplType i => $"{(i.IsMutable ? "mut " : "")}{FormatImplKey(i.ImplName, i.InterfaceName, i.IsNullable)}",
+        ImplType i => $"{(i.IsMutable ? "mut " : "")}{FormatImplKey(i.ImplName, i.InterfaceName, i.Depth)}",
         ErrorUnionType u => $"{u.ValueType.DisplayName} or {u.ErrorTypeName}",
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
@@ -240,7 +288,7 @@ public abstract record ShardType
     private static string FormatFunctionDisplay(FunctionType f)
     {
         string core = $"({string.Join(", ", f.ParamTypes.Select(p => p.DisplayName))}) -> {f.ReturnType.DisplayName}";
-        return f.IsNullable ? $"({core})?" : core;
+        return f.Depth > 0 ? $"({core}){new string('?', f.Depth)}" : core;
     }
 
     private static string FormatNamedDisplay(NamedType n)
@@ -249,7 +297,7 @@ public abstract record ShardType
         string args = n.TypeArgs is { Count: > 0 }
             ? $"<{string.Join(", ", n.TypeArgs.Select(t => t.DisplayName))}>"
             : "";
-        string nullable = n.IsNullable ? "?" : "";
+        string nullable = n.Depth > 0 ? new string('?', n.Depth) : "";
         return $"{mut}{n.Name}{args}{nullable}";
     }
 
@@ -257,8 +305,8 @@ public abstract record ShardType
     {
         VoidType => "void",
         NeverType => "never",
-        NamedType n => n.IsNullable ? $"{n.Name}?" : n.Name,
-        ImplType i => FormatImplKey(i.ImplName, i.InterfaceName, i.IsNullable),
+        NamedType n => n.Depth > 0 ? $"{n.Name}{new string('?', n.Depth)}" : n.Name,
+        ImplType i => FormatImplKey(i.ImplName, i.InterfaceName, i.Depth),
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
         ErrorUnionType u => u.ValueType.ToSymbolName() is { } vName ? $"{vName} or {u.ErrorTypeName}" : null,
@@ -290,22 +338,22 @@ public abstract record ShardType
         string args = n.TypeArgs is { Count: > 0 }
             ? $"<{string.Join(", ", n.TypeArgs.Select(a => a.ToCapabilityKey(includeOuterModifiers: true)))}>"
             : "";
-        string nullable = includeOuterModifiers && n.IsNullable ? "?" : "";
+        string nullable = includeOuterModifiers && n.Depth > 0 ? new string('?', n.Depth) : "";
         return $"{n.Name}{args}{nullable}";
     }
 
     private static string FormatFunctionCapabilityKey(FunctionType f, bool includeOuterModifiers)
     {
         string core = $"({string.Join(", ", f.ParamTypes.Select(p => p.ToCapabilityKey(includeOuterModifiers: true)))}) -> {f.ReturnType.ToCapabilityKey(includeOuterModifiers: true)}";
-        return includeOuterModifiers && f.IsNullable ? $"({core})?" : core;
+        return includeOuterModifiers && f.Depth > 0 ? $"({core}){new string('?', f.Depth)}" : core;
     }
 
     public static string CapabilityKey(TypeRef typeRef, ISymbolTable? symbols = null) =>
         FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: true).ToCapabilityKey();
 
-    private static string FormatImplKey(string implName, string interfaceName, bool isNullable)
+    private static string FormatImplKey(string implName, string interfaceName, int nullDepth)
     {
         string key = SymbolTable.ImplKey(implName, interfaceName);
-        return isNullable ? $"{key}?" : key;
+        return nullDepth > 0 ? $"{key}{new string('?', nullDepth)}" : key;
     }
 }

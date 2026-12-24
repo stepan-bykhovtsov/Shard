@@ -645,6 +645,7 @@ test "Map nullable keys and values" {
         }
         expect(seenVals).toBe(1)
 
+        expect(m.remove("a")).toBeSome(null)
         expect(m.remove("a")).toBeNull()
         expect(m).toBeEmpty()
     }

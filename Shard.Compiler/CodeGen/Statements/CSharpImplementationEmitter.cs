@@ -110,16 +110,16 @@ public sealed class CSharpImplementationEmitter(
 
         var allCtorParams = EmitConstructorFields(sb, ctorParams, usesDeps, captured, classScope, symbols);
         var interfaceFields = symbols.GetAllInterfaceFields(interfaceName).ToList();
-        EmitInterfaceProperties(sb, interfaceFields, members, classScope, symbols);
+        EmitInterfaceProperties(sb, interfaceType, interfaceFields, members, classScope, symbols);
 
         var ctorInitLines = EmitOwnMembers(sb, className, interfaceName, interfaceFields, members, classScope, symbols, context);
-        var delegateAll = EmitDelegateAllField(sb, interfaceName, members, ctorInitLines, classScope, symbols, context);
+        var delegateAll = EmitDelegateAllField(sb, interfaceType, members, ctorInitLines, classScope, symbols, context);
 
         EmitConstructor(sb, className, allCtorParams, ctorInitLines);
         RegisterMemberMethods(members, classScope);
 
         var explicitMethods = EmitExplicitMethods(sb, interfaceType, typeParams, members, classScope, symbols, context);
-        EmitDelegatedMethods(sb, interfaceName, members, delegateAll, explicitMethods, classScope, symbols);
+        EmitDelegatedMethods(sb, interfaceType, members, delegateAll, explicitMethods, classScope, symbols);
 
         sb.AppendLine("}");
         sb.AppendLine();
@@ -152,7 +152,7 @@ public sealed class CSharpImplementationEmitter(
 
     private DelegateAllDecl? EmitDelegateAllField(
         StringBuilder sb,
-        string interfaceName,
+        TypeRef interfaceType,
         IReadOnlyList<MemberDecl> members,
         List<string> ctorInitLines,
         EmitterScope classScope,
@@ -162,7 +162,7 @@ public sealed class CSharpImplementationEmitter(
         var delegateAll = members.OfType<DelegateAllDecl>().FirstOrDefault();
         if (delegateAll is not null)
         {
-            sb.AppendLine($"    private readonly {typeMapper.MapTypeName(interfaceName, symbols)} __delegate;");
+            sb.AppendLine($"    private readonly {typeMapper.MapType(interfaceType, symbols)} __delegate;");
             ctorInitLines.Add(EmitCtorInitAssignment("this.__delegate", delegateAll.Target, classScope, symbols, context));
         }
         return delegateAll;
@@ -270,25 +270,32 @@ public sealed class CSharpImplementationEmitter(
 
     private void EmitInterfaceProperties(
         StringBuilder sb,
+        TypeRef interfaceType,
         List<FieldDecl> interfaceFields,
         IReadOnlyList<MemberDecl> members,
         EmitterScope classScope,
         ISymbolTable symbols)
     {
         var explicitMemberFieldNames = members.OfType<MemberFieldDecl>().Select(m => m.Field.Name).ToHashSet();
+        var ifaceTarget = ShardType.FromTypeRef(interfaceType, symbols);
+        var fieldTypeMap = GenericTypeSubstitution.BuildMemberTypeMap(ifaceTarget, symbols);
 
         foreach (var ifaceField in interfaceFields)
         {
             string csName = typeMapper.EscapeIdentifier(ifaceField.Name);
             string resolvedType = symbols.ResolveTypeRefName(ifaceField.Type);
-            var fieldBinding = new LocalBinding(resolvedType, csName, ShardType.FromTypeRef(ifaceField.Type, symbols));
+            var fullFieldType = ShardType.FromTypeRef(ifaceField.Type, symbols);
+            if (fieldTypeMap is { Count: > 0 })
+                fullFieldType = GenericTypeSubstitution.Substitute(fullFieldType, fieldTypeMap);
+            var fieldBinding = new LocalBinding(resolvedType, csName, fullFieldType);
             classScope.Locals[ifaceField.Name] = fieldBinding;
             classScope.MemberFields[ifaceField.Name] = fieldBinding;
             if (!explicitMemberFieldNames.Contains(ifaceField.Name))
             {
-                string csType = typeMapper.MapType(ifaceField.Type, symbols);
+                string csType = FormatDelegatedType(ifaceField.Type, fieldTypeMap, symbols);
                 string setter = ifaceField.IsVar ? "set;" : "private set;";
-                sb.AppendLine($"    public {csType} {csName} {{ get; {setter} }} = {typeMapper.DefaultValueFor(resolvedType)};");
+                string defaultVal = typeMapper.DefaultValueFor(fullFieldType.ToSymbolName() ?? resolvedType);
+                sb.AppendLine($"    public {csType} {csName} {{ get; {setter} }} = {defaultVal};");
             }
         }
     }
@@ -378,7 +385,9 @@ public sealed class CSharpImplementationEmitter(
         classScope.MemberFields[vd.Name] = fieldBinding;
         string csType = vd.ExplicitType is not null
             ? typeMapper.MapType(vd.ExplicitType, symbols)
-            : typeMapper.MapTypeName(typeName, symbols);
+            : fullType is not null
+                ? typeMapper.MapShardType(fullType, symbols)
+                : typeMapper.MapTypeName(typeName, symbols);
         string ro = vd.IsVar ? "" : "readonly ";
         sb.AppendLine($"    private {ro}{csType} {csName} = {typeMapper.DefaultValueFor(typeName)};");
 
@@ -447,7 +456,7 @@ public sealed class CSharpImplementationEmitter(
 
     private void EmitDelegatedMethods(
         StringBuilder sb,
-        string interfaceName,
+        TypeRef interfaceType,
         IReadOnlyList<MemberDecl> members,
         DelegateAllDecl? delegateAll,
         HashSet<FunctionDecl> explicitContracts,
@@ -457,36 +466,117 @@ public sealed class CSharpImplementationEmitter(
         foreach (var dm in members.OfType<DelegateMemberDecl>())
         {
             string targetExpr = exprEmitter.Emit(dm.Target, classScope, symbols);
-            EmitDelegatedInterfaceMethods(sb, symbols.ResolveTypeRefName(dm.InterfaceType), targetExpr, explicitContracts, symbols);
+            EmitDelegatedInterfaceMethods(sb, dm.InterfaceType, targetExpr, explicitContracts, symbols);
         }
 
         if (delegateAll is not null)
-            EmitDelegatedInterfaceMethods(sb, interfaceName, "__delegate", explicitContracts, symbols);
+            EmitDelegatedInterfaceMethods(sb, interfaceType, "__delegate", explicitContracts, symbols);
     }
 
     private void EmitDelegatedInterfaceMethods(
         StringBuilder sb,
-        string interfaceName,
+        TypeRef interfaceType,
         string targetExpr,
         HashSet<FunctionDecl> explicitContracts,
         ISymbolTable symbols)
     {
+        string interfaceName = symbols.ResolveTypeRefName(interfaceType);
+        var ifaceTarget = ShardType.FromTypeRef(interfaceType, symbols);
         foreach (var method in symbols.GetAllInterfaceMethods(interfaceName))
         {
             if (explicitContracts.Add(method))
-                EmitDelegatedProxyMethod(sb, method, targetExpr, symbols);
+            {
+                var memberMap = BuildDelegatedMethodTypeMap(ifaceTarget, method, symbols);
+                EmitDelegatedProxyMethod(sb, method, targetExpr, memberMap, symbols);
+            }
         }
     }
 
-    private void EmitDelegatedProxyMethod(StringBuilder sb, FunctionDecl method, string targetExpr, ISymbolTable symbols)
+    private static IReadOnlyDictionary<string, ShardType>? BuildDelegatedMethodTypeMap(
+        ShardType ifaceTarget,
+        FunctionDecl method,
+        ISymbolTable symbols)
     {
-        string ret = typeMapper.MapType(method.ReturnType, symbols);
+        var memberMap = GenericTypeSubstitution.BuildMemberTypeMap(ifaceTarget, symbols, method.Name, method);
+        if (memberMap is null or { Count: 0 } || method.TypeParams is null or { Count: 0 })
+            return memberMap;
+
+        var filtered = new Dictionary<string, ShardType>(memberMap, StringComparer.Ordinal);
+        foreach (var tp in method.TypeParams)
+            filtered.Remove(tp.Name);
+        return filtered;
+    }
+
+    private void EmitDelegatedProxyMethod(
+        StringBuilder sb,
+        FunctionDecl method,
+        string targetExpr,
+        IReadOnlyDictionary<string, ShardType>? memberMap,
+        ISymbolTable symbols)
+    {
+        string ret = FormatDelegatedType(method.ReturnType, memberMap, symbols);
         string typeParams = CSharpTypeMapper.FormatTypeParams(method.TypeParams);
-        string constraints = typeMapper.FormatTypeConstraintsOrEmpty(method.TypeParams, symbols);
-        string ps = typeMapper.FormatMethodParams(method, symbols);
+        string constraints = FormatDelegatedTypeConstraints(method.TypeParams, memberMap, symbols);
+        string ps = FormatDelegatedMethodParams(method, memberMap, symbols);
         string callArgs = CSharpTypeMapper.FormatMethodCallArgs(method, typeMapper, symbols);
         string methodName = typeMapper.GetEmittedMethodNameOrEscaped(method, symbols);
 
         sb.AppendLine($"    public {ret} {methodName}{typeParams}({ps}){constraints} => {targetExpr}.{methodName}{typeParams}({callArgs});");
+    }
+
+    private string FormatDelegatedMethodParams(
+        FunctionDecl fn,
+        IReadOnlyDictionary<string, ShardType>? memberMap,
+        ISymbolTable symbols)
+    {
+        var explicitParams = fn.Parameters
+            .Select((p, idx) => $"{FormatDelegatedType(p.Type, memberMap, symbols)} {typeMapper.EscapeIdentifier(CSharpTypeMapper.GetParameterName(p, idx))}");
+        var capParams = fn.WithCapabilities
+            .Select(cap => $"{FormatDelegatedType(cap.Type, memberMap, symbols)} {typeMapper.EscapeIdentifier(CSharpTypeMapper.GetCapabilityParamName(cap, symbols))}");
+        return string.Join(", ", explicitParams.Concat(capParams));
+    }
+
+    private string FormatDelegatedTypeConstraints(
+        IReadOnlyList<TypeParameter>? typeParams,
+        IReadOnlyDictionary<string, ShardType>? memberMap,
+        ISymbolTable symbols)
+    {
+        if (typeParams is null or { Count: 0 })
+            return "";
+        if (memberMap is null or { Count: 0 })
+            return typeMapper.FormatTypeConstraintsOrEmpty(typeParams, symbols);
+
+        var parts = typeParams
+            .Where(t => t.Constraint is not null)
+            .Select(t => $" where {typeMapper.EscapeIdentifier(t.Name)} : {FormatDelegatedType(t.Constraint!, memberMap, symbols)}");
+        return string.Concat(parts);
+    }
+
+    private string FormatDelegatedType(
+        TypeRef? typeRef,
+        IReadOnlyDictionary<string, ShardType>? memberMap,
+        ISymbolTable symbols)
+    {
+        if (typeRef is null)
+            return "void";
+        if (memberMap is null or { Count: 0 })
+            return typeMapper.MapType(typeRef, symbols);
+
+        if (typeRef.ErrorType is { } errRef)
+        {
+            var valueRef = typeRef with { ErrorType = null };
+            string valCs = valueRef.Name == "void" ? "ShardUnit" : FormatDelegatedType(valueRef, memberMap, symbols);
+            string errCs = FormatDelegatedType(errRef, memberMap, symbols);
+            return $"ShardResult<{valCs}, {errCs}>";
+        }
+
+        if (CSharpOptionHelper.IsTypeParamNullableRef(typeRef, symbols)
+            && memberMap.TryGetValue(typeRef.Name, out var bound))
+        {
+            return $"ShardOption<{typeMapper.MapShardType(bound, symbols)}>";
+        }
+
+        var substituted = GenericTypeSubstitution.Substitute(ShardType.FromTypeRef(typeRef, symbols), memberMap);
+        return typeMapper.MapShardType(substituted, symbols);
     }
 }

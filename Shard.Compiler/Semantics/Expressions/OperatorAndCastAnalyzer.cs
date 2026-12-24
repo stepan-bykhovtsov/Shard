@@ -174,7 +174,7 @@ internal sealed class OperatorAndCastAnalyzer(
         }
         if (opType is not ShardType.UnknownType && !opType.IsNullableType)
             diagnostics.Error($"Operator '!' requires a nullable value, got '{opType.DisplayName}'.");
-        return opType.AsNonNullable();
+        return opType.UnwrapOptional();
     }
 
     private ShardType ValidatePostfixIndexMutation(
@@ -284,13 +284,18 @@ internal sealed class OperatorAndCastAnalyzer(
 
         ValidateEqualityOperandCompatibility(op, leftType, rightType, diagnostics);
 
-        var operandType = leftType is not ShardType.UnknownType ? leftType : rightType;
-        var baseOperand = LiftErrorVariantToFamily(operandType.AsNonNullable().AsReadOnly());
+        var operandType = leftType is ShardType.UnknownType
+            ? rightType
+            : rightType is ShardType.UnknownType
+                ? leftType
+                : (leftType.NullableDepth >= rightType.NullableDepth ? leftType : rightType);
+        var baseOperand = LiftErrorVariantToFamily(operandType.UnwrapOptional().AsReadOnly());
         if (baseOperand is ShardType.UnknownType || symbols.FindBuiltinInterfaceKey("Eq") is not { } eqIfaceKey)
             return ShardType.Named("bool");
 
-        string eqKey = $"{eqIfaceKey}<{baseOperand.ToCapabilityKey()}>";
-        var provider = capabilities.FindOrSeedCapability(eqKey, scope);
+        string eqKey = $"{eqIfaceKey}<{baseOperand.ToCapabilityKeyWithNullability()}>";
+        var eqShard = ShardType.Named(eqIfaceKey, typeArgs: [baseOperand]);
+        var provider = capabilities.FindOrSeedCapabilityForShardType(eqShard, eqKey, scope);
         if (provider is not null)
         {
             capabilities.MarkRead(provider);

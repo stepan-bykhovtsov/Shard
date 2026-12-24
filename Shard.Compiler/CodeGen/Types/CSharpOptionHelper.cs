@@ -13,6 +13,9 @@ internal static class CSharpOptionHelper
     public static bool IsTypeParamNullableShard(ShardType? type, ISymbolTable symbols) =>
         type is ShardType.NamedType { IsNullable: true, TypeArgs: null or { Count: 0 } } n && !symbols.IsKnownType(n.Name);
 
+    public static bool IsOptionRepresented(ShardType? type, ISymbolTable symbols) =>
+        IsTypeParamNullableShard(type, symbols) || (type?.NullableDepth ?? 0) >= 2;
+
     public static bool IsValueType(ShardType type) =>
         type is ShardType.NamedType n && CSharpTypeMapper.IsValueTypeName(n.Name);
 
@@ -38,10 +41,10 @@ internal static class CSharpOptionHelper
 
     public static string FormatUnwrapNotNull(string csExpr, ShardType? operandType, ISymbolTable symbols)
     {
-        if (IsTypeParamNullableShard(operandType, symbols))
+        if (IsOptionRepresented(operandType, symbols))
             return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapNotNullOption({csExpr})";
 
-        if (operandType?.AsNonNullable() is { } nonNull && IsValueType(nonNull))
+        if (operandType?.UnwrapOptional() is { } nonNull && IsValueType(nonNull))
             return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapNotNullVal({csExpr})";
 
         return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__UnwrapNotNullRef({csExpr})";
@@ -56,7 +59,7 @@ internal static class CSharpOptionHelper
         ShardType operandType,
         ISymbolTable symbols)
     {
-        if (IsTypeParamNullableShard(leftType, symbols) || IsTypeParamNullableShard(rightType, symbols))
+        if (IsOptionRepresented(leftType, symbols) || IsOptionRepresented(rightType, symbols))
             return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__EqNullableOption({leftCs}, {rightCs}, {capVar}.eq)";
 
         return IsValueType(operandType)
@@ -71,6 +74,12 @@ internal static class CSharpOptionHelper
         ISymbolTable symbols)
     {
         if (!TryResolveBoundType(unsubstitutedType, typeMap, symbols, out var boundType))
+            return csExpr;
+
+        // When boundType is already nullable (e.g. V = string?), the substituted Shard type
+        // has NullableDepth >= 2 and is represented in C# directly as ShardOption<string?>.
+        // Preserve it intact so callers can distinguish Some(null) from None.
+        if (boundType.IsNullableType)
             return csExpr;
 
         return UnwrapFromOption(csExpr, boundType);
@@ -105,7 +114,7 @@ internal static class CSharpOptionHelper
         if (rawArg is NullLiteralExpr
             && targetType is { TypeArgs.Count: 0 }
             && typeMap.TryGetValue(targetType.Name, out var mappedTarget)
-            && IsTypeParamNullableShard(mappedTarget, symbols))
+            && IsOptionRepresented(mappedTarget, symbols))
         {
             return $"{typeMapper.MapShardType(mappedTarget, symbols)}.None";
         }
@@ -126,8 +135,11 @@ internal static class CSharpOptionHelper
             return $"ShardOption<{boundCs}>.None";
 
         var argShard = rawArg is not null ? symbols.GetExprType(rawArg) : null;
-        if (argShard is not null && argShard.IsNullableType && !boundType.IsNullableType)
+        if (argShard is not null && argShard.NullableDepth > boundType.NullableDepth)
         {
+            if (boundType.IsNullableType)
+                return csArg;
+
             return IsValueType(boundType)
                 ? $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__ToOptionVal({csArg})"
                 : $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__ToOptionRef({csArg})";
