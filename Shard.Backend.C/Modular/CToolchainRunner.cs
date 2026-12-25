@@ -124,8 +124,15 @@ public static class CToolchainRunner
         args.Add(outputExePath);
         args.AddRange(objectAndArchivePaths);
         args.Add("-lm");
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            args.Add("-lws2_32");
+            args.Add("-lshell32");
+        }
+        else
+        {
             args.Add("-lpthread");
+        }
 
         return RunTool(cc, args, "linker", out error);
     }

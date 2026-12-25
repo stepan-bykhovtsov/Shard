@@ -147,6 +147,13 @@ public static class CToolchainDetector
             }
             foreach (string lib in nativeLibs.Distinct(StringComparer.OrdinalIgnoreCase))
                 args.Add(lib.EndsWith(".lib", StringComparison.OrdinalIgnoreCase) ? lib : $"{lib}.lib");
+            if (toolchain.TargetTriple.Contains("windows", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!nativeLibs.Contains("ws2_32", StringComparer.OrdinalIgnoreCase) && !nativeLibs.Contains("ws2_32.lib", StringComparer.OrdinalIgnoreCase))
+                    args.Add("ws2_32.lib");
+                if (!nativeLibs.Contains("shell32", StringComparer.OrdinalIgnoreCase) && !nativeLibs.Contains("shell32.lib", StringComparer.OrdinalIgnoreCase))
+                    args.Add("shell32.lib");
+            }
             return args;
         }
 
@@ -189,8 +196,15 @@ public static class CToolchainDetector
         foreach (string lib in nativeLibs)
             AddLib(lib);
         AddLib("m");
-        if (!OperatingSystem.IsWindows())
+        if (toolchain.TargetTriple.Contains("windows", StringComparison.OrdinalIgnoreCase))
+        {
+            AddLib("ws2_32");
+            AddLib("shell32");
+        }
+        else
+        {
             AddLib("pthread");
+        }
         return args;
     }
 

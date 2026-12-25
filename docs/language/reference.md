@@ -566,10 +566,26 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 ### Система и утилиты (`std/system/`, `std/util/`)
 - `Clock` (`fun now() -> int`)
 - `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
-- `System` (`Console console`, `Clock clock`)
+- `System` (`Console console`, `Clock clock`, `Async async`, `Threads threads`, `Cancellation cancellation`, `Env env`, `Net net`)
 - `Random` (`mut fun nextIntBetween(int from, int to) -> int`), `Seeded:Random(int seed)`, `Clocked:Random uses Clock`
 
-В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
+В C11-рантайме предоставляются системные реализации `sh_rt_console`, `sh_rt_clock`, `sh_rt_async`, `sh_rt_threads`, `sh_rt_cancel_root`, `sh_rt_env`, `sh_rt_net`, `sh_rt_system` (а в deprecated C#-бэкенде — `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`).
+
+### Байты, окружение и сеть (`std/bytes/`, `std/env/`, `std/net/`)
+- **`std/bytes/bytes.shard`:**
+  - `error Utf8Error { InvalidSequence(int byteOffset) }`
+  - `interface Bytes : Indexed<byte, int>, Sized`: `length()`, `slice(from, to)`, `sliceFrom(from)`, `indexOf`, `indexOfBytes`, `startsWith`, `endsWith`, `toUtf8() -> string or Utf8Error`, `toUtf8Lossy()`, `toHex()`, `toRawArray()`, `readUInt{16,32,64}{BE,LE}`. Атомарный RC (`is_atomic = 1, is_cyclic = 0`), $O(1)$ zero-copy слайсинг и zero-copy передача между OS-потоками, автоматические `Eq<Bytes>`, `Hash<Bytes>`, `Ord<Bytes>`, `Display<Bytes>`.
+  - `library Bytes`: `empty()`, `fromUtf8(string)`, `fromArray(RawArray<byte>)`, `fromHex(string) -> Bytes?`, `concat(List<Bytes>)`.
+  - `interface ByteBuffer : Indexed<byte, int>, Sized`: `length()`, `capacity()`, `mut fun set(int, byte)`, `reserve`, `clear`, `appendByte`/`appendBytes`/`appendUtf8`/`appendUInt{16,32,64}{BE,LE}`, `indexOfBytes`, `drainPrefix`, `toBytes`, `freeze`; `library ByteBuffer`: `empty()`, `withCapacity(int)`.
+- **`std/env/env.shard`:**
+  - `enum OsKind { Linux, MacOs, Windows, Unknown }`, `enum ArchKind { X86_64, Arm64, Unknown }`, `error EnvError { Missing(string key), InvalidInt(string key, string actual), InvalidBool(string key, string actual) }`.
+  - `interface Env`: `args() -> List<string>`, `programPath() -> string`, `get(string) -> string?`, `all() -> Map<string, string>`, `currentDir() -> string`, `os() -> OsKind`, `arch() -> ArchKind` (полностью мокируемо через `use Env { ... }`).
+  - `library Env`: `require(string)`, `getInt(string)`, `requireInt(string)`, `getBool(string)`.
+- **`std/net/net.shard`:**
+  - `data SocketAddr { string host; int port }`, `error NetError { AddressInUse(string), ConnectionRefused(string), ConnectionReset, BrokenPipe, TimedOut, Cancelled, HostNotFound(string), InvalidAddress(string), Closed, IoError(int, string) }`.
+  - `interface TcpStream`: `read(int) with Cancellation -> Bytes or NetError`, `readExact(int) with Cancellation`, `write(Bytes) with Cancellation`, `writeAll(Bytes) with Cancellation`, `peerAddr()`, `localAddr()`, `setNoDelay(bool)`, `shutdownWrite()`, `close()`, `isClosed()`.
+  - `interface TcpListener`: `accept() with Cancellation -> TcpStream or NetError`, `localAddr()`, `close()`, `isClosed()`.
+  - `interface Net`: `listen(string, int)`, `listenReusePort(string, int)`, `connect(string, int) with Cancellation`, `resolve(string) with Cancellation -> List<string> or NetError`.
 
 ### Операторы индексации (`target[key]`)
 - **Чтение `target[key]`:** поддерживается для `RawArray<T>`, `string` (возвращает `char` через `get(int)`) и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).

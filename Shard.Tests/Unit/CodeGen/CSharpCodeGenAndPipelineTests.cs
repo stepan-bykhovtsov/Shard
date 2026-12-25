@@ -174,11 +174,19 @@ public sealed class CSharpCodeGenAndPipelineTests
             }
             """;
 
-        var sources = stdFiles.Append(new SourceFile("program.shard", program)).ToList();
+        var sources = stdFiles
+            .Append(new SourceFile("std/string/string_stub.shard", """
+                library String {
+                    fun parseInt(string s) -> int? = null
+                    fun parseBool(string s) -> bool? = null
+                }
+                """))
+            .Append(new SourceFile("program.shard", program))
+            .ToList();
 #pragma warning disable CS0618
         var output = new ShardCompiler(new ShardCSharpEmitter()).Compile(sources, options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
 #pragma warning restore CS0618
-        Assert.False(output.HasErrors);
+        Assert.False(output.HasErrors, string.Join("; ", output.Diagnostics.Select(d => d.Message)));
         Assert.NotNull(output.EmittedCode);
 
         var asmBytes = Shard.Tests.Integration.ShardTestHarness.CompileCSharpToAssembly(output.EmittedCode!);

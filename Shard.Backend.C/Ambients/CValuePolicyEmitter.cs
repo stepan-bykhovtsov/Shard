@@ -16,6 +16,11 @@ internal sealed class CValuePolicyEmitter(CEmissionState state, CTypeEmitter typ
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
 
+    private static bool IsStdBytesInterface(IrType type) =>
+        type is IrInterfaceType iface
+        && IrMonomorphizer.IsStdBytesKey(iface.BaseCanonicalKey)
+        && ModulePathHelper.ShortName(iface.BaseCanonicalKey) == "Bytes";
+
     public void EmitEqBody(StringBuilder sb, IrType type, string a, string b, string outVar, int indent, int depth = 0)
     {
         if (depth > 8)
@@ -37,6 +42,9 @@ internal sealed class CValuePolicyEmitter(CEmissionState state, CTypeEmitter typ
                 return;
             case IrNullType or IrUnitType or IrVoidType:
                 CEmissionState.AppendLine(sb, indent, $"bool {outVar} = true;");
+                return;
+            case IrInterfaceType iface when IsStdBytesInterface(iface):
+                CEmissionState.AppendLine(sb, indent, $"bool {outVar} = shard_bytes_eq((const ShardBytesView*)({a}).data, (const ShardBytesView*)({b}).data);");
                 return;
             case IrInterfaceType:
                 CEmissionState.AppendLine(sb, indent, $"bool {outVar} = (({a}).data == ({b}).data);");
@@ -162,6 +170,7 @@ internal sealed class CValuePolicyEmitter(CEmissionState state, CTypeEmitter typ
             IrPrimitiveType { Kind: IrPrimitiveKind.Bool } => $"shard_hash_bool({val})",
             IrPrimitiveType { Kind: IrPrimitiveKind.Char } => $"shard_hash_char({val})",
             IrStringType => $"shard_str_hash({val})",
+            IrInterfaceType iface when IsStdBytesInterface(iface) => $"shard_bytes_hash((const ShardBytesView*)({val}).data)",
             IrInterfaceType => $"shard_hash_i64((int64_t)(uintptr_t)({val}).data)",
             IrImplType or IrRawArrayType or IrFunctionType { IsScoped: false } => $"shard_hash_i64((int64_t)(uintptr_t)({val}))",
             _ => null
@@ -241,6 +250,9 @@ internal sealed class CValuePolicyEmitter(CEmissionState state, CTypeEmitter typ
                 return;
             case IrStringType:
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_str_compare({a}, {b});");
+                return;
+            case IrInterfaceType iface when IsStdBytesInterface(iface):
+                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_bytes_compare((const ShardBytesView*)({a}).data, (const ShardBytesView*)({b}).data);");
                 return;
             case IrOptionType opt:
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = INT64_C(0);");
@@ -437,6 +449,11 @@ internal sealed class CValuePolicyEmitter(CEmissionState state, CTypeEmitter typ
             CEmissionState.AppendLine(sb, indent, "return shard_sb_finish(&sh_sb);");
             return;
         }
+        if (IsStdBytesInterface(type))
+        {
+            CEmissionState.AppendLine(sb, indent, $"return shard_bytes_display((const ShardBytesView*)({val}).data);");
+            return;
+        }
         CEmissionState.AppendLine(sb, indent, $"return {state.InternString(type.DisplayName)};");
     }
 
@@ -471,6 +488,13 @@ internal sealed class CValuePolicyEmitter(CEmissionState state, CTypeEmitter typ
                     return;
                 CEmissionState.AppendLine(sb, indent, $"if ({expr} != NULL) {{");
                 EmitAppendDataDisplay(sb, sbVar, expr, dataType, indent + 1);
+                CEmissionState.AppendLine(sb, indent, "}");
+                return;
+            case IrInterfaceType iface when IsStdBytesInterface(iface):
+                CEmissionState.AppendLine(sb, indent, "{");
+                CEmissionState.AppendLine(sb, indent + 1, $"ShardString* sh_bd = shard_bytes_display((const ShardBytesView*)({expr}).data);");
+                CEmissionState.AppendLine(sb, indent + 1, $"shard_sb_append_str(&{sbVar}, sh_bd);");
+                CEmissionState.AppendLine(sb, indent + 1, "shard_str_release(sh_bd);");
                 CEmissionState.AppendLine(sb, indent, "}");
                 return;
             default:

@@ -16,8 +16,22 @@ internal sealed class CDeepCopyEmitter(CEmissionState state, CTypeEmitter types)
     private static readonly HashSet<string> ZeroCopyRuntimeInterfaces = new(StringComparer.Ordinal)
     {
         "Shared", "Cancellation", "Console", "ConsoleInput", "ConsoleOutput",
-        "Clock", "Async", "Threads", "Task", "ThreadHandle", "TaskScope"
+        "Clock", "Async", "Threads", "Task", "ThreadHandle", "TaskScope",
+        "Env", "Net", "TcpListener", "TcpStream"
     };
+
+    private static bool IsZeroCopyStdInterface(IrInterfaceType iface)
+    {
+        string shortName = ModulePathHelper.ShortName(iface.BaseCanonicalKey);
+        if (IrMonomorphizer.IsStdBytesKey(iface.BaseCanonicalKey) && shortName == "Bytes")
+            return true;
+        if (IrMonomorphizer.IsStdEnvKey(iface.BaseCanonicalKey) && shortName == "Env")
+            return true;
+        if (IrMonomorphizer.IsStdNetKey(iface.BaseCanonicalKey) && shortName is "Net" or "TcpListener" or "TcpStream")
+            return true;
+        return IrMonomorphizer.IsStdConcurrencyKey(iface.BaseCanonicalKey)
+            && (shortName == "Channel" || ZeroCopyRuntimeInterfaces.Contains(shortName));
+    }
 
     private readonly HashSet<string> _queuedTypes = new(StringComparer.Ordinal);
     private readonly List<IrType> _orderedTypes = [];
@@ -109,8 +123,7 @@ internal sealed class CDeepCopyEmitter(CEmissionState state, CTypeEmitter types)
                     break;
                 case IrInterfaceType iface:
                 {
-                    string shortName = ModulePathHelper.ShortName(iface.BaseCanonicalKey);
-                    if (IrMonomorphizer.IsStdConcurrencyKey(iface.BaseCanonicalKey) && (shortName == "Channel" || ZeroCopyRuntimeInterfaces.Contains(shortName)))
+                    if (IsZeroCopyStdInterface(iface))
                         break;
                     foreach (var implDecl in Ir.Implementations)
                     {
@@ -369,7 +382,7 @@ internal sealed class CDeepCopyEmitter(CEmissionState state, CTypeEmitter types)
                     sb.AppendLine("    SHARD_RETAIN(src.data);");
                     sb.AppendLine("    return src;");
                 }
-                else if (IrMonomorphizer.IsStdConcurrencyKey(iface.BaseCanonicalKey) && ZeroCopyRuntimeInterfaces.Contains(shortName))
+                else if (IsZeroCopyStdInterface(iface))
                 {
                     sb.AppendLine("    SHARD_RETAIN(src.data);");
                     sb.AppendLine("    return src;");

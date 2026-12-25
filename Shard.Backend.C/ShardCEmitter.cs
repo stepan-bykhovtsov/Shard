@@ -3,6 +3,7 @@ using Shard.Backend.C.Adt;
 using Shard.Backend.C.Concurrency;
 using Shard.Backend.C.Runtime;
 using Shard.Backend.C.Ir;
+using Shard.Backend.C.StdIntrinsics;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Symbols;
@@ -44,7 +45,10 @@ public sealed class ShardCEmitter : IBackendEmitter
         CMatchEmitter Matches,
         CDeepCopyEmitter DeepCopy,
         CConcurrencyEmitter Concurrency,
-        CSelectEmitter Selects);
+        CSelectEmitter Selects,
+        CBytesEmitter Bytes,
+        CEnvEmitter Env,
+        CNetEmitter Net);
 
     internal static EmitterContext CreateEmitterContext(
         IrProgram ir,
@@ -64,11 +68,15 @@ public sealed class ShardCEmitter : IBackendEmitter
         deepCopy.CollectClosure();
         var concurrency = new CConcurrencyEmitter(state, types);
         var selects = new CSelectEmitter(state, types, calls, exprs, stmts, concurrency);
+        var bytes = new CBytesEmitter(state, types);
+        var env = new CEnvEmitter(state, types, ambients);
+        var net = new CNetEmitter(state, types, env);
 
         calls.ExprEmitter = exprs;
         calls.ImplEmitter = impls;
         calls.AdtEmitter = adt;
         calls.ConcurrencyEmitter = concurrency;
+        calls.BytesEmitter = bytes;
         ambients.AdtEmitter = adt;
         exprs.StmtEmitter = stmts;
         exprs.ImplEmitter = impls;
@@ -79,7 +87,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         stmts.MatchEmitter = matches;
         stmts.SelectEmitter = selects;
 
-        return new EmitterContext(state, types, ambients, calls, exprs, stmts, impls, adt, matches, deepCopy, concurrency, selects);
+        return new EmitterContext(state, types, ambients, calls, exprs, stmts, impls, adt, matches, deepCopy, concurrency, selects, bytes, env, net);
     }
 
     public (string? Code, IReadOnlyList<Diagnostic> Diagnostics) EmitWithDiagnostics(ISymbolTable symbols, CompileOptions? options = null)
@@ -89,7 +97,7 @@ public sealed class ShardCEmitter : IBackendEmitter
             return (null, ir.Diagnostics);
 
         var ctx = CreateEmitterContext(ir, symbols);
-        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _) = ctx;
+        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _, bytes, env, net) = ctx;
 
         var header = new StringBuilder(128 * 1024);
         var bodies = new StringBuilder(128 * 1024);
@@ -113,6 +121,9 @@ public sealed class ShardCEmitter : IBackendEmitter
         EmitRuntimeShimForwardDecls(header, ir, symbols, types);
         deepCopy.EmitForwardDecls(header);
         concurrency.EmitForwardDecls(header);
+        bytes.EmitForwardDecls(header);
+        env.EmitForwardDecls(header);
+        net.EmitForwardDecls(header);
         ambients.EmitAllAmbientForwardDecls(header);
         impls.EmitImplForwardDecls(header);
         impls.EmitLambdaForwardDecls(header);
@@ -124,7 +135,10 @@ public sealed class ShardCEmitter : IBackendEmitter
         adt.EmitEnumHelpers(bodies);
         deepCopy.EmitDefinitions(bodies);
         concurrency.EmitShims(bodies);
-        EmitRuntimeShims(bodies, ir, symbols, types, concurrency);
+        bytes.EmitShims(bodies);
+        env.EmitShims(bodies);
+        net.EmitShims(bodies);
+        EmitRuntimeShims(bodies, ir, symbols, types, concurrency, env, net);
         ambients.EmitAllAmbients(bodies);
         impls.EmitAllImpls(bodies);
         impls.EmitAllLambdas(bodies);
@@ -138,7 +152,7 @@ public sealed class ShardCEmitter : IBackendEmitter
 
         // 11. Entry point `int main(void)` (only when Test mode OR HasMain!)
         if (ir.Mode == CompileMode.Test || ir.HasMain)
-            EmitMain(bodies, ir, symbols, types, state, ambients, concurrency);
+            EmitMain(bodies, ir, symbols, types, state, ambients, concurrency, env, net);
 
         return (AssembleFinalSource(header, bodies, state, isStaticLiterals: false), ir.Diagnostics);
     }
@@ -233,7 +247,14 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine();
     }
 
-    internal static void EmitRuntimeShims(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CConcurrencyEmitter concurrency)
+    internal static void EmitRuntimeShims(
+        StringBuilder sb,
+        IrProgram ir,
+        ISymbolTable symbols,
+        CTypeEmitter types,
+        CConcurrencyEmitter concurrency,
+        CEnvEmitter env,
+        CNetEmitter net)
     {
         var conIn = FindInterface(ir, symbols, "ConsoleInput");
         var conOut = FindInterface(ir, symbols, "ConsoleOutput");
@@ -298,6 +319,10 @@ public sealed class ShardCEmitter : IBackendEmitter
                     sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_threads; }}");
                 else if (shortT == "Cancellation" && concurrency.FindConcurrencyInterface("Cancellation") is not null)
                     sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_cancel_root; }}");
+                else if (shortT == "Env" && env.FindEnvInterface() is not null)
+                    sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_env; }}");
+                else if (shortT == "Net" && net.FindNetInterface("Net") is not null)
+                    sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_net; }}");
                 else
                     sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return {types.ZeroExpr(f.Type)}; }}");
                 fMap[f.Name] = gName;
@@ -358,10 +383,20 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine($"const {types.VTableTypeName(iface)} {vtName} = {{ {string.Join(", ", inits)} }};");
     }
 
-    internal static void EmitMain(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CEmissionState state, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
+    internal static void EmitMain(
+        StringBuilder sb,
+        IrProgram ir,
+        ISymbolTable symbols,
+        CTypeEmitter types,
+        CEmissionState state,
+        CAmbientEmitter ambients,
+        CConcurrencyEmitter concurrency,
+        CEnvEmitter env,
+        CNetEmitter net)
     {
-        sb.AppendLine("int main(void) {");
+        sb.AppendLine("int main(int argc, char** argv) {");
         sb.AppendLine("    shard_io_init();");
+        sb.AppendLine("    shard_rt_env_init(argc, argv);");
         sb.AppendLine($"    shard_panic_set_unwind({(ir.UsesUnwind ? "true" : "false")});");
         sb.AppendLine("    __shard_static_init();");
 
@@ -378,7 +413,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         }
         else if (ir.MainFunction is { } mainFn)
         {
-            var args = BuildMainCallArgs(mainFn, ir, symbols, types, ambients, concurrency);
+            var args = BuildMainCallArgs(mainFn, ir, symbols, types, ambients, concurrency, env, net);
             if (ir.MainReturnsInt)
             {
                 sb.AppendLine($"    int64_t sh_exit = {mainFn.MangledName}({string.Join(", ", args)});");
@@ -407,13 +442,15 @@ public sealed class ShardCEmitter : IBackendEmitter
         ISymbolTable symbols,
         CTypeEmitter types,
         CAmbientEmitter ambients,
-        CConcurrencyEmitter concurrency)
+        CConcurrencyEmitter concurrency,
+        CEnvEmitter env,
+        CNetEmitter net)
     {
         var args = new List<string>();
         foreach (var p in mainFn.Parameters)
-            args.Add(ResolveHostMainArg(p.Type, ir, symbols, types, ambients, concurrency));
+            args.Add(ResolveHostMainArg(p.Type, ir, symbols, types, ambients, concurrency, env, net));
         foreach (var c in mainFn.CapParams)
-            args.Add(ResolveHostMainArg(c.InterfaceType, ir, symbols, types, ambients, concurrency));
+            args.Add(ResolveHostMainArg(c.InterfaceType, ir, symbols, types, ambients, concurrency, env, net));
         if (mainFn.UsesCompiler)
         {
             args.Add("NULL");
@@ -456,7 +493,15 @@ public sealed class ShardCEmitter : IBackendEmitter
         ["Cancellation"] = "sh_rt_cancel_root"
     };
 
-    private static string ResolveHostMainArg(IrType type, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
+    private static string ResolveHostMainArg(
+        IrType type,
+        IrProgram ir,
+        ISymbolTable symbols,
+        CTypeEmitter types,
+        CAmbientEmitter ambients,
+        CConcurrencyEmitter concurrency,
+        CEnvEmitter env,
+        CNetEmitter net)
     {
         if (type is not IrInterfaceType iface)
             return types.ZeroExpr(type);
@@ -468,6 +513,10 @@ public sealed class ShardCEmitter : IBackendEmitter
             return UpcastConsoleSubInterface(con, iface, types);
         if (ConcurrencyInterfaceShims.TryGetValue(shortName, out var cShim) && concurrency.FindConcurrencyInterface(shortName) is not null)
             return cShim;
+        if (shortName == "Env" && env.FindEnvInterface() is not null)
+            return "sh_rt_env";
+        if (shortName == "Net" && net.FindNetInterface("Net") is not null)
+            return "sh_rt_net";
         if (ir.FindAmbient(iface.CanonicalKey) is { } amb)
             return ambients.GetSingletonExpr(amb);
         return types.ZeroExpr(type);

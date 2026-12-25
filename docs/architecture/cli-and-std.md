@@ -49,7 +49,13 @@
 - [`string/string.shard`](../../Shard.Cli/std/string/string.shard):
   - Подключает `import std/collections/array`; интринсик-декларация `library String` (`"DONE BY COMPILER"` для фабрик, парсинга `parseInt`/`parseDouble`/`parseBool -> T?`, `join`, `concat`, `compare`, `equalsIgnoreCase`) и справочный комментарий методов экземпляра `string`.
 - [`system/clock.shard`](../../Shard.Cli/std/system/clock.shard), [`system/console.shard`](../../Shard.Cli/std/system/console.shard), [`system/system.shard`](../../Shard.Cli/std/system/system.shard):
-  - Контракты `Clock`, `ConsoleInput`, `ConsoleOutput`, `Console : ConsoleInput, ConsoleOutput` и `System` (в сгенерированном коде подставляются системные реализации `__Runtime*`).
+  - Контракты `Clock`, `ConsoleInput`, `ConsoleOutput`, `Console : ConsoleInput, ConsoleOutput` и `System` (содержит `console`, `clock`, `async`, `threads`, `cancellation`, `env`, `net`).
+- [`bytes/bytes.shard`](../../Shard.Cli/std/bytes/bytes.shard):
+  - Иммутабельный `Bytes` (атомарный RC, zero-copy `slice`/`sliceFrom`, zero-copy передача между OS-потоками, строгий `toUtf8() -> string or Utf8Error`, `toUtf8Lossy()`, hex, big/little-endian чтения, ambient `Eq`/`Hash`/`Ord`/`Display`) и изменяемый `ByteBuffer` (`append*`, `indexOfBytes`, `drainPrefix`, `freeze`).
+- [`env/env.shard`](../../Shard.Cli/std/env/env.shard):
+  - Capability `Env` (`args`, `programPath`, `get`, `all`, `currentDir`, `os`, `arch`), `enum OsKind`/`ArchKind`, `error EnvError` и чистые 12-factor хелперы `library Env` (`require`, `getInt`, `requireInt`, `getBool`).
+- [`net/net.shard`](../../Shard.Cli/std/net/net.shard):
+  - Неблокирующий TCP поверх OS I/O-поллера `ShardWorker` (`epoll` / `kqueue` / `WSAPoll`): `data SocketAddr`, `error NetError`, `TcpStream` (full-duplex `read`/`readExact`/`write`/`writeAll`, `setNoDelay`, `shutdownWrite`, `close`), `TcpListener` (`accept`, `localAddr`, `close`), `Net` (`listen`, `listenReusePort`, `connect`, `resolve` с `AI_NUMERICHOST` fast path и фоновым потоком DNS).
 - [`reflection/compiler.shard`](../../Shard.Cli/std/reflection/compiler.shard) & [`reflection/codec.shard`](../../Shard.Cli/std/reflection/codec.shard):
   - Ambient capability `interface Compiler` (`getMyArgumentName(int argumentNo) -> string`, `getMyArgumentExpression(int argumentNo) -> string`, `getTypeName<T>() -> string` — без `System.Reflection`).
   - Структурные ambient capabilities `Encode<T>` / `Decode<T>`, потоковые контракты `Encoder`/`StructEncoder`/`SeqEncoder`/`MapEncoder`, `Decoder`/`StructDecoder`/`SeqDecoder`/`MapDecoder` и `error DecodeError`.

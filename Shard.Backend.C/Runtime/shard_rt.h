@@ -447,6 +447,7 @@ typedef struct ShardCancelWaiter {
 ShardWorker* shard_worker_current(void);
 ShardFiber* shard_fiber_current(void);
 ShardWorker* shard_fiber_worker(ShardFiber* f);
+ShardCancelNode* shard_fiber_task_cancel(ShardFiber* f);
 void shard_fiber_set_suspended(ShardFiber* f);
 uint64_t shard_worker_rand_u64(ShardWorker* w);
 void shard_worker_schedule(ShardWorker* w);
@@ -572,6 +573,177 @@ void shard_deepcopy_free(ShardDeepCopyCtx* ctx);
 void* shard_deepcopy_lookup(const ShardDeepCopyCtx* ctx, const void* src);
 void shard_deepcopy_insert(ShardDeepCopyCtx* ctx, const void* src, void* dst);
 ShardRcHeader* shard_deepcopy_alloc(size_t size, const ShardTypeInfo* info, bool atomic_alloc);
+
+/* ============================================================================
+ * 6. Bytes & ByteBuffer (std/bytes)
+ * ============================================================================ */
+
+typedef struct ShardBytesBuf {
+    ShardRcHeader header;
+    size_t cap;
+    uint8_t data[];
+} ShardBytesBuf;
+
+typedef struct ShardBytesView {
+    ShardRcHeader header;
+    ShardBytesBuf* buf;
+    size_t offset;
+    size_t len;
+} ShardBytesView;
+
+typedef struct ShardByteBuffer {
+    ShardRcHeader header;
+    ShardBytesBuf* buf;
+    size_t offset;
+    size_t len;
+} ShardByteBuffer;
+
+ShardBytesView* shard_bytes_empty(void);
+ShardBytesView* shard_bytes_from_raw(const uint8_t* data, size_t len);
+ShardBytesView* shard_bytes_from_utf8(const ShardString* value);
+ShardBytesView* shard_bytes_from_hex(const ShardString* hex);
+ShardBytesView* shard_bytes_concat(ShardBytesView* const* parts, int64_t count);
+ShardBytesView* shard_bytes_retain(ShardBytesView* v);
+void shard_bytes_release(ShardBytesView* v);
+
+int64_t shard_bytes_length(const ShardBytesView* v);
+bool shard_bytes_is_empty(const ShardBytesView* v);
+const uint8_t* shard_bytes_data(const ShardBytesView* v);
+uint8_t shard_bytes_get(const ShardBytesView* v, int64_t index);
+bool shard_bytes_get_or_null(const ShardBytesView* v, int64_t index, uint8_t* out);
+ShardBytesView* shard_bytes_slice(const ShardBytesView* v, int64_t from, int64_t to);
+ShardBytesView* shard_bytes_slice_from(const ShardBytesView* v, int64_t from);
+bool shard_bytes_index_of(const ShardBytesView* v, uint8_t target, int64_t from, int64_t* out);
+bool shard_bytes_index_of_bytes(const ShardBytesView* v, const ShardBytesView* needle, int64_t from, int64_t* out);
+bool shard_bytes_starts_with(const ShardBytesView* v, const ShardBytesView* prefix);
+bool shard_bytes_ends_with(const ShardBytesView* v, const ShardBytesView* suffix);
+bool shard_bytes_to_utf8(const ShardBytesView* v, ShardString** out_str, int64_t* out_err_offset);
+ShardString* shard_bytes_to_utf8_lossy(const ShardBytesView* v);
+ShardString* shard_bytes_to_hex(const ShardBytesView* v);
+
+bool shard_bytes_read_u16_be(const ShardBytesView* v, int64_t offset, uint16_t* out);
+bool shard_bytes_read_u32_be(const ShardBytesView* v, int64_t offset, uint32_t* out);
+bool shard_bytes_read_u64_be(const ShardBytesView* v, int64_t offset, uint64_t* out);
+bool shard_bytes_read_u16_le(const ShardBytesView* v, int64_t offset, uint16_t* out);
+bool shard_bytes_read_u32_le(const ShardBytesView* v, int64_t offset, uint32_t* out);
+bool shard_bytes_read_u64_le(const ShardBytesView* v, int64_t offset, uint64_t* out);
+
+bool shard_bytes_eq(const ShardBytesView* a, const ShardBytesView* b);
+int64_t shard_bytes_hash(const ShardBytesView* v);
+int64_t shard_bytes_compare(const ShardBytesView* a, const ShardBytesView* b);
+ShardString* shard_bytes_display(const ShardBytesView* v);
+
+ShardByteBuffer* shard_bb_new(int64_t initial_cap);
+int64_t shard_bb_length(const ShardByteBuffer* bb);
+int64_t shard_bb_capacity(const ShardByteBuffer* bb);
+bool shard_bb_is_empty(const ShardByteBuffer* bb);
+uint8_t shard_bb_get(const ShardByteBuffer* bb, int64_t index);
+bool shard_bb_get_or_null(const ShardByteBuffer* bb, int64_t index, uint8_t* out);
+void shard_bb_set(ShardByteBuffer* bb, int64_t index, uint8_t value);
+void shard_bb_reserve(ShardByteBuffer* bb, int64_t additional);
+void shard_bb_clear(ShardByteBuffer* bb);
+void shard_bb_append_byte(ShardByteBuffer* bb, uint8_t value);
+void shard_bb_append_bytes(ShardByteBuffer* bb, const ShardBytesView* src);
+void shard_bb_append_raw(ShardByteBuffer* bb, const uint8_t* data, size_t len);
+void shard_bb_append_utf8(ShardByteBuffer* bb, const ShardString* value);
+void shard_bb_append_u16_be(ShardByteBuffer* bb, uint16_t value);
+void shard_bb_append_u32_be(ShardByteBuffer* bb, uint32_t value);
+void shard_bb_append_u64_be(ShardByteBuffer* bb, uint64_t value);
+void shard_bb_append_u16_le(ShardByteBuffer* bb, uint16_t value);
+void shard_bb_append_u32_le(ShardByteBuffer* bb, uint32_t value);
+void shard_bb_append_u64_le(ShardByteBuffer* bb, uint64_t value);
+bool shard_bb_index_of_bytes(const ShardByteBuffer* bb, const ShardBytesView* needle, int64_t from, int64_t* out);
+ShardBytesView* shard_bb_drain_prefix(ShardByteBuffer* bb, int64_t count);
+ShardBytesView* shard_bb_to_bytes(const ShardByteBuffer* bb);
+ShardBytesView* shard_bb_freeze(ShardByteBuffer* bb);
+
+/* ============================================================================
+ * 7. Environment (std/env)
+ * ============================================================================ */
+
+#define SHARD_OS_LINUX   0
+#define SHARD_OS_MACOS   1
+#define SHARD_OS_WINDOWS 2
+#define SHARD_OS_UNKNOWN 3
+
+#define SHARD_ARCH_X86_64  0
+#define SHARD_ARCH_ARM64   1
+#define SHARD_ARCH_UNKNOWN 2
+
+void shard_rt_env_init(int argc, char** argv);
+int64_t shard_env_args_count(void);
+ShardString* shard_env_arg_at(int64_t index);
+ShardString* shard_env_program_path(void);
+ShardString* shard_env_get(const ShardString* key);
+/* Allocates parallel arrays of retained ShardString* keys and values. Caller frees arrays and releases strings. */
+void shard_env_all(ShardString*** out_keys, ShardString*** out_vals, int64_t* out_count);
+ShardString* shard_env_current_dir(void);
+int64_t shard_env_os(void);
+int64_t shard_env_arch(void);
+
+/* ============================================================================
+ * 8. OS I/O Poller Hooks & Non-Blocking TCP Networking (std/net)
+ * ============================================================================ */
+
+#ifdef _WIN32
+typedef uintptr_t shard_os_socket_t;
+#define SHARD_INVALID_SOCKET ((shard_os_socket_t)(~(uintptr_t)0))
+#else
+typedef int shard_os_socket_t;
+#define SHARD_INVALID_SOCKET (-1)
+#endif
+
+#define SHARD_IO_READ  ((uint32_t)1u)
+#define SHARD_IO_WRITE ((uint32_t)2u)
+
+typedef void (*ShardIoReadyCb)(uint32_t revents, void* arg);
+
+void shard_worker_io_set(ShardWorker* w, shard_os_socket_t fd, uint32_t event, ShardIoReadyCb cb, void* arg);
+void shard_worker_io_clear(ShardWorker* w, shard_os_socket_t fd, uint32_t event);
+void shard_worker_io_remove_fd(ShardWorker* w, shard_os_socket_t fd);
+
+typedef struct ShardTcpStream ShardTcpStream;
+typedef struct ShardTcpListener ShardTcpListener;
+
+#define SHARD_NET_OK                 0
+#define SHARD_NET_ERR_ADDR_IN_USE    1
+#define SHARD_NET_ERR_CONN_REFUSED   2
+#define SHARD_NET_ERR_CONN_RESET     3
+#define SHARD_NET_ERR_BROKEN_PIPE    4
+#define SHARD_NET_ERR_TIMED_OUT      5
+#define SHARD_NET_ERR_CANCELLED      6
+#define SHARD_NET_ERR_HOST_NOT_FOUND 7
+#define SHARD_NET_ERR_INVALID_ADDR   8
+#define SHARD_NET_ERR_CLOSED         9
+#define SHARD_NET_ERR_IO             10
+
+typedef struct ShardNetErrInfo {
+    int32_t kind;
+    int32_t os_code;
+    ShardString* msg;
+} ShardNetErrInfo;
+
+void shard_net_err_release(ShardNetErrInfo* err);
+
+int32_t shard_net_listen(const ShardString* host, int64_t port, bool reuse_port, ShardTcpListener** out_listener, ShardNetErrInfo* out_err);
+int32_t shard_net_connect(const ShardString* host, int64_t port, ShardCancelNode* cap_cancel, ShardTcpStream** out_stream, ShardNetErrInfo* out_err);
+int32_t shard_net_resolve(const ShardString* host, ShardCancelNode* cap_cancel, ShardString*** out_ips, int64_t* out_count, ShardNetErrInfo* out_err);
+
+int32_t shard_tcp_listener_accept(ShardTcpListener* listener, ShardCancelNode* cap_cancel, ShardTcpStream** out_stream, ShardNetErrInfo* out_err);
+void shard_tcp_listener_local_addr(ShardTcpListener* listener, ShardString** out_host, int64_t* out_port);
+void shard_tcp_listener_close(ShardTcpListener* listener);
+bool shard_tcp_listener_is_closed(ShardTcpListener* listener);
+
+int32_t shard_tcp_stream_read(ShardTcpStream* stream, int64_t max_bytes, ShardCancelNode* cap_cancel, ShardBytesView** out_bytes, ShardNetErrInfo* out_err);
+int32_t shard_tcp_stream_read_exact(ShardTcpStream* stream, int64_t count, ShardCancelNode* cap_cancel, ShardBytesView** out_bytes, ShardNetErrInfo* out_err);
+int32_t shard_tcp_stream_write(ShardTcpStream* stream, const ShardBytesView* data, ShardCancelNode* cap_cancel, int64_t* out_written, ShardNetErrInfo* out_err);
+int32_t shard_tcp_stream_write_all(ShardTcpStream* stream, const ShardBytesView* data, ShardCancelNode* cap_cancel, ShardNetErrInfo* out_err);
+void shard_tcp_stream_peer_addr(ShardTcpStream* stream, ShardString** out_host, int64_t* out_port);
+void shard_tcp_stream_local_addr(ShardTcpStream* stream, ShardString** out_host, int64_t* out_port);
+int32_t shard_tcp_stream_set_nodelay(ShardTcpStream* stream, bool enabled, ShardNetErrInfo* out_err);
+int32_t shard_tcp_stream_shutdown_write(ShardTcpStream* stream, ShardNetErrInfo* out_err);
+void shard_tcp_stream_close(ShardTcpStream* stream);
+bool shard_tcp_stream_is_closed(ShardTcpStream* stream);
 
 #ifdef __cplusplus
 }

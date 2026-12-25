@@ -8,20 +8,22 @@ public static class ShardCRuntimeResources
     private const string ResourcePrefix = "Shard.Backend.C.Runtime.";
     private const string HeaderFileName = "shard_rt.h";
 
-    private static readonly string[] ImplementationFileNames =
+    private static readonly (string FileName, string ResourceName)[] ImplementationEntries =
     [
-        "shard_rt_mem.c",
-        "shard_rt_unicode.c",
-        "shard_rt_str.c",
-        "shard_rt_io.c",
-        "shard_rt_num.c",
-        "shard_rt_fiber.c",
-        "shard_rt_conc.c"
+        ("shard_rt_mem.c", "Shard.Backend.C.Runtime.shard_rt_mem.c"),
+        ("shard_rt_unicode.c", "Shard.Backend.C.Runtime.Unicode.shard_rt_unicode.c"),
+        ("shard_rt_str.c", "Shard.Backend.C.Runtime.shard_rt_str.c"),
+        ("shard_rt_bytes.c", "Shard.Backend.C.Runtime.shard_rt_bytes.c"),
+        ("shard_rt_io.c", "Shard.Backend.C.Runtime.shard_rt_io.c"),
+        ("shard_rt_num.c", "Shard.Backend.C.Runtime.shard_rt_num.c"),
+        ("shard_rt_fiber.c", "Shard.Backend.C.Runtime.shard_rt_fiber.c"),
+        ("shard_rt_conc.c", "Shard.Backend.C.Runtime.shard_rt_conc.c"),
+        ("shard_rt_net.c", "Shard.Backend.C.Runtime.shard_rt_net.c")
     ];
 
-    private static readonly Lazy<string> LazyHeader = new(() => LoadResource(HeaderFileName));
+    private static readonly Lazy<string> LazyHeader = new(() => LoadResource(ResourcePrefix + HeaderFileName));
     private static readonly Lazy<IReadOnlyList<(string FileName, string Source)>> LazyImplementations =
-        new(() => ImplementationFileNames.Select(name => (name, LoadResource(name))).ToArray());
+        new(() => ImplementationEntries.Select(e => (e.FileName, LoadResource(e.ResourceName))).ToArray());
     private static readonly Lazy<string> LazyBundled = new(BuildBundledSource);
 
     public static string HeaderSource => LazyHeader.Value;
@@ -31,10 +33,9 @@ public static class ShardCRuntimeResources
 
     public static string GetBundledSource() => LazyBundled.Value;
 
-    private static string LoadResource(string fileName)
+    private static string LoadResource(string resourceName)
     {
         Assembly assembly = typeof(ShardCRuntimeResources).Assembly;
-        string resourceName = ResourcePrefix + fileName;
         using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Embedded C runtime resource not found: '{resourceName}'.");
         using var reader = new StreamReader(stream, Encoding.UTF8);

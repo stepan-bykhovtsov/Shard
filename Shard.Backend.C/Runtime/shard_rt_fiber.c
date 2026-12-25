@@ -3,6 +3,8 @@
 #include <signal.h>
 
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #else
 #include <errno.h>
@@ -13,6 +15,13 @@
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+#include <sys/event.h>
+#define SHARD_USE_KQUEUE 1
+#endif
 #endif
 
 /* ============================================================================
@@ -52,6 +61,9 @@ void shard_conc_init(void) {
         (void)signal(SIGINT, shard_sig_cancel_handler);
 #ifdef SIGTERM
         (void)signal(SIGTERM, shard_sig_cancel_handler);
+#endif
+#ifndef _WIN32
+        (void)signal(SIGPIPE, SIG_IGN);
 #endif
     }
 }
@@ -188,6 +200,15 @@ struct ShardTask {
 
 /* ShardTaskScope is defined in shard_rt.h so link units can stack-allocate it. */
 
+typedef struct ShardIoEntry {
+    shard_os_socket_t fd;
+    uint32_t events;
+    ShardIoReadyCb read_cb;
+    void* read_arg;
+    ShardIoReadyCb write_cb;
+    void* write_arg;
+} ShardIoEntry;
+
 struct ShardWorker {
     ShardFiber* main_fiber;
     ShardFiber* current_fiber;
@@ -201,9 +222,22 @@ struct ShardWorker {
     ShardTimerEntry** timers;
     size_t timers_len;
     size_t timers_cap;
+    ShardIoEntry* io_entries;
+    size_t io_len;
+    size_t io_cap;
     uint64_t rng_state;
 #ifdef _WIN32
     HANDLE wake_event;
+    ShardOsMutex io_wake_mu;
+    SOCKET wake_sock_r;
+    SOCKET wake_sock_w;
+    _Atomic bool io_wake_ready;
+#elif defined(__linux__)
+    int epoll_fd;
+    int wake_efd;
+#elif defined(SHARD_USE_KQUEUE)
+    int kq_fd;
+    int wake_pipe[2];
 #else
     int wake_pipe[2];
 #endif
@@ -212,12 +246,88 @@ struct ShardWorker {
 static _Thread_local ShardWorker* shard_tl_worker = NULL;
 
 /* ============================================================================
- * Worker creation, wakeup, and destruction
+ * Worker creation, wakeup, OS I/O poller, and destruction
  * ============================================================================ */
+
+static size_t shard_worker_io_find(const ShardWorker* w, shard_os_socket_t fd) {
+    for (size_t i = 0u; i < w->io_len; i++) {
+        if (w->io_entries[i].fd == fd) {
+            return i;
+        }
+    }
+    return (size_t)-1;
+}
+
+#ifdef _WIN32
+static void shard_worker_ensure_win_wake_socks(ShardWorker* w) {
+    if (atomic_load_explicit(&w->io_wake_ready, memory_order_acquire)) {
+        return;
+    }
+    SOCKET lst = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (lst == INVALID_SOCKET) {
+        return;
+    }
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(lst, (struct sockaddr*)&addr, (int)sizeof(addr)) != 0 || listen(lst, 1) != 0) {
+        (void)closesocket(lst);
+        return;
+    }
+    int alen = (int)sizeof(addr);
+    if (getsockname(lst, (struct sockaddr*)&addr, &alen) != 0) {
+        (void)closesocket(lst);
+        return;
+    }
+    SOCKET wr = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (wr == INVALID_SOCKET) {
+        (void)closesocket(lst);
+        return;
+    }
+    if (connect(wr, (struct sockaddr*)&addr, (int)sizeof(addr)) != 0) {
+        (void)closesocket(wr);
+        (void)closesocket(lst);
+        return;
+    }
+    SOCKET rd = accept(lst, NULL, NULL);
+    (void)closesocket(lst);
+    if (rd == INVALID_SOCKET) {
+        (void)closesocket(wr);
+        return;
+    }
+    u_long nb = 1;
+    (void)ioctlsocket(rd, FIONBIO, &nb);
+    (void)ioctlsocket(wr, FIONBIO, &nb);
+    int one = 1;
+    (void)setsockopt(rd, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, (int)sizeof(one));
+    (void)setsockopt(wr, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, (int)sizeof(one));
+
+    shard_os_mutex_lock(&w->io_wake_mu);
+    w->wake_sock_r = rd;
+    w->wake_sock_w = wr;
+    atomic_store_explicit(&w->io_wake_ready, true, memory_order_release);
+    shard_os_mutex_unlock(&w->io_wake_mu);
+}
+#endif
 
 static void shard_worker_wake_signal(ShardWorker* w) {
 #ifdef _WIN32
     (void)SetEvent(w->wake_event);
+    if (atomic_load_explicit(&w->io_wake_ready, memory_order_acquire)) {
+        shard_os_mutex_lock(&w->io_wake_mu);
+        SOCKET s = w->wake_sock_w;
+        if (s != INVALID_SOCKET) {
+            char b = 1;
+            (void)send(s, &b, 1, 0);
+        }
+        shard_os_mutex_unlock(&w->io_wake_mu);
+    }
+#elif defined(__linux__)
+    uint64_t one = 1u;
+    ssize_t r = write(w->wake_efd, &one, sizeof(one));
+    (void)r;
 #else
     char b = 1;
     ssize_t r = write(w->wake_pipe[1], &b, 1u);
@@ -225,12 +335,265 @@ static void shard_worker_wake_signal(ShardWorker* w) {
 #endif
 }
 
+#ifdef __linux__
+static uint32_t shard_to_epoll_events(uint32_t ev) {
+    uint32_t out = EPOLLERR | EPOLLHUP;
+    if ((ev & SHARD_IO_READ) != 0u) out |= EPOLLIN;
+    if ((ev & SHARD_IO_WRITE) != 0u) out |= EPOLLOUT;
+    return out;
+}
+#endif
+
+void shard_worker_io_set(ShardWorker* w, shard_os_socket_t fd, uint32_t event, ShardIoReadyCb cb, void* arg) {
+    if (!w || fd == SHARD_INVALID_SOCKET || event == 0u) {
+        return;
+    }
+#ifdef _WIN32
+    shard_worker_ensure_win_wake_socks(w);
+#endif
+    size_t idx = shard_worker_io_find(w, fd);
+    bool is_new = (idx == (size_t)-1);
+    if (is_new) {
+        if (w->io_len == w->io_cap) {
+            size_t next_cap = w->io_cap == 0u ? 16u : w->io_cap * 2u;
+            ShardIoEntry* next = (ShardIoEntry*)realloc(w->io_entries, next_cap * sizeof(ShardIoEntry));
+            if (!next) {
+                shard_conc_oom();
+            }
+            w->io_entries = next;
+            w->io_cap = next_cap;
+        }
+        idx = w->io_len++;
+        memset(&w->io_entries[idx], 0, sizeof(ShardIoEntry));
+        w->io_entries[idx].fd = fd;
+    }
+    ShardIoEntry* e = &w->io_entries[idx];
+    if ((event & SHARD_IO_READ) != 0u) {
+        e->read_cb = cb;
+        e->read_arg = arg;
+    }
+    if ((event & SHARD_IO_WRITE) != 0u) {
+        e->write_cb = cb;
+        e->write_arg = arg;
+    }
+    e->events |= event;
+
+#if defined(__linux__)
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = shard_to_epoll_events(e->events);
+    ev.data.fd = fd;
+    (void)epoll_ctl(w->epoll_fd, is_new ? EPOLL_CTL_ADD : EPOLL_CTL_MOD, fd, &ev);
+#elif defined(SHARD_USE_KQUEUE)
+    struct kevent kev[2];
+    int n = 0;
+    if ((event & SHARD_IO_READ) != 0u) {
+        EV_SET(&kev[n++], fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    }
+    if ((event & SHARD_IO_WRITE) != 0u) {
+        EV_SET(&kev[n++], fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    }
+    if (n > 0) {
+        (void)kevent(w->kq_fd, kev, n, NULL, 0, NULL);
+    }
+#endif
+}
+
+void shard_worker_io_clear(ShardWorker* w, shard_os_socket_t fd, uint32_t event) {
+    if (!w || fd == SHARD_INVALID_SOCKET || event == 0u) {
+        return;
+    }
+    size_t idx = shard_worker_io_find(w, fd);
+    if (idx == (size_t)-1) {
+        return;
+    }
+    ShardIoEntry* e = &w->io_entries[idx];
+    if ((event & SHARD_IO_READ) != 0u) {
+        e->read_cb = NULL;
+        e->read_arg = NULL;
+    }
+    if ((event & SHARD_IO_WRITE) != 0u) {
+        e->write_cb = NULL;
+        e->write_arg = NULL;
+    }
+    e->events &= ~event;
+
+#if defined(__linux__)
+    if (e->events == 0u) {
+        (void)epoll_ctl(w->epoll_fd, EPOLL_CTL_DEL, fd, NULL);
+    } else {
+        struct epoll_event ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.events = shard_to_epoll_events(e->events);
+        ev.data.fd = fd;
+        (void)epoll_ctl(w->epoll_fd, EPOLL_CTL_MOD, fd, &ev);
+    }
+#elif defined(SHARD_USE_KQUEUE)
+    struct kevent kev[2];
+    int n = 0;
+    if ((event & SHARD_IO_READ) != 0u) {
+        EV_SET(&kev[n++], fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    }
+    if ((event & SHARD_IO_WRITE) != 0u) {
+        EV_SET(&kev[n++], fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+    }
+    if (n > 0) {
+        (void)kevent(w->kq_fd, kev, n, NULL, 0, NULL);
+    }
+#endif
+
+    if (e->events == 0u) {
+        size_t last = --w->io_len;
+        if (idx < last) {
+            w->io_entries[idx] = w->io_entries[last];
+        }
+    }
+}
+
+void shard_worker_io_remove_fd(ShardWorker* w, shard_os_socket_t fd) {
+    shard_worker_io_clear(w, fd, SHARD_IO_READ | SHARD_IO_WRITE);
+}
+
+typedef struct ShardPendingIoCb {
+    ShardIoReadyCb cb;
+    void* arg;
+    uint32_t revents;
+} ShardPendingIoCb;
+
+static void shard_worker_dispatch_pending(ShardPendingIoCb* cbs, size_t n) {
+    for (size_t i = 0u; i < n; i++) {
+        if (cbs[i].cb != NULL) {
+            cbs[i].cb(cbs[i].revents, cbs[i].arg);
+        }
+    }
+}
+
 static void shard_worker_wait_os(ShardWorker* w, int32_t timeout_ms) {
     if (timeout_ms < 0) {
         timeout_ms = 0;
     }
 #ifdef _WIN32
+    if (w->io_len > 0u && atomic_load_explicit(&w->io_wake_ready, memory_order_acquire)) {
+        shard_os_mutex_lock(&w->remote_mu);
+        bool has_remote = (w->remote_head != NULL);
+        shard_os_mutex_unlock(&w->remote_mu);
+        if (has_remote) {
+            return;
+        }
+        size_t nfds = 1u + w->io_len;
+        WSAPOLLFD stack_pfds[65];
+        WSAPOLLFD* pfds = nfds <= 65u ? stack_pfds : (WSAPOLLFD*)malloc(nfds * sizeof(WSAPOLLFD));
+        if (!pfds) {
+            shard_conc_oom();
+        }
+        pfds[0].fd = w->wake_sock_r;
+        pfds[0].events = POLLIN;
+        pfds[0].revents = 0;
+        for (size_t i = 0u; i < w->io_len; i++) {
+            SHORT ev = 0;
+            if ((w->io_entries[i].events & SHARD_IO_READ) != 0u) ev |= POLLIN;
+            if ((w->io_entries[i].events & SHARD_IO_WRITE) != 0u) ev |= POLLOUT;
+            pfds[1u + i].fd = (SOCKET)w->io_entries[i].fd;
+            pfds[1u + i].events = ev;
+            pfds[1u + i].revents = 0;
+        }
+        int r = WSAPoll(pfds, (ULONG)nfds, (INT)timeout_ms);
+        if (r > 0) {
+            if ((pfds[0].revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
+                char drain[64];
+                while (recv(w->wake_sock_r, drain, (int)sizeof(drain), 0) > 0) {
+                }
+            }
+            ShardPendingIoCb stack_cbs[128];
+            size_t max_cbs = w->io_len * 2u;
+            ShardPendingIoCb* cbs = max_cbs <= 128u ? stack_cbs : (ShardPendingIoCb*)malloc(max_cbs * sizeof(ShardPendingIoCb));
+            size_t cb_count = 0u;
+            if (cbs) {
+                for (size_t i = 0u; i < w->io_len; i++) {
+                    SHORT rev = pfds[1u + i].revents;
+                    if (rev == 0) continue;
+                    ShardIoEntry* e = &w->io_entries[i];
+                    uint32_t mask = 0u;
+                    if ((rev & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) != 0) mask |= SHARD_IO_READ;
+                    if ((rev & (POLLOUT | POLLERR | POLLHUP | POLLNVAL)) != 0) mask |= SHARD_IO_WRITE;
+                    if ((mask & SHARD_IO_READ) != 0u && e->read_cb != NULL) {
+                        cbs[cb_count++] = (ShardPendingIoCb){ e->read_cb, e->read_arg, mask };
+                    }
+                    if ((mask & SHARD_IO_WRITE) != 0u && e->write_cb != NULL) {
+                        cbs[cb_count++] = (ShardPendingIoCb){ e->write_cb, e->write_arg, mask };
+                    }
+                }
+                shard_worker_dispatch_pending(cbs, cb_count);
+                if (cbs != stack_cbs) free(cbs);
+            }
+        }
+        if (pfds != stack_pfds) free(pfds);
+        return;
+    }
     (void)WaitForSingleObject(w->wake_event, (DWORD)timeout_ms);
+#elif defined(__linux__)
+    struct epoll_event evs[64];
+    int n = epoll_wait(w->epoll_fd, evs, 64, timeout_ms);
+    if (n > 0) {
+        ShardPendingIoCb cbs[128];
+        size_t cb_count = 0u;
+        for (int i = 0; i < n; i++) {
+            int fd = evs[i].data.fd;
+            if (fd == w->wake_efd) {
+                uint64_t val = 0u;
+                while (read(w->wake_efd, &val, sizeof(val)) > 0) {
+                }
+                continue;
+            }
+            size_t idx = shard_worker_io_find(w, fd);
+            if (idx == (size_t)-1) continue;
+            ShardIoEntry* e = &w->io_entries[idx];
+            uint32_t rev = evs[i].events;
+            uint32_t mask = 0u;
+            if ((rev & (EPOLLIN | EPOLLERR | EPOLLHUP)) != 0u) mask |= SHARD_IO_READ;
+            if ((rev & (EPOLLOUT | EPOLLERR | EPOLLHUP)) != 0u) mask |= SHARD_IO_WRITE;
+            if ((mask & SHARD_IO_READ) != 0u && e->read_cb != NULL && cb_count < 128u) {
+                cbs[cb_count++] = (ShardPendingIoCb){ e->read_cb, e->read_arg, mask };
+            }
+            if ((mask & SHARD_IO_WRITE) != 0u && e->write_cb != NULL && cb_count < 128u) {
+                cbs[cb_count++] = (ShardPendingIoCb){ e->write_cb, e->write_arg, mask };
+            }
+        }
+        shard_worker_dispatch_pending(cbs, cb_count);
+    }
+#elif defined(SHARD_USE_KQUEUE)
+    struct kevent evs[64];
+    struct timespec ts;
+    ts.tv_sec = timeout_ms / 1000;
+    ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
+    int n = kevent(w->kq_fd, NULL, 0, evs, 64, &ts);
+    if (n > 0) {
+        ShardPendingIoCb cbs[128];
+        size_t cb_count = 0u;
+        for (int i = 0; i < n; i++) {
+            int fd = (int)evs[i].ident;
+            if (fd == w->wake_pipe[0]) {
+                char drain[64];
+                while (read(w->wake_pipe[0], drain, sizeof(drain)) > 0) {
+                }
+                continue;
+            }
+            size_t idx = shard_worker_io_find(w, fd);
+            if (idx == (size_t)-1) continue;
+            ShardIoEntry* e = &w->io_entries[idx];
+            uint32_t mask = 0u;
+            if (evs[i].filter == EVFILT_READ) mask |= SHARD_IO_READ;
+            if (evs[i].filter == EVFILT_WRITE) mask |= SHARD_IO_WRITE;
+            if ((evs[i].flags & EV_EOF) != 0 || (evs[i].flags & EV_ERROR) != 0) mask |= (SHARD_IO_READ | SHARD_IO_WRITE);
+            if ((mask & SHARD_IO_READ) != 0u && e->read_cb != NULL && cb_count < 128u) {
+                cbs[cb_count++] = (ShardPendingIoCb){ e->read_cb, e->read_arg, mask };
+            }
+            if ((mask & SHARD_IO_WRITE) != 0u && e->write_cb != NULL && cb_count < 128u) {
+                cbs[cb_count++] = (ShardPendingIoCb){ e->write_cb, e->write_arg, mask };
+            }
+        }
+        shard_worker_dispatch_pending(cbs, cb_count);
+    }
 #else
     struct pollfd pfd;
     pfd.fd = w->wake_pipe[0];
@@ -292,6 +655,34 @@ ShardWorker* shard_worker_current(void) {
     if (!w->wake_event) {
         shard_conc_oom();
     }
+    shard_os_mutex_init(&w->io_wake_mu);
+    w->wake_sock_r = INVALID_SOCKET;
+    w->wake_sock_w = INVALID_SOCKET;
+    atomic_init(&w->io_wake_ready, false);
+#elif defined(__linux__)
+    w->epoll_fd = epoll_create1(EPOLL_CLOEXEC);
+    w->wake_efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (w->epoll_fd < 0 || w->wake_efd < 0) {
+        shard_conc_oom();
+    }
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.fd = w->wake_efd;
+    (void)epoll_ctl(w->epoll_fd, EPOLL_CTL_ADD, w->wake_efd, &ev);
+#elif defined(SHARD_USE_KQUEUE)
+    if (pipe(w->wake_pipe) != 0) {
+        shard_conc_oom();
+    }
+    (void)fcntl(w->wake_pipe[0], F_SETFL, O_NONBLOCK);
+    (void)fcntl(w->wake_pipe[1], F_SETFL, O_NONBLOCK);
+    w->kq_fd = kqueue();
+    if (w->kq_fd < 0) {
+        shard_conc_oom();
+    }
+    struct kevent kev;
+    EV_SET(&kev, w->wake_pipe[0], EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    (void)kevent(w->kq_fd, &kev, 1, NULL, 0, NULL);
 #else
     if (pipe(w->wake_pipe) != 0) {
         shard_conc_oom();
@@ -311,6 +702,10 @@ ShardFiber* shard_fiber_current(void) {
 
 ShardWorker* shard_fiber_worker(ShardFiber* f) {
     return f ? f->worker : NULL;
+}
+
+ShardCancelNode* shard_fiber_task_cancel(ShardFiber* f) {
+    return f ? f->task_cancel : NULL;
 }
 
 void shard_fiber_set_suspended(ShardFiber* f) {
@@ -668,12 +1063,44 @@ void shard_conc_shutdown_thread(void) {
         }
     }
     free(w->timers);
+    free(w->io_entries);
 #ifdef _WIN32
     if (w->converted_main_fiber) {
         (void)ConvertFiberToThread();
     }
+    if (atomic_load_explicit(&w->io_wake_ready, memory_order_acquire)) {
+        shard_os_mutex_lock(&w->io_wake_mu);
+        if (w->wake_sock_r != INVALID_SOCKET) {
+            (void)closesocket(w->wake_sock_r);
+            w->wake_sock_r = INVALID_SOCKET;
+        }
+        if (w->wake_sock_w != INVALID_SOCKET) {
+            (void)closesocket(w->wake_sock_w);
+            w->wake_sock_w = INVALID_SOCKET;
+        }
+        atomic_store_explicit(&w->io_wake_ready, false, memory_order_release);
+        shard_os_mutex_unlock(&w->io_wake_mu);
+    }
+    shard_os_mutex_destroy(&w->io_wake_mu);
     if (w->wake_event) {
         (void)CloseHandle(w->wake_event);
+    }
+#elif defined(__linux__)
+    if (w->wake_efd >= 0) {
+        (void)close(w->wake_efd);
+    }
+    if (w->epoll_fd >= 0) {
+        (void)close(w->epoll_fd);
+    }
+#elif defined(SHARD_USE_KQUEUE)
+    if (w->kq_fd >= 0) {
+        (void)close(w->kq_fd);
+    }
+    if (w->wake_pipe[0] >= 0) {
+        (void)close(w->wake_pipe[0]);
+    }
+    if (w->wake_pipe[1] >= 0) {
+        (void)close(w->wake_pipe[1]);
     }
 #else
     if (w->wake_pipe[0] >= 0) {

@@ -1,0 +1,68 @@
+import std/bytes
+import std/collections
+import std/concurrency
+
+data SocketAddr {
+    string host     // IPv4 ("127.0.0.1"), IPv6 ("::1") или hostname
+    int port        // 0..65535 (0 = свободный порт от ОС, удобно для тестов)
+}
+
+error NetError {
+    AddressInUse(string addr)
+    ConnectionRefused(string addr)
+    ConnectionReset
+    BrokenPipe
+    TimedOut
+    Cancelled
+    HostNotFound(string host)
+    InvalidAddress(string value)
+    Closed
+    IoError(int osCode, string message)
+}
+
+interface TcpStream {
+    // Читает до `maxBytes` байт (maxBytes > 0).
+    // Возвращает пустой `Bytes` (length() == 0) строго при штатном EOF (удалённая сторона закрыла запись).
+    fun read(int maxBytes) with Cancellation -> Bytes or NetError
+
+    // Читает ровно `count` байт; при раннем EOF возвращает NetError.ConnectionReset.
+    fun readExact(int count) with Cancellation -> Bytes or NetError
+
+    // Записывает часть или весь буфер, возвращает число записанных байт.
+    fun write(Bytes bytes) with Cancellation -> int or NetError
+
+    // Записывает весь `bytes` целиком в цикле до завершения или ошибки/отмены.
+    fun writeAll(Bytes bytes) with Cancellation -> void or NetError
+
+    fun peerAddr() -> SocketAddr
+    fun localAddr() -> SocketAddr
+
+    fun setNoDelay(bool enabled) -> void or NetError   // TCP_NODELAY
+    fun shutdownWrite() -> void or NetError            // half-close (SHUT_WR / SD_SEND)
+    fun close() -> void                                // идемпотентно; будит спящие файберы с NetError.Closed
+    fun isClosed() -> bool
+}
+
+interface TcpListener {
+    // Принимает входящее соединение (приостанавливает только текущий файбер, не OS-поток).
+    fun accept() with Cancellation -> TcpStream or NetError
+
+    // Возвращает фактический адрес и порт (работает с port = 0).
+    fun localAddr() -> SocketAddr
+
+    fun close() -> void                                // идемпотентно; будит спящий accept() с NetError.Closed
+    fun isClosed() -> bool
+}
+
+interface Net {
+    fun listen(string host, int port) -> TcpListener or NetError
+
+    // Включает SO_REUSEPORT (Linux/macOS) для Thread-per-Core серверов; на Windows — SO_REUSEADDR.
+    fun listenReusePort(string host, int port) -> TcpListener or NetError
+
+    // Неблокирующее подключение (DNS + TCP handshake с поддержкой Cancellation / withTimeout).
+    fun connect(string host, int port) with Cancellation -> TcpStream or NetError
+
+    // Резолвит hostname в список IP-строк.
+    fun resolve(string host) with Cancellation -> List<string> or NetError
+}

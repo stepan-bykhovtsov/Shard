@@ -144,6 +144,37 @@ internal sealed class MonomorphizerState(ISymbolTable symbols, CompileOptions op
             Types.EnqueueInterface(key, [], RootDepth);
     }
 
+    public void EnqueueMapEmptyFor(IrType keyType, IrType valType, DepthNode depth)
+    {
+        string? mapKey = Symbols.FindBuiltinInterfaceKey("Map");
+        if (mapKey is null)
+            return;
+
+        Types.EnqueueInterface(mapKey, [keyType, valType], depth);
+
+        if (Symbols.FindBuiltinInterfaceKey("Hash") is { } hashKey)
+            Ambients.EnqueueAmbient($"{hashKey}<{keyType.CanonicalKey}>", depth);
+        if (Symbols.FindBuiltinInterfaceKey("Eq") is { } eqKey)
+            Ambients.EnqueueAmbient($"{eqKey}<{keyType.CanonicalKey}>", depth);
+
+        string? libKey = Symbols.Libraries.Keys.FirstOrDefault(k =>
+            Symbols.Libraries[k].InterfaceType is { } it
+            && ModulePathHelper.ShortName(Symbols.ResolveTypeRefName(it)) == "Map");
+        if (libKey is not null && Symbols.Libraries.TryGetValue(libKey, out var mapLibDecl)
+            && Symbols.FindLibraryMethod(mapLibDecl, "empty") is { } emptyFnDecl)
+        {
+            Types.EnqueueLibraryMethod(libKey, emptyFnDecl, [keyType, valType], new Dictionary<string, ShardType>(), depth);
+            return;
+        }
+
+        string? hashMapKey = Symbols.Implementations.Keys.FirstOrDefault(k =>
+            Symbols.Implementations[k].InterfaceType is { } it
+            && ModulePathHelper.ShortName(Symbols.ResolveTypeRefName(it)) == "Map"
+            && (Symbols.Implementations[k].TypeParams?.Count ?? 0) == 2);
+        if (hashMapKey is not null)
+            Impls.EnqueueNamedImpl(hashMapKey, [keyType, valType], depth);
+    }
+
     public void EnqueueEnumValuesList(string enumKey, DepthNode depth)
     {
         var irEnum = Types.EnqueueEnum(enumKey, depth);
@@ -418,7 +449,15 @@ internal sealed class MonomorphizerState(ISymbolTable symbols, CompileOptions op
         System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(decl).ToString();
 
     public static bool IsIntrinsicMethod(FunctionDecl method) =>
-        method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } };
+        method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } }
+        || method.Body is ExpressionBody
+        {
+            Expression: CallExpr
+            {
+                Callee: IdentifierExpr { Name: "panic" },
+                Arguments: [StringLiteralExpr { Value: "DONE BY COMPILER" }]
+            }
+        };
 
     public static bool IsCompilerInterface(string key) => ModulePathHelper.ShortName(key) == "Compiler";
     public static bool IsCompilerIdentifier(string name) => name == "Compiler";

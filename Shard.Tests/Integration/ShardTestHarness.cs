@@ -182,8 +182,15 @@ internal static class ShardTestHarness
         if (extraCompilerArgs is not null)
             args.AddRange(extraCompilerArgs);
         args.AddRange(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exePath, cPath, "-lm"]);
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+        {
+            args.Add("-lws2_32");
+            args.Add("-lshell32");
+        }
+        else
+        {
             args.Add("-lpthread");
+        }
 
         var (exitCode, stdout, stderr) = RunNativeProcess(compilerExe, args, standardInput: null);
         if (exitCode != 0)

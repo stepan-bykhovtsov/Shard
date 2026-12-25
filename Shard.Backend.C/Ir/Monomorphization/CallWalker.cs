@@ -55,7 +55,8 @@ internal sealed class CallWalker(MonomorphizerState state)
 
         if (TryHandleEnumValuesCall(sa, ctx)
             || TryHandleRawArrayStaticCall(call, sa, ctx)
-            || TryHandleConcurrencyStaticCall(call, sa, ctx))
+            || TryHandleConcurrencyStaticCall(call, sa, ctx)
+            || TryHandleBytesStaticCall(call, sa, ctx))
         {
             return;
         }
@@ -103,6 +104,30 @@ internal sealed class CallWalker(MonomorphizerState state)
         if (saShort is not ("Channel" or "Shared" or "Cancellation") || !IrMonomorphizer.IsStdConcurrencyKey(saTargetKey))
             return false;
         HandleConcurrencyStaticCall(call, sa, saShort, ctx);
+        return true;
+    }
+
+    private bool TryHandleBytesStaticCall(CallExpr call, StaticAccessExpr sa, BodyContext ctx)
+    {
+        string saTargetKey = Symbols.GetResolvedExprSymbol(sa.Target) ?? (sa.Target as IdentifierExpr)?.Name ?? "";
+        string saShort = ModulePathHelper.ShortName(saTargetKey);
+        if (saShort is not ("Bytes" or "ByteBuffer") || !IrMonomorphizer.IsStdBytesKey(saTargetKey))
+            return false;
+
+        if (Symbols.FindBuiltinInterfaceKey("Bytes") is { } bytesKey && IrMonomorphizer.IsStdBytesKey(bytesKey))
+        {
+            var bytesIr = IrTypeConverter.MakeInterface(bytesKey, []);
+            state.Types.EnqueueInterface(bytesKey, [], ctx.Depth);
+            if (saShort == "Bytes" && sa.MemberName == "fromHex")
+                state.RecordType(IrTypeConverter.MakeOption(bytesIr), ctx.Depth);
+        }
+        if (saShort == "ByteBuffer" && Symbols.FindBuiltinInterfaceKey("ByteBuffer") is { } bbKey && IrMonomorphizer.IsStdBytesKey(bbKey))
+        {
+            state.Types.EnqueueInterface(bbKey, [], ctx.Depth);
+            if (sa.MemberName == "withCapacity")
+                Program.MarkDirectPanic(ctx.Owner);
+        }
+        _ = call;
         return true;
     }
 
@@ -179,6 +204,18 @@ internal sealed class CallWalker(MonomorphizerState state)
         {
             HandleInterfaceMemberEffects(call, ma.MemberName, ifaceIr, methodTypeArgs, ctx);
             RegisterInterfaceMemberCall(ma.MemberName, ifaceIr, methodTypeArgs, resolvedTarget, ctx);
+            if (IrMonomorphizer.IsStdBytesKey(ifaceIr.BaseCanonicalKey)
+                && ModulePathHelper.ShortName(ifaceIr.BaseCanonicalKey) is "Bytes" or "ByteBuffer"
+                && ma.MemberName is "get" or "set" or "slice" or "sliceFrom" or "drainPrefix")
+            {
+                Program.MarkDirectPanic(ctx.Owner);
+            }
+            if (IrMonomorphizer.IsStdNetKey(ifaceIr.BaseCanonicalKey)
+                && ModulePathHelper.ShortName(ifaceIr.BaseCanonicalKey) == "TcpStream"
+                && ma.MemberName is "read" or "readExact")
+            {
+                Program.MarkDirectPanic(ctx.Owner);
+            }
         }
         else if (targetIr is IrImplType implIr && Program.ImplsByKey.TryGetValue(implIr.CanonicalKey, out var irImplDecl))
         {

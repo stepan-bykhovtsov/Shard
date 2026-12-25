@@ -46,6 +46,7 @@ internal sealed class TypeDeclMonomorphizer(MonomorphizerState state)
         Program.TypeNamesMap[irIface.MangledName] = irIface.DisplayName;
 
         RegisterConcurrencyInterfaceSupport(baseKey, typeArgs, nextDepth);
+        RegisterStdIntrinsicInterfaceSupport(baseKey, typeArgs, nextDepth);
         state.Worklist.Enqueue(() => PopulateInterface(irIface, nextDepth));
         return irIface;
     }
@@ -65,6 +66,69 @@ internal sealed class TypeDeclMonomorphizer(MonomorphizerState state)
             state.RegisterChannelSupport(concElem, depth);
         else if (concShort == "ThreadHandle")
             state.RegisterThreadHandleSupport(concElem, depth);
+    }
+
+    private void RegisterStdIntrinsicInterfaceSupport(string baseKey, IReadOnlyList<IrType> typeArgs, DepthNode depth)
+    {
+        if (typeArgs.Count != 0)
+            return;
+        string shortName = ModulePathHelper.ShortName(baseKey);
+
+        if (IrMonomorphizer.IsStdBytesKey(baseKey) && shortName is "Bytes" or "ByteBuffer")
+        {
+            if (shortName == "Bytes")
+            {
+                state.RecordType(IrTypeConverter.MakeRawArray(IrType.UInt8), depth);
+                state.RecordType(IrTypeConverter.MakeOption(IrType.UInt8), depth);
+                state.RecordType(IrTypeConverter.MakeOption(IrType.Int64), depth);
+                state.RecordType(IrTypeConverter.MakeOption(IrType.UInt16), depth);
+                state.RecordType(IrTypeConverter.MakeOption(IrType.UInt32), depth);
+                state.RecordType(IrTypeConverter.MakeOption(IrType.UInt64), depth);
+                if (Symbols.Errors.Keys.FirstOrDefault(k => IrMonomorphizer.IsStdBytesKey(k) && ModulePathHelper.ShortName(k) == "Utf8Error") is { } uErr)
+                    EnqueueError(uErr, depth);
+            }
+            else if (Symbols.FindBuiltinInterfaceKey("Bytes") is { } bytesKey && IrMonomorphizer.IsStdBytesKey(bytesKey))
+            {
+                EnqueueInterface(bytesKey, [], depth);
+            }
+            return;
+        }
+
+        if (IrMonomorphizer.IsStdEnvKey(baseKey) && shortName == "Env")
+        {
+            EnqueueListEmptyForElem(IrType.String, depth);
+            state.EnqueueMapEmptyFor(IrType.String, IrType.String, depth);
+            if (Symbols.Enums.Keys.FirstOrDefault(k => IrMonomorphizer.IsStdEnvKey(k) && ModulePathHelper.ShortName(k) == "OsKind") is { } osK)
+                EnqueueEnum(osK, depth);
+            if (Symbols.Enums.Keys.FirstOrDefault(k => IrMonomorphizer.IsStdEnvKey(k) && ModulePathHelper.ShortName(k) == "ArchKind") is { } archK)
+                EnqueueEnum(archK, depth);
+            return;
+        }
+
+        if (IrMonomorphizer.IsStdNetKey(baseKey) && shortName is "Net" or "TcpListener" or "TcpStream")
+        {
+            if (Symbols.FindBuiltinInterfaceKey("Bytes") is { } bytesKey && IrMonomorphizer.IsStdBytesKey(bytesKey))
+                EnqueueInterface(bytesKey, [], depth);
+            if (Symbols.FindBuiltinInterfaceKey("Cancellation") is { } cancelKey)
+                EnqueueInterface(cancelKey, [], depth);
+            if (Symbols.Errors.Keys.FirstOrDefault(k => IrMonomorphizer.IsStdNetKey(k) && ModulePathHelper.ShortName(k) == "NetError") is { } nErr)
+                EnqueueError(nErr, depth);
+            if (Symbols.DataTypes.Keys.FirstOrDefault(k => IrMonomorphizer.IsStdNetKey(k) && ModulePathHelper.ShortName(k) == "SocketAddr") is { } sAddr)
+                EnqueueData(sAddr, [], depth);
+            if (shortName == "Net")
+            {
+                EnqueueListEmptyForElem(IrType.String, depth);
+                if (Symbols.FindBuiltinInterfaceKey("TcpListener") is { } lKey && IrMonomorphizer.IsStdNetKey(lKey))
+                    EnqueueInterface(lKey, [], depth);
+                if (Symbols.FindBuiltinInterfaceKey("TcpStream") is { } sKey && IrMonomorphizer.IsStdNetKey(sKey))
+                    EnqueueInterface(sKey, [], depth);
+            }
+            else if (shortName == "TcpListener")
+            {
+                if (Symbols.FindBuiltinInterfaceKey("TcpStream") is { } sKey && IrMonomorphizer.IsStdNetKey(sKey))
+                    EnqueueInterface(sKey, [], depth);
+            }
+        }
     }
 
     private void PopulateInterface(IrInterfaceDecl irIface, DepthNode depth)

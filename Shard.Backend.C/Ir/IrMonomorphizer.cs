@@ -57,6 +57,15 @@ internal sealed class IrMonomorphizer
     internal static bool IsStdConcurrencyKey(string key) =>
         ModulePathHelper.SplitCanonicalName(key).Namespace is "std/concurrency" or "";
 
+    internal static bool IsStdBytesKey(string key) =>
+        ModulePathHelper.SplitCanonicalName(key).Namespace is "std/bytes" or "";
+
+    internal static bool IsStdEnvKey(string key) =>
+        ModulePathHelper.SplitCanonicalName(key).Namespace is "std/env" or "";
+
+    internal static bool IsStdNetKey(string key) =>
+        ModulePathHelper.SplitCanonicalName(key).Namespace is "std/net" or "";
+
     private void Execute(bool seedAllConcrete, IReadOnlyList<string>? extraAmbientKeys, IReadOnlyList<IrGenericSeed>? extraGenericSeeds)
     {
         SeedPrimitiveTypeNames();
@@ -236,7 +245,7 @@ internal sealed class IrMonomorphizer
         foreach (var c in mainFn.WithCapabilities)
             _state.RecordType(IrTypeConverter.FromTypeRef(c.Type, null, symbols), MonomorphizerState.RootDepth);
 
-        foreach (var name in new[] { "System", "Console", "ConsoleInput", "ConsoleOutput", "Clock", "Async", "Threads", "Cancellation" })
+        foreach (var name in new[] { "System", "Console", "ConsoleInput", "ConsoleOutput", "Clock", "Async", "Threads", "Cancellation", "Env", "Net" })
             _state.SeedBuiltinIfPresent(name);
     }
 

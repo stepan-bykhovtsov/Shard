@@ -110,6 +110,7 @@ public sealed class CapabilityPolicyAndOptionTests
         string consoleSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "console.shard"));
         string concurrencySrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "concurrency", "concurrency.shard"));
         string systemSrc = ShardTestHarness.StripTopLevelImports(File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard")));
+        const string envNetStub = "interface Env {}\ninterface Net {}\n";
         const string source = $$"""
             {{StandardCapabilityPrelude}}
             interface Dummy {
@@ -199,7 +200,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, systemSrc, source], includeStl: false);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, envNetStub, systemSrc, source], includeStl: false);
         Assert.Equal(
             "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\n",
             output);
@@ -308,7 +309,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, "interface Env {}\ninterface Net {}\n", systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
         Assert.Equal("true\n42\n7\n42\ntrue\nfalse\ntrue\nfalse\ntrue\nhello\nfallback\ntrue\n123\ntrue\ntrue\n", output);
     }
 
@@ -349,7 +350,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, "interface Env {}\ninterface Net {}\n", systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
         Assert.Equal("10\n20\n", output);
     }
 

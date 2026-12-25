@@ -63,6 +63,19 @@ internal static class AmbientCapabilities
                 yield return $"{displayName}<{kv.Key}>";
         }
 
+        if (symbols.FindBuiltinInterfaceKey("Bytes") is { } bytesKey
+            && ModulePathHelper.SplitCanonicalName(bytesKey).Namespace is "std/bytes" or "")
+        {
+            if (symbols.FindBuiltinInterfaceKey("Eq") is { } bEq)
+                yield return $"{bEq}<{bytesKey}>";
+            if (symbols.FindBuiltinInterfaceKey("Hash") is { } bHash)
+                yield return $"{bHash}<{bytesKey}>";
+            if (symbols.FindBuiltinInterfaceKey("Ord") is { } bOrd)
+                yield return $"{bOrd}<{bytesKey}>";
+            if (symbols.FindBuiltinInterfaceKey("Display") is { } bDisp)
+                yield return $"{bDisp}<{bytesKey}>";
+        }
+
         if (symbols.FindBuiltinInterfaceKey("Compiler") is { } compilerName)
             yield return compilerName;
 

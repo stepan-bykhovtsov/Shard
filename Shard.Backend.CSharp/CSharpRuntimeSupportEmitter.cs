@@ -375,6 +375,8 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
         output.AppendLine("{");
         foreach (var f in symbols.GetAllInterfaceFields(systemKey))
         {
+            if (CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.ResolveTypeRefName(f.Type)))
+                continue;
             string shortType = ModulePathHelper.ShortName(symbols.ResolveTypeRefName(f.Type));
             string? ctorExpr = shortType switch
             {
@@ -383,6 +385,8 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                 "Async" => "null!",
                 "Threads" => "null!",
                 "Cancellation" => "null!",
+                "Env" => "null!",
+                "Net" => "null!",
                 _ => null
             };
             if (ctorExpr is not null)

@@ -149,7 +149,10 @@ internal static class CSharpAmbientDefaultsEmitter
     }
 
     internal static bool IsC11OnlyStdSymbol(string canonicalKey) =>
-        canonicalKey.StartsWith("std/json#", StringComparison.Ordinal);
+        canonicalKey.StartsWith("std/json#", StringComparison.Ordinal)
+        || canonicalKey.StartsWith("std/bytes#", StringComparison.Ordinal)
+        || canonicalKey.StartsWith("std/env#", StringComparison.Ordinal)
+        || canonicalKey.StartsWith("std/net#", StringComparison.Ordinal);
 
     private static string FormatTypeOfExpr(string csTypeName, int typeParamCount) =>
         typeParamCount > 0

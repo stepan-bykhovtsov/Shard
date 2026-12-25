@@ -2,6 +2,7 @@ using System.Text;
 using Shard.Backend.C.Adt;
 using Shard.Backend.C.Calls;
 using Shard.Backend.C.Ir;
+using Shard.Backend.C.StdIntrinsics;
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Symbols;
@@ -30,6 +31,7 @@ internal sealed class CCallEmitter
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
     public CAdtEmitter AdtEmitter { get; set; } = null!;
     public Concurrency.CConcurrencyEmitter ConcurrencyEmitter { get; set; } = null!;
+    public CBytesEmitter BytesEmitter { get; set; } = null!;
 
     private IrProgram Ir => _state.Ir;
     private ISymbolTable Symbols => _state.Symbols;
@@ -290,6 +292,9 @@ internal sealed class CCallEmitter
         if (shortTarget == "Math" && IsIntrinsicStaticTarget(targetKey, "Math"))
             return CNumericEmitter.EmitMathStaticCall(call, sa.MemberName, preamble, scope, fnState, this, _types, indent);
 
+        if (BytesEmitter.TryEmitStaticCall(call, sa, targetKey, preamble, scope, fnState, this, ExprEmitter, indent) is { } bytesRes)
+            return bytesRes;
+
         return ConcurrencyEmitter.TryEmitStaticCall(call, sa, targetKey, preamble, scope, fnState, this, ExprEmitter, indent);
     }
 
@@ -345,6 +350,11 @@ internal sealed class CCallEmitter
         "String" => _builtins.EmitStringStaticCall(call, memberName, preamble, scope, fnState, indent),
         "Math" => CNumericEmitter.EmitMathStaticCall(call, memberName, preamble, scope, fnState, this, _types, indent),
         "RawArray" => _builtins.EmitRawArrayStaticCall(call, memberName, preamble, scope, fnState, indent, expectedType),
+        "Bytes" or "ByteBuffer" => BytesEmitter.TryEmitStaticCall(
+            call,
+            (StaticAccessExpr)call.Callee,
+            irFn.OwnerLibraryKey ?? fallbackLibKey,
+            preamble, scope, fnState, this, ExprEmitter, indent),
         _ => null
     };
 

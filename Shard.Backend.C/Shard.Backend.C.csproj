@@ -13,7 +13,7 @@
 
     <ItemGroup>
         <EmbeddedResource Include="Runtime\*.h" />
-        <EmbeddedResource Include="Runtime\*.c" />
+        <EmbeddedResource Include="Runtime\**\*.c" />
     </ItemGroup>
 
 </Project>

@@ -41,7 +41,7 @@ internal static class CModuleEmitter
 
         var typeGraph = BuildTypeGraphAndLocallyGreen(ir, moduleId, declOwners, externalLocallyGreenTypes, config.LocallyGreenTypes);
         var ctx = ShardCEmitter.CreateEmitterContext(ir, symbols, config);
-        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _) = ctx;
+        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _, bytes, env, net) = ctx;
 
         var header = new StringBuilder(64 * 1024);
         var bodies = new StringBuilder(64 * 1024);
@@ -66,6 +66,9 @@ internal static class CModuleEmitter
         ShardCEmitter.EmitRuntimeShimForwardDecls(header, ir, symbols, types);
         deepCopy.EmitForwardDecls(header);
         concurrency.EmitForwardDecls(header);
+        bytes.EmitForwardDecls(header);
+        env.EmitForwardDecls(header);
+        net.EmitForwardDecls(header);
         ambients.EmitAllAmbientForwardDecls(header);
 
         // Forward decls for all impls, lambdas, and functions referenced by this module.

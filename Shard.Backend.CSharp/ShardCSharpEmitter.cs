@@ -97,7 +97,11 @@ public sealed class ShardCSharpEmitter : ICodeEmitter, IBackendEmitter
         sb.AppendLine("{");
 
         foreach (var member in iface.Members)
+        {
+            if (member is MemberFieldDecl mf && CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.ResolveTypeRefName(mf.Field.Type)))
+                continue;
             EmitInterfaceMember(sb, member, symbols);
+        }
 
         sb.AppendLine("}");
         sb.AppendLine();

@@ -6,6 +6,15 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#else
+extern char** environ;
+#endif
 #endif
 
 static _Thread_local ShardPanicState shard_io_panic = { false, false, false, NULL };
@@ -463,4 +472,303 @@ ShardString* shard_display_char(shard_char v) {
 
 ShardString* shard_format_bool_opt(bool has_value, bool value) {
     return has_value ? shard_str_from_bool(value) : shard_str_empty();
+}
+
+/* ============================================================================
+ * Environment (std/env)
+ * ============================================================================ */
+
+static _Atomic bool shard_env_initialized = false;
+static char** shard_env_argv = NULL;
+static int shard_env_argc = 0;
+
+#ifdef _WIN32
+static char* shard_win_wide_to_utf8(const wchar_t* ws, int wlen) {
+    if (!ws || wlen == 0) {
+        return shard_io_dup_cstr("");
+    }
+    int needed = WideCharToMultiByte(CP_UTF8, 0, ws, wlen, NULL, 0, NULL, NULL);
+    if (needed <= 0) {
+        return shard_io_dup_cstr("");
+    }
+    char* out = (char*)malloc((size_t)needed + 1u);
+    if (!out) {
+        shard_io_oom();
+    }
+    int written = WideCharToMultiByte(CP_UTF8, 0, ws, wlen, out, needed, NULL, NULL);
+    if (written <= 0) {
+        out[0] = '\0';
+    } else if (wlen > 0) {
+        out[written] = '\0';
+    } else {
+        out[needed - 1] = '\0';
+    }
+    return out;
+}
+
+static wchar_t* shard_win_utf8_to_wide(const char* s, size_t len) {
+    if (!s || len == 0u) {
+        wchar_t* empty = (wchar_t*)malloc(sizeof(wchar_t));
+        if (!empty) shard_io_oom();
+        empty[0] = L'\0';
+        return empty;
+    }
+    int needed = MultiByteToWideChar(CP_UTF8, 0, s, (int)len, NULL, 0);
+    if (needed <= 0) {
+        return NULL;
+    }
+    wchar_t* out = (wchar_t*)malloc(((size_t)needed + 1u) * sizeof(wchar_t));
+    if (!out) {
+        shard_io_oom();
+    }
+    int written = MultiByteToWideChar(CP_UTF8, 0, s, (int)len, out, needed);
+    if (written <= 0) {
+        free(out);
+        return NULL;
+    }
+    out[written] = L'\0';
+    return out;
+}
+#endif
+
+void shard_rt_env_init(int argc, char** argv) {
+    bool expected = false;
+    if (!atomic_compare_exchange_strong_explicit(
+            &shard_env_initialized, &expected, true, memory_order_acq_rel, memory_order_relaxed)) {
+        return;
+    }
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+    int wargc = 0;
+    LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (wargv != NULL && wargc > 0) {
+        shard_env_argv = (char**)calloc((size_t)wargc, sizeof(char*));
+        if (!shard_env_argv) {
+            LocalFree(wargv);
+            shard_io_oom();
+        }
+        shard_env_argc = wargc;
+        for (int i = 0; i < wargc; i++) {
+            int wlen = (int)wcslen(wargv[i]);
+            shard_env_argv[i] = shard_win_wide_to_utf8(wargv[i], wlen);
+        }
+        LocalFree(wargv);
+    }
+#else
+    if (argv != NULL && argc > 0) {
+        shard_env_argv = (char**)calloc((size_t)argc, sizeof(char*));
+        if (!shard_env_argv) {
+            shard_io_oom();
+        }
+        shard_env_argc = argc;
+        for (int i = 0; i < argc; i++) {
+            shard_env_argv[i] = shard_io_dup_cstr(argv[i] ? argv[i] : "");
+        }
+    }
+#endif
+}
+
+int64_t shard_env_args_count(void) {
+    if (shard_env_argc <= 1) {
+        return INT64_C(0);
+    }
+    return (int64_t)(shard_env_argc - 1);
+}
+
+ShardString* shard_env_arg_at(int64_t index) {
+    if (index < 0 || index >= shard_env_args_count()) {
+        return shard_str_empty();
+    }
+    return shard_str_from_cstr(shard_env_argv[index + 1]);
+}
+
+ShardString* shard_env_program_path(void) {
+    if (shard_env_argc <= 0 || shard_env_argv == NULL || shard_env_argv[0] == NULL) {
+        return shard_str_empty();
+    }
+    return shard_str_from_cstr(shard_env_argv[0]);
+}
+
+ShardString* shard_env_get(const ShardString* key) {
+    if (!key || !key->bytes || key->byte_len == 0u) {
+        return NULL;
+    }
+#ifdef _WIN32
+    wchar_t* wkey = shard_win_utf8_to_wide(key->bytes, key->byte_len);
+    if (!wkey) {
+        return NULL;
+    }
+    DWORD needed = GetEnvironmentVariableW(wkey, NULL, 0);
+    if (needed == 0) {
+        DWORD err = GetLastError();
+        if (err == ERROR_ENVVAR_NOT_FOUND) {
+            free(wkey);
+            return NULL;
+        }
+        /* Exists with empty string value */
+        free(wkey);
+        return shard_str_empty();
+    }
+    wchar_t* wbuf = (wchar_t*)malloc((size_t)needed * sizeof(wchar_t));
+    if (!wbuf) {
+        free(wkey);
+        shard_io_oom();
+    }
+    DWORD written = GetEnvironmentVariableW(wkey, wbuf, needed);
+    free(wkey);
+    if (written == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+        free(wbuf);
+        return NULL;
+    }
+    char* utf8 = shard_win_wide_to_utf8(wbuf, (int)written);
+    free(wbuf);
+    ShardString* result = shard_str_from_cstr(utf8);
+    free(utf8);
+    return result;
+#else
+    const char* val = getenv(key->bytes);
+    if (!val) {
+        return NULL;
+    }
+    return shard_str_from_cstr(val);
+#endif
+}
+
+static void shard_env_push_kv(
+    ShardString*** keys,
+    ShardString*** vals,
+    size_t* len,
+    size_t* cap,
+    ShardString* k,
+    ShardString* v) {
+    if (*len == *cap) {
+        size_t next_cap = *cap == 0u ? 16u : (*cap * 2u);
+        ShardString** nk = (ShardString**)realloc(*keys, next_cap * sizeof(ShardString*));
+        ShardString** nv = (ShardString**)realloc(*vals, next_cap * sizeof(ShardString*));
+        if (!nk || !nv) {
+            free(nk ? nk : *keys);
+            free(nv ? nv : *vals);
+            shard_io_oom();
+        }
+        *keys = nk;
+        *vals = nv;
+        *cap = next_cap;
+    }
+    (*keys)[*len] = k;
+    (*vals)[*len] = v;
+    (*len)++;
+}
+
+void shard_env_all(ShardString*** out_keys, ShardString*** out_vals, int64_t* out_count) {
+    ShardString** keys = NULL;
+    ShardString** vals = NULL;
+    size_t len = 0u;
+    size_t cap = 0u;
+
+#ifdef _WIN32
+    LPWCH block = GetEnvironmentStringsW();
+    if (block != NULL) {
+        const wchar_t* p = block;
+        while (*p != L'\0') {
+            size_t elen = wcslen(p);
+            if (p[0] != L'=') {
+                const wchar_t* eq = wcschr(p, L'=');
+                if (eq != NULL && eq > p) {
+                    char* k_utf8 = shard_win_wide_to_utf8(p, (int)(eq - p));
+                    char* v_utf8 = shard_win_wide_to_utf8(eq + 1, (int)(elen - (size_t)(eq - p) - 1u));
+                    shard_env_push_kv(&keys, &vals, &len, &cap, shard_str_from_cstr(k_utf8), shard_str_from_cstr(v_utf8));
+                    free(k_utf8);
+                    free(v_utf8);
+                }
+            }
+            p += elen + 1u;
+        }
+        FreeEnvironmentStringsW(block);
+    }
+#else
+#ifdef __APPLE__
+    char** envp = *_NSGetEnviron();
+#else
+    char** envp = environ;
+#endif
+    if (envp != NULL) {
+        for (size_t i = 0u; envp[i] != NULL; i++) {
+            const char* entry = envp[i];
+            const char* eq = strchr(entry, '=');
+            if (eq != NULL && eq > entry) {
+                ShardString* k = shard_str_from_utf8(entry, (size_t)(eq - entry));
+                ShardString* v = shard_str_from_cstr(eq + 1);
+                shard_env_push_kv(&keys, &vals, &len, &cap, k, v);
+            }
+        }
+    }
+#endif
+
+    *out_keys = keys;
+    *out_vals = vals;
+    *out_count = (int64_t)len;
+}
+
+ShardString* shard_env_current_dir(void) {
+#ifdef _WIN32
+    DWORD needed = GetCurrentDirectoryW(0, NULL);
+    if (needed == 0) {
+        return shard_str_empty();
+    }
+    wchar_t* wbuf = (wchar_t*)malloc((size_t)needed * sizeof(wchar_t));
+    if (!wbuf) {
+        shard_io_oom();
+    }
+    DWORD written = GetCurrentDirectoryW(needed, wbuf);
+    if (written == 0) {
+        free(wbuf);
+        return shard_str_empty();
+    }
+    char* utf8 = shard_win_wide_to_utf8(wbuf, (int)written);
+    free(wbuf);
+    ShardString* result = shard_str_from_cstr(utf8);
+    free(utf8);
+    return result;
+#else
+    size_t cap = 256u;
+    for (;;) {
+        char* buf = (char*)malloc(cap);
+        if (!buf) {
+            shard_io_oom();
+        }
+        if (getcwd(buf, cap) != NULL) {
+            ShardString* result = shard_str_from_cstr(buf);
+            free(buf);
+            return result;
+        }
+        free(buf);
+        if (cap > 65536u) {
+            return shard_str_empty();
+        }
+        cap *= 2u;
+    }
+#endif
+}
+
+int64_t shard_env_os(void) {
+#if defined(_WIN32)
+    return SHARD_OS_WINDOWS;
+#elif defined(__APPLE__)
+    return SHARD_OS_MACOS;
+#elif defined(__linux__)
+    return SHARD_OS_LINUX;
+#else
+    return SHARD_OS_UNKNOWN;
+#endif
+}
+
+int64_t shard_env_arch(void) {
+#if defined(__x86_64__) || defined(_M_X64)
+    return SHARD_ARCH_X86_64;
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    return SHARD_ARCH_ARM64;
+#else
+    return SHARD_ARCH_UNKNOWN;
+#endif
 }

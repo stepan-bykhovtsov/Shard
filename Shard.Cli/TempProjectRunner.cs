@@ -342,8 +342,15 @@ internal static class TempProjectRunner
             args.Add(outputPath);
             args.Add(cPath);
             args.Add("-lm");
-            if (!OperatingSystem.IsWindows())
+            if (OperatingSystem.IsWindows())
+            {
+                args.Add("-lws2_32");
+                args.Add("-lshell32");
+            }
+            else
+            {
                 args.Add("-lpthread");
+            }
         }
 
         return args;

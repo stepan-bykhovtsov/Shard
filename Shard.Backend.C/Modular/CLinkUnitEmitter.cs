@@ -64,7 +64,7 @@ internal static class CLinkUnitEmitter
             ModuleId = "__shard_link__"
         };
         var ctx = ShardCEmitter.CreateEmitterContext(ir, symbols, config);
-        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _) = ctx;
+        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _, bytes, env, net) = ctx;
 
         var header = new StringBuilder(64 * 1024);
         var bodies = new StringBuilder(64 * 1024);
@@ -89,6 +89,9 @@ internal static class CLinkUnitEmitter
         ShardCEmitter.EmitRuntimeShimForwardDecls(header, ir, symbols, types);
         deepCopy.EmitForwardDecls(header);
         concurrency.EmitForwardDecls(header);
+        bytes.EmitForwardDecls(header);
+        env.EmitForwardDecls(header);
+        net.EmitForwardDecls(header);
         ambients.EmitAllAmbientForwardDecls(header);
         impls.EmitImplForwardDecls(header);
         impls.EmitLambdaForwardDecls(header);
@@ -109,7 +112,10 @@ internal static class CLinkUnitEmitter
         adt.EmitEnumHelpers(bodies);
         deepCopy.EmitDefinitions(bodies);
         concurrency.EmitShims(bodies);
-        ShardCEmitter.EmitRuntimeShims(bodies, ir, symbols, types, concurrency);
+        bytes.EmitShims(bodies);
+        env.EmitShims(bodies);
+        net.EmitShims(bodies);
+        ShardCEmitter.EmitRuntimeShims(bodies, ir, symbols, types, concurrency, env, net);
         ambients.EmitAllAmbients(bodies);
 
         // Emit definitions for generic/monomorphized impls (non-generic named impls live in module .o,
@@ -173,7 +179,7 @@ internal static class CLinkUnitEmitter
                 stmts.EmitRootTestEntry(bodies, ir.Tests[i], i);
         }
         if (ir.Mode == CompileMode.Test || ir.HasMain)
-            ShardCEmitter.EmitMain(bodies, ir, symbols, types, state, ambients, concurrency);
+            ShardCEmitter.EmitMain(bodies, ir, symbols, types, state, ambients, concurrency, env, net);
 
         return ShardCEmitter.AssembleFinalSource(header, bodies, state, isStaticLiterals: true);
     }
