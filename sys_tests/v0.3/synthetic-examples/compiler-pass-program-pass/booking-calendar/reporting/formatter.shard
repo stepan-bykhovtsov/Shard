@@ -98,10 +98,10 @@ library BookingFmt {
     // Demonstrates lexical `select` scoping: each branch selects its `<Lib>:ScheduleStyle` directly above the `ScheduleStyle::styleName()` call.
     fun activeStyleName(bool useAgenda) -> string {
         if (useAgenda) {
-            select Agenda:ScheduleStyle
+            uselib Agenda:ScheduleStyle
             return ScheduleStyle::styleName()
         }
-        select Compact:ScheduleStyle
+        uselib Compact:ScheduleStyle
         return ScheduleStyle::styleName()
     }
 
@@ -111,10 +111,10 @@ library BookingFmt {
     // Keeps `select` inside the calling block where `ScheduleStyle::formatHeader(room)` executes, matching Shard's non-propagating lexical `select` semantics.
     fun styleHeader(bool useAgenda, Room room) -> string {
         if (useAgenda) {
-            select Agenda:ScheduleStyle
+            uselib Agenda:ScheduleStyle
             return ScheduleStyle::formatHeader(room)
         }
-        select Compact:ScheduleStyle
+        uselib Compact:ScheduleStyle
         return ScheduleStyle::formatHeader(room)
     }
 
@@ -124,10 +124,10 @@ library BookingFmt {
     // Mirrors `styleHeader` by binding `select` locally right before dispatching `ScheduleStyle::formatEntry(reservation)`.
     fun styleEntry(bool useAgenda, Reservation reservation) -> string {
         if (useAgenda) {
-            select Agenda:ScheduleStyle
+            uselib Agenda:ScheduleStyle
             return ScheduleStyle::formatEntry(reservation)
         }
-        select Compact:ScheduleStyle
+        uselib Compact:ScheduleStyle
         return ScheduleStyle::formatEntry(reservation)
     }
 

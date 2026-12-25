@@ -17,7 +17,7 @@ public sealed partial class ExpressionParser
             TokenKind.KwReturn => ParseReturnExpr(tokens, statements),
             TokenKind.KwIf => ParseIfExpr(tokens, statements),
             TokenKind.KwMatch => ParseMatchExpr(tokens, statements),
-            TokenKind.DoubleColon => ParseContextualVariantExpr(tokens, statements),
+            TokenKind.Dot => ParseContextualVariantExpr(tokens, statements),
             TokenKind.KwError => ConsumeErrorVar(tokens),
             TokenKind.KwThis => ConsumeThisExpr(tokens),
             TokenKind.Identifier => ParseIdentifierOrQualifiedPrimary(tokens),

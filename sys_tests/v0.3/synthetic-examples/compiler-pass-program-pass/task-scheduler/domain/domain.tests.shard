@@ -18,7 +18,7 @@ test "SchedulingPolicy" {
     val tieEarly = TaskSpec::{ id = "d", priority = 5, deadline = 20, dependsOn = [] }
 
     test "Fifo:SchedulingPolicy: prefers higher priority and preserves order on tie" {
-        select Fifo:SchedulingPolicy
+        uselib Fifo:SchedulingPolicy
         expect(SchedulingPolicy::policyName()).toBe("fifo")
         expect(SchedulingPolicy::shouldRunBefore(highUrgent, lowEarly)).toBeTrue()
         expect(SchedulingPolicy::shouldRunBefore(tieEarly, tieLate)).toBeFalse()
@@ -26,7 +26,7 @@ test "SchedulingPolicy" {
     }
 
     test "DeadlineFirst:SchedulingPolicy: breaks priority tie by earlier deadline" {
-        select DeadlineFirst:SchedulingPolicy
+        uselib DeadlineFirst:SchedulingPolicy
         expect(SchedulingPolicy::policyName()).toBe("deadline-first")
         expect(SchedulingPolicy::shouldRunBefore(highUrgent, lowEarly)).toBeTrue()
         expect(SchedulingPolicy::shouldRunBefore(tieEarly, tieLate)).toBeTrue()

@@ -25,9 +25,9 @@ internal static class AstStatementPrinter
                     : revoke.TargetName;
                 AstFormatHelpers.Line(sb, indent, $"Revoke {target}");
                 break;
-            case SelectStmt selectStmt:
-                AstFormatHelpers.Line(sb, indent, "Select");
-                AstPrinter.PrintNode(sb, selectStmt.Target, indent + 1);
+            case UselibStmt uselibStmt:
+                AstFormatHelpers.Line(sb, indent, "Uselib");
+                AstPrinter.PrintNode(sb, uselibStmt.Target, indent + 1);
                 break;
             case AssignStmt assign:
                 AstFormatHelpers.Line(sb, indent, $"Assign '{assign.Operator}'");

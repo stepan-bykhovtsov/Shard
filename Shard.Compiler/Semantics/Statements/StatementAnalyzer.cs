@@ -15,7 +15,7 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
         [typeof(BlockStmt)] = static (self, st, sc, d) => self.AnalyzeBlock((BlockStmt)st, sc, d),
         [typeof(UseStmt)] = static (self, st, sc, d) => self._capabilities.AnalyzeUse((UseStmt)st, sc, d),
         [typeof(RevokeStmt)] = static (self, st, sc, d) => self._capabilities.AnalyzeRevoke((RevokeStmt)st, sc, d),
-        [typeof(SelectStmt)] = static (self, st, sc, d) => self._capabilities.AnalyzeSelect((SelectStmt)st, sc, d),
+        [typeof(UselibStmt)] = static (self, st, sc, d) => self._capabilities.AnalyzeUselib((UselibStmt)st, sc, d),
         [typeof(VarDeclStmt)] = static (self, st, sc, d) => self.AnalyzeVarDecl((VarDeclStmt)st, sc, d),
         [typeof(AssignStmt)] = static (self, st, sc, d) => self.AnalyzeAssign((AssignStmt)st, sc, d),
         [typeof(IfStmt)] = static (self, st, sc, d) => self.AnalyzeIf((IfStmt)st, sc, d),

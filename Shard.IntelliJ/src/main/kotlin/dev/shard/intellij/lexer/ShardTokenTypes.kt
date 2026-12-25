@@ -34,7 +34,7 @@ object ShardTokenTypes {
     @JvmField val KW_WITH = ShardTokenType("KW_WITH")
     @JvmField val KW_USE = ShardTokenType("KW_USE")
     @JvmField val KW_REVOKE = ShardTokenType("KW_REVOKE")
-    @JvmField val KW_SELECT = ShardTokenType("KW_SELECT")
+    @JvmField val KW_USELIB = ShardTokenType("KW_USELIB")
     @JvmField val KW_BY = ShardTokenType("KW_BY")
     @JvmField val KW_VAL = ShardTokenType("KW_VAL")
     @JvmField val KW_VAR = ShardTokenType("KW_VAR")
@@ -114,7 +114,7 @@ object ShardTokenTypes {
         "with" to KW_WITH,
         "use" to KW_USE,
         "revoke" to KW_REVOKE,
-        "select" to KW_SELECT,
+        "uselib" to KW_USELIB,
         "by" to KW_BY,
         "val" to KW_VAL,
         "var" to KW_VAR,

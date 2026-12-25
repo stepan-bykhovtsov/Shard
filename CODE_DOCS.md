@@ -38,7 +38,7 @@ Shard/
   Глобальный реестр: Interfaces, Libraries, Implementations, DataTypes, Errors, Functions, Tests
         │
         ▼  ShardSemanticAnalyzer.Analyze(...)
-  Анализ типов, mut/inner, capabilities (use/revoke/with/uses), select, T?, T or E, smart-casts, for-in, local fun, test
+  Анализ типов, mut/inner, capabilities (use/revoke/with/uses), uselib, T?, T or E, smart-casts, for-in, local fun, test, enum/union/match
         │
         ▼  IBackendEmitter: ShardCEmitter [по умолчанию]  /  ShardCSharpEmitter [deprecated, --backend csharp]
   Чистый ISO C11 (через Shard.Backend.C/Ir/ + встроенный рантайм libshard_rt)

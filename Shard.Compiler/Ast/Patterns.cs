@@ -12,9 +12,7 @@ public sealed record VariantPattern(
     string? Namespace,
     string VariantName,
     List<Pattern>? PositionalArgs = null,
-    List<FieldPattern>? FieldArgs = null,
-    bool HasRest = false) : Pattern;
+    string? Alias = null) : Pattern;
 
-public sealed record FieldPattern(string Name, Pattern Value);
 public sealed record OrPattern(List<Pattern> Alternatives) : Pattern;
 public sealed record TuplePattern(List<Pattern> Elements) : Pattern;

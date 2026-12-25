@@ -25,8 +25,7 @@ public sealed record ErrorDecl(
 
 public sealed record ErrorVariantDecl(
     string Name,
-    List<Parameter> Fields,
-    bool IsStruct = false) : AstNode;
+    List<Parameter> Fields) : AstNode;
 
 public sealed record EnumDecl(
     string Name,

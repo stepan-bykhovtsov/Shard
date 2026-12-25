@@ -131,11 +131,11 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
    - Именованные реализации хранятся в `SymbolTable.Implementations` под ключом `Impl:Interface` (`__Impl_<Impl>_<Iface>` в C#). `Impl` без `:Interface` не является именем типа.
    - Библиотеки с интерфейсом (`library Fast:Math`) хранятся под ключом `Lib:Interface` (`__Lib_<Lib>_<Iface>` в C#), а самостоятельные (`library Lists`) — под `<Lib>`.
    - В `library` и `library interface` запрещены любые изменяемые члены (`var`, `mut`, `mut var`, `mut val`, `mut <Type>`, `mut fun`). Статические поля генерируются как `public static readonly`.
-   - `select Fast:Math` действует в текущем лексическом блоке и связывает интерфейс `Math` с выбранной библиотекой.
+   - `uselib Fast:Math` действует в текущем лексическом блоке и связывает интерфейс `Math` с выбранной библиотекой (ключевое слово `select` зарезервировано для конкурентности).
 
 4. **Типы `T?`, дженерики и capabilities**
    - Nullable generic type parameter `T?` внутри дженерик-типов/функций отображается на `ShardOption<T>` (`Some(null)` допустим для `T = string?`/`int?`, в отличие от `None`).
-   - Контекстные зависимости (`use` / `revoke` / `with` / `uses` / `select`) строго ограничены лексическим блоком; ambient-дефолты (`Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`) эмитятся через `CSharpAmbientDefaultsEmitter` только если реально использовались.
+   - Контекстные зависимости (`use` / `revoke` / `with` / `uses` / `uselib`) строго ограничены лексическим блоком; ambient-дефолты (`Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`) эмитятся через `CSharpAmbientDefaultsEmitter` только если реально использовались.
 
 5. **Структура директорий и namespaces (лимит файлов в папке)**
    - В одной директории должно быть **не более 10 файлов** (не считая вложенных подпапок).

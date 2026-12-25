@@ -47,6 +47,16 @@ internal sealed class CallInferenceAnalyzer(
             return calls.DispatchCall(call, argTypesArr, scope, diagnostics);
         }
 
+        if (call.Callee is MemberAccessExpr memberCallee
+            && scope.LookupLocalShardType((memberCallee.Target as IdentifierExpr)?.Name ?? "") is null
+            && MatchAndPatternAnalyzer.LooksLikeEnumOrUnionStaticTarget(memberCallee.Target, scope, symbols))
+        {
+            var argTypesArr = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
+            if (expressions.MatchAndPatterns.TryAnalyzeUnionVariantCall(call, memberCallee, call.Arguments, argTypesArr, expectedType, scope, diagnostics, out var uvRes))
+                return uvRes;
+            return calls.DispatchCall(call, argTypesArr, scope, diagnostics);
+        }
+
         var info = ResolveCallCandidates(call, scope, diagnostics);
         if (info.Candidates.Count == 0 && info.FallbackFnParams is null)
         {

@@ -13,20 +13,20 @@ use Expect
 // Each leaf `test` selects its own `SlugStyle` implementation lexically so static strategy bindings never leak across sibling test cases.
 test "SlugStyle" {
     test "GitHub:SlugStyle.normalize: lowercases collapses whitespace and strips punctuation" {
-        select GitHub:SlugStyle
+        uselib GitHub:SlugStyle
         expect(SlugStyle::normalize("  Hello,   World!  ")).toBe("hello-world")
         expect(SlugStyle::normalize("Step 1: Setup / Config")).toBe("step-1-setup-config")
         expect(SlugStyle::normalize("my_func -- v2")).toBe("my_func-v2")
     }
 
     test "GitHub:SlugStyle.normalize: falls back to section for empty or punctuation-only titles" {
-        select GitHub:SlugStyle
+        uselib GitHub:SlugStyle
         expect(SlugStyle::normalize("")).toBe("section")
         expect(SlugStyle::normalize("  --- !!!  ")).toBe("section")
     }
 
     test "AsciiCompact:SlugStyle.normalize: keeps only lowercase ASCII letters and digits" {
-        select AsciiCompact:SlugStyle
+        uselib AsciiCompact:SlugStyle
         expect(SlugStyle::normalize("  Hello,   World!  ")).toBe("helloworld")
         expect(SlugStyle::normalize("API_v2 -- Reference (Beta)")).toBe("apiv2referencebeta")
         expect(SlugStyle::normalize("  --- !!!  ")).toBe("section")

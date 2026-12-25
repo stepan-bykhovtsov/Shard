@@ -191,10 +191,10 @@ library ReportFmt {
         val widths = computeColumnWidths(headers, rows)
 
         if (asMarkdown) {
-            select MarkdownTable:TableStyle
+            uselib MarkdownTable:TableStyle
             return "{title} [{TableStyle::styleName()}]\n{TableStyle::renderTable(headers, rows, widths)}"
         }
-        select AsciiTable:TableStyle
+        uselib AsciiTable:TableStyle
         return "{title} [{TableStyle::styleName()}]\n{TableStyle::renderTable(headers, rows, widths)}"
     }
 

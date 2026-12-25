@@ -76,6 +76,9 @@ internal sealed class OperatorAndCastAnalyzer(
         if (TryValidateErrorIsTarget(isExpr.TypeOrNull, sourceType, scope, diagnostics))
             return ShardType.Named("bool");
 
+        if (TryValidateUnionOrEnumIsTarget(isExpr.TypeOrNull, sourceType, scope, diagnostics))
+            return ShardType.Named("bool");
+
         string? ifaceTarget = isExpr.TypeOrNull switch
         {
             QualifiedRefExpr qIface => scope.UnitScope?.ResolveSymbol(qIface.Namespace, qIface.Name, SymbolKindFilter.Interface)
@@ -117,6 +120,45 @@ internal sealed class OperatorAndCastAnalyzer(
         {
             (symbols as SymbolTable)?.RecordResolvedExprSymbol(typeOrNull, directErr);
             ValidateErrorSourceCompatibility(sourceType, directErr, directErr, diagnostics);
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool TryValidateUnionOrEnumIsTarget(Expr typeOrNull, ShardType sourceType, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (typeOrNull is not MemberAccessExpr ma)
+            return false;
+
+        string? key = ma.Target switch
+        {
+            QualifiedRefExpr qr => scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Type)
+                ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+            IdentifierExpr id => scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Type)
+                ?? id.Name,
+            _ => null
+        };
+        if (key is null)
+            return false;
+
+        if (symbols.Unions.TryGetValue(key, out var uDecl))
+        {
+            (symbols as SymbolTable)?.RecordResolvedExprSymbol(ma.Target, key);
+            if (uDecl.Variants.All(v => v.Name != ma.MemberName))
+                diagnostics.Error($"Union '{uDecl.Name}' does not contain variant '{ma.MemberName}'.");
+            else if (sourceType is not ShardType.UnknownType && (sourceType.AsNonNullable() is not ShardType.NamedType sn || sn.Name != key))
+                diagnostics.Error($"Cannot check '{sourceType.DisplayName} is {uDecl.Name}.{ma.MemberName}'.");
+            return true;
+        }
+
+        if (symbols.Enums.TryGetValue(key, out var eDecl))
+        {
+            (symbols as SymbolTable)?.RecordResolvedExprSymbol(ma.Target, key);
+            if (eDecl.Variants.All(v => v.Name != ma.MemberName))
+                diagnostics.Error($"Enum '{eDecl.Name}' does not contain variant '{ma.MemberName}'.");
+            else if (sourceType is not ShardType.UnknownType && (sourceType.AsNonNullable() is not ShardType.NamedType sn || sn.Name != key))
+                diagnostics.Error($"Cannot check '{sourceType.DisplayName} is {eDecl.Name}.{ma.MemberName}'.");
             return true;
         }
 
@@ -263,7 +305,7 @@ internal sealed class OperatorAndCastAnalyzer(
 
         if (bin.Operator == "..")
         {
-            diagnostics.Error("Range operator '..' can only be used inside 'for (i = start..end)' loops.");
+            diagnostics.Error("Range operator '..' can only be used inside 'for (i = start..end)' loops and 'match' patterns.");
             return ShardType.Unknown;
         }
 

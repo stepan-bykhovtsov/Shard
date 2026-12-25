@@ -335,8 +335,6 @@ internal static class IrEscapeAnalyzer
             case ContextualVariantExpr cv:
                 if (cv.PositionalArgs is not null)
                     foreach (var a in cv.PositionalArgs) MarkSubExprEscaping(a, origins, program, symbols, escaping: true);
-                if (cv.NamedFields is not null)
-                    foreach (var (_, v) in cv.NamedFields) MarkSubExprEscaping(v, origins, program, symbols, escaping: true);
                 break;
             case AsExpr asExpr:
                 MarkSubExprEscaping(asExpr.Target, origins, program, symbols, escaping);

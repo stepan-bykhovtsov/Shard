@@ -451,11 +451,11 @@ public sealed class StatementAndDeclarationParserTests
     }
 
     [Fact]
-    public void Parses_SelectStmt_And_LibInterfaceStaticAccess()
+    public void Parses_UselibStmt_And_LibInterfaceStaticAccess()
     {
         const string source = """
             fun demo() -> int {
-                select Fast:Math
+                uselib Fast:Math
                 val a = Fast:Math::max(1, 2)
                 val b = Math::max(3, 4)
                 return a + b
@@ -466,8 +466,8 @@ public sealed class StatementAndDeclarationParserTests
         var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
         var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
 
-        var selectStmt = Assert.IsType<SelectStmt>(stmts[0]);
-        var target = Assert.IsType<ImplRefExpr>(selectStmt.Target);
+        var uselibStmt = Assert.IsType<UselibStmt>(stmts[0]);
+        var target = Assert.IsType<ImplRefExpr>(uselibStmt.Target);
         Assert.Equal("Fast", target.ImplName);
         Assert.Equal("Math", target.InterfaceType.Name);
 

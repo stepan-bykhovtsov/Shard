@@ -18,7 +18,7 @@ public sealed record UseStmt(
 
 public sealed record RevokeStmt(string TargetName, TypeRef? TargetType = null) : Stmt;
 
-public sealed record SelectStmt(Expr Target) : Stmt;
+public sealed record UselibStmt(Expr Target) : Stmt;
 
 public sealed record AssignStmt(Expr Target, string Operator, Expr Value) : Stmt;
 

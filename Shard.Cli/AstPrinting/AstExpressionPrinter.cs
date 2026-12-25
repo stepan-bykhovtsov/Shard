@@ -84,7 +84,7 @@ internal static class AstExpressionPrinter
                 }
                 break;
             case ContextualVariantExpr cv:
-                AstFormatHelpers.Line(sb, indent, $"ContextualVariant ::{cv.VariantName}");
+                AstFormatHelpers.Line(sb, indent, $"ContextualVariant .{cv.VariantName}");
                 break;
         }
     }

@@ -21,7 +21,7 @@ test "ReportStyle and trial balance formatting" {
     ]
 
     test "Compact:ReportStyle: formats compact header, row, and footer via select" {
-        select Compact:ReportStyle
+        uselib Compact:ReportStyle
         expect(ReportStyle::styleName()).toBe("compact")
         expect(ReportStyle::formatHeader()).toBe("CODE | KIND | NET")
         expect(ReportStyle::formatRow(rows[0])).toBe("1000 | ASSET | 80")
@@ -29,7 +29,7 @@ test "ReportStyle and trial balance formatting" {
     }
 
     test "Detailed:ReportStyle: formats padded columns and inherits footer via by Compact:ReportStyle" {
-        select Detailed:ReportStyle
+        uselib Detailed:ReportStyle
         expect(ReportStyle::styleName()).toBe("detailed")
         expect(ReportStyle::formatHeader().startsWith("CODE   NAME")).toBeTrue()
         expect(ReportStyle::formatRow(rows[0]).contains("Cash")).toBeTrue()

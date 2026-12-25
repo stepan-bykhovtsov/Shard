@@ -34,7 +34,7 @@ test "ScheduleStyle" {
     mut val List<Reservation> bookings = [ r1, r2 ]
 
     test "Compact:ScheduleStyle: renders concise header and entry via select" {
-        select Compact:ScheduleStyle
+        uselib Compact:ScheduleStyle
         expect(ScheduleStyle::styleName()).toBe("compact")
         expect(ScheduleStyle::formatHeader(room)).toBe("R-101 (Atlas, cap=8, video)")
         expect(ScheduleStyle::formatEntry(r1)).toBe("09:00-10:00 B-1 Ada (5)")
@@ -46,7 +46,7 @@ test "ScheduleStyle" {
     }
 
     test "Agenda:ScheduleStyle: renders detailed header duration and optional notes via select" {
-        select Agenda:ScheduleStyle
+        uselib Agenda:ScheduleStyle
         expect(ScheduleStyle::styleName()).toBe("agenda")
         expect(ScheduleStyle::formatHeader(room)).toBe("Room Atlas [R-101] | Capacity: 8 | Video: yes")
         expect(ScheduleStyle::formatEntry(r1)).toBe("  - 09:00-10:00 (60 min) B-1: Ada (5 attendees) | Notes: Roadmap")

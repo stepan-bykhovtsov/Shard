@@ -76,7 +76,30 @@ internal static class FlowNarrowing
         if (TryResolveErrorTargetType(isExpr.TypeOrNull, scope, symbols) is { } narrowedType)
             return isExpr.IsNegated ? new([], [(id.Name, narrowedType)]) : new([(id.Name, narrowedType)], []);
 
+        if (TryResolveUnionTargetType(id.Name, isExpr.TypeOrNull, scope, symbols) is { } unionNarrowed)
+            return isExpr.IsNegated ? new([], [(id.Name, unionNarrowed)]) : new([(id.Name, unionNarrowed)], []);
+
         return NarrowingSet.Empty;
+    }
+
+    private static ShardType? TryResolveUnionTargetType(string varName, Expr typeOrNull, SemanticScope scope, ISymbolTable symbols)
+    {
+        if (typeOrNull is not MemberAccessExpr ma)
+            return null;
+        if (scope.LookupLocalShardType(varName) is not ShardType.NamedType current)
+            return null;
+        string? unionKey = ma.Target switch
+        {
+            IdentifierExpr id => scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Type) ?? id.Name,
+            QualifiedRefExpr qr => scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Type)
+                ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+            _ => null
+        };
+        if (unionKey is null || unionKey != current.Name || !symbols.Unions.TryGetValue(unionKey, out var uDecl))
+            return null;
+        if (uDecl.Variants.All(v => v.Name != ma.MemberName))
+            return null;
+        return ShardType.UnionVariant(unionKey, ma.MemberName, current.IsMutable, current.TypeArgs);
     }
 
     private static NarrowingSet CollectNullCheck(string name, bool isNegated, SemanticScope scope)

@@ -27,7 +27,7 @@ internal class ShardStatementParser(private val session: ShardParserSession) {
             ShardTokenTypes.KW_FOR -> parseForStmt()
             ShardTokenTypes.KW_USE -> parseUseStmt(allowAnonymousImpl = true)
             ShardTokenTypes.KW_REVOKE -> parseRevokeStmt()
-            ShardTokenTypes.KW_SELECT -> parseSelectStmt()
+            ShardTokenTypes.KW_USELIB -> parseUselibStmt()
             ShardTokenTypes.KW_RETURN -> parseReturnStmt()
             ShardTokenTypes.KW_BREAK -> parseSimpleStmt(ShardElementTypes.BREAK_STMT)
             ShardTokenTypes.KW_CONTINUE -> parseSimpleStmt(ShardElementTypes.CONTINUE_STMT)
@@ -235,15 +235,15 @@ internal class ShardStatementParser(private val session: ShardParserSession) {
         mark.done(ShardElementTypes.REVOKE_STMT)
     }
 
-    private fun parseSelectStmt() {
+    private fun parseUselibStmt() {
         val mark = ctx.mark()
-        ctx.expect(ShardTokenTypes.KW_SELECT, "Expected 'select'")
+        ctx.expect(ShardTokenTypes.KW_USELIB, "Expected 'uselib'")
         if (!ctx.isAtStatementTerminator()) {
             session.expressions.parseExpr()
         } else {
             ctx.error("Expected library selection")
         }
-        mark.done(ShardElementTypes.SELECT_STMT)
+        mark.done(ShardElementTypes.USELIB_STMT)
     }
 
     private fun parseReturnStmt() {

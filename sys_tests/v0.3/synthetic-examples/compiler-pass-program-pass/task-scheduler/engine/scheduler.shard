@@ -13,10 +13,10 @@ import services
 // Demonstrates lexical `select` for stateless `library interface` strategies: each `select` binds `SchedulingPolicy::shouldRunBefore` strictly within its block and never leaks down the call stack.
 fun shouldPreferTask(bool deadlineFirst, TaskSpec candidate, TaskSpec current) -> bool {
     if (deadlineFirst) {
-        select DeadlineFirst:SchedulingPolicy
+        uselib DeadlineFirst:SchedulingPolicy
         return SchedulingPolicy::shouldRunBefore(candidate, current)
     }
-    select Fifo:SchedulingPolicy
+    uselib Fifo:SchedulingPolicy
     return SchedulingPolicy::shouldRunBefore(candidate, current)
 }
 
@@ -26,10 +26,10 @@ fun shouldPreferTask(bool deadlineFirst, TaskSpec candidate, TaskSpec current) -
 // Mirrors `shouldPreferTask` by dispatching `SchedulingPolicy::policyName()` statically within each branch's lexical `select` scope.
 fun activePolicyName(bool deadlineFirst) -> string {
     if (deadlineFirst) {
-        select DeadlineFirst:SchedulingPolicy
+        uselib DeadlineFirst:SchedulingPolicy
         return SchedulingPolicy::policyName()
     }
-    select Fifo:SchedulingPolicy
+    uselib Fifo:SchedulingPolicy
     return SchedulingPolicy::policyName()
 }
 

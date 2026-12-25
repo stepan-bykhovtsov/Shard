@@ -17,11 +17,11 @@ internal sealed class MatchAndPatternAnalyzer(
         if (expectedType is null or ShardType.UnknownType)
         {
             AnalyzeContextualArgsFallback(expr, scope, diagnostics);
-            diagnostics.Error($"Cannot infer target type for contextual variant '::{expr.VariantName}'.");
+            diagnostics.Error($"Cannot infer target type for contextual variant '.{expr.VariantName}'.");
             return ShardType.Unknown;
         }
 
-        // Inside `return ::Variant` for `T or E`, match either E or T.
+        // Inside `return .Variant` for `T or E`, match either E or T.
         if (expectedType is ShardType.ErrorUnionType eu)
         {
             if (symbols.Errors.TryGetValue(eu.ErrorTypeName, out var euErr)
@@ -43,8 +43,8 @@ internal sealed class MatchAndPatternAnalyzer(
         {
             if (symbols.Enums.TryGetValue(named.Name, out var enumDecl))
             {
-                if (expr.PositionalArgs is not null || expr.NamedFields is not null)
-                    diagnostics.Error($"Enum variant '{enumDecl.Name}::{expr.VariantName}' does not accept arguments.");
+                if (expr.PositionalArgs is not null)
+                    diagnostics.Error($"Enum variant '{enumDecl.Name}.{expr.VariantName}' does not accept arguments.");
                 if (enumDecl.Variants.All(v => v.Name != expr.VariantName))
                     diagnostics.Error($"Enum '{enumDecl.Name}' does not contain variant '{expr.VariantName}'.");
                 return ShardType.Named(named.Name);
@@ -60,14 +60,104 @@ internal sealed class MatchAndPatternAnalyzer(
                     AnalyzeContextualArgsFallback(expr, scope, diagnostics);
                     return target;
                 }
-                ValidateVariantConstruction(unionDecl.Name, variant, expr.PositionalArgs, expr.NamedFields, typeMap, scope, diagnostics);
+                ValidateVariantConstruction(unionDecl.Name, variant, expr.PositionalArgs, typeMap, scope, diagnostics);
                 return named with { IsNullable = false, ExplicitNullableDepth = null };
             }
         }
 
         AnalyzeContextualArgsFallback(expr, scope, diagnostics);
-        diagnostics.Error($"Contextual variant '::{expr.VariantName}' is not valid for expected type '{expectedType.DisplayName}'.");
+        diagnostics.Error($"Contextual variant '.{expr.VariantName}' is not valid for expected type '{expectedType.DisplayName}'.");
         return ShardType.Unknown;
+    }
+
+    public bool TryAnalyzeEnumOrUnionMemberAccess(
+        MemberAccessExpr ma,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics,
+        out ShardType result)
+    {
+        result = ShardType.Unknown;
+        if (!TryResolveEnumOrUnionTarget(ma.Target, scope, diagnostics, out string? key, out var targetTypeArgs, out bool isEnum))
+            return false;
+
+        (symbols as SymbolTable)?.RecordResolvedExprSymbol(ma.Target, key!);
+        if (isEnum)
+        {
+            var enumDecl = symbols.Enums[key!];
+            if (enumDecl.Variants.Any(v => v.Name == ma.MemberName))
+            {
+                result = ShardType.Named(key!);
+                (symbols as SymbolTable)?.RecordExprType(ma.Target, result);
+                return true;
+            }
+            if (ma.MemberName is "fromOrdinal" or "values" || (ma.MemberName == "fromValue" && enumDecl.ValueType is not null))
+                diagnostics.Error($"Enum static method '{enumDecl.Name}::{ma.MemberName}()' must be accessed with '::'.");
+            else
+                diagnostics.Error($"Enum '{enumDecl.Name}' does not contain variant '{ma.MemberName}'.");
+            result = ShardType.Named(key!);
+            return true;
+        }
+
+        var unionDecl = symbols.Unions[key!];
+        var typeArgs = targetTypeArgs ?? InferDefaultTypeArgs(unionDecl.TypeParams);
+        var variant = unionDecl.Variants.FirstOrDefault(v => v.Name == ma.MemberName);
+        if (variant is null)
+        {
+            diagnostics.Error($"Union '{unionDecl.Name}' does not contain variant '{ma.MemberName}'.");
+            result = ShardType.Named(key!, typeArgs: typeArgs);
+            return true;
+        }
+
+        if (variant.Fields.Count > 0)
+            diagnostics.Error($"Union variant '{unionDecl.Name}.{ma.MemberName}' requires {variant.Fields.Count} argument(s).");
+
+        result = ShardType.Named(key!, typeArgs: typeArgs, isMutable: true);
+        (symbols as SymbolTable)?.RecordExprType(ma.Target, result);
+        return true;
+    }
+
+    public ShardType ResolveUnionVariantField(
+        ShardType.UnionVariantType uv,
+        string fieldName,
+        IDiagnosticSink diagnostics)
+    {
+        if (!symbols.Unions.TryGetValue(uv.UnionName, out var unionDecl))
+            return ShardType.Unknown;
+        var variant = unionDecl.Variants.FirstOrDefault(v => v.Name == uv.VariantName);
+        var field = variant?.Fields.FirstOrDefault(f => (f.Name ?? "value") == fieldName);
+        if (field is null)
+        {
+            diagnostics.Error($"Union variant '{uv.DisplayName}' does not contain field '{fieldName}'.");
+            return ShardType.Unknown;
+        }
+        var typeMap = BuildUnionTypeMap(unionDecl, uv.TypeArgs);
+        return ResolveFieldType(field.Type, typeMap, uv.IsMutable);
+    }
+
+    public bool TryAnalyzeUnionVariantCall(
+        CallExpr call,
+        MemberAccessExpr ma,
+        IReadOnlyList<Expr> arguments,
+        IReadOnlyList<ShardType> argTypes,
+        ShardType? expectedType,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics,
+        out ShardType result)
+    {
+        result = ShardType.Unknown;
+        if (!TryResolveEnumOrUnionTarget(ma.Target, scope, diagnostics, out string? key, out var explicitTypeArgs, out bool isEnum))
+            return false;
+
+        (symbols as SymbolTable)?.RecordResolvedExprSymbol(ma.Target, key!);
+        if (isEnum)
+        {
+            diagnostics.Error($"Enum '{symbols.Enums[key!].Name}' variant or method '{ma.MemberName}' cannot be called with '.'; use '::' for static methods.");
+            result = ShardType.Named(key!);
+            return true;
+        }
+
+        result = AnalyzeUnionVariantCall(key!, symbols.Unions[key!], ma.MemberName, explicitTypeArgs, arguments, argTypes, expectedType, scope, diagnostics);
+        return true;
     }
 
     public bool TryAnalyzeEnumOrUnionStaticAccess(
@@ -85,34 +175,22 @@ internal sealed class MatchAndPatternAnalyzer(
         {
             var enumDecl = symbols.Enums[key!];
             if (enumDecl.Variants.Any(v => v.Name == sa.MemberName))
-            {
-                result = ShardType.Named(key!);
-                (symbols as SymbolTable)?.RecordExprType(sa.Target, result);
-                return true;
-            }
-            if (sa.MemberName is "fromOrdinal" or "values" || (sa.MemberName == "fromValue" && enumDecl.ValueType is not null))
+                diagnostics.Error($"Use '.' to access enum variant '{enumDecl.Name}.{sa.MemberName}' ('::' is reserved for static methods).");
+            else if (sa.MemberName is "fromOrdinal" or "values" || (sa.MemberName == "fromValue" && enumDecl.ValueType is not null))
                 diagnostics.Error($"Enum method '{enumDecl.Name}::{sa.MemberName}' must be called with '()'.");
             else
-                diagnostics.Error($"Enum '{enumDecl.Name}' does not contain variant '{sa.MemberName}'.");
+                diagnostics.Error($"Enum '{enumDecl.Name}' does not have static method '{sa.MemberName}'.");
             result = ShardType.Named(key!);
             return true;
         }
 
         var unionDecl = symbols.Unions[key!];
         var typeArgs = targetTypeArgs ?? InferDefaultTypeArgs(unionDecl.TypeParams);
-        var variant = unionDecl.Variants.FirstOrDefault(v => v.Name == sa.MemberName);
-        if (variant is null)
-        {
-            diagnostics.Error($"Union '{unionDecl.Name}' does not contain variant '{sa.MemberName}'.");
-            result = ShardType.Named(key!, typeArgs: typeArgs);
-            return true;
-        }
-
-        if (variant.Fields.Count > 0)
-            diagnostics.Error($"Union variant '{unionDecl.Name}::{sa.MemberName}' requires {(variant.IsStruct ? "named fields '{ ... }'" : "argument '(...)'")}.");
-
-        result = ShardType.Named(key!, typeArgs: typeArgs, isMutable: true);
-        (symbols as SymbolTable)?.RecordExprType(sa.Target, result);
+        if (unionDecl.Variants.Any(v => v.Name == sa.MemberName))
+            diagnostics.Error($"Use '.' to access union variant '{unionDecl.Name}.{sa.MemberName}' ('::' is reserved for static methods).");
+        else
+            diagnostics.Error($"Union '{unionDecl.Name}' does not have static member '{sa.MemberName}'.");
+        result = ShardType.Named(key!, typeArgs: typeArgs);
         return true;
     }
 
@@ -137,58 +215,13 @@ internal sealed class MatchAndPatternAnalyzer(
             return true;
         }
 
-        result = AnalyzeUnionStaticCall(key!, symbols.Unions[key!], sa.MemberName, explicitTypeArgs, arguments, argTypes, expectedType, scope, diagnostics);
+        var unionDecl = symbols.Unions[key!];
+        if (unionDecl.Variants.Any(v => v.Name == sa.MemberName))
+            diagnostics.Error($"Use '.' to construct union variant '{unionDecl.Name}.{sa.MemberName}(...)' ('::' is reserved for static methods).");
+        else
+            diagnostics.Error($"Union '{unionDecl.Name}' does not have static method '{sa.MemberName}'.");
+        result = ShardType.Named(key!, typeArgs: explicitTypeArgs);
         return true;
-    }
-
-    public bool TryAnalyzeVariantStructInit(
-        TypedObjectInitExpr init,
-        ShardType? expectedType,
-        SemanticScope scope,
-        IDiagnosticSink diagnostics,
-        out ShardType result)
-    {
-        result = ShardType.Unknown;
-        if (init.TypeTarget is not StaticAccessExpr sa)
-            return false;
-
-        if (TryResolveEnumOrUnionTarget(sa.Target, scope, diagnostics, out string? key, out var targetTypeArgs, out bool isEnum))
-        {
-            if (isEnum)
-            {
-                diagnostics.Error($"Enum '{symbols.Enums[key!].Name}' variants cannot be initialized with '{{ ... }}'.");
-                foreach (var (_, val) in init.Fields)
-                    expressions.AnalyzeExpr(val, scope, diagnostics);
-                result = ShardType.Named(key!);
-                return true;
-            }
-
-            var unionDecl = symbols.Unions[key!];
-            var variant = unionDecl.Variants.FirstOrDefault(v => v.Name == sa.MemberName);
-            if (variant is null)
-            {
-                diagnostics.Error($"Union '{unionDecl.Name}' does not contain variant '{sa.MemberName}'.");
-                foreach (var (_, val) in init.Fields)
-                    expressions.AnalyzeExpr(val, scope, diagnostics);
-                result = ShardType.Named(key!, typeArgs: targetTypeArgs);
-                return true;
-            }
-
-            var resolvedArgs = targetTypeArgs
-                ?? (expectedType?.AsNonNullable() is ShardType.NamedType en && en.Name == key ? en.TypeArgs : null);
-            var typeMap = BuildUnionTypeMap(unionDecl, resolvedArgs);
-            ValidateVariantConstruction(unionDecl.Name, variant, null, init.Fields, typeMap, scope, diagnostics);
-            if (resolvedArgs is null && unionDecl.TypeParams is { Count: > 0 } utps)
-                resolvedArgs = InferUnionTypeArgsFromStructFields(utps, variant, init.Fields, scope);
-
-            result = ShardType.Named(key!, isMutable: true, typeArgs: resolvedArgs);
-            (symbols as SymbolTable)?.RecordResolvedExprSymbol(sa.Target, key!);
-            (symbols as SymbolTable)?.RecordExprType(sa.Target, result);
-            (symbols as SymbolTable)?.RecordExprType(sa, result);
-            return true;
-        }
-
-        return false;
     }
 
     public ShardType AnalyzeMatchExpr(
@@ -501,7 +534,7 @@ internal sealed class MatchAndPatternAnalyzer(
 
         if (ownerKey is null)
         {
-            diagnostics.Error($"Cannot resolve contextual variant pattern '::{vp.VariantName}' for type '{targetType.DisplayName}'.");
+            diagnostics.Error($"Cannot resolve contextual variant pattern '.{vp.VariantName}' for type '{targetType.DisplayName}'.");
             return;
         }
 
@@ -509,11 +542,13 @@ internal sealed class MatchAndPatternAnalyzer(
         {
             (symbols as SymbolTable)?.RecordPatternType(vp, ShardType.Named(ownerKey));
             if (targetType is not ShardType.UnknownType && targetType.AsNonNullable() is not ShardType.NamedType { Name: var en } || (targetType is not ShardType.UnknownType && targetType.AsNonNullable() is ShardType.NamedType tn2 && tn2.Name != ownerKey))
-                diagnostics.Error($"Enum pattern '{enumDecl.Name}::{vp.VariantName}' does not match '{targetType.DisplayName}'.");
+                diagnostics.Error($"Enum pattern '{enumDecl.Name}.{vp.VariantName}' does not match '{targetType.DisplayName}'.");
             if (enumDecl.Variants.All(v => v.Name != vp.VariantName))
                 diagnostics.Error($"Enum '{enumDecl.Name}' does not contain variant '{vp.VariantName}'.");
-            if (vp.PositionalArgs is not null || vp.FieldArgs is not null)
-                diagnostics.Error($"Enum variant '{enumDecl.Name}::{vp.VariantName}' cannot have destructuring arguments.");
+            if (vp.PositionalArgs is not null)
+                diagnostics.Error($"Enum variant '{enumDecl.Name}.{vp.VariantName}' cannot have destructuring arguments.");
+            if (vp.Alias is not null)
+                bindings.Add((vp.Alias, ShardType.Named(ownerKey)));
             return;
         }
 
@@ -521,7 +556,7 @@ internal sealed class MatchAndPatternAnalyzer(
         {
             var nonNullTarget = targetType.AsNonNullable();
             if (targetType is not ShardType.UnknownType && (nonNullTarget is not ShardType.NamedType un || un.Name != ownerKey))
-                diagnostics.Error($"Union pattern '{unionDecl.Name}::{vp.VariantName}' does not match '{targetType.DisplayName}'.");
+                diagnostics.Error($"Union pattern '{unionDecl.Name}.{vp.VariantName}' does not match '{targetType.DisplayName}'.");
             var resolvedTarget = nonNullTarget is ShardType.NamedType un2 && un2.Name == ownerKey
                 ? un2
                 : (ShardType.NamedType)ShardType.Named(ownerKey);
@@ -532,6 +567,8 @@ internal sealed class MatchAndPatternAnalyzer(
                 diagnostics.Error($"Union '{unionDecl.Name}' does not contain variant '{vp.VariantName}'.");
                 return;
             }
+            if (vp.Alias is not null)
+                bindings.Add((vp.Alias, ShardType.UnionVariant(ownerKey, vp.VariantName, targetType.IsMutableType, resolvedTarget.TypeArgs)));
             var typeMap = BuildUnionTypeMap(unionDecl, resolvedTarget.TypeArgs);
             AnalyzeVariantSubpatterns(unionDecl.Name, variant, vp, typeMap, propagateMut: targetType.IsMutableType, scope, diagnostics, bindings);
             return;
@@ -552,6 +589,8 @@ internal sealed class MatchAndPatternAnalyzer(
                 diagnostics.Error($"Error '{errDecl.Name}' does not contain variant '{vp.VariantName}'.");
                 return;
             }
+            if (vp.Alias is not null)
+                bindings.Add((vp.Alias, ShardType.ErrorVariant(ownerKey, vp.VariantName)));
             AnalyzeVariantSubpatterns(errDecl.Name, variant, vp, null, propagateMut: false, scope, diagnostics, bindings);
             return;
         }
@@ -569,48 +608,17 @@ internal sealed class MatchAndPatternAnalyzer(
         IDiagnosticSink diagnostics,
         List<(string Name, ShardType Type)> bindings)
     {
-        if (vp.PositionalArgs is { } posArgs)
+        if (vp.PositionalArgs is not { } posArgs)
+            return;
+        if (posArgs.Count != variant.Fields.Count)
         {
-            if (posArgs.Count != variant.Fields.Count)
-            {
-                diagnostics.Error($"Variant '{ownerName}::{variant.Name}' expects {variant.Fields.Count} field(s), got {posArgs.Count}.");
-                return;
-            }
-            for (int i = 0; i < posArgs.Count; i++)
-            {
-                var fieldType = ResolveFieldType(variant.Fields[i].Type, typeMap, propagateMut);
-                AnalyzePattern(posArgs[i], fieldType, scope, diagnostics, bindings);
-            }
+            diagnostics.Error($"Variant '{ownerName}.{variant.Name}' expects {variant.Fields.Count} field(s), got {posArgs.Count}.");
             return;
         }
-
-        if (vp.FieldArgs is { } fieldArgs)
+        for (int i = 0; i < posArgs.Count; i++)
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var fp in fieldArgs)
-            {
-                if (!seen.Add(fp.Name))
-                {
-                    diagnostics.Error($"Duplicate field '{fp.Name}' in pattern for '{ownerName}::{variant.Name}'.");
-                    continue;
-                }
-                var field = variant.Fields.FirstOrDefault(f => f.Name == fp.Name);
-                if (field is null)
-                {
-                    diagnostics.Error($"Variant '{ownerName}::{variant.Name}' does not have field '{fp.Name}'.");
-                    continue;
-                }
-                var fieldType = ResolveFieldType(field.Type, typeMap, propagateMut);
-                AnalyzePattern(fp.Value, fieldType, scope, diagnostics, bindings);
-            }
-            if (!vp.HasRest)
-            {
-                foreach (var f in variant.Fields)
-                {
-                    if (!seen.Contains(f.Name ?? "value"))
-                        diagnostics.Error($"Pattern for '{ownerName}::{variant.Name}' is missing field '{f.Name}'; bind it or add '..'.");
-                }
-            }
+            var fieldType = ResolveFieldType(variant.Fields[i].Type, typeMap, propagateMut);
+            AnalyzePattern(posArgs[i], fieldType, scope, diagnostics, bindings);
         }
     }
 
@@ -638,7 +646,7 @@ internal sealed class MatchAndPatternAnalyzer(
             AnalyzeContextualArgsFallback(expr, scope, diagnostics);
             return ShardType.ErrorType(errorKey);
         }
-        ValidateVariantConstruction(errDecl.Name, variant, expr.PositionalArgs, expr.NamedFields, null, scope, diagnostics);
+        ValidateVariantConstruction(errDecl.Name, variant, expr.PositionalArgs, null, scope, diagnostics);
         return ShardType.ErrorVariant(errorKey, expr.VariantName);
     }
 
@@ -646,50 +654,14 @@ internal sealed class MatchAndPatternAnalyzer(
         string ownerName,
         ErrorVariantDecl variant,
         IReadOnlyList<Expr>? posArgs,
-        IReadOnlyList<(string Field, Expr Value)>? namedFields,
         IReadOnlyDictionary<string, ShardType>? typeMap,
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (namedFields is not null)
-        {
-            if (posArgs is not null)
-                diagnostics.Error($"Variant '{ownerName}::{variant.Name}' cannot mix positional and named fields.");
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (fieldName, valExpr) in namedFields)
-            {
-                if (!seen.Add(fieldName))
-                    diagnostics.Error($"Duplicate field '{fieldName}' in '{ownerName}::{variant.Name}'.");
-                var field = variant.Fields.FirstOrDefault(f => f.Name == fieldName);
-                if (field is null)
-                {
-                    expressions.AnalyzeExpr(valExpr, scope, diagnostics);
-                    diagnostics.Error($"Variant '{ownerName}::{variant.Name}' does not have field '{fieldName}'.");
-                    continue;
-                }
-                var fType = ResolveFieldType(field.Type, typeMap, propagateMut: false);
-                var valType = expressions.AnalyzeExprWithExpected(valExpr, fType, scope, diagnostics);
-                if (!TypeCompatibility.IsAssignable(valType, fType, symbols))
-                    diagnostics.Error($"Cannot initialize field '{fieldName}' of '{ownerName}::{variant.Name}' with value of type '{valType.DisplayName}', expected '{fType.DisplayName}'.");
-            }
-            foreach (var f in variant.Fields)
-            {
-                if (!seen.Contains(f.Name ?? "value"))
-                    diagnostics.Error($"Missing required field '{f.Name}' in '{ownerName}::{variant.Name}'.");
-            }
-            return;
-        }
-
         var args = posArgs ?? [];
-        if (variant.IsStruct && args.Count > 0)
-        {
-            diagnostics.Error($"Struct variant '{ownerName}::{variant.Name}' must be constructed with '{{ ... }}'.");
-            foreach (var a in args) expressions.AnalyzeExpr(a, scope, diagnostics);
-            return;
-        }
         if (args.Count != variant.Fields.Count)
         {
-            diagnostics.Error($"Variant '{ownerName}::{variant.Name}' expects {variant.Fields.Count} argument(s), got {args.Count}.");
+            diagnostics.Error($"Variant '{ownerName}.{variant.Name}' expects {variant.Fields.Count} argument(s), got {args.Count}.");
             foreach (var a in args) expressions.AnalyzeExpr(a, scope, diagnostics);
             return;
         }
@@ -698,7 +670,7 @@ internal sealed class MatchAndPatternAnalyzer(
             var fType = ResolveFieldType(variant.Fields[i].Type, typeMap, propagateMut: false);
             var valType = expressions.AnalyzeExprWithExpected(args[i], fType, scope, diagnostics);
             if (!TypeCompatibility.IsAssignable(valType, fType, symbols))
-                diagnostics.Error($"Argument {i + 1} for '{ownerName}::{variant.Name}' has type '{valType.DisplayName}', expected '{fType.DisplayName}'.");
+                diagnostics.Error($"Argument {i + 1} for '{ownerName}.{variant.Name}' has type '{valType.DisplayName}', expected '{fType.DisplayName}'.");
         }
     }
 
@@ -735,7 +707,7 @@ internal sealed class MatchAndPatternAnalyzer(
         return ShardType.Named(key);
     }
 
-    private ShardType AnalyzeUnionStaticCall(
+    private ShardType AnalyzeUnionVariantCall(
         string key,
         UnionDecl unionDecl,
         string variantName,
@@ -762,7 +734,7 @@ internal sealed class MatchAndPatternAnalyzer(
                 resolvedArgs = tps.Select(tp => inferred[tp.Name]).ToList();
         }
         var typeMap = BuildUnionTypeMap(unionDecl, resolvedArgs);
-        ValidateVariantConstruction(unionDecl.Name, variant, arguments, null, typeMap, scope, diagnostics);
+        ValidateVariantConstruction(unionDecl.Name, variant, arguments, typeMap, scope, diagnostics);
         return ShardType.Named(key, isMutable: true, typeArgs: resolvedArgs);
     }
 
@@ -824,25 +796,6 @@ internal sealed class MatchAndPatternAnalyzer(
         return GenericTypeSubstitution.BuildTypeMap(tps, typeArgs);
     }
 
-    private IReadOnlyList<ShardType>? InferUnionTypeArgsFromStructFields(
-        IReadOnlyList<TypeParameter> tps,
-        ErrorVariantDecl variant,
-        IReadOnlyList<(string Field, Expr Value)> fields,
-        SemanticScope scope)
-    {
-        var paramsList = new List<Parameter>();
-        var argTypes = new List<ShardType>();
-        foreach (var (fName, valExpr) in fields)
-        {
-            var f = variant.Fields.FirstOrDefault(x => x.Name == fName);
-            if (f is null) continue;
-            paramsList.Add(f);
-            argTypes.Add(symbols.GetExprType(valExpr) ?? ShardType.Unknown);
-        }
-        var map = GenericTypeSubstitution.InferTypeArgs(tps, paramsList, argTypes, symbols, scope);
-        return tps.All(tp => map.ContainsKey(tp.Name)) ? tps.Select(tp => map[tp.Name]).ToList() : null;
-    }
-
     private static IReadOnlyList<ShardType>? InferDefaultTypeArgs(IReadOnlyList<TypeParameter>? tps) =>
         tps is { Count: > 0 } ? tps.Select(_ => ShardType.Unknown).ToList() : null;
 
@@ -850,8 +803,6 @@ internal sealed class MatchAndPatternAnalyzer(
     {
         if (expr.PositionalArgs is not null)
             foreach (var a in expr.PositionalArgs) expressions.AnalyzeExpr(a, scope, diagnostics);
-        if (expr.NamedFields is not null)
-            foreach (var (_, v) in expr.NamedFields) expressions.AnalyzeExpr(v, scope, diagnostics);
     }
 
     private ShardType UnifyMatchBranch(ShardType current, ShardType branch, IDiagnosticSink diagnostics)
@@ -959,12 +910,6 @@ internal sealed class MatchAndPatternAnalyzer(
         _ => []
     };
 
-    private static bool IsShallowVariantMatch(VariantPattern vp)
-    {
-        if (vp.PositionalArgs is { } pos)
-            return pos.All(p => p is WildcardPattern or BindingPattern);
-        if (vp.FieldArgs is { } fields)
-            return fields.All(f => f.Value is WildcardPattern or BindingPattern);
-        return true;
-    }
+    private static bool IsShallowVariantMatch(VariantPattern vp) =>
+        vp.PositionalArgs is not { } pos || pos.All(p => p is WildcardPattern or BindingPattern);
 }

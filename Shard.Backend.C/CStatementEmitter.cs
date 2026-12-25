@@ -302,8 +302,8 @@ internal sealed class CStatementEmitter(
                 EmitRevokeStmt(rev, scope);
                 break;
 
-            case SelectStmt sel:
-                EmitSelectStmt(sel, scope);
+            case UselibStmt sel:
+                EmitUselibStmt(sel, scope);
                 break;
 
             case LocalFunctionStmt lf:
@@ -992,7 +992,7 @@ internal sealed class CStatementEmitter(
         scope.AddCapability(new CCapEntry(key, ModulePathHelper.ShortName(key), IrTypeConverter.MakeInterface(key, []), null, "__REVOKED__", false));
     }
 
-    private void EmitSelectStmt(SelectStmt sel, CEmitterScope scope)
+    private void EmitUselibStmt(UselibStmt sel, CEmitterScope scope)
     {
         string libKey = Symbols.GetResolvedUsedLibraryKey(sel.Target)
             ?? Symbols.GetResolvedExprSymbol(sel.Target)

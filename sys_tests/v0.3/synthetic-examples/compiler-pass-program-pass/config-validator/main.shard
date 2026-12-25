@@ -40,21 +40,21 @@ fun main(System sys) {
     Console.writeLine("\n=== Masked Summary (Redacted:SecretMasker + SummaryBox) ===")
     {
         use Redacted:SecretMasker()
-        select SummaryBox:OutputFormat
+        uselib SummaryBox:OutputFormat
         Console.writeLine(OutputFormat::renderConfig(config))
     }
 
     Console.writeLine("\n=== Masked Env (Redacted:SecretMasker + EnvLines) ===")
     {
         use Redacted:SecretMasker()
-        select EnvLines:OutputFormat
+        uselib EnvLines:OutputFormat
         Console.writeLine(OutputFormat::renderConfig(config))
     }
 
     Console.writeLine("\n=== Plain Env (Plain:SecretMasker + EnvLines) ===")
     {
         use Plain:SecretMasker()
-        select EnvLines:OutputFormat
+        uselib EnvLines:OutputFormat
         Console.writeLine(OutputFormat::renderConfig(config))
     }
 

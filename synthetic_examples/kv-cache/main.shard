@@ -13,7 +13,7 @@ import codec
 // # Shard analysis
 // Isolates `select Compact:FormatStyle` inside its own lexical block because Shard's `select` applies only to the enclosing block and does not propagate dynamically to callees.
 fun printCompactReport(CacheSnapshot snap, MetricsSnapshot metricsSnap, List<EvictionRecord<string>> evictions) with ConsoleOutput {
-    select Compact:FormatStyle
+    uselib Compact:FormatStyle
     ConsoleOutput.writeLine("=== Report ({FormatStyle::styleName()}) ===")
     ConsoleOutput.writeLine(FormatStyle::formatCacheSnapshot(snap))
     ConsoleOutput.writeLine(FormatStyle::formatMetricsSnapshot(metricsSnap))
@@ -27,7 +27,7 @@ fun printCompactReport(CacheSnapshot snap, MetricsSnapshot metricsSnap, List<Evi
 // # Shard analysis
 // Keeps the effect signature minimal (`with ConsoleOutput` rather than full `Console`) and binds `select Detailed:FormatStyle` lexically within the function body.
 fun printDetailedReport(CacheSnapshot snap, MetricsSnapshot metricsSnap, List<EvictionRecord<string>> evictions) with ConsoleOutput {
-    select Detailed:FormatStyle
+    uselib Detailed:FormatStyle
     ConsoleOutput.writeLine("=== Report ({FormatStyle::styleName()}) ===")
     ConsoleOutput.writeLine(FormatStyle::formatCacheSnapshot(snap))
     ConsoleOutput.writeLine(FormatStyle::formatMetricsSnapshot(metricsSnap))

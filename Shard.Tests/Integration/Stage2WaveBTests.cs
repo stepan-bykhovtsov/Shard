@@ -43,22 +43,22 @@ public sealed class Stage2WaveBTests
                 use sys.console
                 use CompactOptions:SerializationOptions()
 
-                val l = LogLevel::Warn
-                val l2 = LogLevel::fromOrdinal(1) ?: ::Debug
-                val ordCmp = Ord<LogLevel>.compare(LogLevel::Debug, l) < 0
+                val l = LogLevel.Warn
+                val l2 = LogLevel::fromOrdinal(1) ?: .Debug
+                val ordCmp = Ord<LogLevel>.compare(LogLevel.Debug, l) < 0
                 val vals = LogLevel::values()
-                Console.writeLine("plain:{l.ordinal()},{l2},{ordCmp},{vals.size()},{Display<LogLevel>.display(l)},{l == LogLevel::Warn}")
+                Console.writeLine("plain:{l.ordinal()},{l2},{ordCmp},{vals.size()},{Display<LogLevel>.display(l)},{l == LogLevel.Warn}")
 
-                val c = HttpCode::NotFound
-                val c2 = HttpCode::fromValue(201) ?: ::Ok
+                val c = HttpCode.NotFound
+                val c2 = HttpCode::fromValue(201) ?: .Ok
                 val cMiss = HttpCode::fromValue(999) is null
                 Console.writeLine("int:{c.value},{c.ordinal()},{c2},{cMiss},{HttpCode::values().size()}")
 
-                val s = OrderStatus::PendingPayment
-                val s2 = OrderStatus::fromValue("paid") ?: ::Cancelled
-                Console.writeLine("str:{s.value},{s2},{s == OrderStatus::PendingPayment}")
+                val s = OrderStatus.PendingPayment
+                val s2 = OrderStatus::fromValue("paid") ?: .Cancelled
+                Console.writeLine("str:{s.value},{s2},{s == OrderStatus.PendingPayment}")
 
-                val env = Envelope::{ level = LogLevel::Error, code = HttpCode::Created, status = OrderStatus::Paid }
+                val env = Envelope::{ level = LogLevel.Error, code = HttpCode.Created, status = OrderStatus.Paid }
                 val json = JsonSerializer::serialize<Envelope>(env)
                 val env2 = JsonSerializer::deserializeJson<Envelope>(json) or panic("decode failed")
                 Console.writeLine("json:{json}")
@@ -87,7 +87,7 @@ public sealed class Stage2WaveBTests
             enum HttpCode(int) {
                 Ok = 200
             }
-            fun bad() -> int = HttpCode::Ok + 1
+            fun bad() -> int = HttpCode.Ok + 1
             """);
         Assert.Contains(noImplicitInt.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
 
@@ -125,46 +125,46 @@ public sealed class Stage2WaveBTests
             import std/system/*
 
             union HttpEvent {
-                Connected { string remoteAddr, int port }
-                Closed { int code, string? reason }
+                Connected(string remoteAddr, int port)
+                Closed(int code, string? reason)
             }
 
             union Tree<T> {
-                Leaf(T)
-                Node { Tree<T> left, Tree<T> right }
+                Leaf(T value)
+                Node(Tree<T> left, Tree<T> right)
             }
 
             fun sumTree(Tree<int> t) -> int = match (t) {
-                ::Leaf(v) -> v
-                ::Node { left, right } -> sumTree(left) + sumTree(right)
+                .Leaf(v) -> v
+                .Node(left, right) -> sumTree(left) + sumTree(right)
             }
 
             fun describeEvent(HttpEvent e) -> string = match (e) {
-                ::Closed { code = 1000, reason = null } -> "clean"
-                ::Closed { code, .. } -> "closed:{code}"
-                ::Connected { remoteAddr, port } -> "conn:{remoteAddr}:{port}"
+                .Closed(1000, null) -> "clean"
+                .Closed(code, _) -> "closed:{code}"
+                .Connected as c -> "conn:{c.remoteAddr}:{c.port}"
             }
 
             fun main(System sys) -> void {
                 use sys.console
                 use CompactOptions:SerializationOptions()
 
-                val e1 = HttpEvent::Connected { remoteAddr = "127.0.0.1", port = 8080 }
-                val e2 = HttpEvent::Closed { code = 1000, reason = null }
-                val e3 = HttpEvent::Closed { code = 1006, reason = "reset" }
+                val e1 = HttpEvent.Connected("127.0.0.1", 8080)
+                val e2 = HttpEvent.Closed(1000, null)
+                val e3 = HttpEvent.Closed(1006, "reset")
                 Console.writeLine("{describeEvent(e1)}|{describeEvent(e2)}|{describeEvent(e3)}")
 
-                val tree = Tree<int>::Node { left = Tree<int>::Leaf(10), right = Tree<int>::Node { left = Tree<int>::Leaf(20), right = Tree<int>::Leaf(12) } }
+                val tree = Tree<int>.Node(Tree<int>.Leaf(10), Tree<int>.Node(Tree<int>.Leaf(20), Tree<int>.Leaf(12)))
                 Console.writeLine("tree:{sumTree(tree)},{tree == tree}")
 
-                // Deep mut propagation when unpacking mut JsonValue.
+                // Smart-cast `is` + deep mut propagation when unpacking mut JsonValue.
                 mut val arr = List::empty<JsonValue>()
-                arr.add(::Number(1.0))
-                mut val doc = JsonValue::Array(arr)
-                if (doc is ::Array(items)) {
-                    items.add(::Bool(true))
+                arr.add(.Number(1.0))
+                mut val doc = JsonValue.Array(arr)
+                if (doc is JsonValue.Array) {
+                    doc.items.add(.Bool(true))
                 }
-                if (doc is ::Array(items2)) {
+                if (doc is .Array(items2)) {
                     Console.writeLine("mutArr:{items2.size()}")
                 }
 
@@ -187,7 +187,7 @@ public sealed class Stage2WaveBTests
         Assert.Contains("\"tag\":\"Connected\"", lines[3]);
         Assert.Contains("\"remoteAddr\":\"127.0.0.1\"", lines[3]);
         Assert.Contains("\"port\":8080", lines[3]);
-        Assert.Equal("disp:Closed { code = 1000, reason =  }", lines[4]);
+        Assert.Equal("disp:Closed(1000, )", lines[4]);
     }
 
     [Fact]
@@ -201,16 +201,16 @@ public sealed class Stage2WaveBTests
             enum Event { Submit, Cancel }
 
             error TransitionError {
-                InvalidTransition { State from, Event event }
+                InvalidTransition(State from, Event event)
             }
 
             union ResultBox {
-                IntA(int)
-                IntB(int)
+                IntA(int value)
+                IntB(int value)
                 Empty
             }
 
-            fun isSafe(HttpMethod m) -> bool = m is ::Get | ::Head
+            fun isSafe(HttpMethod m) -> bool = m is .Get | .Head
 
             fun classifyChar(char c) -> string = match (c) {
                 'a'..'z' -> "lower"
@@ -227,31 +227,43 @@ public sealed class Stage2WaveBTests
             }
 
             fun step(State state, Event event) -> State or TransitionError = match (state, event) {
-                (::Draft, ::Submit) -> ::Pending
-                (::Draft | ::Pending, ::Cancel) -> ::Cancelled
-                else -> return ::InvalidTransition { from = state, event = event }
+                (.Draft, .Submit) -> .Pending
+                (.Draft | .Pending, .Cancel) -> .Cancelled
+                else -> return .InvalidTransition(state, event)
             }
 
             fun extractOr(ResultBox r) -> int = match (r) {
-                ::IntA(x) | ::IntB(x) if x > 0 -> x * 2
-                ::IntA(x) | ::IntB(x) -> -x
-                ::Empty -> 0
+                .IntA(x) | .IntB(x) if x > 0 -> x * 2
+                .IntA(x) | .IntB(x) -> -x
+                .Empty -> 0
             }
 
             fun main(System sys) -> void {
                 use sys.console
-                Console.writeLine("safe:{isSafe(::Get)},{isSafe(::Head)},{isSafe(::Post)}")
+                Console.writeLine("safe:{isSafe(.Get)},{isSafe(.Head)},{isSafe(.Post)}")
                 Console.writeLine("ch:{classifyChar('m')},{classifyChar('Z')},{classifyChar('7')},{classifyChar('!')}")
                 Console.writeLine("st:{classifyStatus(204)},{classifyStatus(404)},{classifyStatus(503)},{classifyStatus(100)}")
 
-                val s1 = step(::Draft, ::Submit) or panic("s1")
-                val s2 = step(s1, ::Cancel) or panic("s2")
-                val bad = step(::Cancelled, ::Submit) or {
+                val s1 = step(.Draft, .Submit) or panic("s1")
+                val s2 = step(s1, .Cancel) or panic("s2")
+                val bad = step(.Cancelled, .Submit) or {
                     Console.writeLine("err:{error is TransitionError.InvalidTransition}")
-                    ::Cancelled
+                    .Cancelled
                 }
                 Console.writeLine("states:{s1},{s2},{bad}")
-                Console.writeLine("or:{extractOr(::IntA(5))},{extractOr(::IntB(-3))},{extractOr(::Empty)}")
+                Console.writeLine("or:{extractOr(.IntA(5))},{extractOr(.IntB(-3))},{extractOr(.Empty)}")
+
+                var rangeSum = 0
+                var matchHits = 0
+                for (i = 1..3) {
+                    rangeSum += i
+                    val hit = match (i) {
+                        1..3 -> 1
+                        else -> 0
+                    }
+                    matchHits += hit
+                }
+                Console.writeLine("range:{rangeSum},{matchHits}")
             }
             """;
 
@@ -262,7 +274,8 @@ public sealed class Stage2WaveBTests
             "st:ok,client,server,other",
             "err:true",
             "states:Pending,Cancelled,Cancelled",
-            "or:10,3,0"
+            "or:10,3,0",
+            "range:6,3"
         ]), output);
     }
 
@@ -272,8 +285,8 @@ public sealed class Stage2WaveBTests
         var missing = ShardTestHarness.CompileSingle("""
             enum Color { Red, Green, Blue }
             fun f(Color c) -> int = match (c) {
-                ::Red -> 1
-                ::Green -> 2
+                .Red -> 1
+                .Green -> 2
             }
             """);
         Assert.Contains(missing.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Non-exhaustive") && d.Message.Contains("Blue"));
@@ -281,8 +294,8 @@ public sealed class Stage2WaveBTests
         var unreachable = ShardTestHarness.CompileSingle("""
             enum Color { Red, Green }
             fun f(Color c) -> int = match (c) {
-                ::Red -> 1
-                ::Green -> 2
+                .Red -> 1
+                .Green -> 2
                 else -> 3
             }
             """);
@@ -291,25 +304,56 @@ public sealed class Stage2WaveBTests
         var guardedNotExhaustive = ShardTestHarness.CompileSingle("""
             enum Color { Red, Green }
             fun f(Color c) -> int = match (c) {
-                ::Red if true -> 1
-                ::Green -> 2
+                .Red if true -> 1
+                .Green -> 2
             }
             """);
         Assert.Contains(guardedNotExhaustive.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Non-exhaustive"));
 
         var badOrBindings = ShardTestHarness.CompileSingle("""
-            union U { A(int), B(int) }
+            union U { A(int value), B(int value) }
             fun f(U u) -> int = match (u) {
-                ::A(x) | ::B(y) -> x
+                .A(x) | .B(y) -> x
             }
             """);
         Assert.Contains(badOrBindings.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("same variable names"));
 
         var ifaceIs = ShardTestHarness.CompileSingle("""
             interface Greeter { fun greet() -> string }
-            fun f(Greeter g) -> bool = g is ::Something
+            fun f(Greeter g) -> bool = g is .Something
             """);
         Assert.Contains(ifaceIs.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("forbidden for interfaces"));
+    }
+
+    [Fact]
+    public void Unification_RejectsOldVariantSyntax_And_FreesSelectKeyword()
+    {
+        var enumColonColon = ShardTestHarness.CompileSingle("""
+            enum HttpCode(int) { Ok = 200 }
+            fun f() -> HttpCode = HttpCode::Ok
+            """);
+        Assert.Contains(enumColonColon.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Use '.'"));
+
+        var unionColonColon = ShardTestHarness.CompileSingle("""
+            union Box { Empty, Val(int value) }
+            fun f() -> Box = Box::Empty
+            """);
+        Assert.Contains(unionColonColon.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Use '.'"));
+
+        var unionCallColonColon = ShardTestHarness.CompileSingle("""
+            union Box { Empty, Val(int value) }
+            fun f() -> Box = Box::Val(1)
+            """);
+        Assert.Contains(unionCallColonColon.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("Use '.'"));
+
+        Assert.Throws<Shard.Compiler.ParseException>(() => ShardTestHarness.CompileSingle("""
+            union Event { Closed { int code } }
+            """));
+
+        var selectAsIdentifier = ShardTestHarness.CompileSingle("""
+            fun pick(int select) -> int = select + 1
+            """);
+        Assert.DoesNotContain(selectAsIdentifier.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
 
     [Fact]
@@ -366,16 +410,16 @@ public sealed class Stage2WaveBTests
 
                 val raw = r"""{"msg":"Привет, 🌍 日本語!","nums":[1,2.5,-3],"ok":true,"nil":null,"esc":"a\nb\"c\\d"}"""
                 val doc = Json::parse(raw) or panic(Json::formatError(error))
-                Console.writeLine("isObj:{doc is ::Object(_)}")
+                Console.writeLine("isObj:{doc is .Object(_)}")
                 val outJson = Json::serialize(doc)
                 val reparsed = Json::parse(outJson) or panic("reparse failed")
-                if (reparsed is ::Object(entries)) {
+                if (reparsed is .Object(entries)) {
                     val msg = match (entries["msg"]) {
-                        ::String(s) -> s
+                        .String(s) -> s
                         else -> "bad"
                     }
                     val esc = match (entries["esc"]) {
-                        ::String(s) -> s
+                        .String(s) -> s
                         else -> "bad"
                     }
                     Console.writeLine("msg:{msg}")
@@ -385,21 +429,21 @@ public sealed class Stage2WaveBTests
                 // Error cases
                 val e1 = Json::parse(r"""{"a":}""") or {
                     Console.writeLine("e1:{Json::formatError(error)}")
-                    JsonValue::Null
+                    JsonValue.Null
                 }
                 val e2 = Json::parse(r"""{"a":"unterminated""") or {
                     Console.writeLine("e2:{Json::formatError(error)}")
-                    JsonValue::Null
+                    JsonValue.Null
                 }
                 val e3 = Json::parse(r"""{"a":"\x"}""") or {
                     Console.writeLine("e3:{Json::formatError(error)}")
-                    JsonValue::Null
+                    JsonValue.Null
                 }
                 val e4 = Json::parse("true 123") or {
                     Console.writeLine("e4:{Json::formatError(error)}")
-                    JsonValue::Null
+                    JsonValue.Null
                 }
-                Console.writeLine("done:{e1 is ::Null},{e2 is ::Null},{e3 is ::Null},{e4 is ::Null}")
+                Console.writeLine("done:{e1 is .Null},{e2 is .Null},{e3 is .Null},{e4 is .Null}")
             }
             """";
 

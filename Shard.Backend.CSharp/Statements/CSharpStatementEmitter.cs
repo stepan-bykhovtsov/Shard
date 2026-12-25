@@ -127,8 +127,8 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
             case RevokeStmt revoke:
                 EmitRevokeStmt(revoke, scope, symbols);
                 break;
-            case SelectStmt selectStmt:
-                EmitSelectStmt(selectStmt, scope, symbols);
+            case UselibStmt uselibStmt:
+                EmitUselibStmt(uselibStmt, scope, symbols);
                 break;
             case VarDeclStmt varDecl:
                 EmitVarDeclStmt(output, varDecl, scope, symbols, context, indent);
@@ -282,9 +282,9 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         scope.RevokeCapability(capKey);
     }
 
-    private static void EmitSelectStmt(SelectStmt selectStmt, EmitterScope scope, ISymbolTable symbols)
+    private static void EmitUselibStmt(UselibStmt uselibStmt, EmitterScope scope, ISymbolTable symbols)
     {
-        if (selectStmt.Target is not ImplRefExpr selectRef)
+        if (uselibStmt.Target is not ImplRefExpr selectRef)
             return;
 
         string libKey = symbols.GetResolvedExprSymbol(selectRef)

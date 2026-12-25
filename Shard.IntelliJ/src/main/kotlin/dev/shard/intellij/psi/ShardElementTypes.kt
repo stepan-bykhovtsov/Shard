@@ -47,7 +47,7 @@ object ShardElementTypes {
     @JvmField val VAR_DECL_STMT = ShardElementType("VAR_DECL_STMT")
     @JvmField val USE_STMT = ShardElementType("USE_STMT")
     @JvmField val REVOKE_STMT = ShardElementType("REVOKE_STMT")
-    @JvmField val SELECT_STMT = ShardElementType("SELECT_STMT")
+    @JvmField val USELIB_STMT = ShardElementType("USELIB_STMT")
     @JvmField val RETURN_STMT = ShardElementType("RETURN_STMT")
     @JvmField val BREAK_STMT = ShardElementType("BREAK_STMT")
     @JvmField val CONTINUE_STMT = ShardElementType("CONTINUE_STMT")

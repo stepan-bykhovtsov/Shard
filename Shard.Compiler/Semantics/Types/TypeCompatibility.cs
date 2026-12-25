@@ -27,6 +27,7 @@ internal static class TypeCompatibility
         (source, target) switch
         {
             (ShardType.NamedType s, ShardType.NamedType t) => IsNamedAssignable(s, t, symbols),
+            (ShardType.UnionVariantType s, ShardType.NamedType t) => IsNamedAssignable(new ShardType.NamedType(s.UnionName, IsMutable: s.IsMutable, TypeArgs: s.TypeArgs), t, symbols),
             (ShardType.ImplType s, ShardType.NamedType t) => IsImplToNamedAssignable(s, t, symbols),
             (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && s.Depth <= t.Depth && (s.IsMutable || !t.IsMutable),
             (ShardType.ErrorVariantType s, ShardType.ErrorFamilyType t) => s.ErrorName == t.Name,
@@ -146,6 +147,12 @@ internal static class TypeCompatibility
         if (a is ShardType.ErrorVariantType ev1 && b is ShardType.ErrorVariantType ev2 && ev1.ErrorName == ev2.ErrorName)
         {
             unified = ShardType.ErrorType(ev1.ErrorName);
+            return true;
+        }
+
+        if (a is ShardType.UnionVariantType uv1 && b is ShardType.UnionVariantType uv2 && uv1.UnionName == uv2.UnionName)
+        {
+            unified = ShardType.Named(uv1.UnionName, isMutable: uv1.IsMutable && uv2.IsMutable, typeArgs: uv1.TypeArgs ?? uv2.TypeArgs);
             return true;
         }
 

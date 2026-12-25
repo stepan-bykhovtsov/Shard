@@ -89,6 +89,11 @@ public abstract record ShardType
     public sealed record ErrorUnionType(ShardType ValueType, string ErrorTypeName) : ShardType;
     public sealed record ErrorFamilyType(string Name) : ShardType;
     public sealed record ErrorVariantType(string ErrorName, string VariantName) : ShardType;
+    public sealed record UnionVariantType(
+        string UnionName,
+        string VariantName,
+        bool IsMutable = false,
+        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType;
     public sealed record FunctionType(
         IReadOnlyList<ShardType> ParamTypes,
         ShardType ReturnType,
@@ -143,6 +148,9 @@ public abstract record ShardType
     public static ShardType ErrorVariant(string errorName, string variantName) =>
         new ErrorVariantType(errorName, variantName);
 
+    public static ShardType UnionVariant(string unionName, string variantName, bool isMutable = false, IReadOnlyList<ShardType>? typeArgs = null) =>
+        new UnionVariantType(unionName, variantName, isMutable, typeArgs);
+
     public int NullableDepth => this switch
     {
         NullType => 1,
@@ -158,6 +166,7 @@ public abstract record ShardType
     {
         NamedType n => n.IsMutable,
         ImplType i => i.IsMutable,
+        UnionVariantType u => u.IsMutable,
         _ => false
     };
 
@@ -187,6 +196,7 @@ public abstract record ShardType
     {
         NamedType n => n with { IsMutable = isMutable },
         ImplType i => i with { IsMutable = isMutable },
+        UnionVariantType u => u with { IsMutable = isMutable },
         _ => this
     };
 
@@ -310,6 +320,7 @@ public abstract record ShardType
         ErrorUnionType u => $"{u.ValueType.DisplayName} or {u.ErrorTypeName}",
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        UnionVariantType u => $"{(u.IsMutable ? "mut " : "")}{u.UnionName}.{u.VariantName}",
         FunctionType f => FormatFunctionDisplay(f),
         _ => "<unknown>"
     };
@@ -338,6 +349,7 @@ public abstract record ShardType
         ImplType i => FormatImplKey(i.ImplName, i.InterfaceName, i.Depth),
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        UnionVariantType u => $"{u.UnionName}.{u.VariantName}",
         ErrorUnionType u => u.ValueType.ToSymbolName() is { } vName ? $"{vName} or {u.ErrorTypeName}" : null,
         _ => null
     };
@@ -357,6 +369,7 @@ public abstract record ShardType
             : SymbolTable.ImplKey(i.ImplName, i.InterfaceName),
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        UnionVariantType u => u.UnionName,
         ErrorUnionType u => $"{u.ValueType.ToCapabilityKey(includeOuterModifiers: true)} or {u.ErrorTypeName}",
         FunctionType f => FormatFunctionCapabilityKey(f, includeOuterModifiers),
         _ => "<unknown>"

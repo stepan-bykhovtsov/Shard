@@ -14,7 +14,7 @@ use Expect
 // Exercises sibling `select` blocks independently within leaf `test` scopes and confirms `MarkdownTable:TableStyle` inherits `formatRow` through `by AsciiTable:TableStyle`.
 test "TableStyle" {
     test "AsciiTable: renders boxed borders and padded rows" {
-        select AsciiTable:TableStyle
+        uselib AsciiTable:TableStyle
         expect(TableStyle::styleName()).toBe("ascii")
         expect(TableStyle::formatRow(["A", "12"], [4, 3])).toBe("| A    | 12  |")
 
@@ -23,7 +23,7 @@ test "TableStyle" {
     }
 
     test "MarkdownTable: delegates formatRow and renders dashed header divider" {
-        select MarkdownTable:TableStyle
+        uselib MarkdownTable:TableStyle
         expect(TableStyle::styleName()).toBe("markdown")
         expect(TableStyle::formatRow(["A", "12"], [4, 3])).toBe("| A    | 12  |")
 

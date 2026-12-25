@@ -228,9 +228,17 @@ internal sealed class ExpressionAccessAnalyzer(
         if (TryResolveErrorQualifier(ma.Target, scope, out var errDecl, out var errTarget, out var errCanonicalKey))
             return AnalyzeErrorVariantValueAccess(errTarget!, errCanonicalKey!, errDecl!, ma.MemberName, diagnostics);
 
+        if (scope.LookupLocalShardType((ma.Target as IdentifierExpr)?.Name ?? "") is null
+            && expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionMemberAccess(ma, scope, diagnostics, out var adtMemberResult))
+        {
+            return adtMemberResult;
+        }
+
         var targetType = expressions.AnalyzeExpr(ma.Target, scope, diagnostics);
         if (targetType is ShardType.ErrorVariantType variant)
             return ResolveErrorVariantField(variant, ma.MemberName, diagnostics);
+        if (targetType is ShardType.UnionVariantType uv)
+            return expressions.MatchAndPatterns.ResolveUnionVariantField(uv, ma.MemberName, diagnostics);
 
         if (TryResolveTargetTypeName(targetType, "contain member", ma.MemberName, diagnostics) is not string typeName)
             return ShardType.Unknown;

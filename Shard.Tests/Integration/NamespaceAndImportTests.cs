@@ -138,7 +138,7 @@ public sealed class NamespaceAndImportTests
                     val b2 = b#Box::{ value = 4 }
                     val t1 = a#Named:Tag()
                     val t2 = b#Named:Tag()
-                    select alpha/ops#Impl:Calc
+                    uselib alpha/ops#Impl:Calc
                     val c1 = alpha/ops#Calc::apply(b1.value)
                     val r1 = a#run(5) or -1
                     val r2 = b#run(5) or -1

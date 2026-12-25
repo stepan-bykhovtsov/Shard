@@ -22,7 +22,7 @@
 10. [Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)](#10-система-ошибок-t-error-t-or-e-or-panic)
 11. [Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)](#11-управляющие-конструкции-if-while-for-return-break-continue)
 12. [Пространства имён, модули и `import`](#12-пространства-имён-папка-как-namespace-модули-и-import)
-13. [Стандартная библиотека (`Shard.Cli/std/**/*.shard`)](#13-стандартная-библиотека-shardclistlshard)
+13. [Стандартная библиотека (`Shard.Cli/std/**/*.shard`)](#13-стандартная-библиотека-shardclistdshard)
 14. [Локальные функции](#14-локальные-функции)
 15. [Встроенная конструкция `test`](#15-встроенная-конструкция-test)
 16. [Конструкции на этапе парсинга / семантики (AST / Семантика)](#16-конструкции-на-этапе-парсинга--семантики-ast--семантика)
@@ -350,11 +350,11 @@ library <Имя>[: <ИмяИф>] {
 // Вызов статического метода библиотеки:
 <Имя>::<метод>[<АргументыТипа>](...)
 <Имя>:<ИмяИф>::<метод>[<АргументыТипа>](...)
-select <Имя>:<ИмяИф>              // выбор реализации в лексическом блоке
+uselib <Имя>:<ИмяИф>              // выбор реализации в лексическом блоке
 <ИмяИф>::<метод>[<АргументыТипа>](...)
 ```
 - Полное имя библиотеки с интерфейсом — `<Имя>:<ИмяИф>` (аналогично `Impl:Interface`, поэтому не нужно дублировать суффикс вроде `FastMath:MathOps`). Две библиотеки `Fast:MathOps` и `Fast:StringOps` не конфликтуют между собой.
-- Обычные методы таких библиотек вызываются по полному имени (`Fast:MathOps::mul(3, 4)`), а после `select Fast:MathOps` в текущем лексическом блоке можно писать коротко `MathOps::mul(3, 4)`. Вложенный `select` перекрывает выбор только внутри своего блока `{ ... }`.
+- Обычные методы таких библиотек вызываются по полному имени (`Fast:MathOps::mul(3, 4)`), а после `uselib Fast:MathOps` в текущем лексическом блоке можно писать коротко `MathOps::mul(3, 4)`. Вложенный `uselib` перекрывает выбор только внутри своего блока `{ ... }`. (Ключевое слово `select` зарезервировано для будущего модуля конкурентности.)
 - Делегирование `by Base:MathOps` проксирует нереализованные методы интерфейса.
 - Самостоятельные библиотеки без интерфейса (`library List`, `library RawArray`) вызываются напрямую по имени (`List::empty<int>()`, `RawArray::alloc<int>(4)`).
 - Директива верхнего уровня `use <Library>` или `use <Impl>:<LibraryInterface>` (например `use List`, `use Fast:MathOps`) импортирует функции библиотеки в область видимости текущего файла, позволяя вызывать их без префикса библиотеки (`empty<int>()`, `mul(3, 4)` вместо `List::empty<int>()` и `Fast:MathOps::mul(3, 4)`).
@@ -379,7 +379,7 @@ library Fast:MathOps {
 
 fun calc() -> int {
     val direct = Fast:MathOps::mul(3, 4)
-    select Fast:MathOps
+    uselib Fast:MathOps
     return direct + MathOps::add(1, 2) + MathOps::mul(3, 4)
 }
 ```
@@ -398,10 +398,13 @@ fun calc() -> int {
 <выражение> is [not] null
 <выражение> is [not] <DataТип>
 <выражение> is [not] <ErrorТип>[.<Вариант>]
+<выражение> is [not] <UnionТип>.<Вариант>[(<паттерны>)]
+<выражение> is [not] <EnumТип>.<Вариант>
+<выражение> is [not] .<Вариант>[(<паттерны>)] [| .<Вариант2> ...]
 ```
 - `as` для интерфейсов и реализаций разрешает только апкаст (реализация -> её интерфейс/базовый интерфейс, интерфейс -> базовый интерфейс); даункаст и сужение read-only `T` к `mut T` запрещены семантикой.
-- `is` разрешён для `null`, `data`-типов и `error`-типов/вариантов; применение `is` к интерфейсам запрещено.
-- Для `is [not] Error.Variant` выполняется smart-cast переменной ошибки с прямым доступом к полям варианта.
+- `is` разрешён для `null`, `data`-типов, `enum`, `union`, `error`-типов/вариантов, литералов/диапазонов и паттернов; применение `is` к интерфейсам запрещено.
+- Для `is [not] Error.Variant` и `is [not] Union.Variant` выполняется smart-cast переменной с прямым доступом к полям варианта (`if (err is IoError.Missing) err.path`, `if (node is JsonValue.Object) node.entries`).
 
 ### Примеры
 ```shard
@@ -503,7 +506,7 @@ for (<переменная> = <начало>..<конец>) <инструкци�
 for ([val] <переменная> in <коллекция>) <инструкция>   // работает для RawArray<T>, string (char), Iterable<T> и mut Iterator<T>
 for (<инициализация>; <условие>; <шаг>) <инструкция>
 ```
-*(Оператор диапазона `..` допустим только внутри `for (i = a..b)`. В выражении `if (...) ... else ...` ветка `else` обязательна, обе ветки поддерживают блоки `{ ...; result }`, цепочки `else if`, `return`/`panic` и smart-cast по условию.)*
+*(Оператор диапазона `..` является включительным `[a, b]` и допустим внутри `for (i = a..b)` и в паттернах `match` (`200..299`, `'a'..'z'`) с идентичной семантикой границ. В выражении `if (...) ... else ...` ветка `else` обязательна, обе ветки поддерживают блоки `{ ...; result }`, цепочки `else if`, `return`/`panic` и smart-cast по условию.)*
 
 ### Примеры
 ```shard
@@ -552,7 +555,7 @@ val list2 = stdlist#List::empty<int>()
 fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 ```
 
-Квалификатор `ns#` / `alias#` поддерживается во всех контекстах имён и типов: вызовы (`ns#fn()`), статический доступ (`ns#Lib::method()`), конструкторы `data` (`ns#User::{ ... }`), именованные и анонимные реализации (`ns#Impl:Iface()`, `ns#Iface { ... }`), `is` / `as`, `use` / `revoke` / `select` и типы (`ns#Type<T>`).
+Квалификатор `ns#` / `alias#` поддерживается во всех контекстах имён и типов: вызовы (`ns#fn()`), статический доступ (`ns#Lib::method()`), конструкторы `data` (`ns#User::{ ... }`), именованные и анонимные реализации (`ns#Impl:Iface()`, `ns#Iface { ... }`), `is` / `as`, `use` / `revoke` / `uselib` и типы (`ns#Type<T>`).
 
 ---
 
@@ -612,7 +615,7 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 
 ### JSON (`std/json/json.shard`, `std/json/json_codec.shard`)
 - `SerializationOptions`, `CompactOptions:SerializationOptions`, `PrettyOptions:SerializationOptions`.
-- `union JsonValue` (`Null`, `Bool(bool)`, `Number(double)`, `String(string)`, `Array(List<JsonValue>)`, `Object(Map<string, JsonValue>)`) и `error JsonParseError` (`UnexpectedEof`, `UnexpectedChar`, `UnterminatedString`, `InvalidEscape`, `InvalidNumber`, `TrailingData`, `Expected`).
+- `union JsonValue` (`Null`, `Bool(bool value)`, `Number(double value)`, `String(string value)`, `Array(List<JsonValue> items)`, `Object(Map<string, JsonValue> entries)`) и `error JsonParseError` (`UnexpectedEof`, `UnexpectedChar`, `UnterminatedString`, `InvalidEscape`, `InvalidNumber`, `TrailingData`, `Expected`).
 - `library Json`: `parse(string s) -> JsonValue or JsonParseError` ($O(n)$ UTF-8 курсор `StringCursor` + `match`), `serialize(JsonValue value) with SerializationOptions -> string`, `formatError(JsonParseError err) -> string`, `escapeString(string str) -> string`.
 - `library JsonSerializer`: структурный `Encode<T>`/`Decode<T>` бэкенд поверх `JsonValue` (`toJsonValue`, `serialize`, `deserialize`, `deserializeJson`).
 
@@ -646,7 +649,7 @@ fun main(System sys) {
 Правила:
 - Локальная функция видна с точки объявления до конца текущего блока (поддерживается саморекурсия).
 - Запрещены `mut fun`, делегирование `by` и объявление без тела.
-- Локальные переменные и `use`/`revoke`/`select` захватываются лексически (на момент объявления).
+- Локальные переменные и `use`/`revoke`/`uselib` захватываются лексически (на момент объявления).
 - `return` внутри локальной функции возвращает из неё; `break`/`continue` не пересекают её границу.
 
 ---
@@ -673,7 +676,8 @@ test on([1, 2, 3])
 - Тело `test` — отдельная лексическая `immut`-область (`void`-контекст):
   - Нельзя изменять внешние `var`-переменные/поля и вызывать `mut`-методы или изменять `var`-поля на внешних `mut`-объектах/capabilities (внешние `mut`-значения и capabilities проецируются как read-only).
   - Внутри `test` можно объявлять собственные `var`/`mut`-объекты и изменять их (в т. ч. в локальных функциях внутри этого `test`). Вложенный `test` образует новую `immut`-границу.
-  - `use`/`revoke`/`select` внутри не выходят наружу, `return` без значения завершает текущий узел, `return value` и `break`/`continue` через границу `test` запрещены.
+  - `use`/`revoke`/`uselib` внутри не выходят наружу, `return` без значения завершает текущий узел, `return value` и `break`/`continue` через границу `test` запрещены.
+  - Эта же лексическая `immut`-проекция переиспользуется для будущих задач файберов `Async::scope` / `s.spawn { ... }` в одном OS-потоке: внешние `var`/`mut`-переменные и `mut`-capabilities видны внутри задачи как read-only (0 копий, без гонок на мутациях), а локальные `var`/`mut` внутри задачи создаются свободно.
 - У `test` верхнего уровня нет `System` (доступны ambient-дефолты `Eq`, `Hash`, `Ord`, `Display`, `Compiler` и встроенная изменяемая capability `mut TestRunner` для проверок вроде `expect(...).toBe(...)` и `TestRunner.assert(...)`).
 - В обычном режиме запуска (`dotnet run --project Shard.Cli -- main.shard`) `test`-узлы проходят полную проверку типов, но код для них не генерируется и `*.tests.shard` не загружаются.
 - В тестовом режиме (`dotnet run --project Shard.Cli -- --test [path]`) загружаются в том числе `*.tests.shard`, `Main` запускает все `test` верхнего уровня с активным `TestRunner`, строит динамическое дерево результатов в консоли (падение ассерта или `panic` одного узла изолировано и не прерывает соседние), печатает отчёт и возвращает код выхода `0` или `1`.
@@ -682,11 +686,11 @@ test on([1, 2, 3])
 
 ## 16. `enum`, `union`, `match`, расширенный `is` и `typealias`
 
-- **`enum`:** обычные (`enum LogLevel { Debug, Info, Warn, Error }`) с `ordinal()`, `fromOrdinal(int) -> T?`, `values() -> List<T>`, ambient `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode`, и типизированные (`enum HttpCode(int) { Ok = 200, NotFound = 404 }`, поддерживаются `int`/`int8..64`/`uint8..64`/`byte`/`char`/`string`, явное значение на каждом варианте, уникальность значений на этапе компиляции, `.value`, `fromValue(V) -> T?`, без неявных приведений).
-- **`union`:** закрытые алгебраические типы данных с unit-вариантами, single-field wrapper-вариантами (`Bool(bool)`), структурными вариантами (`Closed { int code, string? reason }`) и дженериками (`union Tree<T>`). Поддерживаются глубокое распространение `mut`/`val` и ambient `Eq`/`Hash`/`Display`/`Encode`/`Decode`. Структурные варианты `{ ... }` также поддерживаются в `error`.
+- **`enum`:** обычные (`enum LogLevel { Debug, Info, Warn, Error }`) с `ordinal()`, `fromOrdinal(int) -> T?`, `values() -> List<T>`, ambient `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode`, и типизированные (`enum HttpCode(int) { Ok = 200, NotFound = 404 }`, поддерживаются `int`/`int8..64`/`uint8..64`/`byte`/`char`/`string`, явное значение на каждом варианте, уникальность значений на этапе компиляции, `.value`, `::fromValue(V) -> T?`, без неявных приведений). Доступ к вариантам строго через `.` (`HttpCode.Ok`), статические методы — строго через `::` (`HttpCode::fromValue(200)`).
+- **`union`:** закрытые алгебраические типы данных (чистые данные, как `data`: без методов, интерфейсов, наследования и `inner`). Единый синтаксис вариантов для `union` и `error` — только `Variant` и `Variant(Type field, ...)` (форма `Variant { ... }` удалена): например `JsonValue.Null`, `JsonValue.Number(42.0)`, `HttpEvent.Closed(1000, null)` и дженерики (`union Tree<T>`). Поддерживаются единое представление с `error` в IR/C11 (плоский стек или RC heap по результатам SCC), глубокое распространение `mut`/`val` и ambient `Eq`/`Hash`/`Display`/`Encode`/`Decode`.
 - **`typealias`:** прозрачные псевдонимы типов, функциональных типов и дженериков (`typealias Pred = (int) -> bool`, `typealias StringMap<V> = Map<string, V>`) с проверкой циклов и сохранением `mut`/`?`.
-- **`match`:** выражение с контекстным синтаксисом `::Variant`, строгой проверкой исчерпываемости (`enum`, `union`, `error`, `bool`, конечные мульти-match кортежи до 64 комбинаций), ошибкой недостижимого `else`, guard-условиями `if`, `|` or-паттернами (с совпадающими именами привязок), литералами и включительными диапазонами (`'a'..'z'`, `200..299`), частичными (`{ code, .. }`) и вложенными структурными паттернами.
-- **Расширенный `is`:** `if (m is ::Get | ::Head)`, `if (doc is ::Array(items))`, `if (cur.peek() is '}')` (для интерфейсов `is` по-прежнему запрещён).
+- **`match`:** выражение с каноническим контекстным синтаксисом `.Variant` (для `error` обратная совместимость `return Missing("empty")` и `or IoError(error)` сохраняется), строгой проверкой исчерпываемости (`enum`, `union`, `error`, `bool`, конечные мульти-match кортежи до 64 комбинаций), ошибкой недостижимого `else`, guard-условиями `if`, `|` or-паттернами (с совпадающими именами привязок), литералами и включительными диапазонами (`'a'..'z'`, `200..299`, идентичными `for`), позиционной деструктуризацией (`.Closed(code, _)`, `.Closed(1000, null)`) и псевдонимом варианта (`.Closed as c -> c.code`).
+- **Расширенный `is`:** smart-cast с прямым доступом к полям варианта (`if (node is JsonValue.Object) node.entries`, как у `if (err is IoError.Missing) err.path`), а также короткая форма и деструктуризация (`if (m is .Get | .Head)`, `if (doc is .Array(items))`, `if (cur.peek() is '}')`). Для интерфейсов `is` по-прежнему запрещён.
 
 ---
 

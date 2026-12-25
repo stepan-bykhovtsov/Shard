@@ -19,11 +19,11 @@ PrettyOptions:SerializationOptions {
 
 union JsonValue {
     Null
-    Bool(bool)
-    Number(double)
-    String(string)
-    Array(List<JsonValue>)
-    Object(Map<string, JsonValue>)
+    Bool(bool value)
+    Number(double value)
+    String(string value)
+    Array(List<JsonValue> items)
+    Object(Map<string, JsonValue> entries)
 }
 
 error JsonParseError {
@@ -73,11 +73,11 @@ library Json {
         fun indent(string s) -> string = s.replace(nl, nl + tab)
 
         return match (value) {
-            ::Null -> "null"
-            ::Bool(b) -> if (b) "true" else "false"
-            ::Number(n) -> String::fromDouble(n)
-            ::String(s) -> "\"" + Json::escapeString(s) + "\""
-            ::Array(items) -> {
+            .Null -> "null"
+            .Bool(b) -> if (b) "true" else "false"
+            .Number(n) -> String::fromDouble(n)
+            .String(s) -> "\"" + Json::escapeString(s) + "\""
+            .Array(items) -> {
                 mut val sb = StringBuilder::empty()
                 sb.append('[')
                 var remaining = items.size()
@@ -100,7 +100,7 @@ library Json {
                 sb.append(']')
                 sb.compile()
             }
-            ::Object(entries) -> {
+            .Object(entries) -> {
                 mut val sb = StringBuilder::empty()
                 sb.append('{')
                 var remaining = entries.size()
@@ -154,9 +154,9 @@ library Json {
 
         fun expectChar(char expected) -> void or JsonParseError {
             skipWhitespace()
-            val ch = cur.peek() ?: return ::UnexpectedEof(cur.bytePos())
+            val ch = cur.peek() ?: return .UnexpectedEof(cur.bytePos())
             if (ch != expected) {
-                return ::Expected("'{expected}'")
+                return .Expected("'{expected}'")
             }
             val ignored = cur.next()
         }
@@ -180,16 +180,16 @@ library Json {
 
         fun parseString() -> string or JsonParseError {
             val startOffset = cur.bytePos()
-            val open = cur.next() ?: return ::UnexpectedEof(startOffset)
+            val open = cur.next() ?: return .UnexpectedEof(startOffset)
             if (open != '"') {
-                return ::Expected("'\"'")
+                return .Expected("'\"'")
             }
 
             mut val sb = StringBuilder::empty()
             var segStart = cur.bytePos()
             while (true) {
                 val chPos = cur.bytePos()
-                val ch = cur.next() ?: return ::UnterminatedString(startOffset)
+                val ch = cur.next() ?: return .UnterminatedString(startOffset)
                 if (ch == '"') {
                     if (chPos > segStart) {
                         sb.append(s.sliceBytes(segStart, chPos))
@@ -200,7 +200,7 @@ library Json {
                     if (chPos > segStart) {
                         sb.append(s.sliceBytes(segStart, chPos))
                     }
-                    val esc = cur.next() ?: return ::UnterminatedString(startOffset)
+                    val esc = cur.next() ?: return .UnterminatedString(startOffset)
                     val decoded = match (esc) {
                         '"' -> '"'
                         '\\' -> '\\'
@@ -210,7 +210,7 @@ library Json {
                         'n' -> '\n'
                         'r' -> '\r'
                         't' -> '\t'
-                        else -> return ::InvalidEscape(esc)
+                        else -> return .InvalidEscape(esc)
                     }
                     sb.append(decoded)
                     segStart = cur.bytePos()
@@ -234,12 +234,12 @@ library Json {
                 val ignored = cur.next()
             }
             val text = s.sliceBytes(start, cur.bytePos())
-            return String::parseDouble(text) ?: return ::InvalidNumber(text)
+            return String::parseDouble(text) ?: return .InvalidNumber(text)
         }
 
         fun parseValue() -> JsonValue or JsonParseError {
             skipWhitespace()
-            val ch = cur.peek() ?: return ::UnexpectedEof(cur.bytePos())
+            val ch = cur.peek() ?: return .UnexpectedEof(cur.bytePos())
 
             return match (ch) {
                 '{' -> {
@@ -248,7 +248,7 @@ library Json {
                     skipWhitespace()
                     if (cur.peek() is '}') {
                         val close = cur.next()
-                        return ::Object(obj)
+                        return .Object(obj)
                     }
                     while (true) {
                         skipWhitespace()
@@ -264,7 +264,7 @@ library Json {
                             break
                         }
                     }
-                    ::Object(obj)
+                    .Object(obj)
                 }
                 '[' -> {
                     val open = cur.next()
@@ -272,7 +272,7 @@ library Json {
                     skipWhitespace()
                     if (cur.peek() is ']') {
                         val close = cur.next()
-                        return ::Array(arr)
+                        return .Array(arr)
                     }
                     while (true) {
                         val item = parseValue() or return error
@@ -285,27 +285,27 @@ library Json {
                             break
                         }
                     }
-                    ::Array(arr)
+                    .Array(arr)
                 }
                 '"' -> {
                     val str = parseString() or return error
-                    ::String(str)
+                    .String(str)
                 }
-                't' -> if (consumeWord("true")) ::Bool(true) else return ::UnexpectedChar(ch)
-                'f' -> if (consumeWord("false")) ::Bool(false) else return ::UnexpectedChar(ch)
-                'n' -> if (consumeWord("null")) ::Null else return ::UnexpectedChar(ch)
+                't' -> if (consumeWord("true")) .Bool(true) else return .UnexpectedChar(ch)
+                'f' -> if (consumeWord("false")) .Bool(false) else return .UnexpectedChar(ch)
+                'n' -> if (consumeWord("null")) .Null else return .UnexpectedChar(ch)
                 '-' | '0'..'9' -> {
                     val num = parseNumber() or return error
-                    ::Number(num)
+                    .Number(num)
                 }
-                else -> return ::UnexpectedChar(ch)
+                else -> return .UnexpectedChar(ch)
             }
         }
 
         val result = parseValue() or return error
         skipWhitespace()
         if (cur.hasNext()) {
-            return ::TrailingData(cur.bytePos())
+            return .TrailingData(cur.bytePos())
         }
         return result
     }

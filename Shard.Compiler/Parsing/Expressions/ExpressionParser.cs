@@ -13,6 +13,7 @@ public sealed partial class ExpressionParser(
     private const int OrElsePrecedence = 5;
 
     private readonly LambdaAndAnonImplParser _lambdaParser = new(typeParser);
+    private bool _inMatchArm;
 
     public Expr ParseExpression(
         ITokenStream tokens,
@@ -183,12 +184,16 @@ public sealed partial class ExpressionParser(
 
     private Expr ParsePostfix(ITokenStream tokens, IStatementParser statements, bool allowTrailingLambda)
     {
-        int primaryLine = tokens.Peek().Span.Line;
+        var firstTok = tokens.Peek();
+        int primaryLine = firstTok.Span.Line;
+        int primaryCol = firstTok.Span.Column;
         Expr expr = ParsePrimary(tokens, statements).WithLine(primaryLine);
 
         while (true)
         {
-            if (tokens.Check(TokenKind.NewLine) && tokens.PeekSkippingNewLines().Kind == TokenKind.Dot)
+            if (tokens.Check(TokenKind.NewLine)
+                && tokens.PeekSkippingNewLines().Kind == TokenKind.Dot
+                && CanContinueDotAcrossNewline(tokens, expr, primaryCol))
                 tokens.SkipNewLines();
 
             int stepLine = tokens.Peek().Span.Line;
@@ -243,9 +248,6 @@ public sealed partial class ExpressionParser(
         }
 
         var sa = new StaticAccessExpr(target, member, typeArgs);
-        if (tokens.Check(TokenKind.LBrace) && LooksLikeStructInitializerBlock(tokens))
-            return new TypedObjectInitExpr(sa, ParseObjectInitializerFields(tokens, statements));
-
         return sa;
     }
 

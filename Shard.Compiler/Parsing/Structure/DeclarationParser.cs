@@ -163,7 +163,7 @@ public sealed class DeclarationParser(
     private Parameter ParseUnionTupleField(ITokenStream tokens)
     {
         var type = typeParser.ParseTypeRef(tokens);
-        string name = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : "value";
+        string name = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : "";
         return new Parameter(type, name);
     }
 
@@ -200,26 +200,22 @@ public sealed class DeclarationParser(
     {
         int line = tokens.Peek().Span.Line;
         string name = tokens.Consume(TokenKind.Identifier, isUnion ? "Expected union variant name" : "Expected error variant name").Lexeme;
-        bool isStruct = false;
         List<Parameter> fields;
         if (tokens.Match(TokenKind.LParen))
         {
             Func<ITokenStream, Parameter> fieldParser = isUnion ? ParseUnionTupleField : ParseErrorVariantField;
             fields = ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RParen, "Expected ')'", fieldParser);
-            if (isUnion && fields.Count > 1)
-                throw new ParseException($"Union variant '{name}' supports at most 1 positional field; use '{{ ... }}' for multiple named fields", tokens.Previous());
-        }
-        else if (tokens.Match(TokenKind.LBrace))
-        {
-            isStruct = true;
-            fields = ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RBrace, "Expected '}'", ParseErrorVariantField);
+            if (isUnion && fields.Count > 1 && fields.Any(f => string.IsNullOrEmpty(f.Name)))
+                throw new ParseException($"Multi-field union variant '{name}' requires named fields '(Type name, ...)'", tokens.Previous());
+            if (isUnion && fields.Count == 1 && string.IsNullOrEmpty(fields[0].Name))
+                fields = [fields[0] with { Name = "value" }];
         }
         else
         {
             fields = [];
         }
         ExpectErrorVariantSeparator(tokens);
-        return new ErrorVariantDecl(name, fields, isStruct).WithLine(line);
+        return new ErrorVariantDecl(name, fields).WithLine(line);
     }
 
     private Parameter ParseErrorVariantField(ITokenStream tokens)

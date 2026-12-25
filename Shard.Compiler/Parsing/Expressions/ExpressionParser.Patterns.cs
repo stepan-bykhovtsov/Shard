@@ -45,7 +45,17 @@ public sealed partial class ExpressionParser
         tokens.SkipNewLines();
         tokens.Consume(TokenKind.Arrow, "Expected '->' in match arm");
         tokens.SkipNewLines();
-        Expr body = ParseMatchArmBody(tokens, statements);
+        Expr body;
+        bool prevInMatchArm = _inMatchArm;
+        _inMatchArm = true;
+        try
+        {
+            body = ParseMatchArmBody(tokens, statements);
+        }
+        finally
+        {
+            _inMatchArm = prevInMatchArm;
+        }
         ExpectMatchArmSeparator(tokens);
         return new MatchArm(pattern, guard, body).WithLine(line);
     }
@@ -72,8 +82,8 @@ public sealed partial class ExpressionParser
     private Expr ParseContextualVariantExpr(ITokenStream tokens, IStatementParser statements)
     {
         int line = tokens.Peek().Span.Line;
-        tokens.Consume(TokenKind.DoubleColon, "Expected '::'");
-        string variantName = tokens.Consume(TokenKind.Identifier, "Expected variant name after '::'").Lexeme;
+        tokens.Consume(TokenKind.Dot, "Expected '.'");
+        string variantName = tokens.Consume(TokenKind.Identifier, "Expected variant name after '.'").Lexeme;
         if (tokens.Match(TokenKind.LParen))
         {
             var args = ParsingHelpers.ParseDelimitedSeparatedList(
@@ -84,25 +94,7 @@ public sealed partial class ExpressionParser
             return new ContextualVariantExpr(variantName, PositionalArgs: args).WithLine(line);
         }
 
-        if (tokens.Check(TokenKind.LBrace) && LooksLikeStructInitializerBlock(tokens))
-        {
-            var fields = ParseObjectInitializerFields(tokens, statements);
-            return new ContextualVariantExpr(variantName, NamedFields: fields).WithLine(line);
-        }
-
         return new ContextualVariantExpr(variantName).WithLine(line);
-    }
-
-    private static bool LooksLikeStructInitializerBlock(ITokenStream tokens)
-    {
-        int offset = 1;
-        while (tokens.Peek(offset).Kind == TokenKind.NewLine)
-            offset++;
-        if (tokens.Peek(offset).Kind == TokenKind.RBrace)
-            return true;
-
-        return tokens.Peek(offset).Kind == TokenKind.Identifier
-            && tokens.Peek(offset + 1).Kind == TokenKind.Equals;
     }
 
     internal Pattern ParsePattern(ITokenStream tokens, IStatementParser statements)
@@ -127,7 +119,7 @@ public sealed partial class ExpressionParser
         Pattern pat = tokens.Peek().Kind switch
         {
             TokenKind.LParen => ParseTupleOrGroupedPattern(tokens, statements),
-            TokenKind.DoubleColon => ParseVariantPattern(tokens, statements, typeName: null, ns: null),
+            TokenKind.Dot => ParseVariantPattern(tokens, statements, typeName: null, ns: null),
             TokenKind.KwNull => new LiteralPattern(ConsumeNullLiteral(tokens)),
             TokenKind.KwTrue => new LiteralPattern(ConsumeBoolLiteral(tokens, true)),
             TokenKind.KwFalse => new LiteralPattern(ConsumeBoolLiteral(tokens, false)),
@@ -198,7 +190,7 @@ public sealed partial class ExpressionParser
 
     private Pattern ParseIdentifierOrVariantPattern(ITokenStream tokens, IStatementParser statements)
     {
-        if (tokens.Peek().Lexeme == "_" && tokens.Peek(1).Kind is not (TokenKind.DoubleColon or TokenKind.Dot))
+        if (tokens.Peek().Lexeme == "_" && tokens.Peek(1).Kind != TokenKind.Dot)
         {
             tokens.Advance();
             return new WildcardPattern();
@@ -206,76 +198,73 @@ public sealed partial class ExpressionParser
 
         string? ns = ParsingHelpers.ParseOptionalNamespacePrefix(tokens);
         string name = tokens.Consume(TokenKind.Identifier, "Expected identifier or variant").Lexeme;
-        if (tokens.Check(TokenKind.DoubleColon) || tokens.Check(TokenKind.Dot))
+        if (tokens.Check(TokenKind.Dot))
             return ParseVariantPattern(tokens, statements, name, ns);
 
         if (ns is not null)
-            throw new ParseException($"Expected '::' or '.' after qualified type '{ns}/{name}' in pattern", tokens.Peek());
+            throw new ParseException($"Expected '.' after qualified type '{ns}/{name}' in pattern", tokens.Peek());
 
         return new BindingPattern(name);
     }
 
     private VariantPattern ParseVariantPattern(ITokenStream tokens, IStatementParser statements, string? typeName, string? ns)
     {
-        if (tokens.Peek().Kind is TokenKind.DoubleColon or TokenKind.Dot)
-            tokens.Advance();
+        tokens.Match(TokenKind.Dot);
 
         string variantName = tokens.Consume(TokenKind.Identifier, "Expected variant name").Lexeme;
+        List<Pattern>? args = null;
         if (tokens.Match(TokenKind.LParen))
         {
-            var args = ParsingHelpers.ParseDelimitedSeparatedList(
+            args = ParsingHelpers.ParseDelimitedSeparatedList(
                 tokens,
                 TokenKind.RParen,
                 "Expected ')'",
                 t => ParsePattern(t, statements));
-            return new VariantPattern(typeName, ns, variantName, PositionalArgs: args);
         }
 
-        if (tokens.Check(TokenKind.LBrace))
+        string? alias = null;
+        if (tokens.Match(TokenKind.KwAs))
+            alias = tokens.Consume(TokenKind.Identifier, "Expected binding name after 'as'").Lexeme;
+
+        return new VariantPattern(typeName, ns, variantName, PositionalArgs: args, Alias: alias);
+    }
+
+    private bool CanContinueDotAcrossNewline(ITokenStream tokens, Expr prevExpr, int primaryCol) =>
+        !_inMatchArm
+        && prevExpr is not (ErrorVarExpr or ReturnExpr)
+        && tokens.PeekSkippingNewLines().Span.Column > primaryCol
+        && !LooksLikeNextLineVariantPattern(tokens);
+
+    private static bool LooksLikeNextLineVariantPattern(ITokenStream tokens)
+    {
+        int i = 0;
+        while (tokens.Peek(i).Kind == TokenKind.NewLine)
+            i++;
+        if (tokens.Peek(i).Kind != TokenKind.Dot || tokens.Peek(i + 1).Kind != TokenKind.Identifier)
+            return false;
+        i += 2;
+        if (tokens.Peek(i).Kind == TokenKind.LParen)
         {
-            tokens.Advance();
-            var fields = new List<FieldPattern>();
-            bool hasRest = false;
-            tokens.SkipNewLines();
-            while (!tokens.Check(TokenKind.RBrace) && !tokens.Check(TokenKind.EndOfFile))
+            int depth = 1;
+            i++;
+            while (depth > 0 && tokens.Peek(i).Kind != TokenKind.EndOfFile)
             {
-                if (tokens.Match(TokenKind.Range))
-                {
-                    hasRest = true;
-                    tokens.SkipNewLines();
-                    tokens.Match(TokenKind.Comma);
-                    tokens.SkipNewLines();
-                    break;
-                }
-
-                string fieldName = tokens.Consume(TokenKind.Identifier, "Expected field name in pattern").Lexeme;
-                Pattern fieldPat = tokens.Match(TokenKind.Equals)
-                    ? ParsePattern(tokens, statements)
-                    : new BindingPattern(fieldName);
-                fields.Add(new FieldPattern(fieldName, fieldPat));
-
-                if (!tokens.Match(TokenKind.Comma) && !tokens.Match(TokenKind.Semicolon))
-                {
-                    tokens.SkipNewLines();
-                    if (!tokens.Check(TokenKind.RBrace))
-                        throw new ParseException("Expected ',', newline, or '}' in struct pattern", tokens.Peek());
-                }
-                else
-                {
-                    tokens.SkipNewLines();
-                }
+                if (tokens.Peek(i).Kind == TokenKind.LParen) depth++;
+                else if (tokens.Peek(i).Kind == TokenKind.RParen) depth--;
+                i++;
             }
-            tokens.Consume(TokenKind.RBrace, "Expected '}'");
-            return new VariantPattern(typeName, ns, variantName, FieldArgs: fields, HasRest: hasRest);
         }
-
-        return new VariantPattern(typeName, ns, variantName);
+        if (tokens.Peek(i).Kind == TokenKind.KwAs && tokens.Peek(i + 1).Kind == TokenKind.Identifier)
+            i += 2;
+        return tokens.Peek(i).Kind is TokenKind.Arrow or TokenKind.Pipe or TokenKind.KwIf;
     }
 
     private bool LooksLikeExtendedIsPattern(ITokenStream tokens)
     {
         var first = tokens.Peek();
-        if (first.Kind is TokenKind.DoubleColon or TokenKind.CharLiteral or TokenKind.IntLiteral or TokenKind.DoubleLiteral or TokenKind.StringStart or TokenKind.Minus or TokenKind.KwTrue or TokenKind.KwFalse)
+        if (first.Kind is TokenKind.CharLiteral or TokenKind.IntLiteral or TokenKind.DoubleLiteral or TokenKind.StringStart or TokenKind.Minus or TokenKind.KwTrue or TokenKind.KwFalse)
+            return true;
+        if (first.Kind == TokenKind.Dot && tokens.Peek(1).Kind == TokenKind.Identifier)
             return true;
 
         int offset = 0;
@@ -286,12 +275,10 @@ public sealed partial class ExpressionParser
             if (tokens.Peek(offset).Kind == TokenKind.Identifier)
             {
                 offset++;
-                if (tokens.Peek(offset).Kind is TokenKind.DoubleColon)
-                    return true;
                 if (tokens.Peek(offset).Kind == TokenKind.Dot && tokens.Peek(offset + 1).Kind == TokenKind.Identifier)
                 {
                     offset += 2;
-                    return tokens.Peek(offset).Kind is TokenKind.LParen or TokenKind.LBrace or TokenKind.Pipe;
+                    return tokens.Peek(offset).Kind is TokenKind.LParen or TokenKind.Pipe or TokenKind.KwAs;
                 }
                 return tokens.Peek(offset).Kind == TokenKind.Pipe;
             }

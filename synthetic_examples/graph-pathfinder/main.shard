@@ -73,14 +73,14 @@ fun main(System sys) {
     }
 
     {
-        select Compact:RouteStyle
+        uselib Compact:RouteStyle
         Console.writeLine("Dijkstra (distance) [{RouteStyle::styleName()}]: {RouteStyle::formatPath(byDistance)}")
         Console.writeLine("Dijkstra (traffic)  [{RouteStyle::styleName()}]: {RouteStyle::formatPath(byTraffic)}")
         Console.writeLine("BFS (min hops)      [{RouteStyle::styleName()}]: {RouteStyle::formatPath(byHops)}")
     }
 
     {
-        select Detailed:RouteStyle
+        uselib Detailed:RouteStyle
         Console.writeLine(RouteStyle::formatPath(byTraffic))
     }
 

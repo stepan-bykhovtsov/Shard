@@ -983,7 +983,7 @@ public sealed class LanguageExamplesIntegrationTests
             library Reporter {
                 fun logSum(int a, int b) with ConsoleOutput -> void {
                     val s = Fast:MathOps::add(a, b)
-                    select Fast:MathOps
+                    uselib Fast:MathOps
                     ConsoleOutput.writeLine("sum={s},mul={MathOps::mul(a, b)}")
                 }
             }
@@ -1472,7 +1472,7 @@ public sealed class LanguageExamplesIntegrationTests
                     Console.writeLine("{localFn(7)}|{localFn("ok")}")
 
                     // Library interface priority & `by` delegation
-                    select Base:SmartPrinter
+                    uselib Base:SmartPrinter
                     val baseRes = "{SmartPrinter::show(5)}|{SmartPrinter::show("hi")}"
                     val customRes = "{Custom:SmartPrinter::show(5)}|{Custom:SmartPrinter::show("hi")}"
                     Console.writeLine("{baseRes}|{customRes}")

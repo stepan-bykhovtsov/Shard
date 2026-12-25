@@ -20,7 +20,7 @@ internal static class KeywordTable
         ["with"] = TokenKind.KwWith,
         ["use"] = TokenKind.KwUse,
         ["revoke"] = TokenKind.KwRevoke,
-        ["select"] = TokenKind.KwSelect,
+        ["uselib"] = TokenKind.KwUselib,
         ["by"] = TokenKind.KwBy,
         ["val"] = TokenKind.KwVal,
         ["var"] = TokenKind.KwVar,

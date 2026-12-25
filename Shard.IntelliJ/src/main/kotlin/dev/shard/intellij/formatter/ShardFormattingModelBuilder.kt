@@ -60,7 +60,7 @@ private val DECLARATION_KEYWORDS = TokenSet.create(
     ShardTokenTypes.KW_DATA,
     ShardTokenTypes.KW_USE,
     ShardTokenTypes.KW_REVOKE,
-    ShardTokenTypes.KW_SELECT,
+    ShardTokenTypes.KW_USELIB,
     ShardTokenTypes.KW_BY,
     ShardTokenTypes.KW_IN,
     ShardTokenTypes.KW_NOT,

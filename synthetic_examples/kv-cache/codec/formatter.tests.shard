@@ -40,7 +40,7 @@ test "FormatStyle" {
     }
 
     test "Compact:FormatStyle formats single-line key=value summaries" {
-        select Compact:FormatStyle
+        uselib Compact:FormatStyle
 
         expect(FormatStyle::styleName()).toBe("compact")
         expect(FormatStyle::formatCacheSnapshot(snap)).toBe(
@@ -52,7 +52,7 @@ test "FormatStyle" {
     }
 
     test "Detailed:FormatStyle formats multi-line labeled summaries" {
-        select Detailed:FormatStyle
+        uselib Detailed:FormatStyle
 
         val cacheText = FormatStyle::formatCacheSnapshot(snap)
         val metricsText = FormatStyle::formatMetricsSnapshot(metricSnap)

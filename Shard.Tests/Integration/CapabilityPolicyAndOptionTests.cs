@@ -818,11 +818,11 @@ public sealed class CapabilityPolicyAndOptionTests
                 val fieldDirect = Base:Math::factor
                 val extra = Fast:Extra::tag()
 
-                select Base:Math
+                uselib Base:Math
                 val outer = Math::max(2, 5)
                 var inner = 0
                 {
-                    select Fast:Math
+                    uselib Fast:Math
                     inner = Math::max(2, 5) + Math::baseOffset()
                 }
                 val restored = Math::max(2, 5)
@@ -856,9 +856,9 @@ public sealed class CapabilityPolicyAndOptionTests
             fun testErrors() -> void {
                 val err1 = Base::add(1, 2)
                 val err2 = MathOps::add(1, 2)
-                select Standalone
-                select MathOps
-                select Missing:MathOps
+                uselib Standalone
+                uselib MathOps
+                uselib Missing:MathOps
             }
             """;
 
@@ -878,7 +878,7 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Contains(errors, m => m.Contains("Base"));
         Assert.Contains(errors, m => m.Contains("Cannot call method 'add' directly on library interface 'MathOps'"));
         Assert.Contains(errors, m => m.Contains("Library 'Standalone' does not implement a 'library interface'"));
-        Assert.Contains(errors, m => m.Contains("Cannot 'select' library interface 'MathOps' directly"));
+        Assert.Contains(errors, m => m.Contains("Cannot 'uselib' library interface 'MathOps' directly"));
         Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:MathOps'"));
     }
 

@@ -86,7 +86,7 @@ internal sealed class StaticAndObjectInitAnalyzer(
 
             if (libIface is not null)
             {
-                diagnostics.Error($"Cannot access '{sa.MemberName}' directly on library interface '{libIface.Name}'; use '<Lib>:{libIface.Name}::{sa.MemberName}' or 'select <Lib>:{libIface.Name}'.");
+                diagnostics.Error($"Cannot access '{sa.MemberName}' directly on library interface '{libIface.Name}'; use '<Lib>:{libIface.Name}::{sa.MemberName}' or 'uselib <Lib>:{libIface.Name}'.");
                 return ShardType.Unknown;
             }
         }
@@ -110,9 +110,6 @@ internal sealed class StaticAndObjectInitAnalyzer(
 
     public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, ShardType? expectedType, SemanticScope scope, IDiagnosticSink diagnostics)
     {
-        if (expressions.MatchAndPatterns.TryAnalyzeVariantStructInit(init, expectedType, scope, diagnostics, out var variantResult))
-            return variantResult;
-
         if (init.TypeTarget is IdentifierExpr or QualifiedRefExpr)
         {
             string? resolvedKey = init.TypeTarget switch

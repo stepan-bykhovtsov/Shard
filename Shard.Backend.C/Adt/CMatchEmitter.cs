@@ -144,18 +144,12 @@ internal sealed class CMatchEmitter(
         BindingPattern => !isTagSwitch,
         VariantPattern vp => isTagSwitch && IsSimpleVariantSwitch(vp),
         LiteralPattern { Literal: IntLiteralExpr or CharLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr } } => !isTagSwitch,
-        OrPattern op => op.Alternatives.All(a => IsSwitchArmPattern(a, isTagSwitch) && a is not VariantPattern { PositionalArgs.Count: > 0 } and not VariantPattern { FieldArgs.Count: > 0 }),
+        OrPattern op => op.Alternatives.All(a => IsSwitchArmPattern(a, isTagSwitch) && a is not VariantPattern { PositionalArgs.Count: > 0 } and not VariantPattern { Alias: not null }),
         _ => false
     };
 
-    private static bool IsSimpleVariantSwitch(VariantPattern vp)
-    {
-        if (vp.PositionalArgs is { } pos)
-            return pos.All(p => p is WildcardPattern or BindingPattern);
-        if (vp.FieldArgs is { } fields)
-            return fields.All(f => f.Value is WildcardPattern or BindingPattern);
-        return true;
-    }
+    private static bool IsSimpleVariantSwitch(VariantPattern vp) =>
+        vp.PositionalArgs is not { } pos || pos.All(p => p is WildcardPattern or BindingPattern);
 
     private void EmitSwitchMatch(
         MatchExpr matchExpr,
@@ -258,6 +252,9 @@ internal sealed class CMatchEmitter(
         CFunctionState fnState,
         int indent)
     {
+        if (vp.Alias is not null)
+            armScope.Locals[vp.Alias] = new CLocalVar(vp.Alias, scrExpr, scrType, false, false, false);
+
         if (scrType is IrUnionType uIr && Ir.FindUnion(uIr.CanonicalKey) is { } uDecl
             && uDecl.Variants.FirstOrDefault(v => v.Name == vp.VariantName) is { } uv)
         {
@@ -281,21 +278,12 @@ internal sealed class CMatchEmitter(
         CFunctionState fnState,
         int indent)
     {
-        if (vp.PositionalArgs is { } pos)
+        if (vp.PositionalArgs is not { } pos)
+            return;
+        for (int i = 0; i < pos.Count && i < variant.Fields.Count; i++)
         {
-            for (int i = 0; i < pos.Count && i < variant.Fields.Count; i++)
-            {
-                if (pos[i] is BindingPattern bp)
-                    BindVariantField(armScope, bp.Name, variant.Fields[i], acc, sb, fnState, indent);
-            }
-        }
-        else if (vp.FieldArgs is { } fields)
-        {
-            foreach (var fp in fields)
-            {
-                if (fp.Value is BindingPattern bp && variant.Fields.FirstOrDefault(f => f.Name == fp.Name) is { } f)
-                    BindVariantField(armScope, bp.Name, f, acc, sb, fnState, indent);
-            }
+            if (pos[i] is BindingPattern bp)
+                BindVariantField(armScope, bp.Name, variant.Fields[i], acc, sb, fnState, indent);
         }
     }
 
@@ -374,7 +362,7 @@ internal sealed class CMatchEmitter(
         BindingPattern => true,
         OrPattern op => op.Alternatives.Any(HasAnyBinding),
         TuplePattern tp => tp.Elements.Any(HasAnyBinding),
-        VariantPattern vp => (vp.PositionalArgs?.Any(HasAnyBinding) ?? false) || (vp.FieldArgs?.Any(f => HasAnyBinding(f.Value)) ?? false),
+        VariantPattern vp => vp.Alias is not null || (vp.PositionalArgs?.Any(HasAnyBinding) ?? false),
         _ => false
     };
 
@@ -562,6 +550,8 @@ internal sealed class CMatchEmitter(
         if (type is IrEnumType enIr && Ir.FindEnum(enIr.BaseCanonicalKey) is { } enDecl)
         {
             var v = enDecl.Variants.FirstOrDefault(x => x.Name == vp.VariantName);
+            if (vp.Alias is not null)
+                bindings.Add((vp.Alias, expr, type));
             string lit = !enDecl.EnumType.IsStringEnum && enDecl.ValueType is not null
                 ? adt.FormatEnumConst(enDecl, v.ValueExpr!)
                 : v.Ordinal.ToString();
@@ -590,6 +580,9 @@ internal sealed class CMatchEmitter(
             return "false";
         }
 
+        if (vp.Alias is not null)
+            bindings.Add((vp.Alias, expr, type));
+
         var checks = new List<string> { tagCheck };
         if (vp.PositionalArgs is { } pos)
         {
@@ -601,19 +594,6 @@ internal sealed class CMatchEmitter(
                     bindings.Add((bp.Name, fExpr, f.Type));
                 else if (pos[i] is not WildcardPattern)
                     checks.Add($"({BuildPatternCondition(pos[i], fExpr, f.Type, bindings, sb, fnState, indent)})");
-            }
-        }
-        else if (vp.FieldArgs is { } fields)
-        {
-            foreach (var fp in fields)
-            {
-                var f = variant.Fields.FirstOrDefault(x => x.Name == fp.Name);
-                if (f is null) continue;
-                string fExpr = $"{acc}.{f.MangledName}";
-                if (fp.Value is BindingPattern bp)
-                    bindings.Add((bp.Name, fExpr, f.Type));
-                else if (fp.Value is not WildcardPattern)
-                    checks.Add($"({BuildPatternCondition(fp.Value, fExpr, f.Type, bindings, sb, fnState, indent)})");
             }
         }
         return string.Join(" && ", checks);

@@ -13,10 +13,10 @@ import services
 // Demonstrates lexical `select` on a `library interface`: `select Vip:DiscountRule` binds `DiscountRule::apply(...)` statically within the `if` block (and never leaks down the call stack into other functions).
 fun computeFinalTotal(bool isVip, int subtotalCents) -> int {
     if (isVip) {
-        select Vip:DiscountRule
+        uselib Vip:DiscountRule
         return DiscountRule::apply(subtotalCents)
     }
-    select Standard:DiscountRule
+    uselib Standard:DiscountRule
     return DiscountRule::apply(subtotalCents)
 }
 

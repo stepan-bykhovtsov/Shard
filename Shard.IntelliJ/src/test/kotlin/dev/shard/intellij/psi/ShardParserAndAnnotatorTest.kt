@@ -402,8 +402,8 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                 return picked
             }
 
-            fun selectAndStaticAccess() -> int {
-                select Fast:MathOps
+            fun uselibAndStaticAccess() -> int {
+                uselib Fast:MathOps
                 val a = Fast:MathOps::mul(2, 3)
                 return MathOps::mul(4, 5) + a
             }
@@ -439,7 +439,7 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                 use std/system#Console {
                     fun writeLine(string text) -> void {}
                 }
-                select alpha/ops#Impl:Calc
+                uselib alpha/ops#Impl:Calc
                 revoke std/system#Console
             }
         """.trimIndent()
@@ -532,22 +532,22 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
             }
 
             error TransitionError {
-                Invalid { HttpCode code, string reason }
+                Invalid(HttpCode code, string reason)
             }
 
             fun classify(JsonValue v, HttpCode c, char ch) -> string {
-                val ok = c is ::Ok | ::NotFound
-                val isObj = v is ::Object(entries)
+                val ok = c is .Ok | .NotFound
+                val isObj = v is .Object(entries)
                 val kind = match (ch) {
                     'a'..'z' | 'A'..'Z' -> "alpha"
                     '0'..'9' -> "digit"
                     else -> "other"
                 }
                 val txt = match (v) {
-                    ::Null -> "null"
-                    ::Bool(b) if b -> "true"
-                    ::Bool(_) -> "false"
-                    ::Object(_) -> r"${'$'}{ok}:{isObj}:{kind}"
+                    .Null -> "null"
+                    .Bool(b) if b -> "true"
+                    .Bool(_) -> "false"
+                    .Object as o -> r"${'$'}{ok}:{isObj}:{kind}"
                 }
                 return txt
             }

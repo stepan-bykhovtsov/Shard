@@ -19,7 +19,7 @@ test "RouteStyle" {
     }
 
     test "Compact:RouteStyle.formatPath: formats single-line route summary" {
-        select Compact:RouteStyle
+        uselib Compact:RouteStyle
         expect(RouteStyle::styleName()).toBe("compact")
         val rendered = RouteStyle::formatPath(sample)
         expect(rendered.contains("gateway -> auth -> orders")).toBeTrue()
@@ -28,7 +28,7 @@ test "RouteStyle" {
     }
 
     test "Detailed:RouteStyle.formatPath: formats multi-line ASCII route breakdown" {
-        select Detailed:RouteStyle
+        uselib Detailed:RouteStyle
         expect(RouteStyle::styleName()).toBe("detailed")
         val rendered = RouteStyle::formatPath(sample)
         expect(rendered.contains("Route [detailed]")).toBeTrue()

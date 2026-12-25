@@ -111,7 +111,7 @@ library LedgerFmt {
         }
 
         if (detailed) {
-            select Detailed:ReportStyle
+            uselib Detailed:ReportStyle
             sb.append("=== Trial Balance [{ReportStyle::styleName()}] ===\n")
             sb.append(ReportStyle::formatHeader())
             sb.append("\n")
@@ -121,7 +121,7 @@ library LedgerFmt {
             }
             sb.append(ReportStyle::formatFooter(totalDebit, totalCredit))
         } else {
-            select Compact:ReportStyle
+            uselib Compact:ReportStyle
             sb.append("=== Trial Balance [{ReportStyle::styleName()}] ===\n")
             sb.append(ReportStyle::formatHeader())
             sb.append("\n")

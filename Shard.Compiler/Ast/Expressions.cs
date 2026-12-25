@@ -56,5 +56,4 @@ public sealed record MatchExpr(List<Expr> Scrutinees, List<MatchArm> Arms) : Exp
 public sealed record MatchArm(Pattern Pattern, Expr? Guard, Expr Body) : AstNode;
 public sealed record ContextualVariantExpr(
     string VariantName,
-    List<Expr>? PositionalArgs = null,
-    List<(string Field, Expr Value)>? NamedFields = null) : Expr;
+    List<Expr>? PositionalArgs = null) : Expr;

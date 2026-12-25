@@ -73,7 +73,7 @@ fun main(System sys) {
     Console.writeLine("=== Agenda Sample (select Agenda:ScheduleStyle) ===")
     val atlas = catalog.findById("R-101") ?: panic("R-101 missing")
     val atlasList = BookingService.listForRoom(atlas.id)
-    select Agenda:ScheduleStyle
+    uselib Agenda:ScheduleStyle
     Console.writeLine("[{ScheduleStyle::styleName()}] {ScheduleStyle::formatHeader(atlas)}")
     for (res in atlasList) {
         Console.writeLine(ScheduleStyle::formatEntry(res))

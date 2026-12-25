@@ -632,6 +632,14 @@ public static class IrTypeConverter
             case ShardType.NamedType named:
                 return ConvertNamed(named, symbols, defaultFunctionScoped);
 
+            case ShardType.UnionVariantType uv:
+            {
+                var args = uv.TypeArgs is { Count: > 0 }
+                    ? uv.TypeArgs.Select(a => ConvertConcrete(a, symbols, defaultFunctionScoped: false)).ToList()
+                    : [];
+                return MakeUnion(uv.UnionName, args, symbols);
+            }
+
             default:
                 return IrType.Void;
         }

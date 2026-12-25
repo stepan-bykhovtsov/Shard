@@ -114,7 +114,7 @@ test "RiskEngine" {
             isVerifiedDevice = true
         }
 
-        select Strict:DecisionPolicy
+        uselib Strict:DecisionPolicy
         val strictDecision = engine.evaluate(borderline, { int s -> DecisionPolicy::decide(s) }) or {
             expect(false).toBeTrue()
             return
@@ -124,7 +124,7 @@ test "RiskEngine" {
         expect(strictDecision.evaluatedAt).toBe(1700000100)
 
         {
-            select Balanced:DecisionPolicy
+            uselib Balanced:DecisionPolicy
             val balancedDecision = engine.evaluate(borderline, { int s -> DecisionPolicy::decide(s) }) or {
                 expect(false).toBeTrue()
                 return
@@ -142,7 +142,7 @@ test "RiskEngine" {
             return
         }
 
-        select Balanced:DecisionPolicy
+        uselib Balanced:DecisionPolicy
         val cleanDec = engine.evaluate(cleanTx(), { int s -> DecisionPolicy::decide(s) }) or {
             expect(false).toBeTrue()
             return
@@ -181,7 +181,7 @@ test "RiskEngine" {
             isVerifiedDevice = true
         }
 
-        select Strict:DecisionPolicy
+        uselib Strict:DecisionPolicy
         val decision = engine.evaluate(badTx, { int s -> DecisionPolicy::decide(s) }) or {
             val err = error
             expect(err is EvalError.InvalidTransaction).toBeTrue()
@@ -230,7 +230,7 @@ test "RiskEngine" {
         }
         val tracedRules = FraudRuleSet::wrapTraced(baseRules)
 
-        select Strict:DecisionPolicy
+        uselib Strict:DecisionPolicy
         val decision = RiskEngine::evaluateSuite(tracedRules, burstFraudTx(), { int s -> DecisionPolicy::decide(s) }) or {
             expect(false).toBeTrue()
             return

@@ -18,10 +18,10 @@ library TocGenerator {
     // Calls `SlugStyle::normalize(title)` directly inside the same block as each `select` directive so the static strategy binding resolves unambiguously under Shard's lexical `select` scoping.
     fun normalizeWithStyle(string title, string slugMode) -> string {
         if (slugMode == "compact") {
-            select AsciiCompact:SlugStyle
+            uselib AsciiCompact:SlugStyle
             return SlugStyle::normalize(title)
         }
-        select GitHub:SlugStyle
+        uselib GitHub:SlugStyle
         return SlugStyle::normalize(title)
     }
 

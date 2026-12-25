@@ -162,20 +162,24 @@ internal sealed class CAdtEmitter(
             ? FormatScalarConst(valExpr!, en.ValueType)
             : $"(({types.CType(en.EnumType)}){ord})";
 
-    private string ResolveStaticTargetKey(StaticAccessExpr sa) =>
-        Symbols.GetResolvedExprSymbol(sa.Target) ?? (sa.Target is IdentifierExpr id ? id.Name : "");
+    private string ResolveTargetKey(Expr target) =>
+        Symbols.GetResolvedExprSymbol(target) ?? (target is IdentifierExpr id ? id.Name : "");
 
     private static IrGenericSlot? FindFieldSlot(IrInterfaceDecl ifaceDecl, IrType fieldType) =>
         ifaceDecl.GenericSlots.FirstOrDefault(s =>
             s.MethodName == "field" && s.MethodTypeArgs.Count == 1 && s.MethodTypeArgs[0].Equals(fieldType));
 
-    public CExprResult? TryEmitEnumOrUnionStaticAccess(StaticAccessExpr sa, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent)
+    public CExprResult? TryEmitEnumOrUnionMemberAccess(MemberAccessExpr ma, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent)
     {
-        string targetKey = ResolveStaticTargetKey(sa);
+        if (ma.Target is IdentifierExpr id && (scope.TryLookupLocal(id.Name) is not null
+            || ExprEmitter.TryResolveEnclosingImplMember(id.Name, scope.EnclosingImpl, scope.EnclosingThisCExpr) is not null))
+            return null;
+
+        string targetKey = ResolveTargetKey(ma.Target);
 
         if (Ir.FindEnum(targetKey) is { } irEnum)
         {
-            var variant = irEnum.Variants.FirstOrDefault(v => v.Name == sa.MemberName);
+            var variant = irEnum.Variants.FirstOrDefault(v => v.Name == ma.MemberName);
             if (variant.Name is not null)
             {
                 string expr = !irEnum.EnumType.IsStringEnum && irEnum.ValueType is not null
@@ -185,11 +189,13 @@ internal sealed class CAdtEmitter(
             }
         }
 
-        if (Symbols.GetExprType(sa) is ShardType.NamedType uShard && Symbols.Unions.ContainsKey(uShard.Name))
+        if (Symbols.GetExprType(ma) is ShardType.NamedType uShard
+            && Symbols.Unions.ContainsKey(uShard.Name)
+            && Symbols.Unions.ContainsKey(targetKey))
         {
-            var uIr = IrTypeConverter.FromShardType(uShard, null, Symbols, defaultFunctionScoped: false) as IrUnionType;
+            var uIr = calls.ResolveIrType(uShard, scope, defaultFunctionScoped: false) as IrUnionType;
             var uDecl = uIr is not null ? Ir.FindUnion(uIr.CanonicalKey) : null;
-            var v = uDecl?.Variants.FirstOrDefault(x => x.Name == sa.MemberName);
+            var v = uDecl?.Variants.FirstOrDefault(x => x.Name == ma.MemberName);
             if (uIr is not null && uDecl is not null && v is not null)
                 return EmitUnionUnitInitWithPreamble(uIr, uDecl, v, preamble, scope, fnState, indent);
         }
@@ -215,7 +221,7 @@ internal sealed class CAdtEmitter(
                 string errVar = fnState.NextTemp("ev");
                 CEmissionState.AppendLine(preamble, indent, $"{errIr.MangledName} {errVar} = {types.ZeroExpr(errIr)};");
                 CEmissionState.AppendLine(preamble, indent, $"{errVar}.tag = {variant.Tag};");
-                EmitVariantFieldInits(errVar, isPtr: false, variant, cv.PositionalArgs, cv.NamedFields, preamble, scope, fnState, indent);
+                EmitVariantFieldInits(errVar, isPtr: false, variant, cv.PositionalArgs, preamble, scope, fnState, indent);
                 return new CExprResult(errVar, errIr, errIr.ContainsRef);
             }
         }
@@ -237,13 +243,13 @@ internal sealed class CAdtEmitter(
         {
             var variant = uDecl.Variants.FirstOrDefault(v => v.Name == cv.VariantName);
             if (variant is not null)
-                return EmitUnionVariantInit(uIr, uDecl, variant, cv.PositionalArgs, cv.NamedFields, preamble, scope, fnState, indent);
+                return EmitUnionVariantInit(uIr, uDecl, variant, cv.PositionalArgs, preamble, scope, fnState, indent);
         }
 
         return new CExprResult(types.ZeroExpr(irType), irType, false);
     }
 
-    public CExprResult? TryEmitEnumOrUnionStaticCall(
+    public CExprResult? TryEmitEnumStaticCall(
         CallExpr call,
         StaticAccessExpr sa,
         StringBuilder preamble,
@@ -251,7 +257,7 @@ internal sealed class CAdtEmitter(
         CFunctionState fnState,
         int indent)
     {
-        string targetKey = ResolveStaticTargetKey(sa);
+        string targetKey = ResolveTargetKey(sa.Target);
 
         if (Ir.FindEnum(targetKey) is { } enDecl)
         {
@@ -281,50 +287,40 @@ internal sealed class CAdtEmitter(
             }
         }
 
-        if (Symbols.GetExprType(call) is ShardType.NamedType uShard && Symbols.Unions.ContainsKey(uShard.Name))
-        {
-            var uIr = calls.ResolveIrType(uShard, scope, defaultFunctionScoped: false) as IrUnionType;
-            var uDecl = uIr is not null ? Ir.FindUnion(uIr.CanonicalKey) : null;
-            var variant = uDecl?.Variants.FirstOrDefault(v => v.Name == sa.MemberName);
-            if (uIr is not null && uDecl is not null && variant is not null)
-                return EmitUnionVariantInit(uIr, uDecl, variant, call.Arguments, null, preamble, scope, fnState, indent);
-        }
-
         return null;
     }
 
-    public CExprResult? TryEmitUnionStructInit(
-        TypedObjectInitExpr init,
+    public CExprResult? TryEmitUnionVariantCall(
+        CallExpr call,
+        MemberAccessExpr ma,
         StringBuilder preamble,
         CEmitterScope scope,
         CFunctionState fnState,
         int indent)
     {
-        if (init.TypeTarget is not StaticAccessExpr sa)
-            return null;
-        if (Symbols.GetExprType(init) is not ShardType.NamedType uShard || !Symbols.Unions.ContainsKey(uShard.Name))
-            return null;
-
-        var uIr = calls.ResolveIrType(uShard, scope, defaultFunctionScoped: false) as IrUnionType;
-        var uDecl = uIr is not null ? Ir.FindUnion(uIr.CanonicalKey) : null;
-        var variant = uDecl?.Variants.FirstOrDefault(v => v.Name == sa.MemberName);
-        if (uIr is null || uDecl is null || variant is null)
+        if (ma.Target is IdentifierExpr id && (scope.TryLookupLocal(id.Name) is not null
+            || ExprEmitter.TryResolveEnclosingImplMember(id.Name, scope.EnclosingImpl, scope.EnclosingThisCExpr) is not null))
             return null;
 
-        return EmitUnionVariantInit(uIr, uDecl, variant, null, init.Fields, preamble, scope, fnState, indent);
-    }
+        string targetKey = ResolveTargetKey(ma.Target);
+        if (!Symbols.Unions.ContainsKey(targetKey))
+            return null;
 
-    private CExprResult EmitUnionUnitInit(IrUnionType uIr, IrUnionDecl uDecl, IrErrorVariant v)
-    {
-        if (!uIr.IsHeap)
-            return new CExprResult($"(({uIr.MangledName}){{ .tag = {v.Tag} }})", uIr, false);
+        if (Symbols.GetExprType(call) is ShardType.NamedType uShard && Symbols.Unions.ContainsKey(uShard.Name))
+        {
+            var uIr = calls.ResolveIrType(uShard, scope, defaultFunctionScoped: false) as IrUnionType;
+            var uDecl = uIr is not null ? Ir.FindUnion(uIr.CanonicalKey) : null;
+            var variant = uDecl?.Variants.FirstOrDefault(v => v.Name == ma.MemberName);
+            if (uIr is not null && uDecl is not null && variant is not null)
+                return EmitUnionVariantInit(uIr, uDecl, variant, call.Arguments, preamble, scope, fnState, indent);
+        }
 
-        throw new InvalidOperationException("Heap union unit variant requires preamble; call EmitUnionVariantInit.");
+        return null;
     }
 
     public CExprResult EmitUnionUnitInitWithPreamble(IrUnionType uIr, IrUnionDecl uDecl, IrErrorVariant v, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent) =>
         uIr.IsHeap
-            ? EmitUnionVariantInit(uIr, uDecl, v, null, null, preamble, scope, fnState, indent)
+            ? EmitUnionVariantInit(uIr, uDecl, v, null, preamble, scope, fnState, indent)
             : new CExprResult($"(({uIr.MangledName}){{ .tag = {v.Tag} }})", uIr, false);
 
     public CExprResult EmitUnionVariantInit(
@@ -332,7 +328,6 @@ internal sealed class CAdtEmitter(
         IrUnionDecl uDecl,
         IrErrorVariant v,
         IReadOnlyList<Expr>? posArgs,
-        IReadOnlyList<(string Field, Expr Value)>? namedFields,
         StringBuilder preamble,
         CEmitterScope scope,
         CFunctionState fnState,
@@ -343,13 +338,13 @@ internal sealed class CAdtEmitter(
         {
             CEmissionState.AppendLine(preamble, indent, $"{uIr.MangledName}* {tmp} = SHARD_ALLOC({uIr.MangledName}, &{types.TypeInfoName(uIr.MangledName)});");
             CEmissionState.AppendLine(preamble, indent, $"{tmp}->tag = {v.Tag};");
-            EmitVariantFieldInits(tmp, isPtr: true, v, posArgs, namedFields, preamble, scope, fnState, indent);
+            EmitVariantFieldInits(tmp, isPtr: true, v, posArgs, preamble, scope, fnState, indent);
             return new CExprResult(tmp, uIr, true);
         }
 
         CEmissionState.AppendLine(preamble, indent, $"{uIr.MangledName} {tmp} = {{ 0 }};");
         CEmissionState.AppendLine(preamble, indent, $"{tmp}.tag = {v.Tag};");
-        EmitVariantFieldInits(tmp, isPtr: false, v, posArgs, namedFields, preamble, scope, fnState, indent);
+        EmitVariantFieldInits(tmp, isPtr: false, v, posArgs, preamble, scope, fnState, indent);
         return new CExprResult(tmp, uIr, uIr.ContainsRef);
     }
 
@@ -358,37 +353,14 @@ internal sealed class CAdtEmitter(
         bool isPtr,
         IrErrorVariant variant,
         IReadOnlyList<Expr>? posArgs,
-        IReadOnlyList<(string Field, Expr Value)>? namedFields,
         StringBuilder preamble,
         CEmitterScope scope,
         CFunctionState fnState,
         int indent)
     {
-        string acc = isPtr ? $"{varName}->u.{variant.MangledName}" : $"{varName}.u.{variant.MangledName}";
-        EmitVariantFieldList(acc, variant, namedFields, posArgs, preamble, scope, fnState, indent);
-    }
-
-    private void EmitVariantFieldList(
-        string acc,
-        IrErrorVariant variant,
-        IReadOnlyList<(string Field, Expr Value)>? namedFields,
-        IReadOnlyList<Expr>? posArgs,
-        StringBuilder preamble,
-        CEmitterScope scope,
-        CFunctionState fnState,
-        int indent)
-    {
-        if (namedFields is not null)
-        {
-            foreach (var (fName, valExpr) in namedFields)
-            {
-                if (variant.Fields.FirstOrDefault(x => x.Name == fName) is { } f)
-                    EmitSingleVariantFieldInit(acc, f, valExpr, preamble, scope, fnState, indent);
-            }
-            return;
-        }
         if (posArgs is null)
             return;
+        string acc = isPtr ? $"{varName}->u.{variant.MangledName}" : $"{varName}.u.{variant.MangledName}";
         int count = Math.Min(posArgs.Count, variant.Fields.Count);
         for (int i = 0; i < count; i++)
             EmitSingleVariantFieldInit(acc, variant.Fields[i], posArgs[i], preamble, scope, fnState, indent);
@@ -560,27 +532,13 @@ internal sealed class CAdtEmitter(
             CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, {state.FormatCStringLiteral(v.Name)});");
             if (v.Fields.Count > 0)
             {
-                if (v.IsStruct)
+                CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \"(\");");
+                for (int i = 0; i < v.Fields.Count; i++)
                 {
-                    CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \" {{ \");");
-                    for (int i = 0; i < v.Fields.Count; i++)
-                    {
-                        if (i > 0) CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \", \");");
-                        CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, {state.FormatCStringLiteral(v.Fields[i].Name + " = ")});");
-                        ambients.EmitAppendInterpValue(sb, sbVar, $"{acc}u.{v.MangledName}.{v.Fields[i].MangledName}", v.Fields[i].Type, inner + 2);
-                    }
-                    CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \" }}\");");
+                    if (i > 0) CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \", \");");
+                    ambients.EmitAppendInterpValue(sb, sbVar, $"{acc}u.{v.MangledName}.{v.Fields[i].MangledName}", v.Fields[i].Type, inner + 2);
                 }
-                else
-                {
-                    CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \"(\");");
-                    for (int i = 0; i < v.Fields.Count; i++)
-                    {
-                        if (i > 0) CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \", \");");
-                        ambients.EmitAppendInterpValue(sb, sbVar, $"{acc}u.{v.MangledName}.{v.Fields[i].MangledName}", v.Fields[i].Type, inner + 2);
-                    }
-                    CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \")\");");
-                }
+                CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \")\");");
             }
             CEmissionState.AppendLine(sb, inner + 2, "break;");
             CEmissionState.AppendLine(sb, inner + 1, "}");
@@ -704,7 +662,7 @@ internal sealed class CAdtEmitter(
                 var depAmb = depIdx < amb.Dependencies.Count ? Ir.FindAmbient(amb.Dependencies[depIdx]) : null;
                 depIdx++;
                 if (fieldSlot is not null && depAmb is not null)
-                    CEmissionState.AppendLine(sb, indent + 2, $"sh_s.vtable->{fieldSlot.MangledSlotName}(sh_s.data, {state.InternString(v.IsStruct ? f.Name : "value")}, {acc}u.{v.MangledName}.{f.MangledName}, {ambients.GetSingletonExpr(depAmb)});");
+                    CEmissionState.AppendLine(sb, indent + 2, $"sh_s.vtable->{fieldSlot.MangledSlotName}(sh_s.data, {state.InternString(f.Name)}, {acc}u.{v.MangledName}.{f.MangledName}, {ambients.GetSingletonExpr(depAmb)});");
             }
             CEmissionState.AppendLine(sb, indent + 2, "break;");
             CEmissionState.AppendLine(sb, indent + 1, "}");
@@ -772,7 +730,7 @@ internal sealed class CAdtEmitter(
                 if (fieldSlot is not null && depAmb is not null)
                 {
                     string fRes = $"sh_fr_{v.Tag}_{f.MangledName}";
-                    CEmissionState.AppendLine(sb, indent + 1, $"{types.CType(fieldSlot.ReturnType)} {fRes} = sh_sr.value.vtable->{fieldSlot.MangledSlotName}(sh_sr.value.data, {state.InternString(v.IsStruct ? f.Name : "value")}, {ambients.GetSingletonExpr(depAmb)});");
+                    CEmissionState.AppendLine(sb, indent + 1, $"{types.CType(fieldSlot.ReturnType)} {fRes} = sh_sr.value.vtable->{fieldSlot.MangledSlotName}(sh_sr.value.data, {state.InternString(f.Name)}, {ambients.GetSingletonExpr(depAmb)});");
                     CEmissionState.AppendLine(sb, indent + 1, $"if (!{fRes}.is_ok) {{ SHARD_RELEASE(sh_sr.value.data); return ({resCt}){{ false, {zeroVal}, {fRes}.error }}; }}");
                     CEmissionState.AppendLine(sb, indent + 1, $"{acc}.{f.MangledName} = {fRes}.value;");
                 }

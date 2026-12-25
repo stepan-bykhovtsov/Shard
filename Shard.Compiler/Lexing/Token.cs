@@ -33,7 +33,7 @@ public enum TokenKind
     KwWith,
     KwUse,
     KwRevoke,
-    KwSelect,
+    KwUselib,
     KwBy,
     KwVal,
     KwVar,

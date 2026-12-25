@@ -150,8 +150,7 @@ public sealed record IrErrorVariant(
     string MangledName,
     int Tag,
     IReadOnlyList<IrField> Fields,
-    bool HasRefFields,
-    bool IsStruct = false);
+    bool HasRefFields);
 
 public sealed class IrEnumDecl
 {

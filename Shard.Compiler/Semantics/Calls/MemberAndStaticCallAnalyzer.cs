@@ -28,6 +28,12 @@ internal sealed class MemberAndStaticCallAnalyzer(
         if (access.TryResolveErrorQualifier(ma.Target, scope, out var errDecl, out var errTarget, out var errCanonicalKey))
             return AnalyzeErrorVariantCall(ma, errTarget!, errCanonicalKey!, errDecl!, arguments, argTypes, diagnostics);
 
+        if (scope.LookupLocalShardType((ma.Target as IdentifierExpr)?.Name ?? "") is null
+            && expressions.MatchAndPatterns.TryAnalyzeUnionVariantCall(call, ma, arguments, argTypes, null, scope, diagnostics, out var unionVariantRes))
+        {
+            return unionVariantRes;
+        }
+
         var targetType = expressions.AnalyzeExpr(ma.Target, scope, diagnostics);
         if (ExpressionAccessAnalyzer.TryResolveTargetTypeName(targetType, "have method", ma.MemberName, diagnostics) is not string typeName)
             return ShardType.Unknown;
@@ -66,7 +72,7 @@ internal sealed class MemberAndStaticCallAnalyzer(
                 string ifaceKey = symbols.GetCanonicalKey(libIface);
                 if (!symbols.IsRawArraysName(ifaceKey))
                 {
-                    diagnostics.Error($"Cannot call method '{sa.MemberName}' directly on library interface '{libIface.Name}'; call a concrete '<Lib>:{libIface.Name}' or use 'select <Lib>:{libIface.Name}'.");
+                    diagnostics.Error($"Cannot call method '{sa.MemberName}' directly on library interface '{libIface.Name}'; call a concrete '<Lib>:{libIface.Name}' or use 'uselib <Lib>:{libIface.Name}'.");
                     return ShardType.Unknown;
                 }
                 methods = symbols.GetMethodOverloads(ifaceKey, sa.MemberName);

@@ -348,9 +348,6 @@ internal sealed class CExpressionEmitter(
 
     private CExprResult EmitStaticAccess(StaticAccessExpr sa, CEmitterScope scope, StringBuilder preamble, CFunctionState fnState, int indent)
     {
-        if (AdtEmitter.TryEmitEnumOrUnionStaticAccess(sa, preamble, scope, fnState, indent) is { } adtRes)
-            return adtRes;
-
         string targetKey = Symbols.GetResolvedExprSymbol(sa.Target)
             ?? (sa.Target is IdentifierExpr id ? id.Name : "");
 
@@ -397,6 +394,9 @@ internal sealed class CExpressionEmitter(
 
     private CExprResult EmitMemberAccess(MemberAccessExpr ma, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent)
     {
+        if (AdtEmitter.TryEmitEnumOrUnionMemberAccess(ma, preamble, scope, fnState, indent) is { } adtMemberRes)
+            return adtMemberRes;
+
         // Error family variant access: MyError.Variant
         string? targetSym = Symbols.GetResolvedExprSymbol(ma.Target);
         if (targetSym is not null && (Ir.FindError(targetSym) is { } errDecl))
@@ -469,6 +469,21 @@ internal sealed class CExpressionEmitter(
                 string tmp = fnState.NextTemp("fld");
                 CEmissionState.AppendLine(preamble, indent, $"{types.CType(fSlot.Type)} {tmp} = ({targetTmp}).vtable->{fSlot.GetterSlotName}(({targetTmp}).data);");
                 return new CExprResult(tmp, fSlot.Type, fSlot.Type.ContainsRef);
+            }
+        }
+
+        // Union variant field access (when narrowed via `is Union.Variant` or bound via `as c`!)
+        if (effType is IrUnionType uType && Ir.FindUnion(uType.CanonicalKey) is { } uDecl)
+        {
+            var narrowedTarget = Symbols.GetExprType(ma.Target);
+            IrErrorVariant? variant = narrowedTarget is ShardType.UnionVariantType uv
+                ? uDecl.Variants.FirstOrDefault(v => v.Name == uv.VariantName)
+                : uDecl.Variants.FirstOrDefault(v => v.Fields.Any(f => f.Name == ma.MemberName));
+            var f = variant?.Fields.FirstOrDefault(x => x.Name == ma.MemberName);
+            if (variant is not null && f is not null)
+            {
+                string acc = uType.IsHeap ? $"({targetTmp})->u.{variant.MangledName}" : $"({targetTmp}).u.{variant.MangledName}";
+                return new CExprResult($"{acc}.{f.MangledName}", f.Type, false);
             }
         }
 
@@ -921,23 +936,53 @@ internal sealed class CExpressionEmitter(
             return new CExprResult(check, IrType.Bool, false);
         }
 
-        // Error variant check: err is Err.Variant / err is Variant / err is not Err.Variant
-        if (target.Type is IrErrorFamilyType errType)
+        // Error/Union/Enum variant check: x is Type.Variant / x is not Type.Variant
+        string variantName = isExpr.TypeOrNull switch
         {
-            var errDecl = Ir.FindError(errType.BaseCanonicalKey);
-            string variantName = isExpr.TypeOrNull switch
+            MemberAccessExpr ma => ma.MemberName,
+            StaticAccessExpr sa => sa.MemberName,
+            IdentifierExpr id => id.Name,
+            QualifiedRefExpr qr => qr.Name,
+            _ => ""
+        };
+        if (variantName.Length > 0)
+        {
+            string valExpr = targetTmp;
+            IrType effT = target.Type;
+            IrOptionType? optT = effT as IrOptionType;
+            if (optT is not null)
             {
-                MemberAccessExpr ma => ma.MemberName,
-                StaticAccessExpr sa => sa.MemberName,
-                IdentifierExpr id => id.Name,
-                QualifiedRefExpr qr => qr.Name,
-                _ => ""
-            };
-            var variant = errDecl?.Variants.FirstOrDefault(v => v.Name == variantName);
-            if (variant is not null)
+                valExpr = types.FormatUnwrapOption(targetTmp, optT);
+                effT = optT.InnerType;
+            }
+            string? matchCheck = null;
+            if (effT is IrErrorFamilyType errType
+                && Ir.FindError(errType.BaseCanonicalKey)?.Variants.FirstOrDefault(v => v.Name == variantName) is { } errV)
             {
-                string op = isExpr.IsNegated ? "!=" : "==";
-                return new CExprResult($"(({targetTmp}).tag {op} {variant.Tag})", IrType.Bool, false);
+                matchCheck = $"(({valExpr}).tag == {errV.Tag})";
+            }
+            else if (effT is IrUnionType uType
+                && Ir.FindUnion(uType.CanonicalKey)?.Variants.FirstOrDefault(v => v.Name == variantName) is { } uV)
+            {
+                matchCheck = uType.IsHeap
+                    ? $"(({valExpr}) != NULL && ({valExpr})->tag == {uV.Tag})"
+                    : $"(({valExpr}).tag == {uV.Tag})";
+            }
+            else if (effT is IrEnumType enType
+                && Ir.FindEnum(enType.BaseCanonicalKey) is { } enDecl
+                && enDecl.Variants.FirstOrDefault(v => v.Name == variantName) is { Name: not null } enV)
+            {
+                string lit = !enDecl.EnumType.IsStringEnum && enDecl.ValueType is not null
+                    ? AdtEmitter.FormatEnumConst(enDecl, enV.ValueExpr!)
+                    : enV.Ordinal.ToString();
+                matchCheck = $"(({valExpr}) == {lit})";
+            }
+            if (matchCheck is not null)
+            {
+                string fullCheck = optT is not null
+                    ? $"({types.IsNotNullExpr(targetTmp, optT)} && {matchCheck})"
+                    : matchCheck;
+                return new CExprResult(isExpr.IsNegated ? $"(!({fullCheck}))" : fullCheck, IrType.Bool, false);
             }
         }
 
@@ -1185,9 +1230,6 @@ internal sealed class CExpressionEmitter(
 
     private CExprResult EmitTypedObjectInit(TypedObjectInitExpr init, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent, IrType? expectedType)
     {
-        if (AdtEmitter.TryEmitUnionStructInit(init, preamble, scope, fnState, indent) is { } unionInit)
-            return unionInit;
-
         var semType = calls.ResolveIrType(Symbols.GetExprType(init), scope);
         if (semType is IrVoidType && expectedType is not null)
             semType = expectedType;

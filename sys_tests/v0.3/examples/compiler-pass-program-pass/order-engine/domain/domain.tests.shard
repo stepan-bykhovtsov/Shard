@@ -13,13 +13,13 @@ use Expect
 // Exercises lexical `select Standard:DiscountRule` and `select Vip:DiscountRule` scoped independently inside sibling leaf `test` blocks.
 test "DiscountRule" {
     test "DiscountRule: Standard keeps full subtotal" {
-        select Standard:DiscountRule
+        uselib Standard:DiscountRule
         expect(DiscountRule::ruleName()).toBe("standard")
         expect(DiscountRule::apply(1000)).toBe(1000)
     }
 
     test "DiscountRule: Vip applies 10 percent discount and delegates ruleName" {
-        select Vip:DiscountRule
+        uselib Vip:DiscountRule
         expect(DiscountRule::ruleName()).toBe("standard")
         expect(DiscountRule::apply(1000)).toBe(900)
     }

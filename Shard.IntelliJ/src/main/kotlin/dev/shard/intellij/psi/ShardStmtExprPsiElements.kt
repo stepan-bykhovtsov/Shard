@@ -33,7 +33,7 @@ class ShardRevokeStmt(node: ASTNode) : ShardPsiElement(node) {
         get() = childByToken(ShardTokenTypes.IDENTIFIER)
 }
 
-class ShardSelectStmt(node: ASTNode) : ShardPsiElement(node)
+class ShardUselibStmt(node: ASTNode) : ShardPsiElement(node)
 class ShardReturnStmt(node: ASTNode) : ShardPsiElement(node)
 class ShardBreakStmt(node: ASTNode) : ShardPsiElement(node)
 class ShardContinueStmt(node: ASTNode) : ShardPsiElement(node)

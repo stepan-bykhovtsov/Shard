@@ -202,13 +202,13 @@ test "validator" {
 
         {
             use Redacted:SecretMasker()
-            select EnvLines:OutputFormat
+            uselib EnvLines:OutputFormat
             val envOut = OutputFormat::renderConfig(cfg)
             expect(OutputFormat::formatName()).toBe("env-lines")
             expect(envOut.contains("AUTH_API_KEY=***")).toBeTrue()
             expect(envOut.contains("secret-token-xyz")).toBeFalse()
 
-            select SummaryBox:OutputFormat
+            uselib SummaryBox:OutputFormat
             val boxOut = OutputFormat::renderConfig(cfg)
             expect(OutputFormat::formatName()).toBe("summary-box")
             expect(boxOut.contains("https://api.internal:8443")).toBeTrue()
@@ -218,7 +218,7 @@ test "validator" {
 
         {
             use Plain:SecretMasker()
-            select EnvLines:OutputFormat
+            uselib EnvLines:OutputFormat
             val plainOut = OutputFormat::renderConfig(cfg)
             expect(plainOut.contains("AUTH_API_KEY=secret-token-xyz")).toBeTrue()
         }

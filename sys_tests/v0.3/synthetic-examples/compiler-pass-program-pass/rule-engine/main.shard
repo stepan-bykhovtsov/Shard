@@ -82,7 +82,7 @@ fun main(System sys) {
     }
 
     {
-        select Strict:DecisionPolicy
+        uselib Strict:DecisionPolicy
         runPolicyBatch(
             DecisionPolicy::policyName(),
             DecisionPolicy::reviewThreshold(),
@@ -94,7 +94,7 @@ fun main(System sys) {
     Console.writeLine("")
 
     {
-        select Balanced:DecisionPolicy
+        uselib Balanced:DecisionPolicy
         runPolicyBatch(
             DecisionPolicy::policyName(),
             DecisionPolicy::reviewThreshold(),

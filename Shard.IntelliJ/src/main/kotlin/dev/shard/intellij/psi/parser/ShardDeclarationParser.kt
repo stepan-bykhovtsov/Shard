@@ -240,12 +240,8 @@ internal class ShardDeclarationParser(private val session: ShardParserSession) {
     private fun parseErrorVariant() {
         val mark = ctx.mark()
         ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected variant name")
-        when (ctx.tokenType) {
-            ShardTokenTypes.LPAREN -> parseParamList()
-            ShardTokenTypes.LBRACE -> ctx.parseMemberBlock {
-                parseDataFieldDecl()
-                if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
-            }
+        if (ctx.tokenType == ShardTokenTypes.LPAREN) {
+            parseParamList()
         }
         mark.done(ShardElementTypes.ERROR_VARIANT)
     }
@@ -284,7 +280,7 @@ internal class ShardDeclarationParser(private val session: ShardParserSession) {
         mark.done(ShardElementTypes.ENUM_DECL)
     }
 
-    // union Name[<T>] { Variant | Variant(Type [name]) | Variant { ... } }
+    // union Name[<T>] { Variant | Variant(Type [name], ...) }
     private fun parseUnionDecl() {
         val mark = ctx.mark()
         ctx.expect(ShardTokenTypes.KW_UNION, "Expected 'union'")
@@ -298,12 +294,8 @@ internal class ShardDeclarationParser(private val session: ShardParserSession) {
                     ShardTokenTypes.IDENTIFIER -> {
                         val vMark = ctx.mark()
                         ctx.advance()
-                        when (ctx.tokenType) {
-                            ShardTokenTypes.LPAREN -> parseParamList()
-                            ShardTokenTypes.LBRACE -> ctx.parseMemberBlock {
-                                parseDataFieldDecl()
-                                if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
-                            }
+                        if (ctx.tokenType == ShardTokenTypes.LPAREN) {
+                            parseParamList()
                         }
                         vMark.done(ShardElementTypes.UNION_VARIANT)
                         if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()

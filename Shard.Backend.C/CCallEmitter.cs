@@ -272,8 +272,8 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         if (shortTarget == "RawArray" || Symbols.IsRawArrayName(targetKey) || Symbols.IsRawArraysName(targetKey))
             return EmitRawArrayStaticCall(call, sa.MemberName, preamble, scope, fnState, indent, expectedType);
 
-        // Enum::* / Union::*
-        if (AdtEmitter.TryEmitEnumOrUnionStaticCall(call, sa, preamble, scope, fnState, indent) is { } adtRes)
+        // Enum::* static methods
+        if (AdtEmitter.TryEmitEnumStaticCall(call, sa, preamble, scope, fnState, indent) is { } adtRes)
             return adtRes;
 
         // String::*
@@ -365,6 +365,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         int indent,
         IrType? expectedType)
     {
+        // Union.Variant(...) constructor call (dot syntax, including generic `Tree<int>.Leaf(10)`)
+        if (AdtEmitter.TryEmitUnionVariantCall(call, ma, preamble, scope, fnState, indent) is { } uvRes)
+            return uvRes;
+
         // Check if target is actually a library/type name referenced via dot (e.g. Compiler.getTypeName<T>() or Display<T>.display(x) or TestRunner.assert(...))
         if (ma.Target is IdentifierExpr capId
             && scope.TryLookupLocal(capId.Name) is null
