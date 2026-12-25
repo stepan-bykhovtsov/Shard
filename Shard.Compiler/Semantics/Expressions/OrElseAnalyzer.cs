@@ -181,7 +181,10 @@ internal sealed class OrElseAnalyzer(ISymbolTable symbols, ExpressionTypeAnalyze
         SemanticScope handlerScope,
         IDiagnosticSink diagnostics)
     {
-        var handlerType = expressions.AnalyzeExpr(handler, handlerScope, diagnostics);
+        ShardType? expectedFallback = union.ValueType is ShardType.UnknownType or ShardType.VoidType
+            ? null
+            : union.ValueType;
+        var handlerType = expressions.AnalyzeExprWithExpected(handler, expectedFallback, handlerScope, diagnostics);
         string? fnErrName = (handlerScope.CurrentFunctionReturnType as ShardType.ErrorUnionType)?.ErrorTypeName;
 
         if (handlerType is ShardType.ErrorVariantType ev && !TypeCompatibility.IsAssignable(ev, union.ValueType, symbols))

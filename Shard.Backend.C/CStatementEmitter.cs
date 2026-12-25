@@ -1,5 +1,6 @@
 using System.Text;
 using Shard.Compiler.Ast;
+using Shard.Backend.C.Adt;
 using Shard.Backend.C.Ir;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Symbols;
@@ -15,6 +16,7 @@ internal sealed class CStatementEmitter(
     CExpressionEmitter exprs)
 {
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
+    public CMatchEmitter MatchEmitter { get; set; } = null!;
 
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
@@ -699,6 +701,7 @@ internal sealed class CStatementEmitter(
         CEmissionState.AppendLine(sb, indent, $"if ({condTmp}) {{");
         var thenScope = new CEmitterScope(scope, fnState.Cleanups.Count);
         ApplyConditionNarrowing(ifStmt.Condition, thenScope, positive: true, scope);
+        MatchEmitter.EmitIfPatternBindings(ifStmt.Condition, sb, thenScope, scope, fnState, indent + 1);
         EmitStmtOrBlockStatements(sb, ifStmt.ThenBranch, thenScope, fnState, indent + 1);
         types.PopAndEmitCleanupReleases(sb, fnState, thenScope.CleanupStartDepth, indent + 1);
 
@@ -1021,7 +1024,8 @@ internal sealed class CStatementEmitter(
             {
                 if (captures.Any(c => c.SourceName == name))
                     continue;
-                captures.Add(new IrCapturedVar(name, IrMangler.MangleFieldName(name), loc.Type, false, false, loc.IsVar, ByRef: loc.IsVar));
+                bool byRef = loc.IsVar || loc.Type is IrStringCursorType;
+                captures.Add(new IrCapturedVar(name, IrMangler.MangleFieldName(name), loc.Type, false, false, byRef, ByRef: byRef));
             }
             foreach (var (_, sib) in s.LocalFunctions)
             {

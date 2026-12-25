@@ -56,6 +56,10 @@ object ShardTokenTypes {
     @JvmField val KW_ERROR = ShardTokenType("KW_ERROR")
     @JvmField val KW_OR = ShardTokenType("KW_OR")
     @JvmField val KW_TEST = ShardTokenType("KW_TEST")
+    @JvmField val KW_ENUM = ShardTokenType("KW_ENUM")
+    @JvmField val KW_UNION = ShardTokenType("KW_UNION")
+    @JvmField val KW_TYPEALIAS = ShardTokenType("KW_TYPEALIAS")
+    @JvmField val KW_MATCH = ShardTokenType("KW_MATCH")
 
     @JvmField val LBRACE = ShardTokenType("LBRACE")
     @JvmField val RBRACE = ShardTokenType("RBRACE")
@@ -97,6 +101,7 @@ object ShardTokenTypes {
     @JvmField val BANG = ShardTokenType("BANG")
     @JvmField val AND_AND = ShardTokenType("AND_AND")
     @JvmField val OR_OR = ShardTokenType("OR_OR")
+    @JvmField val PIPE = ShardTokenType("PIPE")
 
     val KEYWORD_MAP: Map<String, IElementType> = mapOf(
         "as" to KW_AS,
@@ -131,6 +136,10 @@ object ShardTokenTypes {
         "error" to KW_ERROR,
         "or" to KW_OR,
         "test" to KW_TEST,
+        "enum" to KW_ENUM,
+        "union" to KW_UNION,
+        "typealias" to KW_TYPEALIAS,
+        "match" to KW_MATCH,
     )
 
     val PRIMITIVE_TYPES: Set<String> = setOf(
@@ -164,6 +173,7 @@ object ShardTokenTypes {
         ">=" to GREATER_EQUALS,
         "&&" to AND_AND,
         "||" to OR_OR,
+        "|" to PIPE,
         "." to DOT,
         ":" to COLON,
         "#" to HASH,

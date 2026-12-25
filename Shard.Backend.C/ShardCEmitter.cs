@@ -1,4 +1,5 @@
 using System.Text;
+using Shard.Backend.C.Adt;
 using Shard.Backend.C.Runtime;
 using Shard.Backend.C.Ir;
 using Shard.Compiler.Pipeline;
@@ -43,12 +44,19 @@ public sealed class ShardCEmitter : IBackendEmitter
         var exprs = new CExpressionEmitter(state, types, ambients, calls);
         var stmts = new CStatementEmitter(state, types, ambients, calls, exprs);
         var impls = new CImplAndLambdaEmitter(state, types, calls, exprs, stmts);
+        var adt = new CAdtEmitter(state, types, ambients, calls) { ExprEmitter = exprs };
+        var matches = new CMatchEmitter(state, types, calls, adt) { ExprEmitter = exprs };
 
         calls.ExprEmitter = exprs;
         calls.ImplEmitter = impls;
+        calls.AdtEmitter = adt;
+        ambients.AdtEmitter = adt;
         exprs.StmtEmitter = stmts;
         exprs.ImplEmitter = impls;
+        exprs.AdtEmitter = adt;
+        exprs.MatchEmitter = matches;
         stmts.ImplEmitter = impls;
+        stmts.MatchEmitter = matches;
 
         var header = new StringBuilder(128 * 1024);
         var bodies = new StringBuilder(128 * 1024);
@@ -76,6 +84,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         header.AppendLine();
 
         // 8-10. Emit ALL bodies into `bodies` buffer so every interned string literal is collected!
+        adt.EmitEnumHelpers(bodies);
         EmitRuntimeShims(bodies, ir, symbols, types);
         ambients.EmitAllAmbients(bodies);
         impls.EmitAllImpls(bodies);

@@ -43,9 +43,18 @@ public sealed record LambdaExpr(
 public sealed record UnaryExpr(string Operator, Expr Operand) : Expr;
 public sealed record PostfixUnaryExpr(Expr Operand, string Operator) : Expr;
 public sealed record BinaryExpr(Expr Left, string Operator, Expr Right) : Expr;
-public sealed record IsExpr(Expr Target, bool IsNegated, Expr TypeOrNull) : Expr;
+public sealed record IsExpr(Expr Target, bool IsNegated, Expr TypeOrNull) : Expr
+{
+    public Pattern? MatchPattern { get; init; }
+}
 public sealed record ReturnExpr(Expr? Value) : Expr;
 public sealed record AsExpr(Expr Target, TypeRef TargetType) : Expr;
 public sealed record OrElseExpr(Expr Target, Expr Handler) : Expr;
 public sealed record BlockExpr(List<Stmt> Statements, Expr? ResultExpr) : Expr;
 public sealed record IfExpr(Expr Condition, Expr ThenBranch, Expr ElseBranch) : Expr;
+public sealed record MatchExpr(List<Expr> Scrutinees, List<MatchArm> Arms) : Expr;
+public sealed record MatchArm(Pattern Pattern, Expr? Guard, Expr Body) : AstNode;
+public sealed record ContextualVariantExpr(
+    string VariantName,
+    List<Expr>? PositionalArgs = null,
+    List<(string Field, Expr Value)>? NamedFields = null) : Expr;

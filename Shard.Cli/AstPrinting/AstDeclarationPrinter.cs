@@ -38,6 +38,21 @@ internal static class AstDeclarationPrinter
                 AstFormatHelpers.Line(sb, indent, $"Data {data.Name}");
                 AstFormatHelpers.PrintChildren(sb, data.Fields, indent + 1);
                 break;
+            case EnumDecl enumDecl:
+                AstFormatHelpers.Line(sb, indent, enumDecl.ValueType is not null ? $"Enum {enumDecl.Name}({AstFormatHelpers.FormatType(enumDecl.ValueType)})" : $"Enum {enumDecl.Name}");
+                foreach (var v in enumDecl.Variants)
+                {
+                    AstFormatHelpers.Line(sb, indent + 1, $"Variant {v.Name}");
+                    if (v.Value is not null) AstPrinter.PrintNode(sb, v.Value, indent + 2);
+                }
+                break;
+            case UnionDecl unionDecl:
+                AstFormatHelpers.Line(sb, indent, $"Union {unionDecl.Name}");
+                AstFormatHelpers.PrintChildren(sb, unionDecl.Variants, indent + 1);
+                break;
+            case TypeAliasDecl aliasDecl:
+                AstFormatHelpers.Line(sb, indent, $"Typealias {aliasDecl.Name} = {AstFormatHelpers.FormatType(aliasDecl.TargetType)}");
+                break;
             case ErrorDecl errorDecl:
                 PrintErrorDecl(sb, errorDecl, indent);
                 break;

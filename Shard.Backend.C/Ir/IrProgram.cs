@@ -23,6 +23,8 @@ public enum IrCodecKind
     Primitive,
     Nullable,
     Data,
+    Enum,
+    Union,
     List,
     Set,
     Map,
@@ -148,7 +150,34 @@ public sealed record IrErrorVariant(
     string MangledName,
     int Tag,
     IReadOnlyList<IrField> Fields,
-    bool HasRefFields);
+    bool HasRefFields,
+    bool IsStruct = false);
+
+public sealed class IrEnumDecl
+{
+    public required string CanonicalKey { get; init; }
+    public required string MangledName { get; init; }
+    public required string DisplayName { get; init; }
+    public required EnumDecl Decl { get; init; }
+    public required IrEnumType EnumType { get; init; }
+    public IrType? ValueType { get; init; }
+    public List<(string Name, int Ordinal, Expr? ValueExpr)> Variants { get; } = [];
+}
+
+public sealed class IrUnionDecl
+{
+    public required string BaseCanonicalKey { get; init; }
+    public required IReadOnlyList<IrType> TypeArgs { get; init; }
+    public required string CanonicalKey { get; init; }
+    public required string MangledName { get; init; }
+    public required string DisplayName { get; init; }
+    public required UnionDecl Decl { get; init; }
+    public required IReadOnlyDictionary<string, ShardType> TypeMap { get; init; }
+    public List<IrErrorVariant> Variants { get; } = [];
+    public bool IsHeap { get; set; }
+    public bool HasRefFields { get; set; }
+    public bool IsCyclic { get; set; }
+}
 
 public sealed class IrErrorDecl
 {
@@ -318,6 +347,9 @@ public sealed class IrProgram
     internal readonly Dictionary<string, IrInterfaceDecl> InterfacesByMangled = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, IrDataDecl> DataByKey = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, IrDataDecl> DataByMangled = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, IrEnumDecl> EnumsByKey = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, IrUnionDecl> UnionsByKey = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, IrUnionDecl> UnionsByMangled = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, IrErrorDecl> ErrorsByKey = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, IrErrorDecl> ErrorsByMangled = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, IrImplDecl> ImplsByKey = new(StringComparer.Ordinal);
@@ -353,6 +385,8 @@ public sealed class IrProgram
     public CompileMode Mode { get; init; } = CompileMode.Run;
     public List<IrInterfaceDecl> Interfaces { get; } = [];
     public List<IrDataDecl> DataTypes { get; } = [];
+    public List<IrEnumDecl> Enums { get; } = [];
+    public List<IrUnionDecl> Unions { get; } = [];
     public List<IrErrorDecl> Errors { get; } = [];
     public List<IrImplDecl> Implementations { get; } = [];
     public List<IrLambdaDecl> Lambdas { get; } = [];
@@ -395,6 +429,10 @@ public sealed class IrProgram
 
     public IrDataDecl? FindData(string canonicalKey) => DataByKey.GetValueOrDefault(canonicalKey);
     public IrDataDecl? FindDataByMangled(string mangledName) => DataByMangled.GetValueOrDefault(mangledName);
+
+    public IrEnumDecl? FindEnum(string canonicalKey) => EnumsByKey.GetValueOrDefault(canonicalKey);
+    public IrUnionDecl? FindUnion(string canonicalKey) => UnionsByKey.GetValueOrDefault(canonicalKey);
+    public IrUnionDecl? FindUnionByMangled(string mangledName) => UnionsByMangled.GetValueOrDefault(mangledName);
 
     public IrErrorDecl? FindError(string canonicalKey) => ErrorsByKey.GetValueOrDefault(canonicalKey);
     public IrErrorDecl? FindErrorByMangled(string mangledName) => ErrorsByMangled.GetValueOrDefault(mangledName);

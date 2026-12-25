@@ -33,6 +33,9 @@ internal sealed class UnitSymbolEntry
     public Dictionary<string, string> Interfaces { get; } = new();
     public Dictionary<string, string> LibraryInterfaces { get; } = new();
     public Dictionary<string, string> DataTypes { get; } = new();
+    public Dictionary<string, string> Enums { get; } = new();
+    public Dictionary<string, string> Unions { get; } = new();
+    public Dictionary<string, string> TypeAliases { get; } = new();
     public Dictionary<string, string> Errors { get; } = new();
     public Dictionary<string, string> Functions { get; } = new();
     public Dictionary<string, string> StandaloneLibraries { get; } = new();
@@ -476,6 +479,9 @@ internal sealed class UnitImportScope
     private static bool TryFindNonLibraryInEntry(UnitSymbolEntry entry, string shortName, out string? key) =>
         entry.Interfaces.TryGetValue(shortName, out key)
         || entry.DataTypes.TryGetValue(shortName, out key)
+        || entry.Enums.TryGetValue(shortName, out key)
+        || entry.Unions.TryGetValue(shortName, out key)
+        || entry.TypeAliases.TryGetValue(shortName, out key)
         || entry.Errors.TryGetValue(shortName, out key)
         || entry.Functions.TryGetValue(shortName, out key);
 
@@ -487,6 +493,12 @@ internal sealed class UnitImportScope
 
         if (filter is SymbolKindFilter.Any or SymbolKindFilter.Type or SymbolKindFilter.Data
             && entry.DataTypes.TryGetValue(shortName, out key))
+            return true;
+
+        if (filter is SymbolKindFilter.Any or SymbolKindFilter.Type
+            && (entry.Enums.TryGetValue(shortName, out key)
+                || entry.Unions.TryGetValue(shortName, out key)
+                || entry.TypeAliases.TryGetValue(shortName, out key)))
             return true;
 
         if (filter is SymbolKindFilter.Any or SymbolKindFilter.Type or SymbolKindFilter.Error

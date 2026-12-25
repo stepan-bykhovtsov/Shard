@@ -52,6 +52,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     private readonly CallInferenceAnalyzer _callInference;
     private readonly OperatorAndCastAnalyzer _operators;
     private readonly CollectionAndControlExprAnalyzer _collectionsAndControl;
+    internal MatchAndPatternAnalyzer MatchAndPatterns { get; }
 
     internal IStatementAnalyzer? Statements { get; set; }
     internal IImplementationAnalyzer? Implementations { get; set; }
@@ -67,6 +68,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         _callInference = new CallInferenceAnalyzer(symbols, this, _access, _staticAndObjectInit, _calls);
         _operators = new OperatorAndCastAnalyzer(symbols, this, _capabilities);
         _collectionsAndControl = new CollectionAndControlExprAnalyzer(symbols, this);
+        MatchAndPatterns = new MatchAndPatternAnalyzer(symbols, this);
     }
 
     public string? Analyze(Expr expr, SemanticScope scope, IDiagnosticSink diagnostics) =>
@@ -98,6 +100,9 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                 CallExpr call => _callInference.AnalyzeCallWithExpected(call, expectedType, scope, diagnostics),
                 IfExpr ifExpr => _collectionsAndControl.AnalyzeIfExpr(ifExpr, expectedType, scope, diagnostics),
                 BlockExpr blockExpr => _collectionsAndControl.AnalyzeBlockExpr(blockExpr, expectedType, scope, diagnostics),
+                MatchExpr matchExpr => MatchAndPatterns.AnalyzeMatchExpr(matchExpr, expectedType, scope, diagnostics),
+                ContextualVariantExpr cv => MatchAndPatterns.AnalyzeContextualVariant(cv, expectedType, scope, diagnostics),
+                TypedObjectInitExpr init when init.TypeTarget is StaticAccessExpr => _staticAndObjectInit.AnalyzeTypedObjectInit(init, expectedType, scope, diagnostics),
                 _ when ExprAnalyzers.TryGetValue(expr.GetType(), out var handler) => handler(this, expr, scope, diagnostics),
                 _ => ShardType.Unknown
             };

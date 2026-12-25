@@ -302,6 +302,14 @@ internal sealed class IrMonomorphizer
                 _program.TypeNamesMap[data.MangledName] = data.DisplayName;
                 EnqueueData(data.BaseCanonicalKey, data.TypeArgs, depth);
                 break;
+            case IrEnumType en:
+                _program.TypeNamesMap[en.MangledName] = en.DisplayName;
+                EnqueueEnum(en.BaseCanonicalKey, depth);
+                break;
+            case IrUnionType u:
+                _program.TypeNamesMap[u.MangledName] = u.DisplayName;
+                EnqueueUnion(u.BaseCanonicalKey, u.TypeArgs, depth);
+                break;
             case IrErrorFamilyType err:
                 _program.TypeNamesMap[err.MangledName] = err.DisplayName;
                 EnqueueError(err.BaseCanonicalKey, depth);
@@ -544,6 +552,133 @@ internal sealed class IrMonomorphizer
         irData.HasRefFields = hasRef;
     }
 
+    private IrEnumDecl? EnqueueEnum(string enumKey, DepthNode depth)
+    {
+        if (!_symbols.Enums.TryGetValue(enumKey, out var enumDecl))
+            return null;
+        if (_program.EnumsByKey.TryGetValue(enumKey, out var existing))
+            return existing;
+
+        var enumType = IrTypeConverter.MakeEnum(enumKey, _symbols);
+        IrType? valType = enumDecl.ValueType is not null
+            ? IrTypeConverter.FromTypeRef(enumDecl.ValueType, null, _symbols, defaultFunctionScoped: false)
+            : null;
+        var irEnum = new IrEnumDecl
+        {
+            CanonicalKey = enumKey,
+            MangledName = enumType.MangledName,
+            DisplayName = enumType.DisplayName,
+            Decl = enumDecl,
+            EnumType = enumType,
+            ValueType = valType
+        };
+        for (int i = 0; i < enumDecl.Variants.Count; i++)
+            irEnum.Variants.Add((enumDecl.Variants[i].Name, i, enumDecl.Variants[i].Value));
+
+        _program.EnumsByKey[enumKey] = irEnum;
+        _program.Enums.Add(irEnum);
+        _program.TypeNamesMap[irEnum.MangledName] = irEnum.DisplayName;
+        RecordType(IrTypeConverter.MakeOption(enumType), depth);
+        if (valType is not null)
+            RecordType(valType, depth);
+        return irEnum;
+    }
+
+    private IrUnionDecl? EnqueueUnion(string baseKey, IReadOnlyList<IrType> typeArgs, DepthNode depth)
+    {
+        if (!_symbols.Unions.TryGetValue(baseKey, out var unionDecl))
+            return null;
+        int expected = unionDecl.TypeParams?.Count ?? 0;
+        if (typeArgs.Count != expected)
+            return null;
+
+        var unionType = IrTypeConverter.MakeUnion(baseKey, typeArgs, _symbols);
+        if (_program.UnionsByKey.TryGetValue(unionType.CanonicalKey, out var existing))
+            return existing;
+        if (!CheckDepth($"union:{baseKey}", depth, out var nextDepth))
+            return null;
+
+        var typeMap = new Dictionary<string, ShardType>(StringComparer.Ordinal);
+        if (unionDecl.TypeParams is { Count: > 0 } tps)
+        {
+            for (int i = 0; i < tps.Count; i++)
+                typeMap[tps[i].Name] = IrTypeToShardType(typeArgs[i]);
+        }
+
+        var irUnion = new IrUnionDecl
+        {
+            BaseCanonicalKey = baseKey,
+            TypeArgs = typeArgs,
+            CanonicalKey = unionType.CanonicalKey,
+            MangledName = unionType.MangledName,
+            DisplayName = unionType.DisplayName,
+            Decl = unionDecl,
+            TypeMap = typeMap,
+            IsHeap = unionType.IsHeap,
+            HasRefFields = unionType.HasRefFields
+        };
+        _program.UnionsByKey[irUnion.CanonicalKey] = irUnion;
+        _program.UnionsByMangled[irUnion.MangledName] = irUnion;
+        _program.Unions.Add(irUnion);
+        _program.TypeNamesMap[irUnion.MangledName] = irUnion.DisplayName;
+
+        _worklist.Enqueue(() => PopulateUnion(irUnion, nextDepth));
+        return irUnion;
+    }
+
+    private void PopulateUnion(IrUnionDecl irUnion, DepthNode depth)
+    {
+        bool anyRef = PopulateVariants(irUnion.CanonicalKey, "unv", irUnion.Decl.Variants, irUnion.TypeMap, irUnion.Variants, defaultFieldName: i => "value", includeIsStruct: true, depth);
+        irUnion.HasRefFields = irUnion.IsHeap || anyRef;
+    }
+
+    private bool PopulateVariants(
+        string ownerKey,
+        string mangledPrefix,
+        IReadOnlyList<ErrorVariantDecl> sourceVariants,
+        IReadOnlyDictionary<string, ShardType> typeMap,
+        List<IrErrorVariant> target,
+        Func<int, string> defaultFieldName,
+        bool includeIsStruct,
+        DepthNode depth)
+    {
+        bool anyRef = false;
+        int tag = 0;
+        foreach (var variant in sourceVariants)
+        {
+            var fields = new List<IrField>(variant.Fields.Count);
+            bool variantHasRef = false;
+            for (int i = 0; i < variant.Fields.Count; i++)
+            {
+                var p = variant.Fields[i];
+                string fName = p.Name ?? defaultFieldName(i);
+                var fType = IrTypeConverter.FromTypeRef(p.Type, typeMap, _symbols, defaultFunctionScoped: false);
+                RecordType(fType, depth);
+                if (fType.ContainsRef)
+                    variantHasRef = true;
+                fields.Add(new IrField
+                {
+                    Name = fName,
+                    Type = fType,
+                    MangledName = IrMangler.MangleFieldName(fName),
+                    IsVar = false,
+                    IsInner = false,
+                    TypeMap = typeMap
+                });
+            }
+            if (variantHasRef)
+                anyRef = true;
+            target.Add(new IrErrorVariant(
+                variant.Name,
+                IrMangler.MangleTypeName(mangledPrefix, $"{ownerKey}.{variant.Name}"),
+                tag++,
+                fields,
+                variantHasRef,
+                includeIsStruct && variant.IsStruct));
+        }
+        return anyRef;
+    }
+
     private IrErrorDecl? EnqueueError(string errKey, DepthNode depth)
     {
         if (!_symbols.Errors.TryGetValue(errKey, out var errDecl))
@@ -571,47 +706,8 @@ internal sealed class IrMonomorphizer
         return irErr;
     }
 
-    private void PopulateError(IrErrorDecl irErr, DepthNode depth)
-    {
-        bool anyRef = false;
-        int tag = 0;
-        var emptyMap = new Dictionary<string, ShardType>();
-        foreach (var variant in irErr.Decl.Variants)
-        {
-            var fields = new List<IrField>(variant.Fields.Count);
-            bool variantHasRef = false;
-            for (int i = 0; i < variant.Fields.Count; i++)
-            {
-                var p = variant.Fields[i];
-                string fName = p.Name ?? $"arg{i}";
-                var fType = IrTypeConverter.FromTypeRef(p.Type, emptyMap, _symbols, defaultFunctionScoped: false);
-                RecordType(fType, depth);
-                if (fType.ContainsRef)
-                    variantHasRef = true;
-
-                fields.Add(new IrField
-                {
-                    Name = fName,
-                    Type = fType,
-                    MangledName = IrMangler.MangleFieldName(fName),
-                    IsVar = false,
-                    IsInner = false,
-                    TypeMap = emptyMap
-                });
-            }
-
-            if (variantHasRef)
-                anyRef = true;
-
-            irErr.Variants.Add(new IrErrorVariant(
-                variant.Name,
-                IrMangler.MangleTypeName("errv", $"{irErr.CanonicalKey}.{variant.Name}"),
-                tag++,
-                fields,
-                variantHasRef));
-        }
-        irErr.HasRefFields = anyRef;
-    }
+    private void PopulateError(IrErrorDecl irErr, DepthNode depth) =>
+        irErr.HasRefFields = PopulateVariants(irErr.CanonicalKey, "errv", irErr.Decl.Variants, new Dictionary<string, ShardType>(), irErr.Variants, defaultFieldName: i => $"arg{i}", includeIsStruct: false, depth);
 
     private IrImplDecl? EnqueueNamedImpl(string implKey, IReadOnlyList<IrType> typeArgs, DepthNode depth)
     {
@@ -1674,6 +1770,8 @@ internal sealed class IrMonomorphizer
         {
             string elemKey = named.ToCapabilityKey();
             if (_symbols.DataTypes.ContainsKey(named.Name)
+                || _symbols.Enums.ContainsKey(named.Name)
+                || _symbols.Unions.ContainsKey(named.Name)
                 || _symbols.Errors.ContainsKey(named.Name)
                 || AmbientCapabilities.TryResolveCollectionDisplayKind(elemKey, _symbols, out _, out _, out _))
             {
@@ -1699,6 +1797,8 @@ internal sealed class IrMonomorphizer
         var irCodecKind = info.Kind switch
         {
             CodecTargetKind.Primitive => IrCodecKind.Primitive,
+            CodecTargetKind.Enum => IrCodecKind.Enum,
+            CodecTargetKind.Union => IrCodecKind.Union,
             CodecTargetKind.Nullable => IrCodecKind.Nullable,
             CodecTargetKind.Data => IrCodecKind.Data,
             CodecTargetKind.List => IrCodecKind.List,
@@ -1751,6 +1851,33 @@ internal sealed class IrMonomorphizer
                 string innerKey = $"{codecCapName}<{info.InnerOrKeyType.AsReadOnly().ToCapabilityKeyWithNullability()}>";
                 amb.Dependencies.Add(innerKey);
                 EnqueueAmbient(innerKey, depth);
+                break;
+            }
+            case CodecTargetKind.Union when info.UnionDecl is not null:
+            {
+                string structIfaceShort = isDecode ? "StructDecoder" : "StructEncoder";
+                string structIfaceKey = _symbols.FindBuiltinInterfaceKey(structIfaceShort)!;
+                EnqueueInterface(structIfaceKey, [], depth);
+                var fieldMethod = _symbols.FindMethod(structIfaceKey, "field");
+                if (fieldMethod is not null)
+                    AddGenericInterfaceSlot(structIfaceKey, fieldMethod, [IrType.String], depth);
+                EnqueueAmbient($"{codecCapName}<string>", depth);
+                foreach (var variant in info.UnionDecl.Variants)
+                {
+                    foreach (var field in variant.Fields)
+                    {
+                        var fieldShard = ShardType.FromTypeRef(field.Type, _symbols).AsReadOnly();
+                        if (info.DataTypeMap is { Count: > 0 })
+                            fieldShard = GenericTypeSubstitution.Substitute(fieldShard, info.DataTypeMap);
+                        var fieldIr = IrTypeConverter.FromShardType(fieldShard, null, _symbols, defaultFunctionScoped: false);
+                        RecordType(fieldIr, depth);
+                        if (fieldMethod is not null)
+                            AddGenericInterfaceSlot(structIfaceKey, fieldMethod, [fieldIr], depth);
+                        string depKey = $"{codecCapName}<{fieldShard.ToCapabilityKeyWithNullability()}>";
+                        amb.Dependencies.Add(depKey);
+                        EnqueueAmbient(depKey, depth);
+                    }
+                }
                 break;
             }
             case CodecTargetKind.Data when info.DataDecl is not null:
@@ -1946,11 +2073,26 @@ internal sealed class IrMonomorphizer
                 WalkExpr(s.Target, ctx);
                 break;
             case IfStmt i:
+            {
                 WalkExpr(i.Condition, ctx);
-                WalkStmt(i.ThenBranch, ctx);
+                var thenCtx = ctx;
+                var patBindings = CollectIfPatternBindings(i.Condition);
+                if (patBindings.Count > 0)
+                {
+                    var thenLocals = new Dictionary<string, IrScopeLocal>(ctx.Locals, StringComparer.Ordinal);
+                    foreach (var (name, bType) in patBindings)
+                    {
+                        var irT = IrTypeConverter.FromShardType(bType, ctx.TypeMap, _symbols, defaultFunctionScoped: false);
+                        RecordType(irT, ctx.Depth);
+                        thenLocals[name] = new IrScopeLocal(name, irT, IsVar: false, IsMutable: bType.IsMutableType, IsInner: false, IsParam: false);
+                    }
+                    thenCtx = ctx with { Locals = thenLocals };
+                }
+                WalkStmt(i.ThenBranch, thenCtx);
                 if (i.ElseBranch is not null)
                     WalkStmt(i.ElseBranch, ctx);
                 break;
+            }
             case WhileStmt w:
                 WalkExpr(w.Condition, ctx);
                 WalkStmt(w.Body, ctx);
@@ -2077,6 +2219,22 @@ internal sealed class IrMonomorphizer
                 WalkExpr(ma.Target, ctx);
                 break;
             case StaticAccessExpr sa:
+                if (sa.Target is IdentifierExpr or QualifiedRefExpr or GenericRefExpr)
+                {
+                    if (_symbols.GetResolvedExprSymbol(sa.Target) is { } resSym)
+                    {
+                        if (_symbols.Enums.ContainsKey(resSym))
+                        {
+                            var irEnum = EnqueueEnum(resSym, ctx.Depth);
+                            if (sa.MemberName == "values" && irEnum is not null && _symbols.FindBuiltinInterfaceKey("List") is { } listKey)
+                            {
+                                EnqueueInterface(listKey, [irEnum.EnumType], ctx.Depth);
+                                if (CodecSynthesizability.FindDefaultCollectionImpl(listKey, _symbols) is { } arrayImpl)
+                                    EnqueueNamedImpl(_symbols.GetCanonicalKey(arrayImpl), [irEnum.EnumType], ctx.Depth);
+                            }
+                        }
+                    }
+                }
                 WalkExpr(sa.Target, ctx);
                 CheckAmbientStaticAccess(sa, ctx);
                 break;
@@ -2105,6 +2263,17 @@ internal sealed class IrMonomorphizer
                 break;
             case IsExpr isExpr:
                 WalkExpr(isExpr.Target, ctx);
+                if (isExpr.MatchPattern is not null)
+                    WalkPattern(isExpr.MatchPattern, ctx);
+                break;
+            case MatchExpr matchExpr:
+                WalkMatchExpr(matchExpr, ctx);
+                break;
+            case ContextualVariantExpr cv:
+                if (cv.PositionalArgs is not null)
+                    foreach (var a in cv.PositionalArgs) WalkExpr(a, ctx);
+                if (cv.NamedFields is not null)
+                    foreach (var (_, v) in cv.NamedFields) WalkExpr(v, ctx);
                 break;
             case AsExpr asExpr:
                 WalkExpr(asExpr.Target, ctx);
@@ -2162,6 +2331,74 @@ internal sealed class IrMonomorphizer
                 WalkCallExpr(call, ctx);
                 break;
         }
+    }
+
+    private void WalkMatchExpr(MatchExpr matchExpr, BodyContext ctx)
+    {
+        foreach (var scr in matchExpr.Scrutinees)
+            WalkExpr(scr, ctx);
+        foreach (var arm in matchExpr.Arms)
+        {
+            var armLocals = new Dictionary<string, IrScopeLocal>(ctx.Locals, StringComparer.Ordinal);
+            WalkPattern(arm.Pattern, ctx, armLocals);
+            var armCtx = ctx with { Locals = armLocals };
+            if (arm.Guard is not null)
+                WalkExpr(arm.Guard, armCtx);
+            WalkExpr(arm.Body, armCtx);
+        }
+    }
+
+    private void WalkPattern(Pattern pat, BodyContext ctx, Dictionary<string, IrScopeLocal>? locals = null)
+    {
+        if (_symbols.GetPatternType(pat) is { } pShard && pShard is not ShardType.UnknownType)
+            RecordType(IrTypeConverter.FromShardType(pShard, ctx.TypeMap, _symbols, defaultFunctionScoped: false), ctx.Depth);
+
+        switch (pat)
+        {
+            case BindingPattern bp when locals is not null && _symbols.GetPatternType(bp) is { } bType:
+            {
+                var irT = IrTypeConverter.FromShardType(bType, ctx.TypeMap, _symbols, defaultFunctionScoped: false);
+                RecordType(irT, ctx.Depth);
+                locals[bp.Name] = new IrScopeLocal(bp.Name, irT, IsVar: false, IsMutable: bType.IsMutableType, IsInner: false, IsParam: false);
+                break;
+            }
+            case LiteralPattern lp:
+                WalkExpr(lp.Literal, ctx);
+                break;
+            case RangePattern rp:
+                WalkExpr(rp.Start, ctx);
+                WalkExpr(rp.End, ctx);
+                break;
+            case VariantPattern vp:
+                if (vp.PositionalArgs is not null)
+                    foreach (var a in vp.PositionalArgs) WalkPattern(a, ctx, locals);
+                if (vp.FieldArgs is not null)
+                    foreach (var fp in vp.FieldArgs) WalkPattern(fp.Value, ctx, locals);
+                break;
+            case OrPattern op:
+                foreach (var alt in op.Alternatives) WalkPattern(alt, ctx, locals);
+                break;
+            case TuplePattern tp:
+                foreach (var el in tp.Elements) WalkPattern(el, ctx, locals);
+                break;
+        }
+    }
+
+    private List<(string Name, ShardType Type)> CollectIfPatternBindings(Expr cond)
+    {
+        var result = new List<(string Name, ShardType Type)>();
+        void Collect(Expr e)
+        {
+            if (e is IsExpr { IsNegated: false } isExpr)
+                result.AddRange(_symbols.GetIsPatternBindings(isExpr));
+            else if (e is BinaryExpr { Operator: "&&" } andExpr)
+            {
+                Collect(andExpr.Left);
+                Collect(andExpr.Right);
+            }
+        }
+        Collect(cond);
+        return result;
     }
 
     private void WalkBinaryExpr(BinaryExpr bin, BodyContext ctx)
@@ -2230,6 +2467,20 @@ internal sealed class IrMonomorphizer
     private void HandleStaticCall(CallExpr call, StaticAccessExpr sa, FunctionDecl? resolvedTarget, BodyContext ctx)
     {
         WalkExpr(sa.Target, ctx);
+
+        if (sa.MemberName == "values"
+            && _symbols.GetResolvedExprSymbol(sa.Target) is { } enumSym
+            && _symbols.Enums.ContainsKey(enumSym))
+        {
+            var irEnum = EnqueueEnum(enumSym, ctx.Depth);
+            if (irEnum is not null && _symbols.FindBuiltinInterfaceKey("List") is { } listKey)
+            {
+                EnqueueInterface(listKey, [irEnum.EnumType], ctx.Depth);
+                if (CodecSynthesizability.FindDefaultCollectionImpl(listKey, _symbols) is { } arrayImpl)
+                    EnqueueNamedImpl(_symbols.GetCanonicalKey(arrayImpl), [irEnum.EnumType], ctx.Depth);
+            }
+            return;
+        }
 
         // RawArray intrinsics: alloc<T>, filled<T>, copy<T>
         if (sa.Target is IdentifierExpr rawId && _symbols.IsRawArrayName(_symbols.GetResolvedExprSymbol(rawId) ?? rawId.Name))
@@ -2681,6 +2932,9 @@ internal sealed class IrMonomorphizer
         IrNullType => ShardType.Null,
         IrPrimitiveType p => ShardType.Named(p.CanonicalKey),
         IrStringType => ShardType.Named("string"),
+        IrStringCursorType => ShardType.Named("StringCursor"),
+        IrEnumType en => ShardType.Named(en.BaseCanonicalKey),
+        IrUnionType u => ShardType.Named(u.BaseCanonicalKey, typeArgs: u.TypeArgs.Count > 0 ? IrTypesToShardTypes(u.TypeArgs) : null),
         IrDataType d => ShardType.Named(d.BaseCanonicalKey, typeArgs: d.TypeArgs.Count > 0 ? IrTypesToShardTypes(d.TypeArgs) : null),
         IrErrorFamilyType e => ShardType.ErrorType(e.BaseCanonicalKey),
         IrInterfaceType i => ShardType.Named(i.BaseCanonicalKey, typeArgs: i.TypeArgs.Count > 0 ? IrTypesToShardTypes(i.TypeArgs) : null),

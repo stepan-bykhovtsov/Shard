@@ -45,6 +45,11 @@ public sealed class SymbolTable : ISymbolTable
     public Dictionary<string, IReadOnlyList<FunctionDecl>> FunctionOverloads { get; } = new();
     public Dictionary<string, ImplementationDecl> Implementations { get; } = new();
     public Dictionary<string, ErrorDecl> Errors { get; } = new();
+    public Dictionary<string, EnumDecl> Enums { get; } = new();
+    public Dictionary<string, UnionDecl> Unions { get; } = new();
+    public Dictionary<string, TypeAliasDecl> TypeAliases { get; } = new();
+    public Dictionary<Pattern, ShardType> PatternTypes { get; } = new(ReferenceEqualityComparer.Instance);
+    public Dictionary<IsExpr, IReadOnlyList<(string Name, ShardType Type)>> IsPatternBindings { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<Expr, ShardType> ExprTypes { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<OrElseExpr, OrElseResolution> OrElseResolutions { get; } = new(ReferenceEqualityComparer.Instance);
     public Dictionary<IdentifierExpr, ShardType> NarrowedIdentifiers { get; } = new(ReferenceEqualityComparer.Instance);
@@ -63,6 +68,11 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlyDictionary<string, IReadOnlyList<FunctionDecl>> ISymbolTable.FunctionOverloads => FunctionOverloads;
     IReadOnlyDictionary<string, ImplementationDecl> ISymbolTable.Implementations => Implementations;
     IReadOnlyDictionary<string, ErrorDecl> ISymbolTable.Errors => Errors;
+    IReadOnlyDictionary<string, EnumDecl> ISymbolTable.Enums => Enums;
+    IReadOnlyDictionary<string, UnionDecl> ISymbolTable.Unions => Unions;
+    IReadOnlyDictionary<string, TypeAliasDecl> ISymbolTable.TypeAliases => TypeAliases;
+    IReadOnlyDictionary<Pattern, ShardType> ISymbolTable.PatternTypes => PatternTypes;
+    IReadOnlyDictionary<IsExpr, IReadOnlyList<(string Name, ShardType Type)>> ISymbolTable.IsPatternBindings => IsPatternBindings;
     IReadOnlyDictionary<Expr, ShardType> ISymbolTable.ExprTypes => ExprTypes;
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> ISymbolTable.OrElseResolutions => OrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> ISymbolTable.NarrowedIdentifiers => NarrowedIdentifiers;
@@ -141,6 +151,8 @@ public sealed class SymbolTable : ISymbolTable
     internal void ClearSemanticResolutions()
     {
         ExprTypes.Clear();
+        PatternTypes.Clear();
+        IsPatternBindings.Clear();
         OrElseResolutions.Clear();
         NarrowedIdentifiers.Clear();
         StaticCallTypeArgs.Clear();
@@ -168,6 +180,8 @@ public sealed class SymbolTable : ISymbolTable
     public FunctionMangleInfo? GetFunctionMangleInfo(FunctionDecl fn) => _functionMangleInfos.GetValueOrDefault(fn);
     public string? GetLocalFunctionCsName(FunctionDecl fn) => _localFunctionCsNames.GetValueOrDefault(fn);
     internal void RecordExprType(Expr expr, ShardType type) => ExprTypes[expr] = type;
+    internal void RecordPatternType(Pattern pat, ShardType type) => PatternTypes[pat] = type;
+    internal void RecordIsPatternBindings(IsExpr isExpr, IReadOnlyList<(string Name, ShardType Type)> bindings) => IsPatternBindings[isExpr] = bindings;
     internal void RecordOrElseResolution(OrElseExpr expr, OrElseResolution resolution) => OrElseResolutions[expr] = resolution;
     internal void RecordNarrowedIdentifier(IdentifierExpr id, ShardType narrowedType) => NarrowedIdentifiers[id] = narrowedType;
     internal void RecordStaticCallTypeArgs(StaticAccessExpr sa, IReadOnlyList<ShardType> typeArgs) => StaticCallTypeArgs[sa] = typeArgs;
@@ -198,6 +212,9 @@ public sealed class SymbolTable : ISymbolTable
             InterfaceDecl i => i.Name,
             LibraryDecl l => LibraryKey(l),
             DataDecl d => d.Name,
+            EnumDecl en => en.Name,
+            UnionDecl u => u.Name,
+            TypeAliasDecl ta => ta.Name,
             ErrorDecl e => e.Name,
             FunctionDecl f => f.Name,
             ImplementationDecl impl => ImplKey(impl.Name, ResolveTypeRefName(impl.InterfaceType)),
@@ -240,6 +257,30 @@ public sealed class SymbolTable : ISymbolTable
                 DataTypes[key] = data;
                 _declCanonicalKeys[data] = key;
                 entry.DataTypes[data.Name] = key;
+                break;
+            }
+            case EnumDecl enumDecl:
+            {
+                string key = ModulePathHelper.CanonicalName(ns, enumDecl.Name);
+                Enums[key] = enumDecl;
+                _declCanonicalKeys[enumDecl] = key;
+                entry.Enums[enumDecl.Name] = key;
+                break;
+            }
+            case UnionDecl unionDecl:
+            {
+                string key = ModulePathHelper.CanonicalName(ns, unionDecl.Name);
+                Unions[key] = unionDecl;
+                _declCanonicalKeys[unionDecl] = key;
+                entry.Unions[unionDecl.Name] = key;
+                break;
+            }
+            case TypeAliasDecl aliasDecl:
+            {
+                string key = ModulePathHelper.CanonicalName(ns, aliasDecl.Name);
+                TypeAliases[key] = aliasDecl;
+                _declCanonicalKeys[aliasDecl] = key;
+                entry.TypeAliases[aliasDecl.Name] = key;
                 break;
             }
             case ErrorDecl err:
@@ -307,8 +348,12 @@ public sealed class SymbolTable : ISymbolTable
 
     public bool IsKnownType(string typeName) =>
         Primitives.Contains(typeName)
+        || typeName is "StringCursor" or "std/string#StringCursor"
         || Interfaces.ContainsKey(typeName)
         || DataTypes.ContainsKey(typeName)
+        || Enums.ContainsKey(typeName)
+        || Unions.ContainsKey(typeName)
+        || TypeAliases.ContainsKey(typeName)
         || Errors.ContainsKey(typeName)
         || TryFindImplementation(typeName, out _);
 

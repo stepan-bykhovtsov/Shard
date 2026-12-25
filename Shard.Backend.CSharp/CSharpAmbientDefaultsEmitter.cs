@@ -107,6 +107,7 @@ internal static class CSharpAmbientDefaultsEmitter
         foreach (var data in symbols.DataTypes.Values)
         {
             string canonical = symbols.GetCanonicalKey(data);
+            if (IsC11OnlyStdSymbol(canonical)) continue;
             string typeOfExpr = FormatTypeOfExpr(typeMapper.MapTypeName(canonical, symbols), data.TypeParams?.Count ?? 0);
             sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(ModulePathHelper.ShortName(canonical))}\",");
         }
@@ -114,7 +115,7 @@ internal static class CSharpAmbientDefaultsEmitter
         foreach (var iface in symbols.Interfaces.Values)
         {
             string canonical = symbols.GetCanonicalKey(iface);
-            if (symbols.IsRawArrayName(canonical) || symbols.IsRawArraysName(canonical))
+            if (IsC11OnlyStdSymbol(canonical) || symbols.IsRawArrayName(canonical) || symbols.IsRawArraysName(canonical))
                 continue;
             string typeOfExpr = FormatTypeOfExpr(typeMapper.MapTypeName(canonical, symbols), iface.TypeParams?.Count ?? 0);
             sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(ModulePathHelper.ShortName(canonical))}\",");
@@ -123,6 +124,7 @@ internal static class CSharpAmbientDefaultsEmitter
         foreach (var impl in symbols.Implementations.Values)
         {
             string canonical = symbols.GetCanonicalKey(impl);
+            if (IsC11OnlyStdSymbol(canonical)) continue;
             string displayName = SymbolTable.TryParseImplKey(canonical, out var k)
                 ? $"{ModulePathHelper.ShortName(k.ImplName)}:{ModulePathHelper.ShortName(k.IfaceName)}"
                 : ModulePathHelper.ShortName(canonical);
@@ -136,6 +138,7 @@ internal static class CSharpAmbientDefaultsEmitter
         foreach (var err in symbols.Errors.Values)
         {
             string canonical = symbols.GetCanonicalKey(err);
+            if (IsC11OnlyStdSymbol(canonical)) continue;
             string typeOfExpr = FormatTypeOfExpr(typeMapper.MapTypeName(canonical, symbols), 0);
             sb.AppendLine($"        [{typeOfExpr}] = \"{typeMapper.EscapeStringLiteral(ModulePathHelper.ShortName(canonical))}\",");
         }
@@ -144,6 +147,9 @@ internal static class CSharpAmbientDefaultsEmitter
         sb.AppendLine("}");
         sb.AppendLine();
     }
+
+    internal static bool IsC11OnlyStdSymbol(string canonicalKey) =>
+        canonicalKey.StartsWith("std/json#", StringComparison.Ordinal);
 
     private static string FormatTypeOfExpr(string csTypeName, int typeParamCount) =>
         typeParamCount > 0

@@ -1,5 +1,6 @@
 using System.Text;
 using Shard.Compiler.Ast;
+using Shard.Backend.C.Adt;
 using Shard.Backend.C.Ir;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Symbols;
@@ -15,6 +16,8 @@ internal sealed class CExpressionEmitter(
 {
     public CStatementEmitter StmtEmitter { get; set; } = null!;
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
+    public CAdtEmitter AdtEmitter { get; set; } = null!;
+    public CMatchEmitter MatchEmitter { get; set; } = null!;
 
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
@@ -90,8 +93,17 @@ internal sealed class CExpressionEmitter(
             case BinaryExpr bin:
                 return EmitBinary(bin, preamble, scope, fnState, indent, expectedType);
 
+            case IsExpr isExpr when isExpr.MatchPattern is not null:
+                return MatchEmitter.EmitIsPatternExpr(isExpr, preamble, scope, fnState, indent);
+
             case IsExpr isExpr:
                 return EmitIsExpr(isExpr, preamble, scope, fnState, indent);
+
+            case MatchExpr matchExpr:
+                return MatchEmitter.EmitMatchExpr(matchExpr, preamble, scope, fnState, indent, expectedType);
+
+            case ContextualVariantExpr cv:
+                return AdtEmitter.EmitContextualVariant(cv, preamble, scope, fnState, indent);
 
             case AsExpr asExpr:
                 return EmitAsExpr(asExpr, preamble, scope, fnState, indent);
@@ -336,6 +348,9 @@ internal sealed class CExpressionEmitter(
 
     private CExprResult EmitStaticAccess(StaticAccessExpr sa, CEmitterScope scope, StringBuilder preamble, CFunctionState fnState, int indent)
     {
+        if (AdtEmitter.TryEmitEnumOrUnionStaticAccess(sa, preamble, scope, fnState, indent) is { } adtRes)
+            return adtRes;
+
         string targetKey = Symbols.GetResolvedExprSymbol(sa.Target)
             ?? (sa.Target is IdentifierExpr id ? id.Name : "");
 
@@ -418,6 +433,13 @@ internal sealed class CExpressionEmitter(
         var effType = targetVal.Type;
         if (effType is IrOptionType { IsBareNullableRef: true } optBare)
             effType = optBare.InnerType;
+
+        if (effType is IrEnumType enIr && ma.MemberName == "value" && Ir.FindEnum(enIr.BaseCanonicalKey) is { ValueType: not null } enDecl)
+        {
+            if (enIr.IsStringEnum)
+                return new CExprResult($"{enDecl.MangledName}_value({targetTmp})", IrType.String, false);
+            return new CExprResult(targetTmp, enDecl.ValueType, false);
+        }
 
         // Data field
         if (effType is IrDataType dataType)
@@ -1163,6 +1185,9 @@ internal sealed class CExpressionEmitter(
 
     private CExprResult EmitTypedObjectInit(TypedObjectInitExpr init, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent, IrType? expectedType)
     {
+        if (AdtEmitter.TryEmitUnionStructInit(init, preamble, scope, fnState, indent) is { } unionInit)
+            return unionInit;
+
         var semType = calls.ResolveIrType(Symbols.GetExprType(init), scope);
         if (semType is IrVoidType && expectedType is not null)
             semType = expectedType;

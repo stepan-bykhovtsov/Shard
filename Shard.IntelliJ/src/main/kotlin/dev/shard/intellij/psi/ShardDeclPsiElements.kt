@@ -56,6 +56,37 @@ class ShardDataDecl(node: ASTNode) : ShardPsiElement(node), ShardNamedElement, S
         get() = childrenPsi()
 }
 
+class ShardEnumDecl(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
+    override val nameIdentifier: PsiElement?
+        get() = childByToken(ShardTokenTypes.IDENTIFIER)
+
+    val variants: List<ShardEnumVariant>
+        get() = childrenPsi()
+}
+
+class ShardEnumVariant(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
+    override val nameIdentifier: PsiElement?
+        get() = childByToken(ShardTokenTypes.IDENTIFIER)
+}
+
+class ShardUnionDecl(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
+    override val nameIdentifier: PsiElement?
+        get() = childByToken(ShardTokenTypes.IDENTIFIER)
+
+    val variants: List<ShardUnionVariant>
+        get() = childrenPsi()
+}
+
+class ShardUnionVariant(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
+    override val nameIdentifier: PsiElement?
+        get() = childByToken(ShardTokenTypes.IDENTIFIER)
+}
+
+class ShardTypeAliasDecl(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
+    override val nameIdentifier: PsiElement?
+        get() = childByToken(ShardTokenTypes.IDENTIFIER)
+}
+
 class ShardErrorDecl(node: ASTNode) : ShardPsiElement(node), ShardNamedElement {
     override val nameIdentifier: PsiElement?
         get() = childByToken(ShardTokenTypes.IDENTIFIER)

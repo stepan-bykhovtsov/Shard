@@ -30,6 +30,9 @@ internal sealed class CTypeEmitter(CEmissionState state)
             _ => "void"
         },
         IrStringType => "ShardString*",
+        IrStringCursorType => "ShardStrCursor",
+        IrEnumType en => CType(en.BackingType),
+        IrUnionType u => u.IsHeap ? $"{u.MangledName}*" : u.MangledName,
         IrDataType d => $"{d.MangledName}*",
         IrErrorFamilyType e => e.MangledName,
         IrInterfaceType i => i.MangledName,
@@ -66,6 +69,9 @@ internal sealed class CTypeEmitter(CEmissionState state)
         IrPrimitiveType { Kind: IrPrimitiveKind.Bool } => "false",
         IrPrimitiveType { Kind: IrPrimitiveKind.Char } => "((uint32_t)0u)",
         IrStringType => "NULL",
+        IrStringCursorType => "((ShardStrCursor){ 0 })",
+        IrEnumType en => ZeroExpr(en.BackingType),
+        IrUnionType u => u.IsHeap ? "NULL" : $"(({u.MangledName}){{ 0 }})",
         IrDataType or IrImplType or IrRawArrayType => "NULL",
         IrFunctionType { IsScoped: false } => "NULL",
         IrOptionType { IsBareNullableRef: true } opt => ZeroExpr(opt.InnerType),
@@ -83,6 +89,7 @@ internal sealed class CTypeEmitter(CEmissionState state)
         IrInterfaceType => $"(({valueExpr}).data == NULL)",
         IrFunctionType { IsScoped: true } => $"(({valueExpr}).fn == NULL)",
         IrStringType or IrDataType or IrImplType or IrRawArrayType or IrFunctionType => $"(({valueExpr}) == NULL)",
+        IrUnionType { IsHeap: true } => $"(({valueExpr}) == NULL)",
         _ => "false"
     };
 
@@ -108,8 +115,12 @@ internal sealed class CTypeEmitter(CEmissionState state)
                 CEmissionState.AppendLine(sb, indent, $"shard_str_retain({expr});");
                 break;
             case IrDataType or IrImplType or IrRawArrayType:
+            case IrUnionType { IsHeap: true }:
             case IrFunctionType { IsScoped: false }:
                 CEmissionState.AppendLine(sb, indent, $"SHARD_RETAIN({expr});");
+                break;
+            case IrUnionType { IsHeap: false } flatU:
+                EmitUnionRetainOrRelease(sb, expr, flatU, isRetain: true, releaseChildren: true, indent);
                 break;
             case IrInterfaceType:
                 CEmissionState.AppendLine(sb, indent, $"SHARD_RETAIN(({expr}).data);");
@@ -164,9 +175,13 @@ internal sealed class CTypeEmitter(CEmissionState state)
                 CEmissionState.AppendLine(sb, indent, $"shard_str_release({expr});");
                 break;
             case IrDataType or IrImplType or IrRawArrayType:
+            case IrUnionType { IsHeap: true }:
             case IrFunctionType { IsScoped: false }:
                 if (releaseChildren)
                     CEmissionState.AppendLine(sb, indent, $"SHARD_RELEASE({expr});");
+                break;
+            case IrUnionType { IsHeap: false } flatU:
+                EmitUnionRetainOrRelease(sb, expr, flatU, isRetain: false, releaseChildren, indent);
                 break;
             case IrInterfaceType:
                 if (releaseChildren)
@@ -211,6 +226,42 @@ internal sealed class CTypeEmitter(CEmissionState state)
         }
     }
 
+    private void EmitUnionStructDef(StringBuilder sb, IrUnionDecl u)
+    {
+        sb.AppendLine($"struct {u.MangledName} {{");
+        if (u.IsHeap)
+            sb.AppendLine("    ShardRcHeader header;");
+        sb.AppendLine($"    {(u.Variants.Count > 256 ? "uint16_t" : "uint8_t")} tag;");
+        bool hasNonEmpty = u.Variants.Any(v => v.Fields.Count > 0);
+        if (hasNonEmpty)
+        {
+            sb.AppendLine("    union {");
+            foreach (var v in u.Variants)
+            {
+                if (v.Fields.Count == 0)
+                    continue;
+                sb.AppendLine("        struct {");
+                foreach (var f in v.Fields)
+                    sb.AppendLine($"            {CType(f.Type)} {f.MangledName};");
+                sb.AppendLine($"        }} {v.MangledName};");
+            }
+            sb.AppendLine("    } u;");
+        }
+        sb.AppendLine("};");
+    }
+
+    private void EmitUnionRetainOrRelease(
+        StringBuilder sb,
+        string expr,
+        IrUnionType unionType,
+        bool isRetain,
+        bool releaseChildren,
+        int indent)
+    {
+        if (Ir.FindUnion(unionType.CanonicalKey) is { HasRefFields: true } uDecl)
+            EmitTaggedVariantRetainOrRelease(sb, expr, uDecl.Variants, isRetain, releaseChildren, indent);
+    }
+
     private void EmitErrorRetainOrRelease(
         StringBuilder sb,
         string expr,
@@ -219,11 +270,19 @@ internal sealed class CTypeEmitter(CEmissionState state)
         bool releaseChildren,
         int indent)
     {
-        var errDecl = Ir.FindError(errType.BaseCanonicalKey);
-        if (errDecl is null || !errDecl.HasRefFields)
-            return;
+        if (Ir.FindError(errType.BaseCanonicalKey) is { HasRefFields: true } errDecl)
+            EmitTaggedVariantRetainOrRelease(sb, expr, errDecl.Variants, isRetain, releaseChildren, indent);
+    }
 
-        var refVariants = errDecl.Variants.Where(v => v.HasRefFields).ToList();
+    private void EmitTaggedVariantRetainOrRelease(
+        StringBuilder sb,
+        string expr,
+        IReadOnlyList<IrErrorVariant> variants,
+        bool isRetain,
+        bool releaseChildren,
+        int indent)
+    {
+        var refVariants = variants.Where(v => v.HasRefFields).ToList();
         if (refVariants.Count == 0)
             return;
 
@@ -260,9 +319,31 @@ internal sealed class CTypeEmitter(CEmissionState state)
                 // released in drop_fn(false), so skipping visit() avoids unnecessary green_to_release entries.
                 return;
             case IrDataType or IrImplType or IrRawArrayType:
+            case IrUnionType { IsHeap: true }:
             case IrFunctionType { IsScoped: false }:
                 CEmissionState.AppendLine(sb, indent, $"visit((ShardRcHeader*)({expr}), stack);");
                 break;
+            case IrUnionType { IsHeap: false } flatU:
+            {
+                var uDecl = Ir.FindUnion(flatU.CanonicalKey);
+                if (uDecl is null || !uDecl.HasRefFields)
+                    return;
+                var refVariants = uDecl.Variants.Where(v => v.Fields.Any(f => ContainsNonStringRcRef(f.Type))).ToList();
+                if (refVariants.Count == 0)
+                    return;
+                CEmissionState.AppendLine(sb, indent, $"switch (({expr}).tag) {{");
+                foreach (var v in refVariants)
+                {
+                    CEmissionState.AppendLine(sb, indent + 1, $"case {v.Tag}: {{");
+                    foreach (var f in v.Fields.Where(f => ContainsNonStringRcRef(f.Type)))
+                        EmitTraceFieldStmt(sb, $"({expr}).u.{v.MangledName}.{f.MangledName}", f.Type, indent + 2);
+                    CEmissionState.AppendLine(sb, indent + 2, "break;");
+                    CEmissionState.AppendLine(sb, indent + 1, "}");
+                }
+                CEmissionState.AppendLine(sb, indent + 1, "default: break;");
+                CEmissionState.AppendLine(sb, indent, "}");
+                break;
+            }
             case IrInterfaceType:
                 CEmissionState.AppendLine(sb, indent, $"visit((ShardRcHeader*)(({expr}).data), stack);");
                 break;
@@ -319,6 +400,8 @@ internal sealed class CTypeEmitter(CEmissionState state)
     {
         IrStringType => false,
         IrDataType or IrImplType or IrRawArrayType or IrInterfaceType => true,
+        IrUnionType u => u.IsHeap || (Ir.FindUnion(u.CanonicalKey)?.Variants
+            .Any(v => v.Fields.Any(f => ContainsNonStringRcRef(f.Type))) ?? false),
         IrFunctionType { IsScoped: false } => true,
         IrOptionType opt => ContainsNonStringRcRef(opt.InnerType),
         IrResultType res => ContainsNonStringRcRef(res.ValueType) || ContainsNonStringRcRef(res.ErrorType),
@@ -665,6 +748,8 @@ internal sealed class CTypeEmitter(CEmissionState state)
 
         foreach (var d in Ir.DataTypes)
             sb.AppendLine($"typedef struct {d.MangledName} {d.MangledName};");
+        foreach (var u in Ir.Unions)
+            sb.AppendLine($"typedef struct {u.MangledName} {u.MangledName};");
         foreach (var e in Ir.Errors)
             sb.AppendLine($"typedef struct {e.MangledName} {e.MangledName};");
         foreach (var iface in Ir.Interfaces)
@@ -733,6 +818,9 @@ internal sealed class CTypeEmitter(CEmissionState state)
             sb.AppendLine("};");
         }
 
+        foreach (var u in Ir.Unions.Where(u => u.IsHeap))
+            EmitUnionStructDef(sb, u);
+
         foreach (var arr in Ir.RawArrays)
         {
             sb.AppendLine($"struct {arr.MangledName} {{");
@@ -800,6 +888,8 @@ internal sealed class CTypeEmitter(CEmissionState state)
     private void EmitValueTypesTopologically(StringBuilder sb)
     {
         var nodes = new Dictionary<string, object>(StringComparer.Ordinal);
+        foreach (var u in Ir.Unions.Where(u => !u.IsHeap))
+            nodes[u.MangledName] = u;
         foreach (var e in Ir.Errors)
             nodes[e.MangledName] = e;
         foreach (var opt in Ir.Options.Where(o => !o.IsBareNullableRef))
@@ -814,6 +904,9 @@ internal sealed class CTypeEmitter(CEmissionState state)
         {
             switch (t)
             {
+                case IrUnionType { IsHeap: false } fu when nodes.ContainsKey(fu.MangledName):
+                    Visit(fu.MangledName);
+                    break;
                 case IrErrorFamilyType e when nodes.ContainsKey(e.MangledName):
                     Visit(e.MangledName);
                     break;
@@ -834,6 +927,15 @@ internal sealed class CTypeEmitter(CEmissionState state)
             var node = nodes[key];
             switch (node)
             {
+                case IrUnionDecl u:
+                    foreach (var v in u.Variants)
+                    {
+                        foreach (var f in v.Fields)
+                            EmitDep(f.Type);
+                    }
+                    EmitUnionStructDef(sb, u);
+                    break;
+
                 case IrErrorDecl e:
                     foreach (var v in e.Variants)
                     {
@@ -946,6 +1048,8 @@ internal sealed class CTypeEmitter(CEmissionState state)
         // Forward decls for all trace/drop functions
         foreach (var d in Ir.DataTypes)
             EmitTraceDropForward(sb, d.MangledName, d.IsCyclic);
+        foreach (var u in Ir.Unions.Where(u => u.IsHeap))
+            EmitTraceDropForward(sb, u.MangledName, u.IsCyclic);
         foreach (var arr in Ir.RawArrays)
             EmitTraceDropForward(sb, arr.MangledName, Ir.IsCyclic(arr.MangledName));
         foreach (var im in Ir.Implementations.Where(i => !(i.IsScoped && i.IsAnonymous)))
@@ -987,6 +1091,62 @@ internal sealed class CTypeEmitter(CEmissionState state)
                 sb.AppendLine("    (void)release_children;");
             sb.AppendLine("}");
             EmitTypeInfoDef(sb, d.MangledName, d.DisplayName, isCyclic);
+        }
+
+        // Heap recursive unions
+        foreach (var u in Ir.Unions.Where(u => u.IsHeap))
+        {
+            bool isCyclic = u.IsCyclic;
+            if (isCyclic)
+            {
+                sb.AppendLine($"void {TraceFnName(u.MangledName)}(ShardRcHeader* sh_obj, ShardVisitFn visit, ShardObjStack* stack) {{");
+                sb.AppendLine($"    {u.MangledName}* self = ({u.MangledName}*)sh_obj;");
+                var refVariants = u.Variants.Where(v => v.Fields.Any(f => ContainsNonStringRcRef(f.Type))).ToList();
+                if (refVariants.Count > 0)
+                {
+                    sb.AppendLine("    switch (self->tag) {");
+                    foreach (var v in refVariants)
+                    {
+                        sb.AppendLine($"        case {v.Tag}: {{");
+                        foreach (var f in v.Fields.Where(f => ContainsNonStringRcRef(f.Type)))
+                            EmitTraceFieldStmt(sb, $"self->u.{v.MangledName}.{f.MangledName}", f.Type, 3);
+                        sb.AppendLine("            break;");
+                        sb.AppendLine("        }");
+                    }
+                    sb.AppendLine("        default: break;");
+                    sb.AppendLine("    }");
+                }
+                else
+                {
+                    sb.AppendLine("    (void)self; (void)visit; (void)stack;");
+                }
+                sb.AppendLine("}");
+            }
+
+            sb.AppendLine($"void {DropFnName(u.MangledName)}(ShardRcHeader* sh_obj, bool release_children) {{");
+            sb.AppendLine($"    {u.MangledName}* self = ({u.MangledName}*)sh_obj;");
+            var dropVariants = u.Variants.Where(v => v.Fields.Any(f => f.Type.ContainsRef)).ToList();
+            if (dropVariants.Count > 0)
+            {
+                sb.AppendLine("    switch (self->tag) {");
+                foreach (var v in dropVariants)
+                {
+                    sb.AppendLine($"        case {v.Tag}: {{");
+                    foreach (var f in v.Fields.Where(f => f.Type.ContainsRef))
+                        EmitDropFieldStmt(sb, $"self->u.{v.MangledName}.{f.MangledName}", f.Type, 3);
+                    sb.AppendLine("            break;");
+                    sb.AppendLine("        }");
+                }
+                sb.AppendLine("        default: break;");
+                sb.AppendLine("    }");
+                sb.AppendLine("    (void)release_children;");
+            }
+            else
+            {
+                sb.AppendLine("    (void)self; (void)release_children;");
+            }
+            sb.AppendLine("}");
+            EmitTypeInfoDef(sb, u.MangledName, u.DisplayName, isCyclic);
         }
 
         // RawArrays

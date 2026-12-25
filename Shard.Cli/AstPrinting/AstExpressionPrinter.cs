@@ -13,7 +13,7 @@ internal static class AstExpressionPrinter
             case IdentifierExpr or QualifiedRefExpr or ErrorVarExpr or ThisExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
                 PrintSimpleLiteralOrId(sb, expr, indent);
                 break;
-            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr:
+            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr or MatchExpr or ContextualVariantExpr:
                 PrintAggregateOrRefExpr(sb, expr, indent);
                 break;
             case MemberAccessExpr or StaticAccessExpr or TypedObjectInitExpr or IndexExpr or CallExpr or LambdaExpr:
@@ -72,6 +72,19 @@ internal static class AstExpressionPrinter
             case IfExpr ifExpr:
                 AstFormatHelpers.Line(sb, indent, "IfExpr");
                 AstFormatHelpers.PrintChildren(sb, [ifExpr.Condition, ifExpr.ThenBranch, ifExpr.ElseBranch], indent + 1);
+                break;
+            case MatchExpr matchExpr:
+                AstFormatHelpers.Line(sb, indent, $"MatchExpr ({matchExpr.Scrutinees.Count})");
+                AstFormatHelpers.PrintChildren(sb, matchExpr.Scrutinees, indent + 1);
+                foreach (var arm in matchExpr.Arms)
+                {
+                    AstFormatHelpers.Line(sb, indent + 1, $"Arm {arm.Pattern}");
+                    if (arm.Guard is not null) AstPrinter.PrintNode(sb, arm.Guard, indent + 2);
+                    AstPrinter.PrintNode(sb, arm.Body, indent + 2);
+                }
+                break;
+            case ContextualVariantExpr cv:
+                AstFormatHelpers.Line(sb, indent, $"ContextualVariant ::{cv.VariantName}");
                 break;
         }
     }

@@ -1,0 +1,312 @@
+import std/collections
+import std/string
+
+// # File shard analysis
+// Standard library JSON DOM, O(n) UTF-8 recursive-descent parser, and serializer built on
+// `union JsonValue`, `error JsonParseError`, `match`, and `StringCursor` (`s.cursor()` / `s.sliceBytes`).
+
+interface SerializationOptions {
+    fun isPretty() -> bool
+}
+
+CompactOptions:SerializationOptions {
+    fun isPretty() -> bool = false
+}
+
+PrettyOptions:SerializationOptions {
+    fun isPretty() -> bool = true
+}
+
+union JsonValue {
+    Null
+    Bool(bool)
+    Number(double)
+    String(string)
+    Array(List<JsonValue>)
+    Object(Map<string, JsonValue>)
+}
+
+error JsonParseError {
+    UnexpectedEof(int offset)
+    UnexpectedChar(char ch)
+    UnterminatedString(int offset)
+    InvalidEscape(char esc)
+    InvalidNumber(string raw)
+    TrailingData(int offset)
+    Expected(string expected)
+}
+
+library Json {
+    fun formatError(JsonParseError err) -> string = match (err) {
+        JsonParseError.UnexpectedEof(offset) -> "Unexpected end of input at byte {offset}"
+        JsonParseError.UnexpectedChar(ch) -> "Unexpected character '{ch}'"
+        JsonParseError.UnterminatedString(offset) -> "Unterminated string literal at byte {offset}"
+        JsonParseError.InvalidEscape(esc) -> "Invalid escape sequence '\\{esc}'"
+        JsonParseError.InvalidNumber(raw) -> "Invalid number '{raw}'"
+        JsonParseError.TrailingData(offset) -> "Unexpected trailing characters at byte {offset}"
+        JsonParseError.Expected(expected) -> "Expected {expected}"
+    }
+
+    fun escapeString(string str) -> string {
+        mut val sb = StringBuilder::empty()
+        for (ch in str) {
+            val escaped = match (ch) {
+                '"' -> "\\\""
+                '\\' -> "\\\\"
+                '/' -> "\\/"
+                '\b' -> "\\b"
+                '\f' -> "\\f"
+                '\n' -> "\\n"
+                '\r' -> "\\r"
+                '\t' -> "\\t"
+                else -> String::fromChar(ch)
+            }
+            sb.append(escaped)
+        }
+        return sb.compile()
+    }
+
+    fun serialize(JsonValue value) with SerializationOptions opts -> string {
+        val tab = "    "
+        val nl = "\n"
+
+        fun indent(string s) -> string = s.replace(nl, nl + tab)
+
+        return match (value) {
+            ::Null -> "null"
+            ::Bool(b) -> if (b) "true" else "false"
+            ::Number(n) -> String::fromDouble(n)
+            ::String(s) -> "\"" + Json::escapeString(s) + "\""
+            ::Array(items) -> {
+                mut val sb = StringBuilder::empty()
+                sb.append('[')
+                var remaining = items.size()
+                for (item in items) {
+                    if (opts.isPretty()) {
+                        sb.append(nl)
+                        sb.append(tab)
+                        sb.append(indent(Json::serialize(item)))
+                    } else {
+                        sb.append(Json::serialize(item))
+                    }
+                    if (remaining > 1) {
+                        sb.append(',')
+                    }
+                    remaining--
+                }
+                if (opts.isPretty() && !items.isEmpty()) {
+                    sb.append(nl)
+                }
+                sb.append(']')
+                sb.compile()
+            }
+            ::Object(entries) -> {
+                mut val sb = StringBuilder::empty()
+                sb.append('{')
+                var remaining = entries.size()
+                for (key in entries.keys()) {
+                    val v = entries[key]
+                    if (opts.isPretty()) {
+                        sb.append(nl)
+                        sb.append(tab)
+                    }
+                    sb.append('"')
+                    sb.append(Json::escapeString(key))
+                    sb.append('"')
+                    sb.append(':')
+                    if (opts.isPretty()) {
+                        sb.append(' ')
+                        sb.append(indent(Json::serialize(v)))
+                    } else {
+                        sb.append(Json::serialize(v))
+                    }
+                    if (remaining > 1) {
+                        sb.append(',')
+                    }
+                    remaining--
+                }
+                if (opts.isPretty() && !entries.isEmpty()) {
+                    sb.append(nl)
+                }
+                sb.append('}')
+                sb.compile()
+            }
+        }
+    }
+
+    fun parse(string s) -> JsonValue or JsonParseError {
+        mut val cur = s.cursor()
+
+        fun isWhitespace(char c) -> bool = match (c) {
+            ' ' | '\n' | '\r' | '\t' -> true
+            else -> false
+        }
+
+        fun skipWhitespace() -> void {
+            while (cur.hasNext()) {
+                val ch = cur.peek() ?: return
+                if (!isWhitespace(ch)) {
+                    return
+                }
+                val ignored = cur.next()
+            }
+        }
+
+        fun expectChar(char expected) -> void or JsonParseError {
+            skipWhitespace()
+            val ch = cur.peek() ?: return ::UnexpectedEof(cur.bytePos())
+            if (ch != expected) {
+                return ::Expected("'{expected}'")
+            }
+            val ignored = cur.next()
+        }
+
+        fun consumeWord(string word) -> bool {
+            val start = cur.bytePos()
+            val wordBytes = word.byteLength()
+            if (start + wordBytes > s.byteLength()) {
+                return false
+            }
+            if (s.sliceBytes(start, start + wordBytes) == word) {
+                var i = 0
+                while (i < word.length()) {
+                    val ignored = cur.next()
+                    i++
+                }
+                return true
+            }
+            return false
+        }
+
+        fun parseString() -> string or JsonParseError {
+            val startOffset = cur.bytePos()
+            val open = cur.next() ?: return ::UnexpectedEof(startOffset)
+            if (open != '"') {
+                return ::Expected("'\"'")
+            }
+
+            mut val sb = StringBuilder::empty()
+            var segStart = cur.bytePos()
+            while (true) {
+                val chPos = cur.bytePos()
+                val ch = cur.next() ?: return ::UnterminatedString(startOffset)
+                if (ch == '"') {
+                    if (chPos > segStart) {
+                        sb.append(s.sliceBytes(segStart, chPos))
+                    }
+                    break
+                }
+                if (ch == '\\') {
+                    if (chPos > segStart) {
+                        sb.append(s.sliceBytes(segStart, chPos))
+                    }
+                    val esc = cur.next() ?: return ::UnterminatedString(startOffset)
+                    val decoded = match (esc) {
+                        '"' -> '"'
+                        '\\' -> '\\'
+                        '/' -> '/'
+                        'b' -> '\b'
+                        'f' -> '\f'
+                        'n' -> '\n'
+                        'r' -> '\r'
+                        't' -> '\t'
+                        else -> return ::InvalidEscape(esc)
+                    }
+                    sb.append(decoded)
+                    segStart = cur.bytePos()
+                }
+            }
+            return sb.compile()
+        }
+
+        fun isNumberChar(char c) -> bool = match (c) {
+            '0'..'9' | '-' | '+' | '.' | 'e' | 'E' -> true
+            else -> false
+        }
+
+        fun parseNumber() -> double or JsonParseError {
+            val start = cur.bytePos()
+            while (cur.hasNext()) {
+                val ch = cur.peek()
+                if (ch is null || !isNumberChar(ch)) {
+                    break
+                }
+                val ignored = cur.next()
+            }
+            val text = s.sliceBytes(start, cur.bytePos())
+            return String::parseDouble(text) ?: return ::InvalidNumber(text)
+        }
+
+        fun parseValue() -> JsonValue or JsonParseError {
+            skipWhitespace()
+            val ch = cur.peek() ?: return ::UnexpectedEof(cur.bytePos())
+
+            return match (ch) {
+                '{' -> {
+                    val open = cur.next()
+                    mut val obj = Map::empty<string, JsonValue>()
+                    skipWhitespace()
+                    if (cur.peek() is '}') {
+                        val close = cur.next()
+                        return ::Object(obj)
+                    }
+                    while (true) {
+                        skipWhitespace()
+                        val k = parseString() or return error
+                        expectChar(':') or return error
+                        val v = parseValue() or return error
+                        obj.set(k, v)
+                        skipWhitespace()
+                        if (cur.peek() is ',') {
+                            val comma = cur.next()
+                        } else {
+                            expectChar('}') or return error
+                            break
+                        }
+                    }
+                    ::Object(obj)
+                }
+                '[' -> {
+                    val open = cur.next()
+                    mut val arr = List::empty<JsonValue>()
+                    skipWhitespace()
+                    if (cur.peek() is ']') {
+                        val close = cur.next()
+                        return ::Array(arr)
+                    }
+                    while (true) {
+                        val item = parseValue() or return error
+                        arr.add(item)
+                        skipWhitespace()
+                        if (cur.peek() is ',') {
+                            val comma = cur.next()
+                        } else {
+                            expectChar(']') or return error
+                            break
+                        }
+                    }
+                    ::Array(arr)
+                }
+                '"' -> {
+                    val str = parseString() or return error
+                    ::String(str)
+                }
+                't' -> if (consumeWord("true")) ::Bool(true) else return ::UnexpectedChar(ch)
+                'f' -> if (consumeWord("false")) ::Bool(false) else return ::UnexpectedChar(ch)
+                'n' -> if (consumeWord("null")) ::Null else return ::UnexpectedChar(ch)
+                '-' | '0'..'9' -> {
+                    val num = parseNumber() or return error
+                    ::Number(num)
+                }
+                else -> return ::UnexpectedChar(ch)
+            }
+        }
+
+        val result = parseValue() or return error
+        skipWhitespace()
+        if (cur.hasNext()) {
+            return ::TrailingData(cur.bytePos())
+        }
+        return result
+    }
+}

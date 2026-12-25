@@ -44,6 +44,9 @@ internal class ShardDeclarationParser(private val session: ShardParserSession) {
                 }
             }
             ShardTokenTypes.KW_DATA -> parseDataDecl()
+            ShardTokenTypes.KW_ENUM -> parseEnumDecl()
+            ShardTokenTypes.KW_UNION -> parseUnionDecl()
+            ShardTokenTypes.KW_TYPEALIAS -> parseTypeAliasDecl()
             ShardTokenTypes.KW_ERROR -> parseErrorDecl()
             ShardTokenTypes.KW_FUN -> parseFunDecl()
             ShardTokenTypes.KW_TEST -> session.statements.parseTestStmt()
@@ -237,10 +240,96 @@ internal class ShardDeclarationParser(private val session: ShardParserSession) {
     private fun parseErrorVariant() {
         val mark = ctx.mark()
         ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected variant name")
-        if (ctx.tokenType == ShardTokenTypes.LPAREN) {
-            parseParamList()
+        when (ctx.tokenType) {
+            ShardTokenTypes.LPAREN -> parseParamList()
+            ShardTokenTypes.LBRACE -> ctx.parseMemberBlock {
+                parseDataFieldDecl()
+                if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
+            }
         }
         mark.done(ShardElementTypes.ERROR_VARIANT)
+    }
+
+    // enum Name[(ValueType)] { Variant [= expr], ... }
+    private fun parseEnumDecl() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.KW_ENUM, "Expected 'enum'")
+        ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected enum name")
+        if (ctx.tokenType == ShardTokenTypes.LPAREN) {
+            ctx.advance()
+            types.parseTypeRef(allowOrUnion = false)
+            ctx.expect(ShardTokenTypes.RPAREN, "Expected ')'")
+        }
+        if (ctx.tokenType == ShardTokenTypes.LBRACE) {
+            ctx.parseMemberBlock {
+                when (ctx.tokenType) {
+                    ShardTokenTypes.IDENTIFIER -> {
+                        val vMark = ctx.mark()
+                        ctx.advance()
+                        if (ctx.tokenType == ShardTokenTypes.EQUALS) {
+                            ctx.advance()
+                            session.expressions.parseExpr()
+                        }
+                        vMark.done(ShardElementTypes.ENUM_VARIANT)
+                        if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
+                    }
+                    ShardTokenTypes.COMMA, ShardTokenTypes.SEMICOLON -> ctx.advance()
+                    else -> {
+                        ctx.error("Expected enum variant")
+                        ctx.advance()
+                    }
+                }
+            }
+        }
+        mark.done(ShardElementTypes.ENUM_DECL)
+    }
+
+    // union Name[<T>] { Variant | Variant(Type [name]) | Variant { ... } }
+    private fun parseUnionDecl() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.KW_UNION, "Expected 'union'")
+        ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected union name")
+        if (ctx.tokenType == ShardTokenTypes.LESS) {
+            types.parseTypeParamList()
+        }
+        if (ctx.tokenType == ShardTokenTypes.LBRACE) {
+            ctx.parseMemberBlock {
+                when (ctx.tokenType) {
+                    ShardTokenTypes.IDENTIFIER -> {
+                        val vMark = ctx.mark()
+                        ctx.advance()
+                        when (ctx.tokenType) {
+                            ShardTokenTypes.LPAREN -> parseParamList()
+                            ShardTokenTypes.LBRACE -> ctx.parseMemberBlock {
+                                parseDataFieldDecl()
+                                if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
+                            }
+                        }
+                        vMark.done(ShardElementTypes.UNION_VARIANT)
+                        if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
+                    }
+                    ShardTokenTypes.COMMA, ShardTokenTypes.SEMICOLON -> ctx.advance()
+                    else -> {
+                        ctx.error("Expected union variant")
+                        ctx.advance()
+                    }
+                }
+            }
+        }
+        mark.done(ShardElementTypes.UNION_DECL)
+    }
+
+    // typealias Name[<T>] = TargetType
+    private fun parseTypeAliasDecl() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.KW_TYPEALIAS, "Expected 'typealias'")
+        ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected alias name")
+        if (ctx.tokenType == ShardTokenTypes.LESS) {
+            types.parseTypeParamList()
+        }
+        ctx.expect(ShardTokenTypes.EQUALS, "Expected '='")
+        types.parseTypeRef(allowOrUnion = true)
+        mark.done(ShardElementTypes.TYPEALIAS_DECL)
     }
 
     // ImplName[<T[: Constraint]>]:InterfaceName[<...>](params) [[inner] uses [inner] [mut] Cap [alias], ...] { ... }

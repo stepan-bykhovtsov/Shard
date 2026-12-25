@@ -278,6 +278,7 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
 
         var thenScope = scope.CreateChild();
         FlowNarrowing.Apply(thenScope, narrowings.WhenTrue);
+        ApplyIsPatternBindings(ifStmt.Condition, thenScope);
         AnalyzeScopedStatement(ifStmt.ThenBranch, thenScope, diagnostics);
 
         if (ifStmt.ElseBranch is not null)
@@ -299,6 +300,21 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
             FlowNarrowing.Apply(scope, narrowings.WhenFalse);
         else if (elseExits && !thenExits)
             FlowNarrowing.Apply(scope, narrowings.WhenTrue);
+    }
+
+    private void ApplyIsPatternBindings(Expr condition, SemanticScope thenScope)
+    {
+        switch (condition)
+        {
+            case IsExpr { IsNegated: false } isExpr:
+                foreach (var (name, type) in _symbols.GetIsPatternBindings(isExpr))
+                    thenScope.SetLocal(name, type, isVar: false);
+                break;
+            case BinaryExpr { Operator: "&&" } andExpr:
+                ApplyIsPatternBindings(andExpr.Left, thenScope);
+                ApplyIsPatternBindings(andExpr.Right, thenScope);
+                break;
+        }
     }
 
     private void AnalyzeWhile(WhileStmt whileStmt, SemanticScope scope, IDiagnosticSink diagnostics)

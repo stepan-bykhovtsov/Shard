@@ -25,7 +25,27 @@ public sealed record ErrorDecl(
 
 public sealed record ErrorVariantDecl(
     string Name,
-    List<Parameter> Fields) : AstNode;
+    List<Parameter> Fields,
+    bool IsStruct = false) : AstNode;
+
+public sealed record EnumDecl(
+    string Name,
+    TypeRef? ValueType,
+    List<EnumVariantDecl> Variants) : TopLevelDecl;
+
+public sealed record EnumVariantDecl(
+    string Name,
+    Expr? Value = null) : AstNode;
+
+public sealed record UnionDecl(
+    string Name,
+    List<ErrorVariantDecl> Variants,
+    List<TypeParameter>? TypeParams = null) : TopLevelDecl;
+
+public sealed record TypeAliasDecl(
+    string Name,
+    TypeRef TargetType,
+    List<TypeParameter>? TypeParams = null) : TopLevelDecl;
 
 public sealed record FieldDecl(
     TypeRef Type,

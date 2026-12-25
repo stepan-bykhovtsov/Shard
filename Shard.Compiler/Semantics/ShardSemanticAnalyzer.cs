@@ -73,6 +73,18 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                 AnalyzeDataDecl(data, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> data {data.Name}", filePath, data));
                 break;
 
+            case EnumDecl enumDecl:
+                AnalyzeEnumDecl(enumDecl, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> enum {enumDecl.Name}", filePath, enumDecl));
+                break;
+
+            case UnionDecl unionDecl:
+                AnalyzeUnionDecl(unionDecl, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> union {unionDecl.Name}", filePath, unionDecl));
+                break;
+
+            case TypeAliasDecl aliasDecl:
+                AnalyzeTypeAliasDecl(aliasDecl, unitScope, CreateDeclDiagnostics(diagnostics, $"{fileName} -> typealias {aliasDecl.Name}", filePath, aliasDecl));
+                break;
+
             case ErrorDecl err:
                 AnalyzeErrorDecl(err, unitScope, seenErrors, CreateDeclDiagnostics(diagnostics, $"{fileName} -> error {err.Name}", filePath, err));
                 break;
@@ -426,6 +438,97 @@ public sealed class ShardSemanticAnalyzer : ISemanticAnalyzer
                     diagnostics.Error($"Cannot initialize field '{field.Name}' of data type '{data.Name}' with value of type '{initType.DisplayName}'.");
             }
         }
+    }
+
+    private void AnalyzeEnumDecl(EnumDecl enumDecl, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
+    {
+        var seenNames = new HashSet<string>(StringComparer.Ordinal);
+        var seenValues = new HashSet<string>(StringComparer.Ordinal);
+        string? valueTypeName = null;
+        if (enumDecl.ValueType is not null)
+        {
+            var enumScope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
+            TypeCompatibility.ValidateTypeRef(enumDecl.ValueType, _symbols, diagnostics, enumScope);
+            if (!EnumBuiltins.IsAllowedValueType(enumDecl.ValueType))
+                diagnostics.Error($"Enum '{enumDecl.Name}' value type '{enumDecl.ValueType.Name}' must be an integer type, 'char', or 'string'.");
+            valueTypeName = NumericTypes.Canonicalize(enumDecl.ValueType.Name);
+        }
+
+        foreach (var variant in enumDecl.Variants)
+        {
+            diagnostics.CurrentLine = AstSourceMap.GetLine(variant);
+            if (!seenNames.Add(variant.Name))
+                diagnostics.Error($"Duplicate variant '{variant.Name}' in enum '{enumDecl.Name}'.");
+
+            if (enumDecl.ValueType is null)
+            {
+                if (variant.Value is not null)
+                    diagnostics.Error($"Plain enum variant '{enumDecl.Name}::{variant.Name}' cannot have an explicit value.");
+                continue;
+            }
+
+            if (variant.Value is null)
+            {
+                diagnostics.Error($"Typed enum variant '{enumDecl.Name}::{variant.Name}' must specify an explicit value.");
+                continue;
+            }
+
+            var enumScope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
+            var expectedVal = ShardType.Named(valueTypeName!);
+            var valType = _expressions.AnalyzeExprWithExpected(variant.Value, expectedVal, enumScope, diagnostics);
+            if (!TypeCompatibility.IsAssignable(valType, expectedVal, _symbols))
+                diagnostics.Error($"Enum variant '{enumDecl.Name}::{variant.Name}' value has type '{valType.DisplayName}', expected '{expectedVal.DisplayName}'.");
+
+            string? constKey = variant.Value switch
+            {
+                IntLiteralExpr il => $"i:{il.RawText ?? il.Value.ToString()}",
+                UnaryExpr { Operator: "-", Operand: IntLiteralExpr nl } => $"i:-{nl.RawText ?? nl.Value.ToString()}",
+                CharLiteralExpr ch => $"c:{(int)ch.Value}",
+                StringLiteralExpr s => $"s:{s.Value}",
+                _ => null
+            };
+            if (constKey is null)
+                diagnostics.Error($"Enum variant '{enumDecl.Name}::{variant.Name}' value must be a compile-time literal.");
+            else if (!seenValues.Add(constKey))
+                diagnostics.Error($"Duplicate value in enum '{enumDecl.Name}' for variant '{variant.Name}'.");
+        }
+        diagnostics.CurrentLine = AstSourceMap.GetLine(enumDecl);
+    }
+
+    private void AnalyzeUnionDecl(UnionDecl unionDecl, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
+    {
+        var unionScope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
+        unionScope.AddTypeParams(unionDecl.TypeParams);
+        TypeCompatibility.ValidateTypeParameters(unionDecl.TypeParams, _symbols, diagnostics, unionScope);
+
+        var seenVariants = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var variant in unionDecl.Variants)
+        {
+            diagnostics.CurrentLine = AstSourceMap.GetLine(variant);
+            if (!seenVariants.Add(variant.Name))
+                diagnostics.Error($"Duplicate variant '{variant.Name}' in union '{unionDecl.Name}'.");
+
+            var seenFields = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in variant.Fields)
+            {
+                string fname = field.Name ?? "value";
+                if (!seenFields.Add(fname))
+                    diagnostics.Error($"Duplicate field '{fname}' in union variant '{unionDecl.Name}::{variant.Name}'.");
+                TypeCompatibility.ValidateTypeRef(field.Type, _symbols, diagnostics, unionScope);
+                string resolvedTypeName = _symbols.ResolveTypeRefName(field.Type);
+                if (field.Type.ErrorType is not null || resolvedTypeName == "void" || (unionScope.LookupTypeParam(resolvedTypeName) is null && !_symbols.IsKnownType(resolvedTypeName)))
+                    diagnostics.Error($"Unknown or invalid type '{field.Type.Name}' for field '{field.Name}' in union variant '{unionDecl.Name}::{variant.Name}'.");
+            }
+        }
+        diagnostics.CurrentLine = AstSourceMap.GetLine(unionDecl);
+    }
+
+    private void AnalyzeTypeAliasDecl(TypeAliasDecl aliasDecl, UnitImportScope? unitScope, IDiagnosticSink diagnostics)
+    {
+        var scope = new SemanticScope(new CapabilityContainer()) { UnitScope = unitScope };
+        scope.AddTypeParams(aliasDecl.TypeParams);
+        TypeCompatibility.ValidateTypeParameters(aliasDecl.TypeParams, _symbols, diagnostics, scope);
+        TypeCompatibility.ValidateTypeRef(aliasDecl.TargetType, _symbols, diagnostics, scope);
     }
 
     private void AnalyzeErrorDecl(ErrorDecl err, UnitImportScope? unitScope, HashSet<string> seenErrors, IDiagnosticSink diagnostics)

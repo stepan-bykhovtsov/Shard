@@ -128,7 +128,9 @@ public sealed class CSharpCodeGenAndPipelineTests
         string stdRoot = Directory.GetParent(Shard.Tests.Integration.ShardTestHarness.StlDirectory)!.FullName;
         var stdFiles = Directory.GetFiles(Shard.Tests.Integration.ShardTestHarness.StlDirectory, "*.shard", SearchOption.AllDirectories)
             .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase)
-                && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase))
+                && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase)
+                && !p.EndsWith(Path.Combine("string", "string_cursor.shard"), StringComparison.OrdinalIgnoreCase)
+                && !p.Contains($"{Path.DirectorySeparatorChar}json{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(p => new SourceFile(Path.GetRelativePath(stdRoot, p), File.ReadAllText(p)))
             .ToList();

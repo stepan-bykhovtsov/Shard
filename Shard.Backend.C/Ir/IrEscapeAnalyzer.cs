@@ -322,6 +322,22 @@ internal static class IrEscapeAnalyzer
             case IsExpr isExpr:
                 MarkSubExprEscaping(isExpr.Target, origins, program, symbols, escaping: false);
                 break;
+            case MatchExpr matchExpr:
+                foreach (var scr in matchExpr.Scrutinees)
+                    MarkSubExprEscaping(scr, origins, program, symbols, escaping: false);
+                foreach (var arm in matchExpr.Arms)
+                {
+                    if (arm.Guard is not null)
+                        MarkSubExprEscaping(arm.Guard, origins, program, symbols, escaping: false);
+                    MarkSubExprEscaping(arm.Body, origins, program, symbols, escaping);
+                }
+                break;
+            case ContextualVariantExpr cv:
+                if (cv.PositionalArgs is not null)
+                    foreach (var a in cv.PositionalArgs) MarkSubExprEscaping(a, origins, program, symbols, escaping: true);
+                if (cv.NamedFields is not null)
+                    foreach (var (_, v) in cv.NamedFields) MarkSubExprEscaping(v, origins, program, symbols, escaping: true);
+                break;
             case AsExpr asExpr:
                 MarkSubExprEscaping(asExpr.Target, origins, program, symbols, escaping);
                 break;
@@ -574,7 +590,7 @@ internal static class IrEscapeAnalyzer
                     IsThisCapture: false,
                     IsCapability: false,
                     IsMutable: local.IsMutable || local.IsVar,
-                    ByRef: isScoped && local.IsVar));
+                    ByRef: isScoped && (local.IsVar || local.Type is IrStringCursorType)));
             }
             else if (FindMatchingCapability(outerCaps, id, symbols) is { } cap
                 && addedCaps.Add(cap.CapabilityKey))

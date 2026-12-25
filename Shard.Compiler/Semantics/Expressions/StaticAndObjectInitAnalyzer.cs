@@ -76,6 +76,9 @@ internal sealed class StaticAndObjectInitAnalyzer(
 
     public ShardType AnalyzeStaticAccess(StaticAccessExpr sa, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        if (expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionStaticAccess(sa, scope, diagnostics, out var adtResult))
+            return adtResult;
+
         if (TryResolveStaticLibraryTarget(sa.Target, scope, diagnostics, out var lib, out var libIface, out string displayName))
         {
             if (lib is not null)
@@ -102,8 +105,14 @@ internal sealed class StaticAndObjectInitAnalyzer(
         return ShardType.Unknown;
     }
 
-    public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, SemanticScope scope, IDiagnosticSink diagnostics)
+    public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, SemanticScope scope, IDiagnosticSink diagnostics) =>
+        AnalyzeTypedObjectInit(init, null, scope, diagnostics);
+
+    public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, ShardType? expectedType, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        if (expressions.MatchAndPatterns.TryAnalyzeVariantStructInit(init, expectedType, scope, diagnostics, out var variantResult))
+            return variantResult;
+
         if (init.TypeTarget is IdentifierExpr or QualifiedRefExpr)
         {
             string? resolvedKey = init.TypeTarget switch

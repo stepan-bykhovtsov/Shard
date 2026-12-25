@@ -67,8 +67,11 @@ internal sealed class OperatorAndCastAnalyzer(
         if (sourceType is ShardType.ErrorUnionType)
             diagnostics.Error($"Cannot use 'is' directly on error union '{sourceType.DisplayName}'; handle the error with 'or' first.");
 
-        if (isExpr.TypeOrNull is NullLiteralExpr)
+        if (isExpr.TypeOrNull is NullLiteralExpr && isExpr.MatchPattern is null)
             return ShardType.Named("bool");
+
+        if (isExpr.MatchPattern is not null)
+            return expressions.MatchAndPatterns.AnalyzePatternIsExpr(isExpr, sourceType, scope, diagnostics);
 
         if (TryValidateErrorIsTarget(isExpr.TypeOrNull, sourceType, scope, diagnostics))
             return ShardType.Named("bool");
@@ -247,8 +250,13 @@ internal sealed class OperatorAndCastAnalyzer(
         if (bin.Operator == "||") return AnalyzeLogical(bin, isAnd: false, scope, diagnostics);
 
         var leftType = expressions.AnalyzeExpr(bin.Left, scope, diagnostics);
-        var rightType = IsIntLiteralLike(bin.Right) && IsIntegerType(leftType)
-            ? expressions.AnalyzeExprWithExpected(bin.Right, leftType, scope, diagnostics)
+        ShardType? rightExpected = bin.Operator == "?:" && leftType is not ShardType.UnknownType and not ShardType.NullType
+            ? leftType.AsNonNullable()
+            : IsIntLiteralLike(bin.Right) && IsIntegerType(leftType)
+                ? leftType
+                : null;
+        var rightType = rightExpected is not null
+            ? expressions.AnalyzeExprWithExpected(bin.Right, rightExpected, scope, diagnostics)
             : expressions.AnalyzeExpr(bin.Right, scope, diagnostics);
         if (IsIntLiteralLike(bin.Left) && IsIntegerType(rightType))
             leftType = expressions.AnalyzeExprWithExpected(bin.Left, rightType, scope, diagnostics);

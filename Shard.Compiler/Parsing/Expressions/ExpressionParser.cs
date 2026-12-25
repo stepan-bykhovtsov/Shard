@@ -135,6 +135,12 @@ public sealed partial class ExpressionParser(
 
         tokens.Advance();
         bool negated = tokens.Match(TokenKind.KwNot);
+        if (LooksLikeExtendedIsPattern(tokens))
+        {
+            var pattern = ParsePattern(tokens, statements);
+            next = new IsExpr(left, negated, new NullLiteralExpr()) { MatchPattern = pattern };
+            return true;
+        }
         var right = ParseUnary(tokens, statements, allowTrailingLambda);
         next = new IsExpr(left, negated, right);
         return true;
@@ -236,7 +242,11 @@ public sealed partial class ExpressionParser(
             typeArgs = typeParser.ParseTypeArgs(tokens);
         }
 
-        return new StaticAccessExpr(target, member, typeArgs);
+        var sa = new StaticAccessExpr(target, member, typeArgs);
+        if (tokens.Check(TokenKind.LBrace) && LooksLikeStructInitializerBlock(tokens))
+            return new TypedObjectInitExpr(sa, ParseObjectInitializerFields(tokens, statements));
+
+        return sa;
     }
 
     private CallExpr ParseCallPostfix(ITokenStream tokens, IStatementParser statements, Expr target)

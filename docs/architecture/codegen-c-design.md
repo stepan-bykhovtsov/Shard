@@ -7,7 +7,7 @@
 >
 > **Модули реализации (`Shard.Backend.C/`):**
 > - **Backend IR (`Shard.Backend.C/Ir/`):** `IrMangler.cs`, `IrTypes.cs`, `IrProgram.cs`, `IrMonomorphizer.cs`, `IrEscapeAnalyzer.cs`, `IrCyclicAnalyzer.cs`, `IrPassRunner.cs`.
-> - **C11-эмиттер (`Shard.Backend.C/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CNumericEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`.
+> - **C11-эмиттер (`Shard.Backend.C/` и `Shard.Backend.C/Adt/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CNumericEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`, `Adt/CAdtEmitter.cs`, `Adt/CMatchEmitter.cs`.
 > - **Встроенный рантайм (`Shard.Backend.C/Runtime/`, embedded resources):** `shard_rt.h`, `shard_rt_mem.c`, `shard_rt_unicode.c` (сгенерированные таблицы Unicode 16.0.0), `shard_rt_str.c`, `shard_rt_io.c`, `shard_rt_num.c`, `ShardCRuntimeResources.cs`.
 >
 > **За рамками первой фазы (будущие этапы языка):** синтаксис и семантика многопоточности (`spawn`, `Channel<T>`, `Shared<T>`) и пользовательский синтаксис `weak`-ссылок (примитивы `shard_weak_*` в `libshard_rt` уже реализованы).
@@ -218,3 +218,8 @@ stateDiagram-v2
 2. **Явные числовые преобразования (`int8..uint64`, `byte = uint8`, `std/math`):** **решено.** Типы добавлены во фронтенд (`NumericTypes`, `NumericBuiltins`), IR/C11-эмиттер (`CNumericEmitter`, `shard_rt_num.c`), `std/math/math.shard` и `Shard.Backend.CSharp` с wrapping-арифметикой через беззнаковые касты/bit-copy, проверками `/ 0`, `% 0`, `MIN / -1`, checked-конвертациями через `T?` (строгая верхняя граница `2^63` / `2^64` для `double`), явными `*Wrapping()`-методами и поддержкой `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode`.
 3. **Порог полиморфной рекурсии:** **решено.** В `IrMonomorphizer` задан лимит `MaxMonomorphizationDepth = 32` с генерацией диагностики компилятора при превышении.
 4. **Unicode и C11-тулчейн:** **решено.** Вместо внешнего `utf8proc` в `libshard_rt` встроены компактные таблицы Unicode 16.0.0 (`shard_rt_unicode.c`, 185 `lower`-диапазонов, 198 `upper`-диапазонов, 8 `ws`-диапазонов). Выбор компилятора: переменная окружения `SHARD_CC` либо автоопределение `gcc` / `clang` / `cc` / `C:\msys64\ucrt64\bin\gcc.exe` со строгими флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm`.
+5. **Алгебраические типы (`enum`, `union`, `match`, расширенный `is`, `StringCursor`):** **решено (Stage 2 Wave B).**
+   - `enum`: плоские `uint8_t`/`uint16_t` (обычные) либо типизированные (`int`/`int8..64`/`uint8..64`/`byte`/`char`/`string`) с `static inline` хелперами (`ordinal`, `name`, `value`, `from_ordinal`, `from_value`, `values`) и ambient `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode` (`Adt/CAdtEmitter.cs`).
+   - `union`: плоская стековая структура `{ uint8_t tag; union { ... } u; }` для нерекурсивных по размеру (`JsonValue`) и RC heap-объект (`ShardRcHeader + tag + u` + `trace_fn`/`drop_fn`, участие в `GREEN`) для рекурсивных по размеру (`Tree<T>`).
+   - `match` и расширенный `is`: быстрый `switch` для простых enum/union/int/char сопоставлений и дерево `if`/`else if` для диапазонов, guard-условий, структурных/вложенных/or- и мульти-паттернов (`Adt/CMatchEmitter.cs`).
+   - `StringCursor` (`s.cursor()`): стековая структура `ShardStrCursor` без аллокаций; при захвате в локальные функции или scoped-лямбды передаётся по указателю (`ByRef`).

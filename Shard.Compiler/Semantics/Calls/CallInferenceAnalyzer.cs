@@ -23,7 +23,7 @@ internal sealed class CallInferenceAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr or IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr }))
+        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr or MatchExpr or ContextualVariantExpr or IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr }))
         {
             var eagerArgTypes = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
             return calls.DispatchCall(call, eagerArgTypes, scope, diagnostics);
@@ -38,6 +38,15 @@ internal sealed class CallInferenceAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
+        if (expectedType is not null && call.Callee is StaticAccessExpr staticCallee
+            && MatchAndPatternAnalyzer.LooksLikeEnumOrUnionStaticTarget(staticCallee.Target, scope, symbols))
+        {
+            var argTypesArr = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
+            if (expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionStaticCall(call, staticCallee, call.Arguments, argTypesArr, expectedType, scope, diagnostics, out var adtRes))
+                return adtRes;
+            return calls.DispatchCall(call, argTypesArr, scope, diagnostics);
+        }
+
         var info = ResolveCallCandidates(call, scope, diagnostics);
         if (info.Candidates.Count == 0 && info.FallbackFnParams is null)
         {
@@ -429,7 +438,7 @@ internal sealed class CallInferenceAnalyzer(
         IReadOnlyDictionary<string, ShardType>? map) =>
         typeParams?.Select(t => t.Name).Where(n => map is null || !map.ContainsKey(n)).ToHashSet();
 
-    private static bool IsDeferredArg(Expr expr) => expr is LambdaExpr or ArrayLiteralExpr { Elements.Count: 0 };
+    private static bool IsDeferredArg(Expr expr) => expr is LambdaExpr or ArrayLiteralExpr { Elements.Count: 0 } or ContextualVariantExpr;
 
     private static ShardType ReplaceUnresolvedWithUnknown(ShardType type, HashSet<string> unresolvedNames) => type switch
     {

@@ -586,7 +586,9 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`), реализация `Array<T>:List<T>` и `library List` (`empty<T>() -> mut List<T>`, `orderedEq<T>()`)
   - `Set<T>` / `Hash<T>:Set<T>` / `library Set` (`empty<T>()`) и `Map<K, V>` / `HashMap<K, V>:Map<K, V>` / `library Map` (`empty<K, V>()`)
 
-### Строки (`std/string/string.shard`)
+### Строки (`std/string/string.shard`, `std/string/string_cursor.shard`)
+- **Литералы строк:** обычные `"..."` (с интерполяцией `{expr}` и escape-последовательностями), raw-строки `r"..."` (без escape и интерполяции), многострочные интерполируемые `"""..."""` и raw многострочные `r"""..."""` (допускают переносы строк и встроенные `"`, `\r\n` нормализуется в `\n`).
+- **UTF-8 курсор (`StringCursor`):** `s.byteLength() -> int`, `s.sliceBytes(int start, int end) -> string`, `s.cursor() -> mut StringCursor` с методами $O(1)$: `hasNext() -> bool`, `peek() -> char?`, `next() -> char?`, `prev() -> char?`, `bytePos() -> int`, `charPos() -> int`.
 - **`library String`** (статические методы):
   - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(List<char> chars) -> string`
   - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
@@ -607,6 +609,12 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - Проверяемая конвертация в `int` (`int64`, `null` при `NaN`/`Infinity`/переполнении): `floorToInt(double) -> int?`, `ceilToInt(double) -> int?`, `roundToInt(double) -> int?`, `truncToInt(double) -> int?`
   - Сравнение и ограничение (перегрузки `int` и `double`): `min`, `max`, `clamp` (`panic` при `minValue > maxValue`), `abs` (для `int` `INT64_MIN` оборачивается без UB)
   - Степень и корень: `pow(double baseValue, double exponent) -> double`, `sqrt(double x) -> double`
+
+### JSON (`std/json/json.shard`, `std/json/json_codec.shard`)
+- `SerializationOptions`, `CompactOptions:SerializationOptions`, `PrettyOptions:SerializationOptions`.
+- `union JsonValue` (`Null`, `Bool(bool)`, `Number(double)`, `String(string)`, `Array(List<JsonValue>)`, `Object(Map<string, JsonValue>)`) и `error JsonParseError` (`UnexpectedEof`, `UnexpectedChar`, `UnterminatedString`, `InvalidEscape`, `InvalidNumber`, `TrailingData`, `Expected`).
+- `library Json`: `parse(string s) -> JsonValue or JsonParseError` ($O(n)$ UTF-8 курсор `StringCursor` + `match`), `serialize(JsonValue value) with SerializationOptions -> string`, `formatError(JsonParseError err) -> string`, `escapeString(string str) -> string`.
+- `library JsonSerializer`: структурный `Encode<T>`/`Decode<T>` бэкенд поверх `JsonValue` (`toJsonValue`, `serialize`, `deserialize`, `deserializeJson`).
 
 ### Рефлексия и тестирование (`std/reflection/`, `std/testing/`)
 - `Compiler` (`std/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).
@@ -672,7 +680,17 @@ test on([1, 2, 3])
 
 ---
 
-## 16. Конструкции на этапе парсинга / семантики (AST / Семантика)
+## 16. `enum`, `union`, `match`, расширенный `is` и `typealias`
+
+- **`enum`:** обычные (`enum LogLevel { Debug, Info, Warn, Error }`) с `ordinal()`, `fromOrdinal(int) -> T?`, `values() -> List<T>`, ambient `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode`, и типизированные (`enum HttpCode(int) { Ok = 200, NotFound = 404 }`, поддерживаются `int`/`int8..64`/`uint8..64`/`byte`/`char`/`string`, явное значение на каждом варианте, уникальность значений на этапе компиляции, `.value`, `fromValue(V) -> T?`, без неявных приведений).
+- **`union`:** закрытые алгебраические типы данных с unit-вариантами, single-field wrapper-вариантами (`Bool(bool)`), структурными вариантами (`Closed { int code, string? reason }`) и дженериками (`union Tree<T>`). Поддерживаются глубокое распространение `mut`/`val` и ambient `Eq`/`Hash`/`Display`/`Encode`/`Decode`. Структурные варианты `{ ... }` также поддерживаются в `error`.
+- **`typealias`:** прозрачные псевдонимы типов, функциональных типов и дженериков (`typealias Pred = (int) -> bool`, `typealias StringMap<V> = Map<string, V>`) с проверкой циклов и сохранением `mut`/`?`.
+- **`match`:** выражение с контекстным синтаксисом `::Variant`, строгой проверкой исчерпываемости (`enum`, `union`, `error`, `bool`, конечные мульти-match кортежи до 64 комбинаций), ошибкой недостижимого `else`, guard-условиями `if`, `|` or-паттернами (с совпадающими именами привязок), литералами и включительными диапазонами (`'a'..'z'`, `200..299`), частичными (`{ code, .. }`) и вложенными структурными паттернами.
+- **Расширенный `is`:** `if (m is ::Get | ::Head)`, `if (doc is ::Array(items))`, `if (cur.peek() is '}')` (для интерфейсов `is` по-прежнему запрещён).
+
+---
+
+## 17. Конструкции на этапе парсинга / семантики (AST / Семантика)
 
 Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
 

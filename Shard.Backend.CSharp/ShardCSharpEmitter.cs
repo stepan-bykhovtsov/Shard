@@ -55,19 +55,24 @@ public sealed class ShardCSharpEmitter : ICodeEmitter, IBackendEmitter
         sb.AppendLine();
 
         foreach (var iface in symbols.Interfaces.Values)
-            EmitInterface(sb, iface, symbols);
+            if (!CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.GetCanonicalKey(iface)))
+                EmitInterface(sb, iface, symbols);
 
         foreach (var data in symbols.DataTypes.Values)
-            EmitDataDecl(sb, data, symbols);
+            if (!CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.GetCanonicalKey(data)))
+                EmitDataDecl(sb, data, symbols);
 
         foreach (var err in symbols.Errors.Values)
-            EmitErrorDecl(sb, err, symbols);
+            if (!CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.GetCanonicalKey(err)))
+                EmitErrorDecl(sb, err, symbols);
 
         foreach (var impl in symbols.Implementations.Values)
-            _implementationEmitter.EmitNamed(sb, impl, symbols, context);
+            if (!CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.GetCanonicalKey(impl)))
+                _implementationEmitter.EmitNamed(sb, impl, symbols, context);
 
         foreach (var lib in symbols.Libraries.Values)
-            EmitLibrary(sb, lib, symbols, context);
+            if (!CSharpAmbientDefaultsEmitter.IsC11OnlyStdSymbol(symbols.GetCanonicalKey(lib)))
+                EmitLibrary(sb, lib, symbols, context);
 
         _runtimeSupportEmitter.Emit(sb, symbols, mode);
         EmitProgramClass(sb, symbols, context);

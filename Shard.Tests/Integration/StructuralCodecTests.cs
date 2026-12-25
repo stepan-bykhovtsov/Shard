@@ -19,14 +19,12 @@ public sealed class StructuralCodecTests
     {
         var files = new[]
         {
-            new SourceFile("util.shard", LoadExampleFile("util.shard")),
-            new SourceFile("json.shard", LoadExampleFile("json.shard")),
-            new SourceFile("json_serialization.shard", LoadExampleFile("json_serialization.shard")),
             new SourceFile("main.shard", """
                 import std/system
                 import std/collections
                 import std/reflection
                 import std/string
+                import std/json
 
                 data Address {
                     string city
@@ -98,14 +96,12 @@ public sealed class StructuralCodecTests
     {
         var files = new[]
         {
-            new SourceFile("util.shard", LoadExampleFile("util.shard")),
-            new SourceFile("json.shard", LoadExampleFile("json.shard")),
-            new SourceFile("json_serialization.shard", LoadExampleFile("json_serialization.shard")),
             new SourceFile("main.shard", """
                 import std/system
                 import std/collections
                 import std/reflection
                 import std/string
+                import std/json
 
                 data Empty {
                 }
@@ -286,12 +282,10 @@ public sealed class StructuralCodecTests
     {
         var files = new[]
         {
-            new SourceFile("util.shard", LoadExampleFile("util.shard")),
-            new SourceFile("json.shard", LoadExampleFile("json.shard")),
-            new SourceFile("json_serialization.shard", LoadExampleFile("json_serialization.shard")),
             new SourceFile("main.shard", """
                 import std/system
                 import std/reflection
+                import std/json
 
                 data Tag {
                     string name

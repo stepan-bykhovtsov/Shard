@@ -21,6 +21,8 @@ internal static class IrCyclicAnalyzer
         // capturing FunctionType dispatch nodes, and capturing Lambda structs.
         foreach (var data in program.DataTypes)
             EnsureNode(data.MangledName);
+        foreach (var u in program.Unions)
+            EnsureNode(u.MangledName);
         foreach (var err in program.Errors)
             EnsureNode(err.MangledName);
         foreach (var impl in program.Implementations.Where(i => !i.IsScoped))
@@ -45,8 +47,11 @@ internal static class IrCyclicAnalyzer
         {
             switch (type)
             {
-                case IrPrimitiveType or IrUnitType or IrVoidType or IrNullType or IrStringType:
+                case IrPrimitiveType or IrUnitType or IrVoidType or IrNullType or IrStringType or IrStringCursorType or IrEnumType:
                     return;
+                case IrUnionType u:
+                    AddEdge(from, u.MangledName);
+                    break;
                 case IrFunctionType { IsScoped: true }:
                     return;
                 case IrFunctionType { IsScoped: false } clo:
@@ -82,6 +87,16 @@ internal static class IrCyclicAnalyzer
         {
             foreach (var field in data.Fields)
                 AddTypeEdges(data.MangledName, field.Type);
+        }
+
+        // Union variant strong-ref edges (both flat and heap unions participate in GREEN reachability).
+        foreach (var u in program.Unions)
+        {
+            foreach (var variant in u.Variants)
+            {
+                foreach (var field in variant.Fields)
+                    AddTypeEdges(u.MangledName, field.Type);
+            }
         }
 
         // Error variant strong-ref field edges.
@@ -166,6 +181,8 @@ internal static class IrCyclicAnalyzer
 
         foreach (var data in program.DataTypes)
             data.IsCyclic = cyclic.Contains(data.MangledName);
+        foreach (var u in program.Unions)
+            u.IsCyclic = u.IsHeap && cyclic.Contains(u.MangledName);
         foreach (var err in program.Errors)
             err.IsCyclic = cyclic.Contains(err.MangledName);
         foreach (var impl in program.Implementations)

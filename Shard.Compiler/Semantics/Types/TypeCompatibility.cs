@@ -54,6 +54,9 @@ internal static class TypeCompatibility
         if (typeRef.IsMutable && typeRef.Namespace is null && NumericTypes.IsPrimitive(typeRef.Name))
             diagnostics.Error($"Primitive type '{typeRef.Name}' cannot be 'mut'; use 'var {typeRef.Name}' for a mutable variable.");
 
+        if (typeRef.IsMutable && symbols.Enums.ContainsKey(symbols.ResolveTypeRefName(typeRef)))
+            diagnostics.Error($"Enum type '{typeRef.Name}' is immutable and cannot be 'mut'; use 'var {typeRef.Name}'.");
+
         if (typeRef.IsNullable && typeRef.Name == "void")
             diagnostics.Error("Type 'void' cannot be nullable.");
 
@@ -65,7 +68,7 @@ internal static class TypeCompatibility
         }
         else if (scope?.UnitScope is { } unitScope)
         {
-            if (typeRef.Namespace is not null || (!NumericTypes.IsPrimitive(typeRef.Name) && typeRef.Name != "RawArray" && scope.LookupTypeParam(typeRef.Name) is null))
+            if (typeRef.Namespace is not null || (!NumericTypes.IsPrimitive(typeRef.Name) && typeRef.Name is not ("RawArray" or "StringCursor") && scope.LookupTypeParam(typeRef.Name) is null))
             {
                 var resolved = unitScope.ResolveTypeRefName(typeRef, scope, null, diagnostics);
                 if (resolved is not null)

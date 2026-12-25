@@ -19,8 +19,13 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     private fun assertNoPsiErrors(file: ShardFile) {
         val errors = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java)
+        val text = file.text
         assertTrue(
-            "Expected no PsiErrorElements, found: ${errors.map { "${it.errorDescription} at '${it.text}'" }}",
+            "Expected no PsiErrorElements, found: ${errors.map { e ->
+                val off = e.textRange.startOffset
+                val ctx = text.substring(maxOf(0, off - 12), minOf(text.length, off + 16)).replace("\n", "\\n")
+                "${e.errorDescription} at $off ('$ctx')"
+            }}",
             errors.isEmpty(),
         )
     }
@@ -504,6 +509,47 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                     fun check((int) -> bool fn) -> bool = fn(1)
                 }
                 return a < (b - c) && (b - c) > d
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+    }
+
+    fun testParsesEnumUnionTypealiasMatchAndExtendedIsPatternsWithoutErrors() {
+        val code = """
+            typealias StringMap<V> = Map<string, V>
+
+            enum HttpCode(int) {
+                Ok = 200
+                NotFound = 404
+            }
+
+            union JsonValue {
+                Null
+                Bool(bool)
+                Object(StringMap<JsonValue>)
+            }
+
+            error TransitionError {
+                Invalid { HttpCode code, string reason }
+            }
+
+            fun classify(JsonValue v, HttpCode c, char ch) -> string {
+                val ok = c is ::Ok | ::NotFound
+                val isObj = v is ::Object(entries)
+                val kind = match (ch) {
+                    'a'..'z' | 'A'..'Z' -> "alpha"
+                    '0'..'9' -> "digit"
+                    else -> "other"
+                }
+                val txt = match (v) {
+                    ::Null -> "null"
+                    ::Bool(b) if b -> "true"
+                    ::Bool(_) -> "false"
+                    ::Object(_) -> r"${'$'}{ok}:{isObj}:{kind}"
+                }
+                return txt
             }
         """.trimIndent()
 

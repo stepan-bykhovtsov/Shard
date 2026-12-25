@@ -10,6 +10,8 @@ internal enum CodecTargetKind
     Primitive,
     Nullable,
     Data,
+    Enum,
+    Union,
     List,
     Set,
     Map,
@@ -22,7 +24,9 @@ internal sealed record CodecTargetInfo(
     ShardType? InnerOrKeyType = null,
     ShardType? ValueType = null,
     DataDecl? DataDecl = null,
-    IReadOnlyDictionary<string, ShardType>? DataTypeMap = null);
+    IReadOnlyDictionary<string, ShardType>? DataTypeMap = null,
+    EnumDecl? EnumDecl = null,
+    UnionDecl? UnionDecl = null);
 
 /// <summary>
 /// Resolves whether structural <c>Encode&lt;T&gt;</c> / <c>Decode&lt;T&gt;</c> capabilities
@@ -50,19 +54,24 @@ internal static class CodecSynthesizability
         return CanSynthesizeType(targetType, isDecode: shortCap == "Decode", symbols, new HashSet<string>(StringComparer.Ordinal));
     }
 
-    public static bool CanSynthesizeForData(string canonicalDataKey, bool isDecode, ISymbolTable symbols)
-    {
-        if (!TryResolveCodecInterfaces(isDecode, symbols))
-            return false;
+    public static bool CanSynthesizeForData(string canonicalDataKey, bool isDecode, ISymbolTable symbols) =>
+        CanSynthesizeNonGeneric(
+            canonicalDataKey,
+            isDecode,
+            symbols,
+            symbols.DataTypes.TryGetValue(canonicalDataKey, out var d) && d.TypeParams is not { Count: > 0 });
 
-        if (!symbols.DataTypes.TryGetValue(canonicalDataKey, out var dataDecl)
-            || dataDecl.TypeParams is { Count: > 0 })
-        {
-            return false;
-        }
+    public static bool CanSynthesizeForUnion(string canonicalUnionKey, bool isDecode, ISymbolTable symbols) =>
+        CanSynthesizeNonGeneric(
+            canonicalUnionKey,
+            isDecode,
+            symbols,
+            symbols.Unions.TryGetValue(canonicalUnionKey, out var u) && u.TypeParams is not { Count: > 0 });
 
-        return CanSynthesizeType(ShardType.Named(canonicalDataKey), isDecode, symbols, new HashSet<string>(StringComparer.Ordinal));
-    }
+    private static bool CanSynthesizeNonGeneric(string key, bool isDecode, ISymbolTable symbols, bool existsAndNonGeneric) =>
+        existsAndNonGeneric
+        && TryResolveCodecInterfaces(isDecode, symbols)
+        && CanSynthesizeType(ShardType.Named(key), isDecode, symbols, new HashSet<string>(StringComparer.Ordinal));
 
     public static CodecTargetInfo? ResolveTarget(ShardType targetType, bool isDecode, ISymbolTable symbols)
     {
@@ -74,6 +83,21 @@ internal static class CodecSynthesizability
 
         if (named.TypeArgs is null or { Count: 0 } && AmbientCapabilities.PrimitiveTypes.Contains(named.Name))
             return new CodecTargetInfo(CodecTargetKind.Primitive, named);
+
+        if (symbols.Enums.TryGetValue(named.Name, out var enumDecl))
+            return new CodecTargetInfo(CodecTargetKind.Enum, named, EnumDecl: enumDecl);
+
+        if (symbols.Unions.TryGetValue(named.Name, out var unionDecl))
+        {
+            int expectedArity = unionDecl.TypeParams?.Count ?? 0;
+            var actualArgs = named.TypeArgs ?? [];
+            if (actualArgs.Count != expectedArity)
+                return null;
+            IReadOnlyDictionary<string, ShardType>? typeMap = expectedArity > 0
+                ? GenericTypeSubstitution.BuildTypeMap(unionDecl.TypeParams!, actualArgs)
+                : null;
+            return new CodecTargetInfo(CodecTargetKind.Union, named, UnionDecl: unionDecl, DataTypeMap: typeMap);
+        }
 
         if (symbols.DataTypes.TryGetValue(named.Name, out var dataDecl))
         {
@@ -192,10 +216,12 @@ internal static class CodecSynthesizability
         return info.Kind switch
         {
             CodecTargetKind.Primitive => true,
+            CodecTargetKind.Enum => true,
             CodecTargetKind.Nullable => info.InnerOrKeyType is not null
                 && !info.InnerOrKeyType.IsNullableType
                 && CanSynthesizeType(info.InnerOrKeyType, isDecode, symbols, visiting),
             CodecTargetKind.Data => CanSynthesizeData(named, info, isDecode, symbols, visiting),
+            CodecTargetKind.Union => CanSynthesizeUnion(named, info, isDecode, symbols, visiting),
             CodecTargetKind.List or CodecTargetKind.Iterable => info.InnerOrKeyType is not null
                 && CanSynthesizeType(info.InnerOrKeyType, isDecode, symbols, visiting),
             CodecTargetKind.Set => info.InnerOrKeyType is not null
@@ -214,23 +240,38 @@ internal static class CodecSynthesizability
         CodecTargetInfo info,
         bool isDecode,
         ISymbolTable symbols,
+        HashSet<string> visiting) =>
+        info.DataDecl is { } dataDecl
+        && CanSynthesizeFields(named, dataDecl.Fields.Select(f => f.Type), info.DataTypeMap, isDecode, symbols, visiting);
+
+    private static bool CanSynthesizeUnion(
+        ShardType.NamedType named,
+        CodecTargetInfo info,
+        bool isDecode,
+        ISymbolTable symbols,
+        HashSet<string> visiting) =>
+        info.UnionDecl is { } unionDecl
+        && CanSynthesizeFields(named, unionDecl.Variants.SelectMany(v => v.Fields).Select(f => f.Type), info.DataTypeMap, isDecode, symbols, visiting);
+
+    private static bool CanSynthesizeFields(
+        ShardType.NamedType named,
+        IEnumerable<TypeRef> fieldTypes,
+        IReadOnlyDictionary<string, ShardType>? typeMap,
+        bool isDecode,
+        ISymbolTable symbols,
         HashSet<string> visiting)
     {
-        if (info.DataDecl is not { } dataDecl)
-            return false;
-
         string key = named.AsReadOnly().ToCapabilityKey();
         if (!visiting.Add(key))
             return true;
 
         try
         {
-            foreach (var field in dataDecl.Fields)
+            foreach (var rawType in fieldTypes)
             {
-                var fieldType = ShardType.FromTypeRef(field.Type, symbols).AsReadOnly();
-                if (info.DataTypeMap is { Count: > 0 })
-                    fieldType = GenericTypeSubstitution.Substitute(fieldType, info.DataTypeMap);
-
+                var fieldType = ShardType.FromTypeRef(rawType, symbols).AsReadOnly();
+                if (typeMap is { Count: > 0 })
+                    fieldType = GenericTypeSubstitution.Substitute(fieldType, typeMap);
                 if (!CanSynthesizeType(fieldType, isDecode, symbols, visiting))
                     return false;
             }
@@ -250,6 +291,17 @@ internal static class CodecSynthesizability
 
         if (named.TypeArgs is null or { Count: 0 } && AmbientCapabilities.PrimitiveTypes.Contains(named.Name))
             return symbols.FindBuiltinInterfaceKey("Eq") is not null && symbols.FindBuiltinInterfaceKey("Hash") is not null;
+
+        if (symbols.Enums.ContainsKey(named.Name))
+            return symbols.FindBuiltinInterfaceKey("Eq") is not null && symbols.FindBuiltinInterfaceKey("Hash") is not null;
+
+        if (symbols.Unions.TryGetValue(named.Name, out var unionDecl))
+        {
+            int expectedArity = unionDecl.TypeParams?.Count ?? 0;
+            if ((named.TypeArgs?.Count ?? 0) != expectedArity)
+                return false;
+            return symbols.FindBuiltinInterfaceKey("Eq") is not null && symbols.FindBuiltinInterfaceKey("Hash") is not null;
+        }
 
         if (symbols.DataTypes.TryGetValue(named.Name, out var dataDecl))
         {

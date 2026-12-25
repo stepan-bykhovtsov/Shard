@@ -1,4 +1,5 @@
 using System.Text;
+using Shard.Backend.C.Adt;
 using Shard.Backend.C.Ir;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Symbols;
@@ -7,6 +8,7 @@ namespace Shard.Backend.C;
 
 internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
 {
+    public CAdtEmitter AdtEmitter { get; set; } = null!;
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
 
@@ -256,6 +258,12 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
             case IrPrimitiveType:
                 CEmissionState.AppendLine(sb, indent, $"bool {outVar} = (({a}) == ({b}));");
                 return;
+            case IrEnumType:
+                CEmissionState.AppendLine(sb, indent, $"bool {outVar} = (({a}) == ({b}));");
+                return;
+            case IrUnionType uType:
+                AdtEmitter.EmitUnionEqBody(uType, sb, a, b, outVar, indent, depth);
+                return;
             case IrStringType:
                 CEmissionState.AppendLine(sb, indent, $"bool {outVar} = shard_str_eq({a}, {b});");
                 return;
@@ -358,6 +366,12 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
             case IrPrimitiveType p when CNumericEmitter.IsSignedInteger(p):
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_hash_i64((int64_t)({val}));");
                 return;
+            case IrEnumType enIr:
+                EmitHashBody(sb, enIr.BackingType, val, outVar, indent, depth);
+                return;
+            case IrUnionType uType:
+                AdtEmitter.EmitUnionHashBody(uType, sb, val, outVar, indent, depth);
+                return;
             case IrPrimitiveType p when CNumericEmitter.IsUnsignedInteger(p):
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_hash_u64((uint64_t)({val}));");
                 return;
@@ -451,6 +465,11 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
         {
             case IrPrimitiveType p when CNumericEmitter.IsInteger(p) || p.Kind == IrPrimitiveKind.Char:
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = (({a}) < ({b}) ? INT64_C(-1) : (({a}) > ({b}) ? INT64_C(1) : INT64_C(0)));");
+                return;
+            case IrEnumType enIr when Ir.FindEnum(enIr.BaseCanonicalKey) is { } enDecl:
+                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar}_oa = {enDecl.MangledName}_ordinal({a});");
+                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar}_ob = {enDecl.MangledName}_ordinal({b});");
+                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = ({outVar}_oa < {outVar}_ob ? INT64_C(-1) : ({outVar}_oa > {outVar}_ob ? INT64_C(1) : INT64_C(0)));");
                 return;
             case IrPrimitiveType { Kind: IrPrimitiveKind.Bool }:
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = (({a}) == ({b}) ? INT64_C(0) : (({a}) ? INT64_C(1) : INT64_C(-1)));");
@@ -677,6 +696,15 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
                 EmitAppendErrorDisplay(sb, "sh_sb", val, errType, indent);
                 CEmissionState.AppendLine(sb, indent, "return shard_sb_finish(&sh_sb);");
                 return;
+            case IrEnumType enIr when Ir.FindEnum(enIr.BaseCanonicalKey) is { } enDecl:
+                CEmissionState.AppendLine(sb, indent, $"return shard_str_retain({enDecl.MangledName}_name({val}));");
+                return;
+            case IrUnionType uType:
+                CEmissionState.AppendLine(sb, indent, "ShardStringBuilder sh_sb;");
+                CEmissionState.AppendLine(sb, indent, "shard_sb_init(&sh_sb);");
+                AdtEmitter.EmitUnionDisplayAppend(uType, sb, "sh_sb", val, indent);
+                CEmissionState.AppendLine(sb, indent, "return shard_sb_finish(&sh_sb);");
+                return;
             default:
                 _ = emptyForNullField;
                 CEmissionState.AppendLine(sb, indent, $"return {state.InternString(type.DisplayName)};");
@@ -728,6 +756,12 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
                 return;
             case IrErrorFamilyType errType:
                 EmitAppendErrorDisplay(sb, sbVar, expr, errType, indent);
+                return;
+            case IrEnumType enIr when Ir.FindEnum(enIr.BaseCanonicalKey) is { } enDecl:
+                CEmissionState.AppendLine(sb, indent, $"shard_sb_append_str(&{sbVar}, {enDecl.MangledName}_name({expr}));");
+                return;
+            case IrUnionType uType:
+                AdtEmitter.EmitUnionDisplayAppend(uType, sb, sbVar, expr, indent);
                 return;
             case IrDataType dataType:
             {
@@ -865,6 +899,34 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
                 }
                 return;
             }
+
+            case IrCodecKind.Enum when valType is IrEnumType encEn && Ir.FindEnum(encEn.BaseCanonicalKey) is { } encEnDecl:
+            {
+                if (encEnDecl.ValueType is null)
+                {
+                    if (encSlot("writeString") is { } ws)
+                        CEmissionState.AppendLine(sb, indent, $"({targetExpr}).vtable->{ws}(({targetExpr}).data, {encEnDecl.MangledName}_name({valExpr}));");
+                }
+                else if (encEnDecl.EnumType.IsStringEnum)
+                {
+                    if (encSlot("writeString") is { } ws)
+                        CEmissionState.AppendLine(sb, indent, $"({targetExpr}).vtable->{ws}(({targetExpr}).data, {encEnDecl.MangledName}_value({valExpr}));");
+                }
+                else if (encEnDecl.ValueType is IrPrimitiveType { Kind: IrPrimitiveKind.Char })
+                {
+                    if (encSlot("writeChar") is { } wc)
+                        CEmissionState.AppendLine(sb, indent, $"({targetExpr}).vtable->{wc}(({targetExpr}).data, {valExpr});");
+                }
+                else if (encSlot("writeInt") is { } wi)
+                {
+                    CEmissionState.AppendLine(sb, indent, $"({targetExpr}).vtable->{wi}(({targetExpr}).data, (int64_t)({valExpr}));");
+                }
+                return;
+            }
+
+            case IrCodecKind.Union when valType is IrUnionType encU:
+                AdtEmitter.EmitUnionEncodeBody(sb, amb, encU, valExpr, targetExpr, encDecl, indent);
+                return;
 
             case IrCodecKind.Data when valType is IrDataType dataType && Ir.FindData(dataType.CanonicalKey) is { } dataDecl:
             {
@@ -1072,6 +1134,14 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
                     CEmissionState.AppendLine(sb, indent, $"return {types.ZeroExpr(resType)};");
                 return;
             }
+
+            case IrCodecKind.Enum when resType.ValueType is IrEnumType decEn && Ir.FindEnum(decEn.BaseCanonicalKey) is { } decEnDecl:
+                AdtEmitter.EmitEnumDecodeBody(sb, decEnDecl, sourceExpr, decDecl, resType, indent);
+                return;
+
+            case IrCodecKind.Union when resType.ValueType is IrUnionType decU:
+                AdtEmitter.EmitUnionDecodeBody(sb, amb, decU, sourceExpr, decDecl, resType, indent);
+                return;
 
             case IrCodecKind.Nullable when amb.Dependencies.Count > 0 && resType.ValueType is IrOptionType opt:
             {

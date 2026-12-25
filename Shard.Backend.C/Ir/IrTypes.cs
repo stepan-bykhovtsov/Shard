@@ -45,6 +45,7 @@ public abstract record IrType(string MangledName)
     public static readonly IrPrimitiveType Bool = new(IrPrimitiveKind.Bool);
     public static readonly IrPrimitiveType Char = new(IrPrimitiveKind.Char);
     public static readonly IrStringType String = IrStringType.Instance;
+    public static readonly IrStringCursorType StringCursor = IrStringCursorType.Instance;
 
     public abstract string CanonicalKey { get; }
     public virtual string DisplayName => CanonicalKey;
@@ -197,6 +198,64 @@ public sealed record IrStringType : IrType
     public override bool IsValueType => false;
     public override bool IsPointerType => true;
     public override bool ContainsRef => true;
+}
+
+public sealed record IrStringCursorType : IrType
+{
+    public static readonly IrStringCursorType Instance = new();
+    private IrStringCursorType() : base("ShardStrCursor") { }
+
+    public override string CanonicalKey => "StringCursor";
+    public override bool IsRefCounted => false;
+    public override bool IsValueType => true;
+    public override bool ContainsRef => false;
+}
+
+public sealed record IrEnumType(
+    string BaseCanonicalKey,
+    string MangledName,
+    IrType BackingType,
+    bool IsStringEnum) : IrType(MangledName)
+{
+    public override string CanonicalKey => BaseCanonicalKey;
+    public override string DisplayName => ModulePathHelper.ShortName(BaseCanonicalKey);
+    public override bool IsRefCounted => false;
+    public override bool IsValueType => true;
+    public override bool ContainsRef => false;
+
+    public bool Equals(IrEnumType? other) =>
+        other is not null && BaseCanonicalKey == other.BaseCanonicalKey;
+
+    public override int GetHashCode() => HashCode.Combine(typeof(IrEnumType), BaseCanonicalKey);
+}
+
+public sealed record IrUnionType(
+    string BaseCanonicalKey,
+    IReadOnlyList<IrType> TypeArgs,
+    string MangledName,
+    bool IsHeap,
+    bool HasRefFields) : IrType(MangledName)
+{
+    public override string CanonicalKey => $"{BaseCanonicalKey}{FormatArgsKey(TypeArgs)}";
+    public override string DisplayName => $"{ModulePathHelper.ShortName(BaseCanonicalKey)}{FormatArgsDisplay(TypeArgs)}";
+    public override bool IsRefCounted => IsHeap;
+    public override bool IsValueType => !IsHeap;
+    public override bool IsPointerType => IsHeap;
+    public override bool ContainsRef => IsHeap || HasRefFields;
+
+    public bool Equals(IrUnionType? other) =>
+        other is not null
+        && BaseCanonicalKey == other.BaseCanonicalKey
+        && TypeListEquals(TypeArgs, other.TypeArgs);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(typeof(IrUnionType));
+        hash.Add(BaseCanonicalKey);
+        hash.Add(HashTypeList(TypeArgs));
+        return hash.ToHashCode();
+    }
 }
 
 public sealed record IrDataType(
@@ -424,6 +483,62 @@ public static class IrTypeConverter
     public static IrErrorFamilyType MakeError(string canonicalKey, ISymbolTable symbols) =>
         new(canonicalKey, IrMangler.MangleTypeName("err", canonicalKey), ErrorDeclHasRefFields(canonicalKey, symbols, new HashSet<string>(StringComparer.Ordinal)));
 
+    public static IrEnumType MakeEnum(string canonicalKey, ISymbolTable symbols)
+    {
+        if (symbols.Enums.TryGetValue(canonicalKey, out var en))
+        {
+            bool isString = en.ValueType is { Name: "string" };
+            IrType backing;
+            if (en.ValueType is null || isString)
+                backing = en.Variants.Count > 256 ? IrType.UInt16 : IrType.UInt8;
+            else
+                backing = FromTypeRef(en.ValueType, null, symbols, defaultFunctionScoped: false);
+            return new IrEnumType(canonicalKey, IrMangler.MangleTypeName("enum", canonicalKey), backing, isString);
+        }
+        return new IrEnumType(canonicalKey, IrMangler.MangleTypeName("enum", canonicalKey), IrType.UInt8, false);
+    }
+
+    public static IrUnionType MakeUnion(string canonicalKey, IReadOnlyList<IrType> typeArgs, ISymbolTable symbols)
+    {
+        bool isHeap = IsUnionDirectlyRecursive(canonicalKey, symbols);
+        bool hasRef = isHeap || typeArgs.Any(a => a.ContainsRef) || UnionDeclHasRefFields(canonicalKey, symbols, new HashSet<string>(StringComparer.Ordinal));
+        return new IrUnionType(canonicalKey, typeArgs, IrMangler.MangleTypeName("union", canonicalKey, typeArgs), isHeap, hasRef);
+    }
+
+    public static bool IsUnionDirectlyRecursive(string unionKey, ISymbolTable symbols)
+    {
+        // DFS detecting if `unionKey` reaches itself purely through by-value union containment.
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        bool CanReach(string cur, string target)
+        {
+            if (!symbols.Unions.TryGetValue(cur, out var u))
+                return false;
+            foreach (var v in u.Variants)
+            {
+                foreach (var f in v.Fields)
+                {
+                    var ft = ShardType.FromTypeRef(f.Type, symbols);
+                    foreach (var next in DirectUnionTargets(ft, symbols))
+                    {
+                        if (next == target)
+                            return true;
+                        if (visited.Add(next) && CanReach(next, target))
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+        return CanReach(unionKey, unionKey);
+    }
+
+    private static IEnumerable<string> DirectUnionTargets(ShardType type, ISymbolTable symbols)
+    {
+        // List/Map/Set/RawArray/interface/data/function/error are pointer/heap indirections, NOT by-value union size cycles.
+        if (type is ShardType.NamedType n && symbols.Unions.ContainsKey(n.Name))
+            yield return n.Name;
+    }
+
     public static IrInterfaceType MakeInterface(string canonicalKey, IReadOnlyList<IrType> typeArgs) =>
         new(canonicalKey, typeArgs, IrMangler.MangleTypeName("iface", canonicalKey, typeArgs));
 
@@ -544,7 +659,10 @@ public static class IrTypeConverter
                 "bool" => IrType.Bool,
                 "char" => IrType.Char,
                 "string" => IrType.String,
+                "StringCursor" or "std/string#StringCursor" => IrType.StringCursor,
                 "void" => IrType.Unit,
+                _ when symbols.Enums.ContainsKey(named.Name) => MakeEnum(named.Name, symbols),
+                _ when symbols.Unions.ContainsKey(named.Name) => MakeUnion(named.Name, [], symbols),
                 _ when symbols.Errors.ContainsKey(named.Name) => MakeError(named.Name, symbols),
                 _ when symbols.DataTypes.ContainsKey(named.Name) => MakeData(named.Name, []),
                 _ when symbols.Interfaces.ContainsKey(named.Name) => MakeInterface(named.Name, []),
@@ -559,7 +677,9 @@ public static class IrTypeConverter
         else
         {
             var args = named.TypeArgs.Select(a => ConvertConcrete(a, symbols, defaultFunctionScoped: false)).ToList();
-            if (symbols.DataTypes.ContainsKey(named.Name))
+            if (symbols.Unions.ContainsKey(named.Name))
+                core = MakeUnion(named.Name, args, symbols);
+            else if (symbols.DataTypes.ContainsKey(named.Name))
                 core = MakeData(named.Name, args);
             else if (symbols.Interfaces.ContainsKey(named.Name))
                 core = MakeInterface(named.Name, args);
@@ -582,21 +702,29 @@ public static class IrTypeConverter
         return current;
     }
 
-    internal static bool ErrorDeclHasRefFields(string errorKey, ISymbolTable symbols, HashSet<string> visiting)
-    {
-        if (!symbols.Errors.TryGetValue(errorKey, out var errDecl))
-            return false;
-        if (!visiting.Add(errorKey))
-            return false;
+    internal static bool ErrorDeclHasRefFields(string errorKey, ISymbolTable symbols, HashSet<string> visiting) =>
+        symbols.Errors.TryGetValue(errorKey, out var errDecl)
+        && VariantsHaveRefFields(errorKey, errDecl.Variants, symbols, visiting);
 
+    internal static bool UnionDeclHasRefFields(string unionKey, ISymbolTable symbols, HashSet<string> visiting) =>
+        symbols.Unions.TryGetValue(unionKey, out var uDecl)
+        && VariantsHaveRefFields(unionKey, uDecl.Variants, symbols, visiting);
+
+    private static bool VariantsHaveRefFields(
+        string key,
+        IReadOnlyList<ErrorVariantDecl> variants,
+        ISymbolTable symbols,
+        HashSet<string> visiting)
+    {
+        if (!visiting.Add(key))
+            return false;
         try
         {
-            foreach (var variant in errDecl.Variants)
+            foreach (var variant in variants)
             {
                 foreach (var field in variant.Fields)
                 {
-                    var shardType = ShardType.FromTypeRef(field.Type, symbols);
-                    if (ShardTypeContainsRef(shardType, symbols, visiting))
+                    if (ShardTypeContainsRef(ShardType.FromTypeRef(field.Type, symbols), symbols, visiting))
                         return true;
                 }
             }
@@ -604,14 +732,16 @@ public static class IrTypeConverter
         }
         finally
         {
-            visiting.Remove(errorKey);
+            visiting.Remove(key);
         }
     }
 
     private static bool ShardTypeContainsRef(ShardType type, ISymbolTable symbols, HashSet<string> visiting) => type switch
     {
-        ShardType.NamedType { TypeArgs: null or { Count: 0 } } n when NumericTypes.IsValuePrimitive(n.Name) || n.Name == "void" => false,
+        ShardType.NamedType { TypeArgs: null or { Count: 0 } } n when NumericTypes.IsValuePrimitive(n.Name) || n.Name is "void" or "StringCursor" or "std/string#StringCursor" => false,
         ShardType.NamedType { Name: "string" } => true,
+        ShardType.NamedType n when symbols.Enums.ContainsKey(n.Name) => false,
+        ShardType.NamedType n when symbols.Unions.ContainsKey(n.Name) => UnionDeclHasRefFields(n.Name, symbols, visiting),
         ShardType.NamedType n when symbols.Errors.ContainsKey(n.Name) => ErrorDeclHasRefFields(n.Name, symbols, visiting),
         ShardType.NamedType => true,
         ShardType.ImplType => true,

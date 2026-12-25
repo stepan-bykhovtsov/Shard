@@ -196,20 +196,21 @@ public abstract record ShardType
         FromTypeRef(typeRef, null);
 
     public static ShardType FromTypeRef(TypeRef? typeRef, ISymbolTable? symbols) =>
-        FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: false);
+        FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: false, activeAliases: null);
 
     private static ShardType FromTypeRefCore(
         TypeRef? typeRef,
         ISymbolTable? symbols,
         bool ignoreErrorType,
-        bool stripOuterModifiers)
+        bool stripOuterModifiers,
+        HashSet<string>? activeAliases = null)
     {
         if (typeRef is null)
             return Void;
 
         if (!ignoreErrorType && typeRef.ErrorType is { } errRef)
         {
-            var valueType = FromTypeRefCore(typeRef, symbols, ignoreErrorType: true, stripOuterModifiers: false);
+            var valueType = FromTypeRefCore(typeRef, symbols, ignoreErrorType: true, stripOuterModifiers: false, activeAliases);
             string errName = symbols?.ResolveTypeRefName(errRef) ?? errRef.Name;
             return ErrorUnion(valueType, errName);
         }
@@ -219,8 +220,8 @@ public abstract record ShardType
 
         if (typeRef.IsFunctionType)
         {
-            var paramTypes = typeRef.FunctionParamTypes!.Select(p => FromTypeRef(p, symbols)).ToList();
-            var retType = FromTypeRef(typeRef.FunctionReturnType, symbols);
+            var paramTypes = typeRef.FunctionParamTypes!.Select(p => FromTypeRefCore(p, symbols, false, false, activeAliases)).ToList();
+            var retType = FromTypeRefCore(typeRef.FunctionReturnType, symbols, false, false, activeAliases);
             return new FunctionType(paramTypes, retType, isNullable);
         }
 
@@ -229,13 +230,37 @@ public abstract record ShardType
         if (typeRef.Namespace is null)
             resolvedName = NumericTypes.Canonicalize(resolvedName);
 
+        if (symbols is not null && symbols.TypeAliases.TryGetValue(resolvedName, out var aliasDecl))
+        {
+            activeAliases ??= new HashSet<string>(StringComparer.Ordinal);
+            if (!activeAliases.Add(resolvedName))
+                return Unknown;
+            try
+            {
+                var expanded = FromTypeRefCore(aliasDecl.TargetType, symbols, false, false, activeAliases);
+                var aliasArgs = typeRef.TypeArgs.OfType<TypeRefArg>()
+                    .Select(a => FromTypeRefCore(a.Type, symbols, false, false, activeAliases)).ToList();
+                if (aliasDecl.TypeParams is { Count: > 0 } tps && aliasArgs.Count > 0)
+                    expanded = GenericTypeSubstitution.Substitute(expanded, GenericTypeSubstitution.BuildTypeMap(tps, aliasArgs));
+                if (isMutable)
+                    expanded = expanded.AsMutable(true);
+                if (isNullable)
+                    expanded = expanded.WithNullableDepth(Math.Max(1, expanded.NullableDepth));
+                return expanded;
+            }
+            finally
+            {
+                activeAliases.Remove(resolvedName);
+            }
+        }
+
         if (SymbolTable.TryParseImplKey(resolvedName, out var key))
             return Impl(key.ImplName, key.IfaceName, isNullable, isMutable);
 
         if (symbols is not null && !isNullable && symbols.Errors.ContainsKey(resolvedName))
             return ErrorType(resolvedName);
 
-        var typeArgs = typeRef.TypeArgs.OfType<TypeRefArg>().Select(a => FromTypeRef(a.Type, symbols)).ToList();
+        var typeArgs = typeRef.TypeArgs.OfType<TypeRefArg>().Select(a => FromTypeRefCore(a.Type, symbols, false, false, activeAliases)).ToList();
         return Named(resolvedName, isNullable, isMutable, typeArgs.Count > 0 ? typeArgs : null);
     }
 

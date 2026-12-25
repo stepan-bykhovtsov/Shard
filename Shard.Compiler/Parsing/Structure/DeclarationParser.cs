@@ -17,6 +17,9 @@ public sealed class DeclarationParser(
             TokenKind.KwInterface => ParseInterfaceDecl(tokens, isLibrary: false),
             TokenKind.KwLibrary => ParseLibraryOrLibraryInterfaceDecl(tokens),
             TokenKind.KwData => ParseDataDecl(tokens),
+            TokenKind.KwEnum => ParseEnumDecl(tokens),
+            TokenKind.KwUnion => ParseUnionDecl(tokens),
+            TokenKind.KwTypealias => ParseTypeAliasDecl(tokens),
             TokenKind.KwError => ParseErrorDecl(tokens),
             TokenKind.KwFun => ParseFunctionDecl(tokens, FunctionContext.TopLevel),
             TokenKind.KwTest => new TestDecl(statementParser.ParseTestNode(tokens)),
@@ -113,6 +116,68 @@ public sealed class DeclarationParser(
         return new DataDecl(name, fields, typeParams);
     }
 
+    private EnumDecl ParseEnumDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwEnum, "Expected 'enum'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected enum name").Lexeme;
+        TypeRef? valueType = null;
+        if (tokens.Match(TokenKind.LParen))
+        {
+            valueType = typeParser.ParseTypeRef(tokens);
+            tokens.Consume(TokenKind.RParen, "Expected ')' after enum value type");
+        }
+        var variants = ParsingHelpers.ParseBraceBlock(tokens, ParseEnumVariantDecl);
+        if (variants.Count == 0)
+            throw new ParseException($"Enum '{name}' must declare at least one variant", tokens.Previous());
+        return new EnumDecl(name, valueType, variants);
+    }
+
+    private EnumVariantDecl ParseEnumVariantDecl(ITokenStream tokens)
+    {
+        int line = tokens.Peek().Span.Line;
+        string name = tokens.Consume(TokenKind.Identifier, "Expected enum variant name").Lexeme;
+        Expr? value = null;
+        if (tokens.Match(TokenKind.Equals))
+        {
+            tokens.SkipNewLines();
+            value = exprParser.ParseExpression(tokens, statementParser, allowTrailingLambda: false);
+        }
+        ExpectErrorVariantSeparator(tokens);
+        return new EnumVariantDecl(name, value).WithLine(line);
+    }
+
+    private UnionDecl ParseUnionDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwUnion, "Expected 'union'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected union name").Lexeme;
+        var typeParams = TryParseTypeParamList(tokens);
+        var variants = ParsingHelpers.ParseBraceBlock(tokens, ParseUnionVariantDecl);
+        if (variants.Count == 0)
+            throw new ParseException($"Union '{name}' must declare at least one variant", tokens.Previous());
+        return new UnionDecl(name, variants, typeParams);
+    }
+
+    private ErrorVariantDecl ParseUnionVariantDecl(ITokenStream tokens) =>
+        ParseVariantDecl(tokens, isUnion: true);
+
+    private Parameter ParseUnionTupleField(ITokenStream tokens)
+    {
+        var type = typeParser.ParseTypeRef(tokens);
+        string name = tokens.Check(TokenKind.Identifier) ? tokens.Advance().Lexeme : "value";
+        return new Parameter(type, name);
+    }
+
+    private TypeAliasDecl ParseTypeAliasDecl(ITokenStream tokens)
+    {
+        tokens.Consume(TokenKind.KwTypealias, "Expected 'typealias'");
+        string name = tokens.Consume(TokenKind.Identifier, "Expected alias name").Lexeme;
+        var typeParams = TryParseTypeParamList(tokens);
+        tokens.Consume(TokenKind.Equals, "Expected '=' in typealias declaration");
+        var target = typeParser.ParseTypeRef(tokens);
+        tokens.ExpectEndOfStatement();
+        return new TypeAliasDecl(name, target, typeParams);
+    }
+
     private ErrorDecl ParseErrorDecl(ITokenStream tokens)
     {
         tokens.Consume(TokenKind.KwError, "Expected 'error'");
@@ -128,15 +193,33 @@ public sealed class DeclarationParser(
         return new ErrorDecl(name, variants);
     }
 
-    private ErrorVariantDecl ParseErrorVariantDecl(ITokenStream tokens)
+    private ErrorVariantDecl ParseErrorVariantDecl(ITokenStream tokens) =>
+        ParseVariantDecl(tokens, isUnion: false);
+
+    private ErrorVariantDecl ParseVariantDecl(ITokenStream tokens, bool isUnion)
     {
         int line = tokens.Peek().Span.Line;
-        string name = tokens.Consume(TokenKind.Identifier, "Expected error variant name").Lexeme;
-        var fields = tokens.Match(TokenKind.LParen)
-            ? ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RParen, "Expected ')'", ParseErrorVariantField)
-            : [];
+        string name = tokens.Consume(TokenKind.Identifier, isUnion ? "Expected union variant name" : "Expected error variant name").Lexeme;
+        bool isStruct = false;
+        List<Parameter> fields;
+        if (tokens.Match(TokenKind.LParen))
+        {
+            Func<ITokenStream, Parameter> fieldParser = isUnion ? ParseUnionTupleField : ParseErrorVariantField;
+            fields = ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RParen, "Expected ')'", fieldParser);
+            if (isUnion && fields.Count > 1)
+                throw new ParseException($"Union variant '{name}' supports at most 1 positional field; use '{{ ... }}' for multiple named fields", tokens.Previous());
+        }
+        else if (tokens.Match(TokenKind.LBrace))
+        {
+            isStruct = true;
+            fields = ParsingHelpers.ParseDelimitedSeparatedList(tokens, TokenKind.RBrace, "Expected '}'", ParseErrorVariantField);
+        }
+        else
+        {
+            fields = [];
+        }
         ExpectErrorVariantSeparator(tokens);
-        return new ErrorVariantDecl(name, fields).WithLine(line);
+        return new ErrorVariantDecl(name, fields, isStruct).WithLine(line);
     }
 
     private Parameter ParseErrorVariantField(ITokenStream tokens)

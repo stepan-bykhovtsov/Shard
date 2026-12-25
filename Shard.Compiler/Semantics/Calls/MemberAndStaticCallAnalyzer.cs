@@ -51,6 +51,9 @@ internal sealed class MemberAndStaticCallAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
+        if (expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionStaticCall(call, sa, arguments, argTypes, null, scope, diagnostics, out var adtResult))
+            return adtResult;
+
         if (staticAndObjectInit.TryResolveStaticLibraryTarget(sa.Target, scope, diagnostics, out var lib, out var libIface, out string displayName))
         {
             IReadOnlyList<FunctionDecl> methods = [];

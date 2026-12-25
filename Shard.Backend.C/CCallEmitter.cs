@@ -1,5 +1,6 @@
 using System.Text;
 using Shard.Compiler.Ast;
+using Shard.Backend.C.Adt;
 using Shard.Backend.C.Ir;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Calls;
@@ -12,6 +13,7 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
 {
     public CExpressionEmitter ExprEmitter { get; set; } = null!;
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
+    public CAdtEmitter AdtEmitter { get; set; } = null!;
 
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
@@ -270,6 +272,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         if (shortTarget == "RawArray" || Symbols.IsRawArrayName(targetKey) || Symbols.IsRawArraysName(targetKey))
             return EmitRawArrayStaticCall(call, sa.MemberName, preamble, scope, fnState, indent, expectedType);
 
+        // Enum::* / Union::*
+        if (AdtEmitter.TryEmitEnumOrUnionStaticCall(call, sa, preamble, scope, fnState, indent) is { } adtRes)
+            return adtRes;
+
         // String::*
         if (shortTarget == "String" && (Ir.FindLibrary(targetKey)?.IsIntrinsicOnly == true || !Symbols.Libraries.ContainsKey(targetKey) || IsStringIntrinsicLib(targetKey)))
             return EmitStringStaticCall(call, sa.MemberName, preamble, scope, fnState, indent);
@@ -385,6 +391,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
             return EmitCapabilityCall(call, capKey, args, ma.MemberName, preamble, scope, fnState, indent);
         }
 
+        // StringCursor.* mutating/read instance calls (MUST NOT hoist cursor by value!)
+        if (AdtEmitter.TryEmitStringCursorMemberCall(call, ma, preamble, scope, fnState, indent) is { } curRes)
+            return curRes;
+
         // Normal receiver expression
         var targetRes = ExprEmitter.EmitExpr(ma.Target, preamble, scope, fnState, indent);
         string targetTmp = types.HoistToTemp(preamble, fnState, targetRes, indent);
@@ -403,6 +413,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         // 1b. numeric.* intrinsic conversion calls (toInt*, toUInt*, toByte, toDouble, *Wrapping)
         if (targetVal.Type is IrPrimitiveType && NumericBuiltins.TryResolveConversion(targetVal.Type.CanonicalKey, ma.MemberName, out _))
             return CNumericEmitter.EmitNumericConversionCall(targetVal, ma.MemberName, preamble, fnState, types, indent);
+
+        // 1c. enum.ordinal()
+        if (targetVal.Type is IrEnumType enIr && ma.MemberName == "ordinal" && Ir.FindEnum(enIr.BaseCanonicalKey) is { } enDecl)
+            return new CExprResult($"{enDecl.MangledName}_ordinal({targetVal.Code})", IrType.Int64, false);
 
         // 2. RawArray.* intrinsic instance calls
         if (targetVal.Type is IrRawArrayType arrType)
@@ -1197,6 +1211,22 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         {
             case "length":
                 return new CExprResult($"shard_str_length({target.Code})", IrType.Int64, false);
+            case "byteLength":
+                return new CExprResult($"((int64_t)shard_str_byte_len({target.Code}))", IrType.Int64, false);
+            case "cursor":
+            {
+                string curVar = fnState.NextTemp("cur");
+                CEmissionState.AppendLine(preamble, indent, $"ShardStrCursor {curVar} = shard_str_cursor_new({target.Code});");
+                return new CExprResult(curVar, IrType.StringCursor, false);
+            }
+            case "sliceBytes":
+            {
+                string sVar = fnState.NextTemp("sb");
+                CEmissionState.AppendLine(preamble, indent, $"ShardString* {sVar} = shard_str_slice_bytes({target.Code}, {args[0].Code}, {args[1].Code});");
+                if (fnState.UnwindEnabled)
+                    EmitUnwindReturn(preamble, fnState, indent);
+                return new CExprResult(sVar, IrType.String, true);
+            }
             case "isEmpty":
                 return new CExprResult($"shard_str_is_empty({target.Code})", IrType.Bool, false);
             case "isBlank":
