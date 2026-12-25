@@ -1,1 +1,1 @@
-error[E_COMPILE]: main.shard:2: Unknown identifier 'missingHelper'.
+error[E_COMPILE]: main.shard:4: Unknown identifier 'missingHelper'.

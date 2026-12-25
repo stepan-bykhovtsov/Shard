@@ -4,7 +4,7 @@
     {
       "code": "E_PARSE",
       "file": "main.shard",
-      "line": 3,
+      "line": 5,
       "column": 1,
       "messageContains": "Unexpected token"
     }
