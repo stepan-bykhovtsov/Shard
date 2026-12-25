@@ -46,7 +46,7 @@ public static class RuntimeArchiveBuilder
             return true;
 
         rebuilt = true;
-        string objDir = Path.Combine(cache.ProfileCacheDir, $"rt-obj-{rtHash}");
+        string objDir = Path.Combine(cache.SharedProfileCacheDir, $"rt-obj-{rtHash}");
         Directory.CreateDirectory(objDir);
 
         var objs = new List<string>(implSources.Count);

@@ -94,9 +94,12 @@
 - **Отсечение по `api_hash` (early cutoff):**
     - Изменилось только тело не-generic функции в модуле `A` → `source_hash` обновился, `api_hash` **не изменился** → пересобираются только `A.c` + `__shard_link.c`, зависимые модули `B`, `C` не трогаются.
     - Изменилась сигнатура/тип в `A` → изменился `api_hash` → пересобираются `A` и его зависимые, но `std` и независимые ветки графа остаются в кэше.
-- **Предсобранная `std` и фреймворки (Docker):**
-    - В builder-образ кладутся готовые `<pkg>-release.a` + `<pkg>-release.smeta` (и `<pkg>-test.a` для `--test`) под целевой `target_triple` (например `x86_64-linux-musl`).
-    - При совпадении `target_triple`, `shard_abi_version` и `build_mode` компилятор линкует готовые архивы напрямую. При несовпадении — прозрачно пересобирает кэш из исходников пакета (если они присутствуют) либо выдаёт понятную диагностику.
+- **Предсобранная `std` и фреймворки (Docker, `SHARD_HOME`):**
+    - Общий кэш `libshard_rt.a` (`rt-<hash>.a`), `include/shard_rt.h` и `std` (`std-*.a` + `std-*.smeta`) выносится через переменную окружения `SHARD_HOME` в `$SHARD_HOME/cache/<target>-<profile>/`.
+    - Команда `shard prebuild-std [--release|--all-profiles] [--target <triple>]` прогревает `rt` и `std` в `$SHARD_HOME` (например, в базовом builder-слое Docker).
+    - Последующие `shard build` / `shard run` / `shard test` в любых проектах автоматически переиспользуют готовые архивы из `$SHARD_HOME` (с проверкой `source_hash`, `target_triple`, `shard_abi_version`, `build_mode` и флагов компилятора). Артефакты самих проектов (`pkgs/`, `out/`) по-прежнему остаются в локальном `.shard/`.
+    - Если `SHARD_HOME` не задан, `rt` и `std` кэшируются локально в `<project-or-workspace>/.shard/cache/<target>-<profile>/`.
+    - Подробное руководство и пример `Dockerfile` для `examples/shard-bucks`: [docs/architecture/build-system.md](build-system.md).
 - **Dev vs Release оптимизация:**
     - **Dev (`--debug`):** `clang` / `zig cc` с `-O0` + быстрый линкер (`lld` / `mold`) → инкрементальная сборка **~0.2–0.5 сек**.
     - **Release (`--release`):** `-O2 -flto=thin` (ThinLTO) поверх предсобранных `.a`/`.o` (или C-сборка с `-O2`) → межмодульный инлайнинг горячих функций и трамплинов + мёртвый код вырезается (`--gc-sections`), итоговый бинарник для `FROM scratch` — минимального размера.

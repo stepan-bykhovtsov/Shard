@@ -22,6 +22,8 @@
 - [Семантический анализ и система типов](architecture/semantics-and-type-system.md)
 - [Генерация C# кода и рантайм](architecture/codegen-csharp.md)
 - [Архитектурная спецификация целевого C11-бэкенда (проект)](architecture/codegen-c-design.md)
+- [Модульная компиляция (`.o`/`.a` + `.smeta`)](architecture/modular-compilation.md)
+- [Система сборки (`Shard.Build`, `shard.toml`, `SHARD_HOME` и Docker)](architecture/build-system.md)
 - [CLI-раннер и стандартная библиотека (STD)](architecture/cli-and-std.md)
 - [Плагин для IntelliJ IDEA](architecture/intellij-plugin.md)
 - [Тестирование и верификация](architecture/tests-and-verification.md)

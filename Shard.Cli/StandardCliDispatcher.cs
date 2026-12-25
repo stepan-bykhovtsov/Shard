@@ -15,7 +15,7 @@ internal static class StandardCliDispatcher
     public const int ExitUsage = 2;
 
     public static bool CanHandle(string[] args) =>
-        args.Length > 0 && args[0] is "new" or "build" or "run" or "test" or "check" or "pack" or "clean" or "--help" or "-h";
+        args.Length > 0 && args[0] is "new" or "build" or "run" or "test" or "check" or "pack" or "prebuild-std" or "clean" or "--help" or "-h";
 
     public static int Dispatch(string[] args, TextReader stdin, TextWriter stdout, TextWriter stderr, string? workingDir)
     {
@@ -30,6 +30,7 @@ internal static class StandardCliDispatcher
             "test" => HandleTest(args[1..], stdHintDir, cwd, stdin, stdout, stderr),
             "check" => HandleCheck(args[1..], stdHintDir, cwd, stderr),
             "pack" => HandlePack(args[1..], stdHintDir, cwd, stderr),
+            "prebuild-std" => HandlePrebuildStd(args[1..], stdHintDir, stderr),
             "clean" => HandleClean(args[1..], cwd, stderr),
             "--help" or "-h" => PrintUsage(stdout),
             _ => ExitUsage
@@ -46,6 +47,7 @@ internal static class StandardCliDispatcher
         stdout.WriteLine("  shard test [path] [-p|--package <name>] [--filter <substr>] [--backend c|csharp]");
         stdout.WriteLine("  shard check [path] [-p|--package <name>]");
         stdout.WriteLine("  shard pack [path] [-p|--package <name>] [--release|--all-profiles] -o|--out <dir>");
+        stdout.WriteLine("  shard prebuild-std [--release|--all-profiles] [--target <triple>]");
         stdout.WriteLine("  shard clean [path]");
         stdout.WriteLine();
         stdout.WriteLine("Legacy modes:");
@@ -240,6 +242,42 @@ internal static class StandardCliDispatcher
             TargetTriple: parsed.TargetTriple,
             PackAllProfiles: parsed.AllProfiles,
             IsPack: true,
+            StdHintDir: stdHintDir));
+
+        WriteDiagnostics(result.Diagnostics, stderr);
+        return result.Success ? ExitOk : ExitError;
+    }
+
+    private static int HandlePrebuildStd(string[] args, string stdHintDir, TextWriter stderr)
+    {
+        bool release = false;
+        bool allProfiles = false;
+        string? targetTriple = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            switch (arg)
+            {
+                case "--release":
+                    release = true;
+                    break;
+                case "--all-profiles":
+                    allProfiles = true;
+                    break;
+                case "--target":
+                    if (!TryReadOptionValue(args, ref i, arg, out targetTriple, out string? valErr))
+                        return WriteUsage(stderr, valErr!);
+                    break;
+                default:
+                    return WriteUsage(stderr, $"Unknown option '{arg}' for 'prebuild-std'.");
+            }
+        }
+
+        var result = new ProjectBuilder().PrebuildStd(new PrebuildStdRequest(
+            Profile: release ? BuildProfileKind.Release : BuildProfileKind.Debug,
+            AllProfiles: allProfiles,
+            TargetTriple: targetTriple,
             StdHintDir: stdHintDir));
 
         WriteDiagnostics(result.Diagnostics, stderr);

@@ -11,7 +11,8 @@ Shard/
 ├── Shard.Compiler/        # Библиотека фронтенда (.NET 10): Lexing -> Parsing -> Semantics -> Pipeline (IBackendEmitter)
 ├── Shard.Backend.C/       # Основной ISO C11 backend: IR (Ir/), C11-эмиттер и встроенный рантайм (Runtime/)
 ├── Shard.Backend.CSharp/  # Deprecated и замороженный C# backend (--backend csharp, не расширяется под новые фичи)
-├── Shard.Cli/             # CLI-раннер (стандартный build/run, AstPrinter, ShardSourceCollector, TempProjectRunner) и STD (std/**/*.shard)
+├── Shard.Build/           # Система сборки (.NET 10): shard.toml, воркспейсы, SHARD_HOME кэш, prebuilt-пакеты, C-тулчейн
+├── Shard.Cli/             # CLI-раннер (тонкий фасад над Shard.Build, AstPrinter, ShardSourceCollector) и STD (std/**/*.shard)
 ├── Shard.Tests/           # Unit- и интеграционные тесты (xUnit + сборка/запуск C11 через GCC/Clang)
 ├── Shard.SysTests/        # Независимый чёрно-ящиковый раннер системных тестов (только shard build / shard run)
 ├── sys_tests/             # Проекты системных тестов: sys_tests/<version>/<group>/<subgroup>/<test>/

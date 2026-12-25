@@ -372,4 +372,59 @@ public sealed class BuildSystemTests : IDisposable
         Assert.True(runEc == 0, runErr);
         Assert.Equal("zero-ok", runOut.TrimEnd('\r', '\n'));
     }
+
+    [Fact]
+    public void ShardHome_PrebuildStd_ReusedAcrossSeparateProjects()
+    {
+        string shardHome = Path.Combine(_tempDir, "shard-home");
+        string? prevHome = Environment.GetEnvironmentVariable("SHARD_HOME");
+        try
+        {
+            // Missing SHARD_HOME gives a clear usage error.
+            Environment.SetEnvironmentVariable("SHARD_HOME", null);
+            var (failEc, _, failErr) = RunCli(["prebuild-std"]);
+            Assert.Equal(1, failEc);
+            Assert.Contains("SHARD_HOME", failErr);
+
+            // Warm std + libshard_rt.a into SHARD_HOME for debug profile.
+            Environment.SetEnvironmentVariable("SHARD_HOME", shardHome);
+            var (preEc, _, preErr) = RunCli(["prebuild-std"]);
+            Assert.True(preEc == 0, preErr);
+
+            string sharedCache = Path.Combine(shardHome, "cache");
+            string rtArchive = Directory.GetFiles(sharedCache, "rt-*.a", SearchOption.AllDirectories).Single();
+            string stdArchive = Directory.GetFiles(sharedCache, "std-*.a", SearchOption.AllDirectories).Single();
+            string stdSmeta = Directory.GetFiles(sharedCache, "std-*.smeta", SearchOption.AllDirectories).Single();
+            DateTime rtWrite = File.GetLastWriteTimeUtc(rtArchive);
+            DateTime stdWrite = File.GetLastWriteTimeUtc(stdArchive);
+            DateTime smetaWrite = File.GetLastWriteTimeUtc(stdSmeta);
+
+            Thread.Sleep(50);
+
+            // Two independent projects reuse the exact same rt/std archives from SHARD_HOME.
+            string appA = Path.Combine(_tempDir, "home-app-a");
+            string appB = Path.Combine(_tempDir, "home-app-b");
+            Assert.Equal(0, RunCli(["new", appA, "--app"]).ExitCode);
+            Assert.Equal(0, RunCli(["new", appB, "--app"]).ExitCode);
+
+            var (bAEc, _, bAErr) = RunCli(["build", appA]);
+            Assert.True(bAEc == 0, bAErr);
+            var (bBEc, _, bBErr) = RunCli(["build", appB]);
+            Assert.True(bBEc == 0, bBErr);
+
+            Assert.Equal(rtWrite, File.GetLastWriteTimeUtc(rtArchive));
+            Assert.Equal(stdWrite, File.GetLastWriteTimeUtc(stdArchive));
+            Assert.Equal(smetaWrite, File.GetLastWriteTimeUtc(stdSmeta));
+
+            // Neither project duplicates rt-*.a or std-*.a in its own .shard/ directory.
+            Assert.Empty(Directory.GetFiles(Path.Combine(appA, ".shard"), "std-*.a", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(Path.Combine(appB, ".shard"), "std-*.a", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(Path.Combine(appA, ".shard"), "rt-*.a", SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(Path.Combine(appB, ".shard"), "rt-*.a", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SHARD_HOME", prevHome);
+        }
+    }
 }

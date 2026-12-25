@@ -15,29 +15,45 @@ namespace Shard.Build.Graph;
 /// </summary>
 public sealed class BuildCache
 {
+    public const string ShardHomeEnvVar = "SHARD_HOME";
+
     public string WorkspaceRoot { get; }
     public string ShardDir => Path.Combine(WorkspaceRoot, ".shard");
     public string TargetTriple { get; }
     public BuildProfileKind ProfileKind { get; }
     public string ProfileName => ProfileKind.ToString().ToLowerInvariant();
     public string ProfileCacheDir => Path.Combine(ShardDir, "cache", $"{Sanitize(TargetTriple)}-{ProfileName}");
+    public string? SharedHomeRoot { get; }
+    public bool HasSharedHome => SharedHomeRoot is not null;
+    public string SharedProfileCacheDir => SharedHomeRoot is not null
+        ? Path.Combine(SharedHomeRoot, "cache", $"{Sanitize(TargetTriple)}-{ProfileName}")
+        : ProfileCacheDir;
     public string OutputDir => Path.Combine(ShardDir, "out", ProfileName);
 
-    public BuildCache(string workspaceRoot, string targetTriple, BuildProfileKind profileKind)
+    public BuildCache(string workspaceRoot, string targetTriple, BuildProfileKind profileKind, string? shardHomeOverride = null)
     {
         WorkspaceRoot = Path.GetFullPath(workspaceRoot);
         TargetTriple = targetTriple;
         ProfileKind = profileKind;
+        SharedHomeRoot = ResolveShardHome(shardHomeOverride);
+    }
+
+    public static string? ResolveShardHome(string? shardHomeOverride = null)
+    {
+        string? raw = !string.IsNullOrWhiteSpace(shardHomeOverride)
+            ? shardHomeOverride
+            : Environment.GetEnvironmentVariable(ShardHomeEnvVar);
+        return string.IsNullOrWhiteSpace(raw) ? null : Path.GetFullPath(raw.Trim());
     }
 
     public string GetRuntimeArchivePath(string rtHashShort) =>
-        Path.Combine(ProfileCacheDir, $"rt-{rtHashShort}.a");
+        Path.Combine(SharedProfileCacheDir, $"rt-{rtHashShort}.a");
 
     public string GetRuntimeIncludeDir() =>
-        Path.Combine(ProfileCacheDir, "include");
+        Path.Combine(SharedProfileCacheDir, "include");
 
     public string GetStdCacheDir() =>
-        Path.Combine(ProfileCacheDir, "std");
+        Path.Combine(SharedProfileCacheDir, "std");
 
     public string GetPackageCacheDir(string pkgName, string keyHashShort) =>
         Path.Combine(ProfileCacheDir, "pkgs", $"{Sanitize(pkgName)}-{keyHashShort}");

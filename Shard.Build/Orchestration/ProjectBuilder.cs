@@ -36,6 +36,13 @@ public sealed record PackageBuildOutput(
     bool RuntimeArchiveRebuilt = false,
     string? RuntimeArchivePath = null);
 
+public sealed record PrebuildStdRequest(
+    BuildProfileKind Profile = BuildProfileKind.Debug,
+    bool AllProfiles = false,
+    string? TargetTriple = null,
+    string? StdHintDir = null,
+    string? ShardHomeOverride = null);
+
 public sealed record ProjectBuildResult(
     bool Success,
     IReadOnlyList<PackageBuildOutput> Outputs,
@@ -90,6 +97,141 @@ public sealed class ProjectBuilder
 
         return new ProjectBuildResult(true, outputs, diagnostics);
     }
+
+    /// <summary>
+    /// Precompiles <c>libshard_rt.a</c> (<c>rt-&lt;hash&gt;.a</c>) and <c>std</c> (<c>std-*.a</c> + <c>std-*.smeta</c>)
+    /// into <c>$SHARD_HOME/cache/&lt;target&gt;-&lt;profile&gt;/</c> for reuse across projects and Docker layers.
+    /// </summary>
+    public ProjectBuildResult PrebuildStd(PrebuildStdRequest request)
+    {
+        var diagnostics = new List<BuildDiagnostic>();
+        var outputs = new List<PackageBuildOutput>();
+
+        string? shardHome = BuildCache.ResolveShardHome(request.ShardHomeOverride);
+        if (shardHome is null)
+        {
+            diagnostics.Add(new BuildDiagnostic(
+                "E_USAGE",
+                null,
+                $"{BuildCache.ShardHomeEnvVar} is not set. Set {BuildCache.ShardHomeEnvVar} (e.g. /opt/shard) before running 'shard prebuild-std'."));
+            return new ProjectBuildResult(false, outputs, diagnostics);
+        }
+
+        if (!CToolchainDetector.TryDetect(request.TargetTriple, out var toolchain, out string? tcErr) || toolchain is null)
+        {
+            diagnostics.Add(new BuildDiagnostic(ManifestLoader.ErrorBuild, null, tcErr ?? "No C11 toolchain found."));
+            return new ProjectBuildResult(false, outputs, diagnostics);
+        }
+
+        var stdSources = SourceCollector.CollectStdSources(request.StdHintDir);
+        if (stdSources.Count == 0)
+        {
+            diagnostics.Add(new BuildDiagnostic("E_NO_SOURCES", request.StdHintDir, "No std .shard source files found."));
+            return new ProjectBuildResult(false, outputs, diagnostics);
+        }
+
+        var profiles = request.AllProfiles
+            ? new[] { BuildProfileKind.Debug, BuildProfileKind.Release, BuildProfileKind.Test }
+            : [request.Profile];
+
+        foreach (var profileKind in profiles)
+        {
+            var profile = profileKind switch
+            {
+                BuildProfileKind.Release => ProfileConfig.DefaultRelease,
+                BuildProfileKind.Test => ProfileConfig.DefaultTest,
+                _ => ProfileConfig.DefaultDebug
+            };
+            var smetaMode = profileKind switch
+            {
+                BuildProfileKind.Release => SmetaBuildMode.Release,
+                BuildProfileKind.Test => SmetaBuildMode.Test,
+                _ => SmetaBuildMode.Debug
+            };
+
+            var cache = new BuildCache(shardHome, toolchain.TargetTriple, profileKind, shardHome);
+            if (!RuntimeArchiveBuilder.EnsureRuntimeArchive(cache, toolchain, profile, out string rtIncDir, out string rtArchivePath, out bool rtRebuilt, out string? rtErr))
+            {
+                diagnostics.Add(new BuildDiagnostic(ManifestLoader.ErrorBuild, null, rtErr ?? "Failed to build runtime archive."));
+                return new ProjectBuildResult(false, outputs, diagnostics);
+            }
+
+            var hooks = CreateToolchainHooks(toolchain, profile, profileKind, nativeLibs: []);
+            string tmpCacheDir = Path.Combine(cache.SharedProfileCacheDir, "prebuild-tmp");
+            var modOptions = new ModularBuildOptions(
+                CacheDir: tmpCacheDir,
+                OutputDir: cache.SharedProfileCacheDir,
+                BuildMode: smetaMode,
+                HasStdPackage: true,
+                TargetTriple: toolchain.TargetTriple,
+                EmitArtifactsOnly: true,
+                SharedCacheDir: cache.SharedProfileCacheDir,
+                PrebuiltRuntimeArchivePath: rtArchivePath,
+                PrebuiltRuntimeIncludeDir: rtIncDir,
+                ToolchainHooks: hooks);
+
+            ModularBuildResult modResult;
+            try
+            {
+                modResult = new ShardModularCompiler().Build(stdSources, [], modOptions);
+            }
+            catch (ParseException ex)
+            {
+                diagnostics.Add(FromParseException(ex));
+                return new ProjectBuildResult(false, outputs, diagnostics);
+            }
+            catch (Exception ex)
+            {
+                diagnostics.Add(new BuildDiagnostic("E_COMPILE", null, ex.Message));
+                return new ProjectBuildResult(false, outputs, diagnostics);
+            }
+            finally
+            {
+                try { if (Directory.Exists(tmpCacheDir)) Directory.Delete(tmpCacheDir, recursive: true); } catch { }
+            }
+
+            foreach (var d in modResult.Diagnostics)
+                diagnostics.Add(FromCompilerDiagnostic(d));
+            if (!modResult.Success)
+                return new ProjectBuildResult(false, outputs, diagnostics);
+
+            var stdStat = modResult.ModuleStats.FirstOrDefault(s => s.ModuleId == ShardModularCompiler.StdModuleId);
+            outputs.Add(new PackageBuildOutput(
+                PackageName: ShardModularCompiler.StdModuleId,
+                Kind: PackageKind.Lib,
+                HasEntryPoint: false,
+                ExecutablePath: null,
+                ArchivePath: stdStat?.ObjectOrArchivePath,
+                SmetaPath: stdStat?.SmetaPath,
+                ArtifactDir: cache.SharedProfileCacheDir,
+                RuntimeArchiveRebuilt: rtRebuilt,
+                RuntimeArchivePath: rtArchivePath));
+        }
+
+        return new ProjectBuildResult(true, outputs, diagnostics);
+    }
+
+    private static ModularToolchainHooks CreateToolchainHooks(
+        CToolchainInfo toolchain,
+        ProfileConfig profile,
+        BuildProfileKind profileKind,
+        IReadOnlyList<string> nativeLibs) =>
+        new(
+            CompileObject: (cPath, oPath, incDir, _) =>
+            {
+                bool ok = Shard.Build.Toolchain.CToolchainRunner.CompileObject(toolchain, profile, profileKind, cPath, oPath, [incDir], isNativeExternal: false, extraCFlags: null, out string? err);
+                return (ok, err);
+            },
+            CreateArchive: (aPath, objs) =>
+            {
+                bool ok = Shard.Build.Toolchain.CToolchainRunner.CreateArchive(toolchain, aPath, objs, out string? err);
+                return (ok, err);
+            },
+            LinkExecutable: (objs, exePath, _) =>
+            {
+                bool ok = Shard.Build.Toolchain.CToolchainRunner.LinkExecutable(toolchain, profile, profileKind, objs, nativeLibs, exePath, out string? err);
+                return (ok, err);
+            });
 
     private ProjectBuildResult RunCheck(ResolvedWorkspace ws, string? stdHintDir, List<BuildDiagnostic> diagnostics)
     {
@@ -311,22 +453,7 @@ public sealed class ProjectBuilder
         nativeLibsOut = nativeLibs;
 
         // Build hooks wired to the detected C11 toolchain + active profile.
-        var hooks = new ModularToolchainHooks(
-            CompileObject: (cPath, oPath, incDir, _) =>
-            {
-                bool ok = Shard.Build.Toolchain.CToolchainRunner.CompileObject(toolchain, profile, profileKind, cPath, oPath, [incDir], isNativeExternal: false, extraCFlags: null, out string? err);
-                return (ok, err);
-            },
-            CreateArchive: (aPath, objs) =>
-            {
-                bool ok = Shard.Build.Toolchain.CToolchainRunner.CreateArchive(toolchain, aPath, objs, out string? err);
-                return (ok, err);
-            },
-            LinkExecutable: (objs, exePath, _) =>
-            {
-                bool ok = Shard.Build.Toolchain.CToolchainRunner.LinkExecutable(toolchain, profile, profileKind, objs, nativeLibs, exePath, out string? err);
-                return (ok, err);
-            });
+        var hooks = CreateToolchainHooks(toolchain, profile, profileKind, nativeLibs);
 
         var stdSources = SourceCollector.CollectStdSources(request.StdHintDir);
 
@@ -345,7 +472,7 @@ public sealed class ProjectBuilder
             BuildMode: smetaMode,
             HasStdPackage: stdSources.Count > 0,
             TargetTriple: toolchain.TargetTriple,
-            SharedCacheDir: cache.ProfileCacheDir,
+            SharedCacheDir: cache.SharedProfileCacheDir,
             PrebuiltRuntimeArchivePath: rtArchivePath,
             PrebuiltRuntimeIncludeDir: rtIncDir,
             PrebuiltDependencies: prebuiltInputs,
