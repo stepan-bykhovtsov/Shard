@@ -614,6 +614,9 @@ void shard_worker_schedule(ShardWorker* w) {
                 cur->state = SHARD_FIBER_RUNNING;
                 return;
             }
+            if (cur->state == SHARD_FIBER_READY && !cur->in_ready_queue) {
+                shard_worker_push_ready_local(w, cur);
+            }
             shard_fiber_switch(cur, next);
             return;
         }

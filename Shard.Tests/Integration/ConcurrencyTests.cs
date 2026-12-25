@@ -436,4 +436,47 @@ public sealed class ConcurrencyTests
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("user-7|orders-7\n", output);
     }
+
+    [Fact]
+    public void SimultaneousTimerWakeups_DoNotOrphanCurrentFiber()
+    {
+        const string source = """
+            fun main(System sys) -> void {
+                use sys.console
+                use sys.async
+                use sys.cancellation
+
+                var int completed = 0
+                for (round = 1..5) {
+                    val ch = Channel::bounded<int>(4)
+                    {
+                        use Cancellation::withTimeout(Duration::millis(20))
+                        Async.scope { s ->
+                            s.spawn {
+                                Async.sleep(Duration::millis(500)) or { return }
+                            }
+                            s.spawn {
+                                Async.sleep(Duration::millis(500)) or { return }
+                            }
+                            s.spawn {
+                                val v = ch.recv() or { return }
+                            }
+                            s.spawn {
+                                select {
+                                    val v = ch.recv() -> { }
+                                    cancelled -> { }
+                                }
+                            }
+                        }
+                    }
+                    ch.close()
+                    completed++
+                }
+                ConsoleOutput.writeLine("done:{completed}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("done:5\n", output);
+    }
 }
