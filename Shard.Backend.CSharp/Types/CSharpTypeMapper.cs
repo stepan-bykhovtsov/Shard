@@ -147,9 +147,19 @@ public sealed class CSharpTypeMapper : ITypeMapper
         if (symbols.Implementations.ContainsKey(typeName) && SymbolTable.TryParseImplKey(typeName, out var implKey))
             return GetImplClassName(implKey.ImplName, implKey.IfaceName);
 
-        return typeName is "int" or "double" or "string" or "bool" or "char" or "void"
-            ? typeName
-            : MapCanonicalIdentifier(typeName);
+        return typeName switch
+        {
+            "int8" => "sbyte",
+            "int16" => "short",
+            "int32" => "int",
+            "int" or "int64" => "int",
+            "uint8" or "byte" => "byte",
+            "uint16" => "ushort",
+            "uint32" => "uint",
+            "uint64" => "ulong",
+            "double" or "string" or "bool" or "char" or "void" => typeName,
+            _ => MapCanonicalIdentifier(typeName)
+        };
     }
 
     public string MapType(TypeRef? typeRef, ISymbolTable symbols)
@@ -238,7 +248,7 @@ public sealed class CSharpTypeMapper : ITypeMapper
     }
 
     public static bool IsValueTypeName(string typeName) =>
-        typeName is "int" or "double" or "bool" or "char";
+        NumericTypes.IsValuePrimitive(typeName);
 
     public string FormatMethodParams(FunctionDecl fn, ISymbolTable symbols)
     {
@@ -251,10 +261,17 @@ public sealed class CSharpTypeMapper : ITypeMapper
 
     // Custom/interface reference fields initialized in constructors or left abstract in generated C#
     // require `default!` under `#nullable enable` so Roslyn emits zero CS8618/CS8601 warnings.
-    public string DefaultValueFor(string typeName) => typeName switch
+    public string DefaultValueFor(string typeName) => NumericTypes.Canonicalize(typeName) switch
     {
         "string" => "\"\"",
         "int" => "0",
+        "int8" => "(sbyte)0",
+        "int16" => "(short)0",
+        "int32" => "0",
+        "uint8" => "(byte)0",
+        "uint16" => "(ushort)0",
+        "uint32" => "0u",
+        "uint64" => "0UL",
         "double" => "0.0",
         "bool" => "false",
         "char" => "'\\0'",

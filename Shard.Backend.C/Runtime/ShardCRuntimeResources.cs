@@ -13,7 +13,8 @@ public static class ShardCRuntimeResources
         "shard_rt_mem.c",
         "shard_rt_unicode.c",
         "shard_rt_str.c",
-        "shard_rt_io.c"
+        "shard_rt_io.c",
+        "shard_rt_num.c"
     ];
 
     private static readonly Lazy<string> LazyHeader = new(() => LoadResource(HeaderFileName));

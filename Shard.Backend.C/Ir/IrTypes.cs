@@ -10,7 +10,14 @@ namespace Shard.Backend.C.Ir;
 /// </summary>
 public enum IrPrimitiveKind
 {
+    Int8,
+    Int16,
+    Int32,
     Int64,
+    UInt8,
+    UInt16,
+    UInt32,
+    UInt64,
     Double,
     Bool,
     Char,
@@ -26,7 +33,14 @@ public abstract record IrType(string MangledName)
     public static readonly IrVoidType Void = IrVoidType.Instance;
     public static readonly IrUnitType Unit = IrUnitType.Instance;
     public static readonly IrNullType Null = IrNullType.Instance;
+    public static readonly IrPrimitiveType Int8 = new(IrPrimitiveKind.Int8);
+    public static readonly IrPrimitiveType Int16 = new(IrPrimitiveKind.Int16);
+    public static readonly IrPrimitiveType Int32 = new(IrPrimitiveKind.Int32);
     public static readonly IrPrimitiveType Int64 = new(IrPrimitiveKind.Int64);
+    public static readonly IrPrimitiveType UInt8 = new(IrPrimitiveKind.UInt8);
+    public static readonly IrPrimitiveType UInt16 = new(IrPrimitiveKind.UInt16);
+    public static readonly IrPrimitiveType UInt32 = new(IrPrimitiveKind.UInt32);
+    public static readonly IrPrimitiveType UInt64 = new(IrPrimitiveKind.UInt64);
     public static readonly IrPrimitiveType Double = new(IrPrimitiveKind.Double);
     public static readonly IrPrimitiveType Bool = new(IrPrimitiveKind.Bool);
     public static readonly IrPrimitiveType Char = new(IrPrimitiveKind.Char);
@@ -135,7 +149,14 @@ public sealed record IrNullType : IrType
 
 public sealed record IrPrimitiveType(IrPrimitiveKind Kind) : IrType(Kind switch
 {
+    IrPrimitiveKind.Int8 => "int8_t",
+    IrPrimitiveKind.Int16 => "int16_t",
+    IrPrimitiveKind.Int32 => "int32_t",
     IrPrimitiveKind.Int64 => "int64_t",
+    IrPrimitiveKind.UInt8 => "uint8_t",
+    IrPrimitiveKind.UInt16 => "uint16_t",
+    IrPrimitiveKind.UInt32 => "uint32_t",
+    IrPrimitiveKind.UInt64 => "uint64_t",
     IrPrimitiveKind.Double => "double",
     IrPrimitiveKind.Bool => "bool",
     IrPrimitiveKind.Char => "uint32_t",
@@ -145,7 +166,14 @@ public sealed record IrPrimitiveType(IrPrimitiveKind Kind) : IrType(Kind switch
 {
     public override string CanonicalKey => Kind switch
     {
+        IrPrimitiveKind.Int8 => "int8",
+        IrPrimitiveKind.Int16 => "int16",
+        IrPrimitiveKind.Int32 => "int32",
         IrPrimitiveKind.Int64 => "int",
+        IrPrimitiveKind.UInt8 => "uint8",
+        IrPrimitiveKind.UInt16 => "uint16",
+        IrPrimitiveKind.UInt32 => "uint32",
+        IrPrimitiveKind.UInt64 => "uint64",
         IrPrimitiveKind.Double => "double",
         IrPrimitiveKind.Bool => "bool",
         IrPrimitiveKind.Char => "char",
@@ -424,7 +452,10 @@ public static class IrTypeConverter
         var substituted = typeMap is { Count: > 0 }
             ? GenericTypeSubstitution.Substitute(type, typeMap)
             : type;
-        return ConvertConcrete(substituted, symbols, defaultFunctionScoped);
+        // Only a directly written function-type parameter defaults to scoped; type parameters
+        // and generic arguments substituted with a function type must stay capturing.
+        bool effectiveScoped = defaultFunctionScoped && type is ShardType.FunctionType;
+        return ConvertConcrete(substituted, symbols, effectiveScoped);
     }
 
     public static bool ContainsUnboundTypeParam(ShardType type, ISymbolTable symbols) => type switch
@@ -501,7 +532,14 @@ public static class IrTypeConverter
         {
             core = named.Name switch
             {
-                "int" => IrType.Int64,
+                "int8" => IrType.Int8,
+                "int16" => IrType.Int16,
+                "int32" => IrType.Int32,
+                "int" or "int64" => IrType.Int64,
+                "uint8" or "byte" => IrType.UInt8,
+                "uint16" => IrType.UInt16,
+                "uint32" => IrType.UInt32,
+                "uint64" => IrType.UInt64,
                 "double" => IrType.Double,
                 "bool" => IrType.Bool,
                 "char" => IrType.Char,
@@ -572,7 +610,7 @@ public static class IrTypeConverter
 
     private static bool ShardTypeContainsRef(ShardType type, ISymbolTable symbols, HashSet<string> visiting) => type switch
     {
-        ShardType.NamedType { Name: "int" or "double" or "bool" or "char" or "void", TypeArgs: null or { Count: 0 } } => false,
+        ShardType.NamedType { TypeArgs: null or { Count: 0 } } n when NumericTypes.IsValuePrimitive(n.Name) || n.Name == "void" => false,
         ShardType.NamedType { Name: "string" } => true,
         ShardType.NamedType n when symbols.Errors.ContainsKey(n.Name) => ErrorDeclHasRefFields(n.Name, symbols, visiting),
         ShardType.NamedType => true,

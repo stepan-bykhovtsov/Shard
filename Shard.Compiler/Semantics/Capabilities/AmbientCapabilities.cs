@@ -8,8 +8,8 @@ public sealed record EqualityResolution(string CapabilityKey, ShardType OperandT
 
 internal static class AmbientCapabilities
 {
-    public static readonly string[] PrimitiveTypes = ["int", "double", "string", "bool", "char"];
-    public static readonly string[] OrderedPrimitiveTypes = ["int", "double", "string", "bool", "char"];
+    public static readonly string[] PrimitiveTypes = NumericTypes.CanonicalNonVoidPrimitives;
+    public static readonly string[] OrderedPrimitiveTypes = NumericTypes.CanonicalNonVoidPrimitives;
 
     public static IEnumerable<string> EnumerateAmbientKeys(ISymbolTable symbols)
     {
@@ -193,7 +193,7 @@ internal static class AmbientCapabilities
         }
         if (symbols.Errors.ContainsKey(name) && !isNullable)
             return ShardType.ErrorType(name);
-        return ShardType.Named(name, isNullable: isNullable, typeArgs: resolvedArgs);
+        return ShardType.Named(NumericTypes.Canonicalize(name), isNullable: isNullable, typeArgs: resolvedArgs);
     }
 
     private static bool IsKnownTypeTree(ShardType type, ISymbolTable symbols)

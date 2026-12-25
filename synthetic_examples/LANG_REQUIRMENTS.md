@@ -10,8 +10,8 @@
 | Проект | Статус | Причина заморозки | Связанное требование |
 | --- | --- | --- | --- |
 | `kv-cache` | **UNFROZEN (воскрешён в Волне 2)** | Ранее заморожен из-за `CS0305` в `Metered<K, V>:Cache<K, V>` с `by next` и схлопывания `(string?)?` в `string?`. Оба ограничения исправлены в коммите `d3ce74a`. | `LR-001` *(resolved)*, `LR-002` *(resolved)* |
-| `rate-limiter` | **FROZEN (удалён)** | Token Bucket с дробной скоростью пополнения (`double refillPerSecond`) требует `floor`/`ceil` и конвертации `double -> int` (`remaining`, `retryAfterSeconds`), которых нет в языке и STD. | `LR-003` |
-| `state-machine` | **FROZEN (удалён)** | Парсер (`ParsingHelpers.TryStepGenericDepth`) не допускает функциональные типы `(T) -> R` внутри обобщённых аргументов `<...>` (например `Map::empty<string, (TransitionContext) -> bool>()`). | `LR-004` |
+| `rate-limiter` | **UNFROZEN (реализовано в Стадии 1, Волна A)** | Ранее заморожен из-за отсутствия `std/math` и конвертаций `double -> int`. Исправлено: `std/math/math.shard` и числовые типы/конвертации `§7`. | `LR-003` *(resolved)* |
+| `state-machine` | **UNFROZEN (реализовано в Стадии 1, Волна A)** | Ранее заморожен из-за плоского whitelist в `ParsingHelpers.TryFindClosingGenericBracket`. Исправлено рекурсивным пропуском `TypeArg`/`TypeRef`. | `LR-004` *(resolved)* |
 
 ---
 
@@ -61,7 +61,7 @@
 
 ---
 
-### `LR-003` — Числовые конвертации (`double -> int`, `int -> double`) и `std/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`)
+### `LR-003` — Числовые конвертации (`double -> int`, `int -> double`) и `std/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`) *(RESOLVED — Стадия 1, Волна A)*
 
 - **Источник:** `synthetic_examples/rate-limiter` (заморожен и удалён в Волне 2).
 - **Проблема в компиляторе / STD:**
@@ -82,7 +82,7 @@
 
 ---
 
-### `LR-004` — Функциональные типы `(T) -> R` внутри обобщённых аргументов `<...>` в lookahead парсера
+### `LR-004` — Функциональные типы `(T) -> R` внутри обобщённых аргументов `<...>` в lookahead парсера *(RESOLVED — Стадия 1, Волна A)*
 
 - **Источник:** `synthetic_examples/state-machine` (заморожен и удалён в Волне 2).
 - **Проблема в компиляторе:** `Shard.Compiler/Parsing/ParsingHelpers.cs` (`TryStepGenericDepth` / `TryFindClosingGenericBracket`) не пропускает токены функциональных типов (`LParen`, `RParen`, `Arrow`) внутри `<...>`. Из-за этого `LooksLikeGenericArgs` в `ExpressionParser.cs`, `IsDelegateMemberStart` в `DeclarationParser.cs`, `ParseUseTarget` в `StatementParser.cs` и `TrySkipPrimaryTypeRef` возвращают `false` и `<` парсится как оператор сравнения.

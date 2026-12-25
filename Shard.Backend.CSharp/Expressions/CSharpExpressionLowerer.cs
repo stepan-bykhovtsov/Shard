@@ -520,7 +520,8 @@ internal sealed class CSharpExpressionLowerer
         AppendLine(preamble, indent, $"var {keyVar} = {index.CsExpr};");
         AppendLine(preamble, indent, $"var {oldVar} = {_exprEmitter.EmitIndexUnwrappedGet(idx, targetVar, keyVar, scope, symbols)};");
         string stepOp = post.Operator == "++" ? "+" : "-";
-        string setCall = _exprEmitter.EmitIndexSetCall(idx, targetVar, keyVar, $"({oldVar} {stepOp} 1)", null, scope, symbols);
+        string nextExpr = CSharpNumericEmitter.WrapSubIntExpr($"{oldVar} {stepOp} 1", symbols.GetExprType(idx));
+        string setCall = _exprEmitter.EmitIndexSetCall(idx, targetVar, keyVar, nextExpr, null, scope, symbols);
         AppendLine(preamble, indent, $"{setCall};");
         return new LoweredExpr(oldVar, IsVoidOrNever: suppressResult);
     }
@@ -566,7 +567,7 @@ internal sealed class CSharpExpressionLowerer
         int indent)
     {
         var operand = Lower(un.Operand, preamble, scope, symbols, context, indent);
-        return new LoweredExpr($"{un.Operator}{operand.CsExpr}");
+        return new LoweredExpr(CSharpNumericEmitter.FormatUnary(un.Operator, operand.CsExpr, symbols.GetExprType(un)));
     }
 
     private LoweredExpr LowerAsExpr(

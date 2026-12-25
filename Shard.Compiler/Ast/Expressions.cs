@@ -6,7 +6,10 @@ public sealed record IdentifierExpr(string Name) : Expr;
 public sealed record QualifiedRefExpr(string Namespace, string Name) : Expr;
 public sealed record ErrorVarExpr() : Expr;
 public sealed record ThisExpr() : Expr;
-public sealed record IntLiteralExpr(int Value) : Expr;
+public sealed record IntLiteralExpr(long Value) : Expr
+{
+    public string? RawText { get; init; }
+}
 public sealed record DoubleLiteralExpr(double Value) : Expr;
 public sealed record CharLiteralExpr(char Value) : Expr;
 public sealed record BoolLiteralExpr(bool Value) : Expr;

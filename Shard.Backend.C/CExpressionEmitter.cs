@@ -31,7 +31,10 @@ internal sealed class CExpressionEmitter(
         switch (expr)
         {
             case IntLiteralExpr i:
-                return new CExprResult(CEmissionState.FormatInt64Literal(i.Value), IrType.Int64, false);
+            {
+                var litType = ResolveIntLiteralIrType(i, expectedType, scope);
+                return new CExprResult(CNumericEmitter.FormatIntLiteral(i, litType), litType, false);
+            }
 
             case DoubleLiteralExpr d:
                 return new CExprResult(CEmissionState.FormatDoubleLiteral(d.Value), IrType.Double, false);
@@ -79,7 +82,7 @@ internal sealed class CExpressionEmitter(
                 return EmitIndexExpr(idx, preamble, scope, fnState, indent);
 
             case UnaryExpr un:
-                return EmitUnary(un, preamble, scope, fnState, indent);
+                return EmitUnary(un, preamble, scope, fnState, indent, expectedType);
 
             case PostfixUnaryExpr post:
                 return EmitPostfixUnary(post, preamble, scope, fnState, indent);
@@ -534,14 +537,32 @@ internal sealed class CExpressionEmitter(
         return new CExprResult(types.ZeroExpr(retT), retT, false);
     }
 
-    private CExprResult EmitUnary(UnaryExpr un, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent)
+    private IrType ResolveIntLiteralIrType(IntLiteralExpr lit, IrType? expectedType, CEmitterScope scope)
     {
+        if (Symbols.GetExprType(lit) is { } semType && calls.ResolveIrType(semType, scope) is IrPrimitiveType semPrim && CNumericEmitter.IsInteger(semPrim))
+            return semPrim;
+        if (expectedType is IrPrimitiveType expPrim && CNumericEmitter.IsInteger(expPrim))
+            return expPrim;
+        return lit.RawText is not null ? IrType.UInt64 : IrType.Int64;
+    }
+
+    private CExprResult EmitUnary(UnaryExpr un, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent, IrType? expectedType)
+    {
+        if (un.Operator == "-" && un.Operand is IntLiteralExpr negLit)
+        {
+            var litType = ResolveIntLiteralIrType(negLit, expectedType, scope);
+            if (Symbols.GetExprType(un) is { } semUn && calls.ResolveIrType(semUn, scope) is IrPrimitiveType unPrim && CNumericEmitter.IsSignedInteger(unPrim))
+                litType = unPrim;
+            return new CExprResult(CNumericEmitter.FormatNegatedIntLiteral(negLit, litType), litType, false);
+        }
+
         var operand = EmitExpr(un.Operand, preamble, scope, fnState, indent);
+        if (un.Operator == "-" && operand.Type is IrPrimitiveType p && CNumericEmitter.IsSignedInteger(p) && CNumericEmitter.IntegerHelperPrefix(p.Kind) is { } prefix)
+            return new CExprResult($"{prefix}_neg({operand.Code})", operand.Type, false);
+
         return un.Operator switch
         {
             "!" => new CExprResult($"(!({operand.Code}))", IrType.Bool, false),
-            "-" when operand.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 } =>
-                new CExprResult($"shard_i64_neg({operand.Code})", IrType.Int64, false),
             "-" => new CExprResult($"(-({operand.Code}))", operand.Type, false),
             "+" => operand,
             _ => operand
@@ -552,7 +573,7 @@ internal sealed class CExpressionEmitter(
     {
         if (post.Operator is "++" or "--")
         {
-            string opFn = post.Operator == "++" ? "shard_i64_add" : "shard_i64_sub";
+            bool isInc = post.Operator == "++";
             // Handle indexed postfix: list[i]++ or arr[i]++ hoisting target & index ONCE!
             if (post.Operand is IndexExpr idx)
             {
@@ -570,9 +591,7 @@ internal sealed class CExpressionEmitter(
                     string oldVar = fnState.NextTemp("old");
                     CEmissionState.AppendLine(preamble, indent, $"{types.CType(arrType.ElementType)} {oldVar} = ({targetTmp})->data[{idxTmp}];");
                     CEmissionState.AppendLine(preamble, indent, $"(void){oldVar};");
-                    string updated = arrType.ElementType is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 }
-                        ? $"{opFn}({oldVar}, INT64_C(1))"
-                        : $"({oldVar} {(post.Operator == "++" ? "+" : "-")} 1.0)";
+                    string updated = CNumericEmitter.EmitIncrementExpr(oldVar, arrType.ElementType, isInc);
                     CEmissionState.AppendLine(preamble, indent, $"({targetTmp})->data[{idxTmp}] = {updated};");
                     return new CExprResult(oldVar, arrType.ElementType, false);
                 }
@@ -594,9 +613,7 @@ internal sealed class CExpressionEmitter(
                 {
                     var oldVal = calls.EmitInterfaceMethodCall(null, new CExprResult(idxRecv, idxIface, false), idxIface, "get", preamble, scope, fnState, indent, null, preEvaluatedArgs: [new CExprResult(idxTmp, index.Type, false)]);
                     string nextVar = fnState.NextTemp("nxt");
-                    string nextExpr = oldVal.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 }
-                        ? $"{opFn}({oldVal.Code}, INT64_C(1))"
-                        : $"({oldVal.Code} {(post.Operator == "++" ? "+" : "-")} 1.0)";
+                    string nextExpr = CNumericEmitter.EmitIncrementExpr(oldVal.Code, oldVal.Type, isInc);
                     CEmissionState.AppendLine(preamble, indent, $"{types.CType(oldVal.Type)} {nextVar} = {nextExpr};");
                     calls.EmitInterfaceMethodCall(null, new CExprResult(idxRecv, idxIface, false), idxIface, "set", preamble, scope, fnState, indent, IrType.Void, preEvaluatedArgs: [new CExprResult(idxTmp, index.Type, false), new CExprResult(nextVar, oldVal.Type, false)]);
                     return oldVal;
@@ -608,9 +625,7 @@ internal sealed class CExpressionEmitter(
             string oldTmp = fnState.NextTemp("old");
             CEmissionState.AppendLine(preamble, indent, $"{types.CType(cur.Type)} {oldTmp} = {cur.Code};");
             CEmissionState.AppendLine(preamble, indent, $"(void){oldTmp};");
-            string newVal = cur.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 }
-                ? $"{opFn}({oldTmp}, INT64_C(1))"
-                : $"({oldTmp} {(post.Operator == "++" ? "+" : "-")} 1.0)";
+            string newVal = CNumericEmitter.EmitIncrementExpr(oldTmp, cur.Type, isInc);
             StmtEmitter.EmitLValueAssign(preamble, post.Operand, new CExprResult(newVal, cur.Type, false), scope, fnState, indent);
             return new CExprResult(oldTmp, cur.Type, false);
         }
@@ -701,30 +716,9 @@ internal sealed class CExpressionEmitter(
             return new CExprResult(sOut, IrType.String, true);
         }
 
-        // Wrapping int64 arithmetic
-        if (lVal.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 } && rVal.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 })
-        {
-            switch (bin.Operator)
-            {
-                case "+": return new CExprResult($"shard_i64_add({lVal.Code}, {rVal.Code})", IrType.Int64, false);
-                case "-": return new CExprResult($"shard_i64_sub({lVal.Code}, {rVal.Code})", IrType.Int64, false);
-                case "*": return new CExprResult($"shard_i64_mul({lVal.Code}, {rVal.Code})", IrType.Int64, false);
-                case "/":
-                {
-                    string q = fnState.NextTemp("div");
-                    CEmissionState.AppendLine(preamble, indent, $"int64_t {q} = shard_i64_div({lVal.Code}, {rVal.Code});");
-                    if (fnState.UnwindEnabled) calls.EmitUnwindReturn(preamble, fnState, indent);
-                    return new CExprResult(q, IrType.Int64, false);
-                }
-                case "%":
-                {
-                    string r = fnState.NextTemp("mod");
-                    CEmissionState.AppendLine(preamble, indent, $"int64_t {r} = shard_i64_mod({lVal.Code}, {rVal.Code});");
-                    if (fnState.UnwindEnabled) calls.EmitUnwindReturn(preamble, fnState, indent);
-                    return new CExprResult(r, IrType.Int64, false);
-                }
-            }
-        }
+        // Wrapping fixed-width integer arithmetic (zero UB via unsigned casts)
+        if (CNumericEmitter.TryEmitIntegerBinary(bin.Operator, lVal, rVal, preamble, fnState, calls, types, indent) is { } intBinResult)
+            return intBinResult;
 
         // Numeric comparisons and double arithmetic
         if (bin.Operator is "<" or "<=" or ">" or ">=")

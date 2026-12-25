@@ -274,6 +274,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         if (shortTarget == "String" && (Ir.FindLibrary(targetKey)?.IsIntrinsicOnly == true || !Symbols.Libraries.ContainsKey(targetKey) || IsStringIntrinsicLib(targetKey)))
             return EmitStringStaticCall(call, sa.MemberName, preamble, scope, fnState, indent);
 
+        // Math::*
+        if (shortTarget == "Math" && (Ir.FindLibrary(targetKey)?.IsIntrinsicOnly == true || !Symbols.Libraries.ContainsKey(targetKey) || IsMathIntrinsicLib(targetKey)))
+            return CNumericEmitter.EmitMathStaticCall(call, sa.MemberName, preamble, scope, fnState, this, types, indent);
+
         // Check selected library if target is a library interface
         string effectiveLibKey = targetKey;
         if (!Symbols.Libraries.ContainsKey(effectiveLibKey))
@@ -298,6 +302,8 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
                 {
                     if (ModulePathHelper.ShortName(irFn.OwnerLibraryKey ?? targetKey) == "String")
                         return EmitStringStaticCall(call, sa.MemberName, preamble, scope, fnState, indent);
+                    if (ModulePathHelper.ShortName(irFn.OwnerLibraryKey ?? targetKey) == "Math")
+                        return CNumericEmitter.EmitMathStaticCall(call, sa.MemberName, preamble, scope, fnState, this, types, indent);
                     if (ModulePathHelper.ShortName(irFn.OwnerLibraryKey ?? targetKey) == "RawArray")
                         return EmitRawArrayStaticCall(call, sa.MemberName, preamble, scope, fnState, indent, expectedType);
                 }
@@ -374,7 +380,7 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         if (ma.Target is GenericRefExpr genCap)
         {
             string baseName = Symbols.GetResolvedExprSymbol(genCap) ?? (genCap.Namespace is not null ? ModulePathHelper.CanonicalName(genCap.Namespace, genCap.Name) : genCap.Name);
-            var args = genCap.TypeArgs.OfType<TypeRefArg>().Select(a => ResolveIrType(ShardType.FromTypeRef(a.Type, Symbols), scope)).ToList();
+            var args = genCap.TypeArgs.OfType<TypeRefArg>().Select(a => ResolveIrType(ShardType.FromTypeRef(a.Type, Symbols), scope, defaultFunctionScoped: false)).ToList();
             string capKey = $"{baseName}<{string.Join(", ", args.Select(a => a.CanonicalKey))}>";
             return EmitCapabilityCall(call, capKey, args, ma.MemberName, preamble, scope, fnState, indent);
         }
@@ -393,6 +399,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         // 1. string.* intrinsic instance calls
         if (targetVal.Type is IrStringType)
             return EmitStringInstanceCall(call, targetVal, ma.MemberName, preamble, scope, fnState, indent);
+
+        // 1b. numeric.* intrinsic conversion calls (toInt*, toUInt*, toByte, toDouble, *Wrapping)
+        if (targetVal.Type is IrPrimitiveType && NumericBuiltins.TryResolveConversion(targetVal.Type.CanonicalKey, ma.MemberName, out _))
+            return CNumericEmitter.EmitNumericConversionCall(targetVal, ma.MemberName, preamble, fnState, types, indent);
 
         // 2. RawArray.* intrinsic instance calls
         if (targetVal.Type is IrRawArrayType arrType)
@@ -775,6 +785,8 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
                 {
                     if (ModulePathHelper.ShortName(irFn.OwnerLibraryKey ?? "") == "String")
                         return EmitStringStaticCall(call, id.Name, preamble, scope, fnState, indent);
+                    if (ModulePathHelper.ShortName(irFn.OwnerLibraryKey ?? "") == "Math")
+                        return CNumericEmitter.EmitMathStaticCall(call, id.Name, preamble, scope, fnState, this, types, indent);
                     if (ModulePathHelper.ShortName(irFn.OwnerLibraryKey ?? "") == "RawArray")
                         return EmitRawArrayStaticCall(call, id.Name, preamble, scope, fnState, indent, expectedType);
                 }
@@ -1567,29 +1579,32 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
     private bool IsStringIntrinsicLib(string libKey) =>
         ModulePathHelper.ShortName(libKey) == "String" && (!Symbols.Libraries.TryGetValue(libKey, out var lib) || lib.Members.OfType<MemberMethodDecl>().All(m => m.Method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } }));
 
+    private bool IsMathIntrinsicLib(string libKey) =>
+        ModulePathHelper.ShortName(libKey) == "Math" && (!Symbols.Libraries.TryGetValue(libKey, out var lib) || lib.Members.OfType<MemberMethodDecl>().All(m => m.Method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } }));
+
     private IReadOnlyList<IrType> ResolveCallTypeArgs(CallExpr call, FunctionDecl fnDecl, CEmitterScope scope)
     {
         if (fnDecl.TypeParams is null or { Count: 0 })
             return [];
         var rawArgs = Symbols.GetCallTypeArgs(call);
         if (rawArgs is { Count: > 0 } && rawArgs.Count == fnDecl.TypeParams.Count)
-            return rawArgs.Select(a => ResolveIrType(a, scope)).ToList();
+            return rawArgs.Select(a => ResolveIrType(a, scope, defaultFunctionScoped: false)).ToList();
         if (call.Callee is MemberAccessExpr { TypeArgs: { Count: > 0 } mArgs } && mArgs.Count == fnDecl.TypeParams.Count)
-            return mArgs.OfType<TypeRefArg>().Select(a => ResolveIrType(ShardType.FromTypeRef(a.Type, Symbols), scope)).ToList();
+            return mArgs.OfType<TypeRefArg>().Select(a => ResolveIrType(ShardType.FromTypeRef(a.Type, Symbols), scope, defaultFunctionScoped: false)).ToList();
         if (call.Callee is StaticAccessExpr { TypeArgs: { Count: > 0 } sArgs } && sArgs.Count == fnDecl.TypeParams.Count)
-            return sArgs.OfType<TypeRefArg>().Select(a => ResolveIrType(ShardType.FromTypeRef(a.Type, Symbols), scope)).ToList();
+            return sArgs.OfType<TypeRefArg>().Select(a => ResolveIrType(ShardType.FromTypeRef(a.Type, Symbols), scope, defaultFunctionScoped: false)).ToList();
         if (call.Callee is StaticAccessExpr sa && Symbols.GetStaticCallTypeArgs(sa) is { Count: > 0 } sInferred && sInferred.Count == fnDecl.TypeParams.Count)
-            return sInferred.Select(a => ResolveIrType(a, scope)).ToList();
+            return sInferred.Select(a => ResolveIrType(a, scope, defaultFunctionScoped: false)).ToList();
         return [];
     }
 
     private IReadOnlyList<IrType> ResolveImplCtorTypeArgs(CallExpr call, ImplRefExpr implRef, string implKey, CEmitterScope scope)
     {
         if (implRef.TypeArgs is { Count: > 0 })
-            return implRef.TypeArgs.OfType<TypeRefArg>().Select(t => ResolveIrType(ShardType.FromTypeRef(t.Type, Symbols), scope)).ToList();
+            return implRef.TypeArgs.OfType<TypeRefArg>().Select(t => ResolveIrType(ShardType.FromTypeRef(t.Type, Symbols), scope, defaultFunctionScoped: false)).ToList();
         var rawArgs = Symbols.GetCallTypeArgs(call);
         if (rawArgs is { Count: > 0 })
-            return rawArgs.Select(a => ResolveIrType(a, scope)).ToList();
+            return rawArgs.Select(a => ResolveIrType(a, scope, defaultFunctionScoped: false)).ToList();
         if (Symbols.Implementations.TryGetValue(implKey, out var decl) && decl.TypeParams is { Count: > 0 })
             return [];
         return [];

@@ -183,7 +183,11 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
         if (bin.Operator is "==" or "!=" && TryEmitCustomEquality(bin, leftCs, rightCs, scope, symbols, out string eqCs))
             return eqCs;
 
-        return $"({leftCs} {MapBinaryOperator(bin.Operator)} {rightCs})";
+        string op = MapBinaryOperator(bin.Operator);
+        if (bin.Operator is "+" or "-" or "*" or "/" or "%")
+            return CSharpNumericEmitter.WrapSubIntExpr($"{leftCs} {op} {rightCs}", symbols.GetExprType(bin));
+
+        return $"({leftCs} {op} {rightCs})";
     }
 
     private bool TryEmitCustomEquality(
@@ -399,7 +403,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
 
     private string EmitLiteral(Expr expr) => expr switch
     {
-        IntLiteralExpr i => i.Value.ToString(),
+        IntLiteralExpr i => i.RawText is not null ? $"{i.RawText}UL" : i.Value.ToString(),
         DoubleLiteralExpr d => d.Value.ToString(CultureInfo.InvariantCulture),
         CharLiteralExpr c => $"'{EscapeCharLiteral(c.Value)}'",
         BoolLiteralExpr b => b.Value ? "true" : "false",
@@ -445,7 +449,7 @@ public sealed class CSharpExpressionEmitter : IExpressionEmitter
 
     private string EmitOperatorExpr(Expr expr, EmitterScope scope, ISymbolTable symbols) => expr switch
     {
-        UnaryExpr un => $"{un.Operator}{Emit(un.Operand, scope, symbols)}",
+        UnaryExpr un => CSharpNumericEmitter.FormatUnary(un.Operator, Emit(un.Operand, scope, symbols), symbols.GetExprType(un)),
         PostfixUnaryExpr post => EmitPostfixWithArgs(post, EmitPostfixOperand(post.Operand, scope, symbols), symbols),
         BinaryExpr bin => EmitBinaryWithArgs(bin, Emit(bin.Left, scope, symbols), Emit(bin.Right, scope, symbols), scope, symbols),
         IsExpr isExpr when isExpr.TypeOrNull is NullLiteralExpr && CSharpOptionHelper.IsOptionRepresented(symbols.GetExprType(isExpr.Target), symbols)

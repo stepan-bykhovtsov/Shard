@@ -113,15 +113,19 @@ internal static class CSharpCodecEmitter
         switch (info.Kind)
         {
             case CodecTargetKind.Primitive:
-                return info.TargetType.AsNonNullable().DisplayName switch
+            {
+                string primName = info.TargetType.AsNonNullable().DisplayName;
+                if (NumericTypes.IsInteger(primName))
+                    return $"target.{GetMethodName(symbols, typeMapper, encoderKey, "writeInt")}(unchecked((int)value));";
+                return primName switch
                 {
-                    "int" => $"target.{GetMethodName(symbols, typeMapper, encoderKey, "writeInt")}(value);",
                     "double" => $"target.{GetMethodName(symbols, typeMapper, encoderKey, "writeDouble")}(value);",
                     "bool" => $"target.{GetMethodName(symbols, typeMapper, encoderKey, "writeBool")}(value);",
                     "char" => $"target.{GetMethodName(symbols, typeMapper, encoderKey, "writeChar")}(value);",
                     "string" => $"target.{GetMethodName(symbols, typeMapper, encoderKey, "writeString")}(value);",
                     _ => throw new NotSupportedException($"Unsupported primitive codec type '{info.TargetType.DisplayName}'.")
                 };
+            }
 
             case CodecTargetKind.Nullable:
             {
@@ -256,7 +260,17 @@ internal static class CSharpCodecEmitter
         switch (info.Kind)
         {
             case CodecTargetKind.Primitive:
-                return info.TargetType.AsNonNullable().DisplayName switch
+            {
+                string primName = NumericTypes.Canonicalize(info.TargetType.AsNonNullable().DisplayName);
+                if (NumericTypes.IsInteger(primName) && primName != "int")
+                {
+                    string readInt = GetMethodName(symbols, typeMapper, decoderKey, "readInt");
+                    string errTypeName = typeMapper.MapTypeName(CodecSynthesizability.FindBuiltinErrorKey(symbols, "DecodeError") ?? "DecodeError", symbols);
+                    return $"var __ir = source.{readInt}(); if (!__ir.IsOk) return {csResultType}.Err(__ir.Error); "
+                        + $"var __nv = {CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__IntTo{primName}((long)__ir.Value); "
+                        + $"return __nv.HasValue ? {csResultType}.Ok(__nv.Value) : {csResultType}.Err(new {errTypeName}.InvalidValue(\"value out of range for {primName}\"));";
+                }
+                return primName switch
                 {
                     "int" => $"return source.{GetMethodName(symbols, typeMapper, decoderKey, "readInt")}();",
                     "double" => $"return source.{GetMethodName(symbols, typeMapper, decoderKey, "readDouble")}();",
@@ -265,6 +279,7 @@ internal static class CSharpCodecEmitter
                     "string" => $"return source.{GetMethodName(symbols, typeMapper, decoderKey, "readString")}();",
                     _ => throw new NotSupportedException($"Unsupported primitive codec type '{info.TargetType.DisplayName}'.")
                 };
+            }
 
             case CodecTargetKind.Nullable:
             {

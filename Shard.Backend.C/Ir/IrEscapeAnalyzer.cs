@@ -1,6 +1,7 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
 using Shard.Compiler.Semantics.Symbols;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Backend.C.Ir;
 
@@ -277,10 +278,14 @@ internal static class IrEscapeAnalyzer
                 var resolvedCallee = symbols.GetResolvedCallTarget(call);
                 for (int i = 0; i < call.Arguments.Count; i++)
                 {
-                    bool paramIsNullableFn = resolvedCallee is not null
+                    bool paramIsCapturingSlot = resolvedCallee is not null
                         && i < resolvedCallee.Parameters.Count
-                        && resolvedCallee.Parameters[i].Type is { IsFunctionType: true, IsNullable: true };
-                    MarkSubExprEscaping(call.Arguments[i], origins, program, symbols, escaping: argsEscape || paramIsNullableFn);
+                        && resolvedCallee.Parameters[i].Type is { } paramType
+                        && (paramType is { IsFunctionType: true, IsNullable: true }
+                            || (paramType is { Namespace: null, IsFunctionType: false, TypeArgs.Count: 0 }
+                                && (!symbols.IsKnownType(paramType.Name)
+                                    || (resolvedCallee.TypeParams is { Count: > 0 } tps && tps.Any(tp => tp.Name == paramType.Name)))));
+                    MarkSubExprEscaping(call.Arguments[i], origins, program, symbols, escaping: argsEscape || paramIsCapturingSlot);
                 }
                 break;
             }
@@ -301,6 +306,15 @@ internal static class IrEscapeAnalyzer
             case PostfixUnaryExpr post:
                 MarkSubExprEscaping(post.Operand, origins, program, symbols, escaping: false);
                 break;
+            case BinaryExpr { Operator: "?:" } elvis:
+            {
+                bool elvisFallbackEscapes = escaping
+                    || symbols.GetExprType(elvis.Left) is ShardType.FunctionType
+                    || symbols.GetExprType(elvis) is ShardType.FunctionType;
+                MarkSubExprEscaping(elvis.Left, origins, program, symbols, escaping);
+                MarkSubExprEscaping(elvis.Right, origins, program, symbols, elvisFallbackEscapes);
+                break;
+            }
             case BinaryExpr bin:
                 MarkSubExprEscaping(bin.Left, origins, program, symbols, escaping: false);
                 MarkSubExprEscaping(bin.Right, origins, program, symbols, escaping: false);
@@ -332,6 +346,12 @@ internal static class IrEscapeAnalyzer
                 return list;
             case AsExpr a:
                 return CollectExprOrigins(a.Target, origins);
+            case BinaryExpr { Operator: "?:" } elvis:
+            {
+                var res = CollectExprOrigins(elvis.Left, origins);
+                res.AddRange(CollectExprOrigins(elvis.Right, origins));
+                return res;
+            }
             case OrElseExpr oe:
             {
                 var res = CollectExprOrigins(oe.Target, origins);

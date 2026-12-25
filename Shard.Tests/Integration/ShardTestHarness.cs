@@ -133,9 +133,14 @@ internal static class ShardTestHarness
         return AssertAndRunC11(result, standardInput);
     }
 
-    public static string? CompileAndRunMainExpectingPanic(string source, bool includeStl = true)
+    public static string? CompileAndRunMainExpectingPanic(string source, bool includeStl = true) =>
+        AssertAndRunExpectingPanic(CompileSingle(source, includeStl));
+
+    public static string? CompileAndRunProjectExpectingPanic(IReadOnlyList<SourceFile> files, bool includeStl = true) =>
+        AssertAndRunExpectingPanic(CompileProject(files, includeStl));
+
+    private static string? AssertAndRunExpectingPanic(CompilationResult result)
     {
-        var result = CompileSingle(source, includeStl);
         Assert.DoesNotContain(result.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
         Assert.NotNull(result.EmittedCode);
 

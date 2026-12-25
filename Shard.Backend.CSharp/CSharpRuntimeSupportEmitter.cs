@@ -100,6 +100,12 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                                   public static string __GetTypeName(global::System.Type type)
                                   {
                                       if (type == typeof(int)) return "int";
+                                      if (type == typeof(sbyte)) return "int8";
+                                      if (type == typeof(short)) return "int16";
+                                      if (type == typeof(byte)) return "uint8";
+                                      if (type == typeof(ushort)) return "uint16";
+                                      if (type == typeof(uint)) return "uint32";
+                                      if (type == typeof(ulong)) return "uint64";
                                       if (type == typeof(double)) return "double";
                                       if (type == typeof(bool)) return "bool";
                                       if (type == typeof(char)) return "char";
@@ -175,6 +181,44 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
                           {
                               public static T __ShardPanic<T>(object? message) =>
                                   throw new ShardPanicException(message?.ToString() ?? "panic");
+
+                              public static int? __FloorToInt(double x) { double t = global::System.Math.Floor(x); return double.IsFinite(t) && t >= int.MinValue && t <= int.MaxValue ? (int)t : null; }
+                              public static int? __CeilToInt(double x) { double t = global::System.Math.Ceiling(x); return double.IsFinite(t) && t >= int.MinValue && t <= int.MaxValue ? (int)t : null; }
+                              public static int? __RoundToInt(double x) { double t = global::System.Math.Round(x, global::System.MidpointRounding.AwayFromZero); return double.IsFinite(t) && t >= int.MinValue && t <= int.MaxValue ? (int)t : null; }
+                              public static int? __TruncToInt(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= int.MinValue && t <= int.MaxValue ? (int)t : null; }
+                              public static ulong __DoubleToUInt64Wrap(double x)
+                              {
+                                  if (!double.IsFinite(x)) return 0UL;
+                                  double t = global::System.Math.Truncate(x);
+                                  if (t >= 0.0 && t < 18446744073709551616.0) return (ulong)t;
+                                  if (t >= -9223372036854775808.0 && t < 0.0) return unchecked((ulong)(long)t);
+                                  double m = t % 18446744073709551616.0;
+                                  if (m < 0.0) return m >= -9223372036854775808.0 ? unchecked((ulong)(long)m) : (ulong)(m + 18446744073709551616.0);
+                                  return m >= 18446744073709551616.0 ? 0UL : (ulong)m;
+                              }
+                              public static sbyte? __IntToint8(long v) => v >= sbyte.MinValue && v <= sbyte.MaxValue ? (sbyte)v : null;
+                              public static short? __IntToint16(long v) => v >= short.MinValue && v <= short.MaxValue ? (short)v : null;
+                              public static int? __IntToint32(long v) => v >= int.MinValue && v <= int.MaxValue ? (int)v : null;
+                              public static int? __IntToint(long v) => v >= int.MinValue && v <= int.MaxValue ? (int)v : null;
+                              public static byte? __IntTouint8(long v) => v >= 0 && v <= byte.MaxValue ? (byte)v : null;
+                              public static ushort? __IntTouint16(long v) => v >= 0 && v <= ushort.MaxValue ? (ushort)v : null;
+                              public static uint? __IntTouint32(long v) => v >= 0 && v <= uint.MaxValue ? (uint)v : null;
+                              public static ulong? __IntTouint64(long v) => v >= 0 ? (ulong)v : null;
+                              public static sbyte? __IntToint8(ulong v) => v <= (ulong)sbyte.MaxValue ? (sbyte)v : null;
+                              public static short? __IntToint16(ulong v) => v <= (ulong)short.MaxValue ? (short)v : null;
+                              public static int? __IntToint32(ulong v) => v <= (ulong)int.MaxValue ? (int)v : null;
+                              public static int? __IntToint(ulong v) => v <= (ulong)int.MaxValue ? (int)v : null;
+                              public static byte? __IntTouint8(ulong v) => v <= byte.MaxValue ? (byte)v : null;
+                              public static ushort? __IntTouint16(ulong v) => v <= ushort.MaxValue ? (ushort)v : null;
+                              public static uint? __IntTouint32(ulong v) => v <= uint.MaxValue ? (uint)v : null;
+                              public static sbyte? __DoubleToint8(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= -128.0 && t <= 127.0 ? (sbyte)t : null; }
+                              public static short? __DoubleToint16(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= -32768.0 && t <= 32767.0 ? (short)t : null; }
+                              public static int? __DoubleToint32(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= -2147483648.0 && t <= 2147483647.0 ? (int)t : null; }
+                              public static int? __DoubleToint(double x) => __TruncToInt(x);
+                              public static byte? __DoubleTouint8(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= 0.0 && t <= 255.0 ? (byte)t : null; }
+                              public static ushort? __DoubleTouint16(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= 0.0 && t <= 65535.0 ? (ushort)t : null; }
+                              public static uint? __DoubleTouint32(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= 0.0 && t <= 4294967295.0 ? (uint)t : null; }
+                              public static ulong? __DoubleTouint64(double x) { double t = global::System.Math.Truncate(x); return double.IsFinite(t) && t >= 0.0 && t < 18446744073709551616.0 ? (ulong)t : null; }
 
                               public static T[] __FillArray<T>(int size, T value)
                               {

@@ -347,6 +347,8 @@ internal sealed class ExpressionAccessAnalyzer(
         var expectedKey = ShardType.FromTypeRef(getMethod.Parameters[0].Type, symbols);
         if (typeMap is not null)
             expectedKey = GenericTypeSubstitution.Substitute(expectedKey, typeMap);
+        if (idx.Index is IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr } && expectedKey is not ShardType.UnknownType)
+            indexType = expressions.AnalyzeExprWithExpected(idx.Index, expectedKey, scope, diagnostics);
         if (indexType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(indexType, expectedKey, symbols))
             diagnostics.Error($"Index of '{typeName}' expects '{expectedKey.DisplayName}', got '{indexType.DisplayName}'.");
 

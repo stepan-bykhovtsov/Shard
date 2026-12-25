@@ -94,7 +94,7 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
         }
 
         var targetType = _expressions.AnalyzeShardType(assign.Target, scope, diagnostics);
-        var valueType = assign.Operator == "=" && targetType is not ShardType.UnknownType
+        var valueType = targetType is not ShardType.UnknownType
             ? _expressions.AnalyzeShardTypeWithExpected(assign.Value, targetType, scope, diagnostics)
             : _expressions.AnalyzeShardType(assign.Value, scope, diagnostics);
 
@@ -156,9 +156,7 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        var rawValType = op == "="
-            ? _expressions.AnalyzeShardTypeWithExpected(valueExpr, rawElem, scope, diagnostics)
-            : _expressions.AnalyzeShardType(valueExpr, scope, diagnostics);
+        var rawValType = _expressions.AnalyzeShardTypeWithExpected(valueExpr, rawElem, scope, diagnostics);
         if (op == "=" && !TypeCompatibility.IsAssignable(rawValType, rawElem, _symbols))
             diagnostics.Error($"Cannot assign value of type '{rawValType.DisplayName}' to element of '{rawElem.DisplayName}'.");
         else if (op != "=")
@@ -188,14 +186,15 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
         var keyType = SubstituteType(setMethod.Parameters[0].Type, setMap);
         var elemType = SubstituteType(setMethod.Parameters[1].Type, setMap);
 
+        if (idx.Index is IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr } && keyType is not ShardType.UnknownType)
+            indexType = _expressions.AnalyzeShardTypeWithExpected(idx.Index, keyType, scope, diagnostics);
+
         if (indexType is not ShardType.UnknownType && !TypeCompatibility.IsAssignable(indexType, keyType, _symbols))
             diagnostics.Error($"Indexer 'set' on '{typeName}' expects key '{keyType.DisplayName}', got '{indexType.DisplayName}'.");
 
         _expressions.CheckRequiredCapabilities(setMethod.WithCapabilities, scope, $"Indexer '{typeName}[...]'", diagnostics, setMap);
 
-        var valType = op == "="
-            ? _expressions.AnalyzeShardTypeWithExpected(valueExpr, elemType, scope, diagnostics)
-            : _expressions.AnalyzeShardType(valueExpr, scope, diagnostics);
+        var valType = _expressions.AnalyzeShardTypeWithExpected(valueExpr, elemType, scope, diagnostics);
 
         if (op == "=")
         {
@@ -241,6 +240,16 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
             diagnostics.Error($"Cannot use operator '{op}' on an error union; handle the error with 'or' first.");
         else if (targetType.IsNullableType || valueType.IsNullableType)
             diagnostics.Error($"Cannot use operator '{op}' on a nullable value.");
+        else if (targetType is ShardType.NamedType tNamed
+            && valueType is ShardType.NamedType vNamed
+            && NumericTypes.IsNumeric(tNamed.Name)
+            && NumericTypes.IsNumeric(vNamed.Name))
+        {
+            string tName = NumericTypes.Canonicalize(tNamed.Name);
+            string vName = NumericTypes.Canonicalize(vNamed.Name);
+            if (tName != vName && tName != "double")
+                diagnostics.Error($"Cannot apply compound assignment '{op}' with '{valueType.DisplayName}' to '{targetType.DisplayName}'; convert explicitly.");
+        }
     }
 
     private void ValidateAndUpdateLocalAssign(

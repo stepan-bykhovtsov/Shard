@@ -89,6 +89,10 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             var result = expr switch
             {
+                IntLiteralExpr lit => NumericTypes.InferContextualIntLiteralType(lit, isNegated: false, expectedType) ?? ShardType.Named("int"),
+                UnaryExpr { Operator: "-", Operand: IntLiteralExpr lit } negLit
+                    when NumericTypes.InferContextualIntLiteralType(lit, isNegated: true, expectedType) is { } inferredNeg
+                    => RecordNegatedLiteral(lit, inferredNeg),
                 LambdaExpr lambda => _collectionsAndControl.AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics),
                 ArrayLiteralExpr arr => _collectionsAndControl.AnalyzeArrayLiteral(arr, expectedType, scope, diagnostics),
                 CallExpr call => _callInference.AnalyzeCallWithExpected(call, expectedType, scope, diagnostics),
@@ -104,6 +108,12 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             diagnostics.CurrentLine = prevLine;
         }
+    }
+
+    private ShardType RecordNegatedLiteral(IntLiteralExpr lit, ShardType inferredType)
+    {
+        (_symbols as SymbolTable)?.RecordExprType(lit, inferredType);
+        return inferredType;
     }
 
     public void CheckRequiredCapabilities(

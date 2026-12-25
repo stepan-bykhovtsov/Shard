@@ -74,7 +74,7 @@ public sealed class SymbolTable : ISymbolTable
     IReadOnlyDictionary<LocalFunctionStmt, string> ISymbolTable.LocalFunctionNames => LocalFunctionNames;
     IReadOnlyDictionary<CallExpr, FunctionDecl> ISymbolTable.ResolvedCallTargets => ResolvedCallTargets;
 
-    private static readonly HashSet<string> Primitives = ["int", "double", "string", "bool", "char", "void"];
+    private static readonly HashSet<string> Primitives = NumericTypes.AllPrimitiveNames;
 
     public static string ImplKey(string implName, string interfaceName) => $"{implName}:{interfaceName}";
 
@@ -180,8 +180,10 @@ public sealed class SymbolTable : ISymbolTable
 
     public string ResolveTypeRefName(TypeRef typeRef) =>
         _resolvedTypeRefs.TryGetValue(typeRef, out var resolved)
-            ? resolved
-            : (typeRef.Namespace is not null ? ModulePathHelper.CanonicalName(typeRef.Namespace, typeRef.Name) : typeRef.Name);
+            ? (typeRef.Namespace is null ? NumericTypes.Canonicalize(resolved) : resolved)
+            : (typeRef.Namespace is not null
+                ? ModulePathHelper.CanonicalName(typeRef.Namespace, typeRef.Name)
+                : NumericTypes.Canonicalize(typeRef.Name));
 
     public string? GetResolvedExprSymbol(Expr expr) => _resolvedExprSymbols.GetValueOrDefault(expr);
     public string? GetResolvedUsedLibraryKey(Expr expr) => _resolvedUsedLibraryKeys.GetValueOrDefault(expr);

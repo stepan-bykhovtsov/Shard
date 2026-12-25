@@ -1,0 +1,44 @@
+// # File shard analysis
+// Declares the compiler-intrinsic `library Math` namespace in `std/math` (`= "DONE BY COMPILER"` stubs).
+// Provides floating-point rounding, checked floating-point-to-int conversions returning `int?`,
+// `min`/`max`/`clamp`/`abs` overloads for `int` (`int64`) and `double`, `pow`, and `sqrt`.
+
+// # Description
+// Standard library static namespace of pure mathematical operations backed directly by compiler intrinsics.
+// # Shard
+// Modeled as a stateless `library` invoked with `Math::method(...)`.
+// Rounding-to-integer helpers return `int?` per Shard's error triad so `NaN`, `Infinity`, and out-of-range
+// values yield `null` instead of silently truncating or trapping.
+library Math {
+    // Rounding operations (double -> double)
+    fun floor(double x) -> double = "DONE BY COMPILER"
+    fun ceil(double x) -> double = "DONE BY COMPILER"
+    // Rounds to the nearest integer, halfway cases away from zero (matching C11 `round()`).
+    fun round(double x) -> double = "DONE BY COMPILER"
+    fun trunc(double x) -> double = "DONE BY COMPILER"
+
+    // Checked rounding conversions (double -> int?); return null on NaN, Infinity, or int64 overflow.
+    fun floorToInt(double x) -> int? = "DONE BY COMPILER"
+    fun ceilToInt(double x) -> int? = "DONE BY COMPILER"
+    fun roundToInt(double x) -> int? = "DONE BY COMPILER"
+    fun truncToInt(double x) -> int? = "DONE BY COMPILER"
+
+    // Comparison and bounding (`int` and `double` overloads)
+    fun min(int a, int b) -> int = "DONE BY COMPILER"
+    fun min(double a, double b) -> double = "DONE BY COMPILER"
+
+    fun max(int a, int b) -> int = "DONE BY COMPILER"
+    fun max(double a, double b) -> double = "DONE BY COMPILER"
+
+    // Panics if minValue > maxValue.
+    fun clamp(int value, int minValue, int maxValue) -> int = "DONE BY COMPILER"
+    fun clamp(double value, double minValue, double maxValue) -> double = "DONE BY COMPILER"
+
+    // Absolute value (for `int`, `INT64_MIN` wraps to `INT64_MIN` without UB).
+    fun abs(int x) -> int = "DONE BY COMPILER"
+    fun abs(double x) -> double = "DONE BY COMPILER"
+
+    // Exponential and root operations
+    fun pow(double baseValue, double exponent) -> double = "DONE BY COMPILER"
+    fun sqrt(double x) -> double = "DONE BY COMPILER"
+}

@@ -834,12 +834,12 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Equal("10:10:ok:ok:5:20:5\n", output);
 
         const string badSource = """
-            library interface Math {
+            library interface MathOps {
                 fun add(int a, int b) -> int
                 mut fun badIfaceMut() -> void
             }
 
-            library Base:Math {
+            library Base:MathOps {
                 var int a = 1
                 var b = 2
                 mut val c = 3
@@ -855,10 +855,10 @@ public sealed class CapabilityPolicyAndOptionTests
 
             fun testErrors() -> void {
                 val err1 = Base::add(1, 2)
-                val err2 = Math::add(1, 2)
+                val err2 = MathOps::add(1, 2)
                 select Standalone
-                select Math
-                select Missing:Math
+                select MathOps
+                select Missing:MathOps
             }
             """;
 
@@ -876,10 +876,10 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Contains(errors, m => m.Contains("'mut' is not allowed on field 'mutList'"));
         Assert.Contains(errors, m => m.Contains("mut fun badLibMut"));
         Assert.Contains(errors, m => m.Contains("Base"));
-        Assert.Contains(errors, m => m.Contains("Cannot call method 'add' directly on library interface 'Math'"));
+        Assert.Contains(errors, m => m.Contains("Cannot call method 'add' directly on library interface 'MathOps'"));
         Assert.Contains(errors, m => m.Contains("Library 'Standalone' does not implement a 'library interface'"));
-        Assert.Contains(errors, m => m.Contains("Cannot 'select' library interface 'Math' directly"));
-        Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:Math'"));
+        Assert.Contains(errors, m => m.Contains("Cannot 'select' library interface 'MathOps' directly"));
+        Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:MathOps'"));
     }
 
     [Fact]

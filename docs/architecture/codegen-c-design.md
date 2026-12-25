@@ -7,10 +7,10 @@
 >
 > **Модули реализации (`Shard.Backend.C/`):**
 > - **Backend IR (`Shard.Backend.C/Ir/`):** `IrMangler.cs`, `IrTypes.cs`, `IrProgram.cs`, `IrMonomorphizer.cs`, `IrEscapeAnalyzer.cs`, `IrCyclicAnalyzer.cs`, `IrPassRunner.cs`.
-> - **C11-эмиттер (`Shard.Backend.C/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`.
-> - **Встроенный рантайм (`Shard.Backend.C/Runtime/`, embedded resources):** `shard_rt.h`, `shard_rt_mem.c`, `shard_rt_unicode.c` (сгенерированные таблицы Unicode 16.0.0), `shard_rt_str.c`, `shard_rt_io.c`, `ShardCRuntimeResources.cs`.
+> - **C11-эмиттер (`Shard.Backend.C/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CNumericEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`.
+> - **Встроенный рантайм (`Shard.Backend.C/Runtime/`, embedded resources):** `shard_rt.h`, `shard_rt_mem.c`, `shard_rt_unicode.c` (сгенерированные таблицы Unicode 16.0.0), `shard_rt_str.c`, `shard_rt_io.c`, `shard_rt_num.c`, `ShardCRuntimeResources.cs`.
 >
-> **За рамками первой фазы (будущие этапы языка):** синтаксис и семантика многопоточности (`spawn`, `Channel<T>`, `Shared<T>`), явные целочисленные типы `int8..int64` / `uint8..uint64` во фронтенде (сейчас `int` = `int64_t` с wrapping-арифметикой и проверками `/ 0`, `% 0`, `MIN / -1`), и пользовательский синтаксис `weak`-ссылок (примитивы `shard_weak_*` в `libshard_rt` уже реализованы).
+> **За рамками первой фазы (будущие этапы языка):** синтаксис и семантика многопоточности (`spawn`, `Channel<T>`, `Shared<T>`) и пользовательский синтаксис `weak`-ссылок (примитивы `shard_weak_*` в `libshard_rt` уже реализованы).
 
 ## 1. Цели и базовые принципы
 
@@ -215,6 +215,6 @@ stateDiagram-v2
 ## 10. Статус открытых вопросов
 
 1. **`Expect` / `ActionExpectation` ([expectations.shard](../../Shard.Cli/std/testing/expectations.shard#L236-L267)):** **решено.** Поле `Default:ActionExpectation.action` помечается как `IsScopedField = true` (`scoped` fat pointer на живой стековый фрейм вызывающей функции), а сама оболочка `Default:ActionExpectation` выделяется на RC-куче (`GREEN`, освобождается в конце инструкции), поэтому возврат из `Expect::expect(...)` не даёт висячий указатель.
-2. **Явные числовые преобразования (`int8..uint64`):** отложено до добавления соответствующих типов в лексер/семантику; сейчас `int` фиксирован как `int64_t` с wrapping-арифметикой через беззнаковые касты и явными проверками `/ 0`, `% 0`, `MIN / -1`.
+2. **Явные числовые преобразования (`int8..uint64`, `byte = uint8`, `std/math`):** **решено.** Типы добавлены во фронтенд (`NumericTypes`, `NumericBuiltins`), IR/C11-эмиттер (`CNumericEmitter`, `shard_rt_num.c`), `std/math/math.shard` и `Shard.Backend.CSharp` с wrapping-арифметикой через беззнаковые касты/bit-copy, проверками `/ 0`, `% 0`, `MIN / -1`, checked-конвертациями через `T?` (строгая верхняя граница `2^63` / `2^64` для `double`), явными `*Wrapping()`-методами и поддержкой `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode`.
 3. **Порог полиморфной рекурсии:** **решено.** В `IrMonomorphizer` задан лимит `MaxMonomorphizationDepth = 32` с генерацией диагностики компилятора при превышении.
 4. **Unicode и C11-тулчейн:** **решено.** Вместо внешнего `utf8proc` в `libshard_rt` встроены компактные таблицы Unicode 16.0.0 (`shard_rt_unicode.c`, 185 `lower`-диапазонов, 198 `upper`-диапазонов, 8 `ws`-диапазонов). Выбор компилятора: переменная окружения `SHARD_CC` либо автоопределение `gcc` / `clang` / `cc` / `C:\msys64\ucrt64\bin\gcc.exe` со строгими флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm`.

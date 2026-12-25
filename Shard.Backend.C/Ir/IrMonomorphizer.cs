@@ -96,7 +96,14 @@ internal sealed class IrMonomorphizer
 
     private void SeedPrimitiveTypeNames()
     {
+        _program.TypeNamesMap[IrType.Int8.MangledName] = "int8";
+        _program.TypeNamesMap[IrType.Int16.MangledName] = "int16";
+        _program.TypeNamesMap[IrType.Int32.MangledName] = "int32";
         _program.TypeNamesMap[IrType.Int64.MangledName] = "int";
+        _program.TypeNamesMap[IrType.UInt8.MangledName] = "uint8";
+        _program.TypeNamesMap[IrType.UInt16.MangledName] = "uint16";
+        _program.TypeNamesMap[IrType.UInt32.MangledName] = "uint32";
+        _program.TypeNamesMap[IrType.UInt64.MangledName] = "uint64";
         _program.TypeNamesMap[IrType.Double.MangledName] = "double";
         _program.TypeNamesMap[IrType.Bool.MangledName] = "bool";
         _program.TypeNamesMap[IrType.Char.MangledName] = "char";
@@ -113,7 +120,7 @@ internal sealed class IrMonomorphizer
         if (mainFn is not null)
         {
             _program.HasMain = true;
-            _program.MainReturnsInt = mainFn.ReturnType?.Name == "int";
+            _program.MainReturnsInt = mainFn.ReturnType?.Name is "int" or "int64";
             var irMain = EnqueueFunction(mainFn, [], new Dictionary<string, ShardType>(), RootDepth, isEntryPoint: true);
             _program.MainFunction = irMain;
 
@@ -2279,7 +2286,7 @@ internal sealed class IrMonomorphizer
                 var irFn = EnqueueLibraryMethod(libKey, method, typeArgs, ctx.TypeMap, ctx.Depth);
                 if (irFn is not null)
                     _program.RegisterDirectCall(ctx.Owner, irFn);
-                else if (IsIntrinsicMethod(method) && ModulePathHelper.ShortName(libKey) == "String")
+                else if (IsIntrinsicMethod(method) && (ModulePathHelper.ShortName(libKey) == "String" || (ModulePathHelper.ShortName(libKey) == "Math" && sa.MemberName == "clamp")))
                     _program.MarkDirectPanic(ctx.Owner);
             }
         }

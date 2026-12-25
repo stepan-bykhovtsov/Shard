@@ -142,6 +142,11 @@ internal sealed class OperatorAndCastAnalyzer(
     {
         var opType = expressions.AnalyzeExpr(un.Operand, scope, diagnostics);
         ExpressionTypeAnalyzer.RejectErrorUnionOrNullable(opType, $"unary '{un.Operator}'", diagnostics);
+        if (un.Operator == "-" && opType is ShardType.NamedType negNamed && NumericTypes.IsUnsignedInteger(negNamed.Name))
+        {
+            diagnostics.Error($"Cannot apply unary '-' to unsigned type '{opType.DisplayName}'.");
+            return opType;
+        }
         return un.Operator == "!" ? ShardType.Named("bool") : opType;
     }
 
@@ -232,8 +237,8 @@ internal sealed class OperatorAndCastAnalyzer(
     {
         if (elemType is ShardType.UnknownType)
             return;
-        if (elemType.IsNullableType || elemType is not ShardType.NamedType { Name: "int" or "double" })
-            diagnostics.Error($"Operator '{op}' requires a non-nullable numeric element ('int' or 'double'), got '{elemType.DisplayName}'.");
+        if (elemType.IsNullableType || elemType is not ShardType.NamedType named || !NumericTypes.IsNumeric(named.Name))
+            diagnostics.Error($"Operator '{op}' requires a non-nullable numeric element, got '{elemType.DisplayName}'.");
     }
 
     public ShardType AnalyzeBinary(BinaryExpr bin, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -242,7 +247,11 @@ internal sealed class OperatorAndCastAnalyzer(
         if (bin.Operator == "||") return AnalyzeLogical(bin, isAnd: false, scope, diagnostics);
 
         var leftType = expressions.AnalyzeExpr(bin.Left, scope, diagnostics);
-        var rightType = expressions.AnalyzeExpr(bin.Right, scope, diagnostics);
+        var rightType = IsIntLiteralLike(bin.Right) && IsIntegerType(leftType)
+            ? expressions.AnalyzeExprWithExpected(bin.Right, leftType, scope, diagnostics)
+            : expressions.AnalyzeExpr(bin.Right, scope, diagnostics);
+        if (IsIntLiteralLike(bin.Left) && IsIntegerType(rightType))
+            leftType = expressions.AnalyzeExprWithExpected(bin.Left, rightType, scope, diagnostics);
 
         if (bin.Operator == "..")
         {
@@ -340,14 +349,54 @@ internal sealed class OperatorAndCastAnalyzer(
         ExpressionTypeAnalyzer.RejectErrorUnionOrNullable(leftType, $"operator '{op}'", diagnostics);
         ExpressionTypeAnalyzer.RejectErrorUnionOrNullable(rightType, $"operator '{op}'", diagnostics);
 
+        bool leftIsNum = IsNumericType(leftType);
+        bool rightIsNum = IsNumericType(rightType);
+
         if (OrderingOperators.Contains(op))
+        {
+            if (leftIsNum && rightIsNum && !AreBinaryNumericTypesCompatible(leftType, rightType))
+                diagnostics.Error($"Cannot compare '{leftType.DisplayName}' and '{rightType.DisplayName}' with '{op}'; convert explicitly.");
             return ShardType.Named("bool");
+        }
+
+        if (leftIsNum && rightIsNum)
+        {
+            if (!AreBinaryNumericTypesCompatible(leftType, rightType))
+            {
+                diagnostics.Error($"Cannot apply operator '{op}' to '{leftType.DisplayName}' and '{rightType.DisplayName}'; convert explicitly.");
+                return ShardType.Unknown;
+            }
+            if (IsNamedType(leftType, "double") || IsNamedType(rightType, "double"))
+                return ShardType.Named("double");
+            return leftType;
+        }
 
         if (IsNamedType(leftType, "double") || IsNamedType(rightType, "double"))
             return ShardType.Named("double");
 
         return leftType is not ShardType.UnknownType ? leftType : rightType;
     }
+
+    private static bool AreBinaryNumericTypesCompatible(ShardType left, ShardType right)
+    {
+        if (left is not ShardType.NamedType l || right is not ShardType.NamedType r)
+            return true;
+        string lName = NumericTypes.Canonicalize(l.Name);
+        string rName = NumericTypes.Canonicalize(r.Name);
+        if (lName == rName)
+            return true;
+        // Preserve existing (integer, double) -> double promotion; forbid implicit int8..64 / signed<->unsigned mixing.
+        return lName == "double" || rName == "double";
+    }
+
+    private static bool IsNumericType(ShardType type) =>
+        type is ShardType.NamedType named && NumericTypes.IsNumeric(named.Name);
+
+    private static bool IsIntegerType(ShardType type) =>
+        type is ShardType.NamedType { TypeArgs: null or { Count: 0 } } named && NumericTypes.IsInteger(named.Name);
+
+    private static bool IsIntLiteralLike(Expr expr) =>
+        expr is IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr };
 
     private ShardType AnalyzeLogical(BinaryExpr bin, bool isAnd, SemanticScope scope, IDiagnosticSink diagnostics)
     {
@@ -374,7 +423,7 @@ internal sealed class OperatorAndCastAnalyzer(
         type is ShardType.ErrorVariantType variant ? ShardType.ErrorType(variant.ErrorName) : type;
 
     private static bool IsValuePrimitive(ShardType type) =>
-        type.AsNonNullable() is ShardType.NamedType { Name: "int" or "double" or "bool" or "char" };
+        type.AsNonNullable() is ShardType.NamedType named && NumericTypes.IsValuePrimitive(named.Name);
 
     private static bool IsNamedType(ShardType type, string name) =>
         type is ShardType.NamedType named && named.Name == name;

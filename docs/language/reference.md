@@ -45,10 +45,16 @@
 [mut] var [<Тип>] <имя> = <выражение> // Изменяемая ссылка (mut — право мутации объекта)
 [mut] <Тип> <имя> [= <выражение>]     // Неизменяемая ссылка (val по умолчанию)
 ```
-Примитивные типы: `int`, `double`, `string`, `bool`, `char`, `void`. Модификаторы: `T?` (nullable), `mut T` (право изменения состояния объекта).
+Примитивные типы: `int` (алиас `int64`), `int8`, `int16`, `int32`, `int64`, `uint8` (алиас `byte`), `uint16`, `uint32`, `uint64`, `double`, `string`, `bool`, `char`, `void`. Модификаторы: `T?` (nullable), `mut T` (право изменения состояния объекта).
 
 - `val` / `var` управляют только переприсваиванием самой переменной или поля (`x = ...`). Без указания `val`/`var` используется `val`.
 - `mut` разрешает вызов `mut fun` и изменение `var`-полей объекта (для примитивов `mut` запрещён; для изменяемой переменной примитивного типа используется `var int x`).
+- **Строгие числовые преобразования:** неявные сужающие и `signed ↔ unsigned` преобразования (а также смешивание переменных разных целочисленных типов в арифметике/сравнениях) запрещены; оператор `as` остаётся **только** для апкаста интерфейсов/реализаций. Целочисленные литералы в пределах диапазона принимают контекстный целочисленный тип (`val byte b = 255`, `b + 1`). Целочисленная арифметика выполняется с **wrapping**-семантикой (в C11 — через беззнаковые касты без UB) и проверками `/ 0`, `% 0`, `MIN / -1` → `panic`; унарный `-` запрещён для беззнаковых типов.
+- **Явные числовые конвертации (методы числовых типов):**
+  - расширяющие без потерь возвращают `T`: `toDouble()`, `toInt()` / `toInt64()` (кроме `uint64` и `double`), `toInt16()`, `toInt32()`, `toUInt16()`, `toUInt32()`, `toUInt64()`;
+  - сужающие, `signed ↔ unsigned` и `double -> int*` (с усечением к нулю и проверкой конечности/границ) возвращают `T?` (`null` при `NaN`, `Infinity` или выходе за диапазон);
+  - явные wrapping-варианты возвращают `T`: `toIntWrapping()`, `toInt8Wrapping()`, `toInt16Wrapping()`, `toInt32Wrapping()`, `toInt64Wrapping()`, `toUInt8Wrapping()`, `toByteWrapping()`, `toUInt16Wrapping()`, `toUInt32Wrapping()`, `toUInt64Wrapping()`.
+- **Ambient-политики для целых чисел:** `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`, `Encode<T>`, `Decode<T>` поддерживаются для всех типов `int8..int64` / `uint8..uint64` (`byte` канонизируется в `uint8`, `int64` — в `int`; при `Decode<T>` выход за диапазон возвращает `DecodeError.InvalidValue`).
 - **Совместимость типов:** `mut T` неявно расширяется до read-only `T` (`mut T -> T`, `mut T? -> T?`). Обратное сужение `T -> mut T` запрещено (включая `as`). При выводе типа без `mut` (`val x = expr`, `var x = expr`) тип расширяется до read-only `T`; `mut val x = expr` / `mut var x = expr` сохраняют `mut`.
 - **Ортогональность в дженериках:** `List<mut User>` — read-only список изменяемых элементов; `mut List<User>` — изменяемый список read-only элементов.
 - **Символьные литералы (`char`):** `'a'`, `'\n'`, `'\t'`, `'\r'`, `'\b'`, `'\f'`, `'\''`, `'\"'`, `'\\'`, `'\0'`.
@@ -594,6 +600,13 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - Подстроки: `substringFrom(int startIndex) -> string`, `substring(int startIndex, int length) -> string`
   - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
   - Разбиение: `split(string separator) -> mut List<string>`, `splitChar(char separator) -> mut List<string>`, `splitLines() -> mut List<string>`
+
+### Математика (`std/math/math.shard`)
+- **`library Math`** (компиляторные интринсики):
+  - Округление: `floor(double) -> double`, `ceil(double) -> double`, `round(double) -> double` (половинные значения от нуля), `trunc(double) -> double`
+  - Проверяемая конвертация в `int` (`int64`, `null` при `NaN`/`Infinity`/переполнении): `floorToInt(double) -> int?`, `ceilToInt(double) -> int?`, `roundToInt(double) -> int?`, `truncToInt(double) -> int?`
+  - Сравнение и ограничение (перегрузки `int` и `double`): `min`, `max`, `clamp` (`panic` при `minValue > maxValue`), `abs` (для `int` `INT64_MIN` оборачивается без UB)
+  - Степень и корень: `pow(double baseValue, double exponent) -> double`, `sqrt(double x) -> double`
 
 ### Рефлексия и тестирование (`std/reflection/`, `std/testing/`)
 - `Compiler` (`std/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).

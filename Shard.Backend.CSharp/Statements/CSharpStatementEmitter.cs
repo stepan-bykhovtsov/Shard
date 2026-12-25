@@ -591,7 +591,7 @@ public sealed class CSharpStatementEmitter : IStatementEmitter
         AppendIndent(output, indent);
         output.AppendLine($"var {curVar} = {_concreteExprEmitter.EmitIndexUnwrappedGet(idx, targetVar, keyVar, scope, symbols)};");
         var rhs = _lowerer.Lower(valueExpr, output, scope, symbols, context, indent);
-        string updatedExpr = $"({curVar} {op[..^1]} ({rhs.CsExpr}))";
+        string updatedExpr = CSharpNumericEmitter.WrapSubIntExpr($"{curVar} {op[..^1]} ({rhs.CsExpr})", symbols.GetExprType(idx));
         string compoundSet = _concreteExprEmitter.EmitIndexSetCall(idx, targetVar, keyVar, updatedExpr, null, scope, symbols);
         AppendIndent(output, indent);
         output.AppendLine($"{compoundSet};");

@@ -29,7 +29,7 @@ public sealed partial class ExpressionParser
     private Expr? TryParseLiteralPrimary(ITokenStream tokens, IStatementParser statements) =>
         tokens.Peek().Kind switch
         {
-            TokenKind.IntLiteral => new IntLiteralExpr(ParsingHelpers.ParseIntLiteral(tokens.Advance(), "Integer literal")),
+            TokenKind.IntLiteral => ParsingHelpers.ParseIntLiteralExpr(tokens.Advance()),
             TokenKind.DoubleLiteral => ParseDoubleLiteral(tokens.Advance()),
             TokenKind.CharLiteral => new CharLiteralExpr(tokens.Advance().Lexeme[0]),
             TokenKind.KwTrue => ConsumeBoolLiteral(tokens, true),

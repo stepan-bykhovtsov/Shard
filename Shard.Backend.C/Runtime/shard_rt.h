@@ -229,6 +229,109 @@ int64_t shard_i64_neg(int64_t a);
 int64_t shard_i64_div(int64_t a, int64_t b);
 int64_t shard_i64_mod(int64_t a, int64_t b);
 
+/* Explicit-width integer wrapping arithmetic & checked/wrapping conversions */
+int8_t shard_i8_add(int8_t a, int8_t b);
+int8_t shard_i8_sub(int8_t a, int8_t b);
+int8_t shard_i8_mul(int8_t a, int8_t b);
+int8_t shard_i8_neg(int8_t a);
+int8_t shard_i8_div(int8_t a, int8_t b);
+int8_t shard_i8_mod(int8_t a, int8_t b);
+
+int16_t shard_i16_add(int16_t a, int16_t b);
+int16_t shard_i16_sub(int16_t a, int16_t b);
+int16_t shard_i16_mul(int16_t a, int16_t b);
+int16_t shard_i16_neg(int16_t a);
+int16_t shard_i16_div(int16_t a, int16_t b);
+int16_t shard_i16_mod(int16_t a, int16_t b);
+
+int32_t shard_i32_add(int32_t a, int32_t b);
+int32_t shard_i32_sub(int32_t a, int32_t b);
+int32_t shard_i32_mul(int32_t a, int32_t b);
+int32_t shard_i32_neg(int32_t a);
+int32_t shard_i32_div(int32_t a, int32_t b);
+int32_t shard_i32_mod(int32_t a, int32_t b);
+
+uint8_t shard_u8_add(uint8_t a, uint8_t b);
+uint8_t shard_u8_sub(uint8_t a, uint8_t b);
+uint8_t shard_u8_mul(uint8_t a, uint8_t b);
+uint8_t shard_u8_div(uint8_t a, uint8_t b);
+uint8_t shard_u8_mod(uint8_t a, uint8_t b);
+
+uint16_t shard_u16_add(uint16_t a, uint16_t b);
+uint16_t shard_u16_sub(uint16_t a, uint16_t b);
+uint16_t shard_u16_mul(uint16_t a, uint16_t b);
+uint16_t shard_u16_div(uint16_t a, uint16_t b);
+uint16_t shard_u16_mod(uint16_t a, uint16_t b);
+
+uint32_t shard_u32_add(uint32_t a, uint32_t b);
+uint32_t shard_u32_sub(uint32_t a, uint32_t b);
+uint32_t shard_u32_mul(uint32_t a, uint32_t b);
+uint32_t shard_u32_div(uint32_t a, uint32_t b);
+uint32_t shard_u32_mod(uint32_t a, uint32_t b);
+
+uint64_t shard_u64_add(uint64_t a, uint64_t b);
+uint64_t shard_u64_sub(uint64_t a, uint64_t b);
+uint64_t shard_u64_mul(uint64_t a, uint64_t b);
+uint64_t shard_u64_div(uint64_t a, uint64_t b);
+uint64_t shard_u64_mod(uint64_t a, uint64_t b);
+
+bool shard_i64_to_i8(int64_t v, int8_t* out);
+bool shard_i64_to_i16(int64_t v, int16_t* out);
+bool shard_i64_to_i32(int64_t v, int32_t* out);
+bool shard_i64_to_u8(int64_t v, uint8_t* out);
+bool shard_i64_to_u16(int64_t v, uint16_t* out);
+bool shard_i64_to_u32(int64_t v, uint32_t* out);
+bool shard_i64_to_u64(int64_t v, uint64_t* out);
+
+bool shard_u64_to_i8(uint64_t v, int8_t* out);
+bool shard_u64_to_i16(uint64_t v, int16_t* out);
+bool shard_u64_to_i32(uint64_t v, int32_t* out);
+bool shard_u64_to_i64(uint64_t v, int64_t* out);
+bool shard_u64_to_u8(uint64_t v, uint8_t* out);
+bool shard_u64_to_u16(uint64_t v, uint16_t* out);
+bool shard_u64_to_u32(uint64_t v, uint32_t* out);
+
+int8_t shard_wrap_u64_to_i8(uint64_t u);
+int16_t shard_wrap_u64_to_i16(uint64_t u);
+int32_t shard_wrap_u64_to_i32(uint64_t u);
+int64_t shard_wrap_u64_to_i64(uint64_t u);
+
+bool shard_double_to_i64_checked(double v, int64_t* out);
+bool shard_double_to_i8_checked(double v, int8_t* out);
+bool shard_double_to_i16_checked(double v, int16_t* out);
+bool shard_double_to_i32_checked(double v, int32_t* out);
+bool shard_double_to_i64_trunc_checked(double v, int64_t* out);
+bool shard_double_to_u8_checked(double v, uint8_t* out);
+bool shard_double_to_u16_checked(double v, uint16_t* out);
+bool shard_double_to_u32_checked(double v, uint32_t* out);
+bool shard_double_to_u64_checked(double v, uint64_t* out);
+uint64_t shard_double_to_u64_wrap(double v);
+
+int64_t shard_hash_u64(uint64_t v);
+ShardString* shard_str_from_uint(uint64_t v);
+void shard_sb_append_uint(ShardStringBuilder* sb, uint64_t v);
+ShardString* shard_display_uint(uint64_t v);
+
+/* std/math intrinsics */
+double shard_math_floor(double x);
+double shard_math_ceil(double x);
+double shard_math_round(double x);
+double shard_math_trunc(double x);
+bool shard_math_floor_to_int(double x, int64_t* out);
+bool shard_math_ceil_to_int(double x, int64_t* out);
+bool shard_math_round_to_int(double x, int64_t* out);
+bool shard_math_trunc_to_int(double x, int64_t* out);
+int64_t shard_math_min_i64(int64_t a, int64_t b);
+double shard_math_min_double(double a, double b);
+int64_t shard_math_max_i64(int64_t a, int64_t b);
+double shard_math_max_double(double a, double b);
+int64_t shard_math_clamp_i64(int64_t v, int64_t min_v, int64_t max_v);
+double shard_math_clamp_double(double v, double min_v, double max_v);
+int64_t shard_math_abs_i64(int64_t x);
+double shard_math_abs_double(double x);
+double shard_math_pow(double base_val, double exp_val);
+double shard_math_sqrt(double x);
+
 int64_t shard_hash_i64(int64_t v);
 int64_t shard_hash_double(double v);
 int64_t shard_hash_bool(bool v);

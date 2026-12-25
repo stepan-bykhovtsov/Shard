@@ -355,6 +355,9 @@ internal sealed class CSharpCallEmitter(
         if (targetType == "string")
             return stringEmitter.EmitInstanceCall(targetCs, memberName, args, symbols, exprEmitter);
 
+        if (targetType is not null && NumericBuiltins.TryResolveConversion(targetType, memberName, out _))
+            return CSharpNumericEmitter.EmitConversionCall(targetType, targetCs, memberName);
+
         if (targetType is not null && scope.TypeParams.FirstOrDefault(tp => tp.Name == targetType)?.Constraint is { } constraint)
         {
             targetType = symbols.ResolveTypeRefName(constraint);
@@ -484,6 +487,13 @@ internal sealed class CSharpCallEmitter(
         if (targetResolved is not null && symbols.IsStringLibraryName(targetResolved))
             return stringEmitter.EmitStaticCall(sa.MemberName, args, symbols, exprEmitter);
 
+        if (targetResolved is not null && ModulePathHelper.ShortName(targetResolved) == "Math"
+            && (!symbols.Libraries.TryGetValue(targetResolved, out var mathLib) || mathLib.Members.OfType<MemberMethodDecl>().All(m => m.Method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } })))
+        {
+            bool isIntArg = rawArgs.Count > 0 && typeInferrer.InferType(rawArgs[0], scope, symbols) == "int";
+            return CSharpNumericEmitter.EmitStaticCallSafe(sa.MemberName, args, isIntArg);
+        }
+
         if (targetResolved is not null && (symbols.IsRawArrayName(targetResolved) || symbols.IsRawArraysName(targetResolved)))
             return EmitRawArrayLibraryCall(sa.MemberName, ResolveStaticTypeArg(sa, symbols), args, symbols);
 
@@ -513,6 +523,13 @@ internal sealed class CSharpCallEmitter(
     {
         if (symbols.IsStringLibraryName(usedLibKey))
             return stringEmitter.EmitStaticCall(methodName, args, symbols, exprEmitter);
+
+        if (ModulePathHelper.ShortName(usedLibKey) == "Math"
+            && (!symbols.Libraries.TryGetValue(usedLibKey, out var mathLib) || mathLib.Members.OfType<MemberMethodDecl>().All(m => m.Method.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } })))
+        {
+            bool isIntArg = call.Arguments.Count > 0 && typeInferrer.InferType(call.Arguments[0], scope, symbols) == "int";
+            return CSharpNumericEmitter.EmitStaticCallSafe(methodName, args, isIntArg);
+        }
 
         if (symbols.IsRawArrayName(usedLibKey) || symbols.IsRawArraysName(usedLibKey))
         {
@@ -629,12 +646,14 @@ internal sealed class CSharpCallEmitter(
 
         string? targetType = typeInferrer.InferType(ma.Target, scope, symbols);
         return targetType == "string"
+            || (targetType is not null && NumericTypes.IsNumeric(targetType))
             || (targetType is not null && symbols.IsRawArrayName(targetType))
             || (targetType is not null && ModulePathHelper.ShortName(targetType) == "Compiler");
     }
 
     private static bool IsIntrinsicLibraryKey(string key, ISymbolTable symbols) =>
         symbols.IsStringLibraryName(key)
+        || ModulePathHelper.ShortName(key) == "Math"
         || symbols.IsRawArrayName(key)
         || symbols.IsRawArraysName(key);
 

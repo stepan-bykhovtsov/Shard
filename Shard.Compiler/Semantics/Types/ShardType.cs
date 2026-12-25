@@ -224,7 +224,10 @@ public abstract record ShardType
             return new FunctionType(paramTypes, retType, isNullable);
         }
 
-        string resolvedName = symbols?.ResolveTypeRefName(typeRef) ?? typeRef.Name;
+        string resolvedName = symbols?.ResolveTypeRefName(typeRef)
+            ?? (typeRef.Namespace is null ? NumericTypes.Canonicalize(typeRef.Name) : typeRef.Name);
+        if (typeRef.Namespace is null)
+            resolvedName = NumericTypes.Canonicalize(resolvedName);
 
         if (SymbolTable.TryParseImplKey(resolvedName, out var key))
             return Impl(key.ImplName, key.IfaceName, isNullable, isMutable);
@@ -264,6 +267,7 @@ public abstract record ShardType
             nullDepth++;
             name = name[..^1];
         }
+        name = NumericTypes.Canonicalize(name);
         var baseType = SymbolTable.TryParseImplKey(name, out var key)
             ? Impl(key.ImplName, key.IfaceName, nullDepth > 0, isMutable)
             : Named(name, nullDepth > 0, isMutable);

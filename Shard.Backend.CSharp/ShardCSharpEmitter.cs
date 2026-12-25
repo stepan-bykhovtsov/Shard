@@ -167,7 +167,7 @@ public sealed class ShardCSharpEmitter : ICodeEmitter, IBackendEmitter
     }
 
     private static bool IsPrimitiveTypeName(string name) =>
-        name is "int" or "double" or "string" or "bool" or "char" or "void";
+        NumericTypes.IsPrimitive(name);
 
     private void EmitInterfaceMember(StringBuilder sb, MemberDecl member, ISymbolTable symbols)
     {

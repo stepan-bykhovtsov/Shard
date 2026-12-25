@@ -298,8 +298,8 @@ internal static class CSharpAmbientDefaultsEmitter
         {
             "string" => "value",
             "bool" => "(value ? \"true\" : \"false\")",
-            "int" or "double" => "value.ToString(global::System.Globalization.CultureInfo.InvariantCulture)",
             "char" => "value.ToString()",
+            _ when NumericTypes.IsNumeric(targetTypeText) => "value.ToString(global::System.Globalization.CultureInfo.InvariantCulture)",
             _ => BuildObjectDisplayBody(targetTypeText, symbols, typeMapper)
         };
         sb.AppendLine($$"""
@@ -394,7 +394,7 @@ internal static class CSharpAmbientDefaultsEmitter
                 return $"\"\\\"\" + {varExpr} + \"\\\"\"";
             if (named.Name == "bool")
                 return $"({varExpr} ? \"true\" : \"false\")";
-            if (named.Name is "int" or "double")
+            if (NumericTypes.IsNumeric(named.Name))
                 return $"{varExpr}.ToString(global::System.Globalization.CultureInfo.InvariantCulture)";
             if (named.Name == "char")
                 return $"{varExpr}.ToString()";
@@ -428,7 +428,7 @@ internal static class CSharpAmbientDefaultsEmitter
         string read = field.FormatReadExpr("value");
         if (field.FieldType is ShardType.NamedType { Name: "bool", IsNullable: false })
             return $"({read} ? \"true\" : \"false\")";
-        if (field.FieldType is ShardType.NamedType { Name: "double" or "int", IsNullable: false })
+        if (field.FieldType is ShardType.NamedType { IsNullable: false } nf && NumericTypes.IsNumeric(nf.Name))
             return $"({read}).ToString(global::System.Globalization.CultureInfo.InvariantCulture)";
         if (field.FieldType is ShardType.NamedType { Name: "bool", IsNullable: true })
             return $"{CSharpRuntimeSupportEmitter.RuntimeHelperClass}.__FormatBool({read})";

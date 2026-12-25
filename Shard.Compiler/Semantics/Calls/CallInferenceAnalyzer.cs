@@ -23,7 +23,7 @@ internal sealed class CallInferenceAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr))
+        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr or IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr }))
         {
             var eagerArgTypes = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
             return calls.DispatchCall(call, eagerArgTypes, scope, diagnostics);

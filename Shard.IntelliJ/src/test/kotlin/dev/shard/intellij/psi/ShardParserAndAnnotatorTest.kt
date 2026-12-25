@@ -489,4 +489,25 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
         val errors = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java)
         assertTrue(errors.any { it.errorDescription.contains("Block test requires a name") })
     }
+
+    fun testParsesFunctionTypesInsideGenericArgsWithoutErrors() {
+        val code = """
+            data TransitionContext { string actor }
+
+            Map:GuardRegistry {
+                mut val Map<string, (TransitionContext) -> bool> _guards = Map::empty<string, (TransitionContext) -> bool>()
+                mut val List<((int) -> bool)?> _checks = List::empty<((int) -> bool)?>()
+            }
+
+            fun demo(int a, int b, int c, int d) -> bool {
+                use Box<(int) -> bool> {
+                    fun check((int) -> bool fn) -> bool = fn(1)
+                }
+                return a < (b - c) && (b - c) > d
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+    }
 }

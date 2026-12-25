@@ -133,7 +133,11 @@ object ShardTokenTypes {
         "test" to KW_TEST,
     )
 
-    val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "char", "void")
+    val PRIMITIVE_TYPES: Set<String> = setOf(
+        "int", "int8", "int16", "int32", "int64",
+        "uint8", "uint16", "uint32", "uint64", "byte",
+        "double", "string", "bool", "char", "void",
+    )
 
     val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '"', '\\', '{')
     val RECOGNIZED_CHAR_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '\'', '"', '\\', '0')

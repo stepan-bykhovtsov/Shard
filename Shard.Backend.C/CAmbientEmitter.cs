@@ -355,8 +355,11 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
 
         switch (type)
         {
-            case IrPrimitiveType { Kind: IrPrimitiveKind.Int64 }:
-                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_hash_i64({val});");
+            case IrPrimitiveType p when CNumericEmitter.IsSignedInteger(p):
+                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_hash_i64((int64_t)({val}));");
+                return;
+            case IrPrimitiveType p when CNumericEmitter.IsUnsignedInteger(p):
+                CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_hash_u64((uint64_t)({val}));");
                 return;
             case IrPrimitiveType { Kind: IrPrimitiveKind.Double }:
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = shard_hash_double({val});");
@@ -446,7 +449,7 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
     {
         switch (type)
         {
-            case IrPrimitiveType { Kind: IrPrimitiveKind.Int64 or IrPrimitiveKind.Char }:
+            case IrPrimitiveType p when CNumericEmitter.IsInteger(p) || p.Kind == IrPrimitiveKind.Char:
                 CEmissionState.AppendLine(sb, indent, $"int64_t {outVar} = (({a}) < ({b}) ? INT64_C(-1) : (({a}) > ({b}) ? INT64_C(1) : INT64_C(0)));");
                 return;
             case IrPrimitiveType { Kind: IrPrimitiveKind.Bool }:
@@ -629,8 +632,11 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
             case IrPrimitiveType { Kind: IrPrimitiveKind.Bool }:
                 CEmissionState.AppendLine(sb, indent, $"return shard_display_bool({val});");
                 return;
-            case IrPrimitiveType { Kind: IrPrimitiveKind.Int64 }:
-                CEmissionState.AppendLine(sb, indent, $"return shard_display_int({val});");
+            case IrPrimitiveType p when CNumericEmitter.IsSignedInteger(p):
+                CEmissionState.AppendLine(sb, indent, $"return shard_display_int((int64_t)({val}));");
+                return;
+            case IrPrimitiveType p when CNumericEmitter.IsUnsignedInteger(p):
+                CEmissionState.AppendLine(sb, indent, $"return shard_display_uint((uint64_t)({val}));");
                 return;
             case IrPrimitiveType { Kind: IrPrimitiveKind.Double }:
                 CEmissionState.AppendLine(sb, indent, $"return shard_display_double({val});");
@@ -691,8 +697,11 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
                 else
                     CEmissionState.AppendLine(sb, indent, $"if ({expr} != NULL) shard_sb_append_str(&{sbVar}, {expr});");
                 return;
-            case IrPrimitiveType { Kind: IrPrimitiveKind.Int64 }:
-                CEmissionState.AppendLine(sb, indent, $"shard_sb_append_int(&{sbVar}, {expr});");
+            case IrPrimitiveType p when CNumericEmitter.IsSignedInteger(p):
+                CEmissionState.AppendLine(sb, indent, $"shard_sb_append_int(&{sbVar}, (int64_t)({expr}));");
+                return;
+            case IrPrimitiveType p when CNumericEmitter.IsUnsignedInteger(p):
+                CEmissionState.AppendLine(sb, indent, $"shard_sb_append_uint(&{sbVar}, (uint64_t)({expr}));");
                 return;
             case IrPrimitiveType { Kind: IrPrimitiveKind.Double }:
                 CEmissionState.AppendLine(sb, indent, $"shard_sb_append_double(&{sbVar}, {expr});");
@@ -821,9 +830,15 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
         {
             case IrCodecKind.Primitive:
             {
+                if (CNumericEmitter.IsInteger(valType))
+                {
+                    string? intSlot = encSlot("writeInt");
+                    if (intSlot is not null)
+                        CEmissionState.AppendLine(sb, indent, $"({targetExpr}).vtable->{intSlot}(({targetExpr}).data, (int64_t)({valExpr}));");
+                    return;
+                }
                 string? slot = valType switch
                 {
-                    IrPrimitiveType { Kind: IrPrimitiveKind.Int64 } => encSlot("writeInt"),
                     IrPrimitiveType { Kind: IrPrimitiveKind.Double } => encSlot("writeDouble"),
                     IrPrimitiveType { Kind: IrPrimitiveKind.Bool } => encSlot("writeBool"),
                     IrPrimitiveType { Kind: IrPrimitiveKind.Char } => encSlot("writeChar"),
@@ -1002,6 +1017,46 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
         {
             case IrCodecKind.Primitive:
             {
+                if (resType.ValueType is IrPrimitiveType decInt && CNumericEmitter.IsInteger(decInt) && decInt.Kind != IrPrimitiveKind.Int64)
+                {
+                    var readIntM = decDecl.Methods.FirstOrDefault(m => m.MethodName == "readInt");
+                    if (readIntM is null)
+                    {
+                        CEmissionState.AppendLine(sb, indent, $"return {types.ZeroExpr(resType)};");
+                        return;
+                    }
+                    string helper = decInt.Kind switch
+                    {
+                        IrPrimitiveKind.Int8 => "shard_i64_to_i8",
+                        IrPrimitiveKind.Int16 => "shard_i64_to_i16",
+                        IrPrimitiveKind.Int32 => "shard_i64_to_i32",
+                        IrPrimitiveKind.UInt8 => "shard_i64_to_u8",
+                        IrPrimitiveKind.UInt16 => "shard_i64_to_u16",
+                        IrPrimitiveKind.UInt32 => "shard_i64_to_u32",
+                        IrPrimitiveKind.UInt64 => "shard_i64_to_u64",
+                        _ => "shard_i64_to_i32"
+                    };
+                    CEmissionState.AppendLine(sb, indent, $"{types.CType(readIntM.ReturnType)} sh_ir = ({sourceExpr}).vtable->{readIntM.MangledSlotName}(({sourceExpr}).data);");
+                    CEmissionState.AppendLine(sb, indent, $"if (!sh_ir.is_ok) return ({resCType}){{ false, {types.ZeroExpr(resType.ValueType)}, sh_ir.error }};");
+                    CEmissionState.AppendLine(sb, indent, $"{types.CType(decInt)} sh_nv = {types.ZeroExpr(decInt)};");
+                    CEmissionState.AppendLine(sb, indent, $"if (!{helper}(sh_ir.value, &sh_nv)) {{");
+                    var errDecl = resType.ErrorType is IrErrorFamilyType ef ? Ir.FindError(ef.BaseCanonicalKey) : null;
+                    var invVariant = errDecl?.Variants.FirstOrDefault(v => v.Name == "InvalidValue");
+                    if (invVariant is not null && invVariant.Fields.Count == 1)
+                    {
+                        CEmissionState.AppendLine(sb, indent + 1, $"{types.CType(resType.ErrorType)} sh_err = {types.ZeroExpr(resType.ErrorType)};");
+                        CEmissionState.AppendLine(sb, indent + 1, $"sh_err.tag = {invVariant.Tag};");
+                        CEmissionState.AppendLine(sb, indent + 1, $"sh_err.u.{invVariant.MangledName}.{invVariant.Fields[0].MangledName} = {state.InternString($"value out of range for {decInt.CanonicalKey}")};");
+                        CEmissionState.AppendLine(sb, indent + 1, $"return ({resCType}){{ false, {types.ZeroExpr(resType.ValueType)}, sh_err }};");
+                    }
+                    else
+                    {
+                        CEmissionState.AppendLine(sb, indent + 1, $"return ({resCType}){{ false, {types.ZeroExpr(resType.ValueType)}, {types.ZeroExpr(resType.ErrorType)} }};");
+                    }
+                    CEmissionState.AppendLine(sb, indent, "}");
+                    CEmissionState.AppendLine(sb, indent, $"return ({resCType}){{ true, sh_nv, {types.ZeroExpr(resType.ErrorType)} }};");
+                    return;
+                }
                 string? slot = resType.ValueType switch
                 {
                     IrPrimitiveType { Kind: IrPrimitiveKind.Int64 } => decSlot("readInt"),

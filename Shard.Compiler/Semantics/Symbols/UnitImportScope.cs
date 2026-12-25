@@ -1,5 +1,6 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.Semantics.Symbols;
 
@@ -509,5 +510,5 @@ internal sealed class UnitImportScope
     }
 
     private static bool IsPrimitive(string name) =>
-        name is "int" or "double" or "string" or "bool" or "char" or "void";
+        NumericTypes.IsPrimitive(name);
 }

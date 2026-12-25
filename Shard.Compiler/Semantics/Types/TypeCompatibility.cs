@@ -51,7 +51,7 @@ internal static class TypeCompatibility
         if (typeRef is null)
             return;
 
-        if (typeRef.IsMutable && typeRef.Name is "int" or "double" or "bool" or "string" or "char" or "void")
+        if (typeRef.IsMutable && typeRef.Namespace is null && NumericTypes.IsPrimitive(typeRef.Name))
             diagnostics.Error($"Primitive type '{typeRef.Name}' cannot be 'mut'; use 'var {typeRef.Name}' for a mutable variable.");
 
         if (typeRef.IsNullable && typeRef.Name == "void")
@@ -65,7 +65,7 @@ internal static class TypeCompatibility
         }
         else if (scope?.UnitScope is { } unitScope)
         {
-            if (typeRef.Namespace is not null || (typeRef.Name is not ("int" or "double" or "string" or "bool" or "char" or "void" or "RawArray") && scope.LookupTypeParam(typeRef.Name) is null))
+            if (typeRef.Namespace is not null || (!NumericTypes.IsPrimitive(typeRef.Name) && typeRef.Name != "RawArray" && scope.LookupTypeParam(typeRef.Name) is null))
             {
                 var resolved = unitScope.ResolveTypeRefName(typeRef, scope, null, diagnostics);
                 if (resolved is not null)

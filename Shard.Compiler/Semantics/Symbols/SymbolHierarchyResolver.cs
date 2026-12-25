@@ -81,6 +81,9 @@ internal sealed class SymbolHierarchyResolver(SymbolTable symbols)
         if (typeName == "string")
             return StringBuiltins.GetInstanceMethods(symbols).TryGetValue(methodName, out var sm) ? [sm] : [];
 
+        if (NumericBuiltins.TryGetInstanceMethods(typeName, out var numMethods))
+            return numMethods.TryGetValue(methodName, out var nm) ? [nm] : [];
+
         if (symbols.TryFindImplementation(typeName, out var impl) && impl is not null)
         {
             string ifaceKey = symbols.ResolveTypeRefName(impl.InterfaceType);

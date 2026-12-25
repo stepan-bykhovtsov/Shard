@@ -574,22 +574,22 @@ internal sealed class CStatementEmitter(
             return new CExprResult(outVar, IrType.String, true);
         }
 
-        if (lhs.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Int64 })
+        if (lhs.Type is IrPrimitiveType lp && CNumericEmitter.IntegerHelperPrefix(lp.Kind) is { } prefix)
         {
             string fn = op switch
             {
-                "+=" => "shard_i64_add",
-                "-=" => "shard_i64_sub",
-                "*=" => "shard_i64_mul",
-                "/=" => "shard_i64_div",
-                "%=" => "shard_i64_mod",
-                _ => "shard_i64_add"
+                "+=" => $"{prefix}_add",
+                "-=" => $"{prefix}_sub",
+                "*=" => $"{prefix}_mul",
+                "/=" => $"{prefix}_div",
+                "%=" => $"{prefix}_mod",
+                _ => $"{prefix}_add"
             };
             string tmp = fnState.NextTemp("cmp");
-            CEmissionState.AppendLine(sb, indent, $"int64_t {tmp} = {fn}({lhs.Code}, {rhs.Code});");
+            CEmissionState.AppendLine(sb, indent, $"{types.CType(lp)} {tmp} = {fn}({lhs.Code}, {rhs.Code});");
             if (fnState.UnwindEnabled && (op is "/=" or "%="))
                 calls.EmitUnwindReturn(sb, fnState, indent);
-            return new CExprResult(tmp, IrType.Int64, false);
+            return new CExprResult(tmp, lp, false);
         }
 
         string binOp = op[..1];
