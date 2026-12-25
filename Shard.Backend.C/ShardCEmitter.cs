@@ -299,18 +299,19 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine();
     }
 
-    private static void EmitSimpleVTable(
+    internal static void EmitSimpleVTable(
         StringBuilder sb,
         IrInterfaceDecl iface,
         CTypeEmitter types,
         string vtName,
         Dictionary<string, string> methodMap,
-        Dictionary<string, string> baseMap,
-        Dictionary<string, string>? fieldGetterMap = null)
+        Dictionary<string, string>? baseMap = null,
+        Dictionary<string, string>? fieldGetterMap = null,
+        Dictionary<string, string>? slotMap = null)
     {
         var inits = new List<string>();
         foreach (var b in iface.BaseInterfaces)
-            inits.Add(baseMap.TryGetValue(b.CanonicalKey, out var bPtr) ? bPtr : "NULL");
+            inits.Add(baseMap is not null && baseMap.TryGetValue(b.CanonicalKey, out var bPtr) ? bPtr : "NULL");
         foreach (var f in iface.Fields)
         {
             inits.Add(fieldGetterMap is not null && fieldGetterMap.TryGetValue(f.Name, out var g) ? g : "NULL");
@@ -319,8 +320,8 @@ public sealed class ShardCEmitter : IBackendEmitter
         }
         foreach (var m in iface.Methods)
             inits.Add(methodMap.TryGetValue(m.MethodName, out var fn) ? fn : "NULL");
-        foreach (var _ in iface.GenericSlots)
-            inits.Add("NULL");
+        foreach (var s in iface.GenericSlots)
+            inits.Add(slotMap is not null && slotMap.TryGetValue(s.MangledSlotName, out var fn) ? fn : "NULL");
         if (inits.Count == 0)
             inits.Add("0u");
         sb.AppendLine($"const {types.VTableTypeName(iface)} {vtName} = {{ {string.Join(", ", inits)} }};");
@@ -341,97 +342,110 @@ public sealed class ShardCEmitter : IBackendEmitter
                 sb.AppendLine($"    shard_tests_run({state.FormatCStringLiteral(t.Name)}, {state.FormatCStringLiteral(t.Location)}, sh_test_{i}, NULL);");
             }
             sb.AppendLine("    int sh_code = shard_tests_report();");
-            sb.AppendLine("    shard_cc_collect_now();");
-            sb.AppendLine("    shard_cc_free_thread_state();");
-            sb.AppendLine("    shard_conc_shutdown_thread();");
+            EmitRuntimeShutdown(sb, collectNow: true);
             sb.AppendLine("    return sh_code;");
         }
         else if (ir.MainFunction is { } mainFn)
         {
-            var args = new List<string>();
-            foreach (var p in mainFn.Parameters)
-                args.Add(ResolveHostMainArg(p.Type, ir, symbols, types, ambients, concurrency));
-            foreach (var c in mainFn.CapParams)
-                args.Add(ResolveHostMainArg(c.InterfaceType, ir, symbols, types, ambients, concurrency));
-            if (mainFn.UsesCompiler)
-            {
-                args.Add("NULL");
-                args.Add("NULL");
-                args.Add("INT64_C(0)");
-            }
-
+            var args = BuildMainCallArgs(mainFn, ir, symbols, types, ambients, concurrency);
             if (ir.MainReturnsInt)
             {
                 sb.AppendLine($"    int64_t sh_exit = {mainFn.MangledName}({string.Join(", ", args)});");
-                if (ir.UsesUnwind)
-                {
-                    sb.AppendLine("    if (shard_panic_is_pending()) {");
-                    sb.AppendLine("        ShardString* sh_pm = shard_panic_take_message();");
-                    sb.AppendLine("        fprintf(stderr, \"panic: %s\\n\", (sh_pm && sh_pm->bytes) ? sh_pm->bytes : \"panic\");");
-                    sb.AppendLine("        fflush(stderr);");
-                    sb.AppendLine("        shard_str_release(sh_pm);");
-                    sb.AppendLine("        sh_exit = 101;");
-                    sb.AppendLine("    }");
-                }
-                sb.AppendLine("    shard_cc_collect_now();");
-                sb.AppendLine("    shard_cc_free_thread_state();");
-                sb.AppendLine("    shard_conc_shutdown_thread();");
-                sb.AppendLine("    return (int)sh_exit;");
             }
             else
             {
                 sb.AppendLine($"    {mainFn.MangledName}({string.Join(", ", args)});");
                 sb.AppendLine("    int sh_exit = 0;");
-                if (ir.UsesUnwind)
-                {
-                    sb.AppendLine("    if (shard_panic_is_pending()) {");
-                    sb.AppendLine("        ShardString* sh_pm = shard_panic_take_message();");
-                    sb.AppendLine("        fprintf(stderr, \"panic: %s\\n\", (sh_pm && sh_pm->bytes) ? sh_pm->bytes : \"panic\");");
-                    sb.AppendLine("        fflush(stderr);");
-                    sb.AppendLine("        shard_str_release(sh_pm);");
-                    sb.AppendLine("        sh_exit = 101;");
-                    sb.AppendLine("    }");
-                }
-                sb.AppendLine("    shard_cc_collect_now();");
-                sb.AppendLine("    shard_cc_free_thread_state();");
-                sb.AppendLine("    shard_conc_shutdown_thread();");
-                sb.AppendLine("    return sh_exit;");
             }
+            if (ir.UsesUnwind)
+                EmitPanicUnwindCheck(sb);
+            EmitRuntimeShutdown(sb, collectNow: true);
+            sb.AppendLine(ir.MainReturnsInt ? "    return (int)sh_exit;" : "    return sh_exit;");
         }
         else
         {
-            sb.AppendLine("    shard_cc_free_thread_state();");
-            sb.AppendLine("    shard_conc_shutdown_thread();");
+            EmitRuntimeShutdown(sb, collectNow: false);
             sb.AppendLine("    return 0;");
         }
         sb.AppendLine("}");
     }
 
+    private static List<string> BuildMainCallArgs(
+        IrFunctionDecl mainFn,
+        IrProgram ir,
+        ISymbolTable symbols,
+        CTypeEmitter types,
+        CAmbientEmitter ambients,
+        CConcurrencyEmitter concurrency)
+    {
+        var args = new List<string>();
+        foreach (var p in mainFn.Parameters)
+            args.Add(ResolveHostMainArg(p.Type, ir, symbols, types, ambients, concurrency));
+        foreach (var c in mainFn.CapParams)
+            args.Add(ResolveHostMainArg(c.InterfaceType, ir, symbols, types, ambients, concurrency));
+        if (mainFn.UsesCompiler)
+        {
+            args.Add("NULL");
+            args.Add("NULL");
+            args.Add("INT64_C(0)");
+        }
+        return args;
+    }
+
+    private static void EmitPanicUnwindCheck(StringBuilder sb)
+    {
+        sb.AppendLine("    if (shard_panic_is_pending()) {");
+        sb.AppendLine("        ShardString* sh_pm = shard_panic_take_message();");
+        sb.AppendLine("        fprintf(stderr, \"panic: %s\\n\", (sh_pm && sh_pm->bytes) ? sh_pm->bytes : \"panic\");");
+        sb.AppendLine("        fflush(stderr);");
+        sb.AppendLine("        shard_str_release(sh_pm);");
+        sb.AppendLine("        sh_exit = 101;");
+        sb.AppendLine("    }");
+    }
+
+    private static void EmitRuntimeShutdown(StringBuilder sb, bool collectNow)
+    {
+        if (collectNow)
+            sb.AppendLine("    shard_cc_collect_now();");
+        sb.AppendLine("    shard_cc_free_thread_state();");
+        sb.AppendLine("    shard_conc_shutdown_thread();");
+    }
+
+    private static readonly Dictionary<string, string> HostInterfaceShims = new(StringComparer.Ordinal)
+    {
+        ["System"] = "sh_rt_system",
+        ["Console"] = "sh_rt_console",
+        ["Clock"] = "sh_rt_clock"
+    };
+
+    private static readonly Dictionary<string, string> ConcurrencyInterfaceShims = new(StringComparer.Ordinal)
+    {
+        ["Async"] = "sh_rt_async",
+        ["Threads"] = "sh_rt_threads",
+        ["Cancellation"] = "sh_rt_cancel_root"
+    };
+
     private static string ResolveHostMainArg(IrType type, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
     {
-        if (type is IrInterfaceType iface)
-        {
-            string shortName = ModulePathHelper.ShortName(iface.BaseCanonicalKey);
-            if (shortName == "System" && FindInterface(ir, symbols, "System") is not null)
-                return "sh_rt_system";
-            if (shortName == "Console" && FindInterface(ir, symbols, "Console") is not null)
-                return "sh_rt_console";
-            if (shortName == "ConsoleOutput" && FindInterface(ir, symbols, "Console") is { } conOut)
-                return $"(({iface.MangledName}){{ sh_rt_console.data, {types.GetInterfaceUpcastVTableExpr(IrTypeConverter.MakeInterface(conOut.CanonicalKey, []), iface, "sh_rt_console.vtable")} }})";
-            if (shortName == "ConsoleInput" && FindInterface(ir, symbols, "Console") is { } conIn)
-                return $"(({iface.MangledName}){{ sh_rt_console.data, {types.GetInterfaceUpcastVTableExpr(IrTypeConverter.MakeInterface(conIn.CanonicalKey, []), iface, "sh_rt_console.vtable")} }})";
-            if (shortName == "Clock" && FindInterface(ir, symbols, "Clock") is not null)
-                return "sh_rt_clock";
-            if (shortName == "Async" && concurrency.FindConcurrencyInterface("Async") is not null)
-                return "sh_rt_async";
-            if (shortName == "Threads" && concurrency.FindConcurrencyInterface("Threads") is not null)
-                return "sh_rt_threads";
-            if (shortName == "Cancellation" && concurrency.FindConcurrencyInterface("Cancellation") is not null)
-                return "sh_rt_cancel_root";
-            if (ir.FindAmbient(iface.CanonicalKey) is { } amb)
-                return ambients.GetSingletonExpr(amb);
-        }
+        if (type is not IrInterfaceType iface)
+            return types.ZeroExpr(type);
+
+        string shortName = ModulePathHelper.ShortName(iface.BaseCanonicalKey);
+        if (HostInterfaceShims.TryGetValue(shortName, out var shim) && FindInterface(ir, symbols, shortName) is not null)
+            return shim;
+        if (shortName is "ConsoleOutput" or "ConsoleInput" && FindInterface(ir, symbols, "Console") is { } con)
+            return UpcastConsoleSubInterface(con, iface, types);
+        if (ConcurrencyInterfaceShims.TryGetValue(shortName, out var cShim) && concurrency.FindConcurrencyInterface(shortName) is not null)
+            return cShim;
+        if (ir.FindAmbient(iface.CanonicalKey) is { } amb)
+            return ambients.GetSingletonExpr(amb);
         return types.ZeroExpr(type);
+    }
+
+    private static string UpcastConsoleSubInterface(IrInterfaceDecl con, IrInterfaceType targetIface, CTypeEmitter types)
+    {
+        string vtExpr = types.GetInterfaceUpcastVTableExpr(IrTypeConverter.MakeInterface(con.CanonicalKey, []), targetIface, "sh_rt_console.vtable");
+        return $"(({targetIface.MangledName}){{ sh_rt_console.data, {vtExpr} }})";
     }
 
     private static IrInterfaceDecl? FindInterface(IrProgram ir, ISymbolTable symbols, string shortName)

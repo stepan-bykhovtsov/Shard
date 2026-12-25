@@ -53,6 +53,8 @@ internal sealed class CSelectEmitter(
         EmitSelectCore(sel, sb, scope, fnState, indent, isStatement: true, resultVar: null, resultType: IrType.Void);
     }
 
+    private readonly record struct SelectArmMeta(string? ValVar, IrType? ElemType, bool IsSend, bool SendOwned, string? BindingName);
+
     private void EmitSelectCore(
         SelectExpr sel,
         StringBuilder sb,
@@ -69,81 +71,15 @@ internal sealed class CSelectEmitter(
         CEmissionState.AppendLine(sb, indent, $"ShardSelectOp {opsVar}[{n}];");
         CEmissionState.AppendLine(sb, indent, $"memset({opsVar}, 0, sizeof({opsVar}));");
 
-        var armMeta = new (string? ValVar, IrType? ElemType, bool IsSend, bool SendOwned, string? BindingName)[n];
-
+        var armMeta = new SelectArmMeta[n];
         for (int i = 0; i < n; i++)
-        {
-            switch (sel.Arms[i])
-            {
-                case SelectRecvArm r:
-                {
-                    var chVal = exprs.EmitExpr(r.ChannelExpr, sb, scope, fnState, indent);
-                    string chTmp = types.HoistToTemp(sb, fnState, chVal, indent);
-                    if (chVal.IsOwned && chVal.Type.ContainsRef)
-                        fnState.PushCleanup(chTmp, chVal.Type, isTemp: true);
-                    var elemType = (chVal.Type as IrInterfaceType)?.TypeArgs.FirstOrDefault() ?? IrType.Int64;
-                    string recvVar = fnState.NextTemp($"selr_{i}");
-                    CEmissionState.AppendLine(sb, indent, $"{types.CType(elemType)} {recvVar} = {types.ZeroExpr(elemType)};");
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].kind = SHARD_SELECT_RECV;");
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].chan = (ShardChannel*)({chTmp}).data;");
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].value_ptr = &{recvVar};");
-                    armMeta[i] = (recvVar, elemType, false, false, r.BindingName);
-                    break;
-                }
-                case SelectSendArm s:
-                {
-                    var chVal = exprs.EmitExpr(s.ChannelExpr, sb, scope, fnState, indent);
-                    string chTmp = types.HoistToTemp(sb, fnState, chVal, indent);
-                    if (chVal.IsOwned && chVal.Type.ContainsRef)
-                        fnState.PushCleanup(chTmp, chVal.Type, isTemp: true);
-                    var elemType = (chVal.Type as IrInterfaceType)?.TypeArgs.FirstOrDefault();
-                    var sendVal = exprs.EmitExpr(s.ValueExpr, sb, scope, fnState, indent, elemType);
-                    if (elemType is not null)
-                        sendVal = types.EmitConvert(sb, fnState, sendVal, elemType, indent);
-                    sendVal = types.EnsureOwned(sb, fnState, sendVal, indent);
-                    string sendTmp = types.HoistToTemp(sb, fnState, sendVal, indent);
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].kind = SHARD_SELECT_SEND;");
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].chan = (ShardChannel*)({chTmp}).data;");
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].value_ptr = &{sendTmp};");
-                    armMeta[i] = (sendTmp, sendVal.Type, true, sendVal.IsOwned, null);
-                    break;
-                }
-                case SelectAfterArm a:
-                {
-                    var durVal = exprs.EmitExpr(a.DurationExpr, sb, scope, fnState, indent);
-                    string durTmp = types.HoistToTemp(sb, fnState, durVal, indent);
-                    if (durVal.IsOwned && durVal.Type.ContainsRef)
-                        fnState.PushCleanup(durTmp, durVal.Type, isTemp: true);
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].kind = SHARD_SELECT_AFTER;");
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].duration_ms = ({durTmp} != NULL ? {durTmp}->millis : INT64_C(0));");
-                    break;
-                }
-                case SelectCancelledArm:
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].kind = SHARD_SELECT_CANCELLED;");
-                    break;
-                case SelectElseArm:
-                    CEmissionState.AppendLine(sb, indent, $"{opsVar}[{i}].kind = SHARD_SELECT_ELSE;");
-                    break;
-            }
-        }
+            armMeta[i] = EmitSelectOp(sel.Arms[i], opsVar, i, sb, scope, fnState, indent);
 
         string capCancelExpr = concurrency.TryResolveActiveCancelExpr(scope, calls, sb, fnState, indent);
         string winVar = fnState.NextTemp("selwin");
         CEmissionState.AppendLine(sb, indent, $"int32_t {winVar} = shard_select({opsVar}, {n}, {capCancelExpr});");
 
-        // Release send values belonging to non-winning arms (or winning arm if channel deep-copied it!).
-        for (int i = 0; i < n; i++)
-        {
-            var meta = armMeta[i];
-            if (meta.IsSend && meta.SendOwned && meta.ValVar is not null && meta.ElemType is { ContainsRef: true })
-            {
-                CEmissionState.AppendLine(sb, indent, $"if ({winVar} != {i} || shard_channel_is_shared({opsVar}[{i}].chan)) {{");
-                types.EmitReleaseStmt(sb, meta.ValVar, meta.ElemType, indent + 1);
-                CEmissionState.AppendLine(sb, indent, "}");
-            }
-        }
-
-        // Release hoisted channel / duration temporaries after shard_select finishes.
+        EmitUnselectedSendReleases(armMeta, opsVar, winVar, sb, indent);
         types.PopAndEmitCleanupReleases(sb, fnState, tempStart, indent);
 
         if (fnState.UnwindEnabled)
@@ -151,54 +87,138 @@ internal sealed class CSelectEmitter(
 
         // Use if / else if (NOT switch) so `break;` and `continue;` inside arm bodies hit the enclosing loop!
         for (int i = 0; i < n; i++)
-        {
-            var arm = sel.Arms[i];
-            var meta = armMeta[i];
-            string cond = i == 0 ? $"if ({winVar} == {i}) {{" : $"}} else if ({winVar} == {i}) {{";
-            CEmissionState.AppendLine(sb, indent, cond);
-            int armCleanupStart = fnState.Cleanups.Count;
-            var armScope = new CEmitterScope(scope, armCleanupStart);
-            if (!meta.IsSend && meta.ValVar is not null && meta.ElemType is not null)
-            {
-                if (meta.BindingName is not null)
-                {
-                    armScope.Locals[meta.BindingName] = new CLocalVar(meta.BindingName, meta.ValVar, meta.ElemType, false, false, false);
-                    if (meta.ElemType.ContainsRef)
-                        fnState.PushCleanup(meta.ValVar, meta.ElemType);
-                }
-                else if (meta.ElemType.ContainsRef)
-                {
-                    types.EmitReleaseStmt(sb, meta.ValVar, meta.ElemType, indent + 1);
-                }
-            }
-
-            if (arm.BodyStmt is not null)
-            {
-                stmts.EmitStmt(sb, arm.BodyStmt, armScope, fnState, indent + 1);
-            }
-            else if (arm.BodyExpr is not null)
-            {
-                if (isStatement || resultVar is null)
-                {
-                    var br = exprs.EmitExpr(arm.BodyExpr, sb, armScope, fnState, indent + 1, IrType.Void);
-                    if (br.IsOwned && br.Type.ContainsRef && !string.IsNullOrEmpty(br.Code))
-                    {
-                        string tmp = types.HoistToTemp(sb, fnState, br, indent + 1);
-                        types.EmitReleaseStmt(sb, tmp, br.Type, indent + 1);
-                    }
-                }
-                else
-                {
-                    var br = exprs.EmitExpr(arm.BodyExpr, sb, armScope, fnState, indent + 1, resultType);
-                    br = types.EmitConvert(sb, fnState, br, resultType, indent + 1);
-                    br = types.EnsureOwned(sb, fnState, br, indent + 1);
-                    fnState.MarkCleanupMoved(br.Code);
-                    CEmissionState.AppendLine(sb, indent + 1, $"{resultVar} = {br.Code};");
-                }
-            }
-
-            types.PopAndEmitCleanupReleases(sb, fnState, armCleanupStart, indent + 1);
-        }
+            EmitSelectArmBranch(sel.Arms[i], armMeta[i], winVar, i, isStatement, resultVar, resultType, sb, scope, fnState, indent);
         CEmissionState.AppendLine(sb, indent, "}");
+    }
+
+    private (string Tmp, IrType Type) EmitHoistedOwnedExpr(Expr expr, StringBuilder sb, CEmitterScope scope, CFunctionState fnState, int indent)
+    {
+        var val = exprs.EmitExpr(expr, sb, scope, fnState, indent);
+        string tmp = types.HoistToTemp(sb, fnState, val, indent);
+        if (val.IsOwned && val.Type.ContainsRef)
+            fnState.PushCleanup(tmp, val.Type, isTemp: true);
+        return (tmp, val.Type);
+    }
+
+    private SelectArmMeta EmitSelectOp(SelectArm arm, string opsVar, int index, StringBuilder sb, CEmitterScope scope, CFunctionState fnState, int indent)
+    {
+        switch (arm)
+        {
+            case SelectRecvArm r:
+            {
+                var (chTmp, chType) = EmitHoistedOwnedExpr(r.ChannelExpr, sb, scope, fnState, indent);
+                var elemType = (chType as IrInterfaceType)?.TypeArgs.FirstOrDefault() ?? IrType.Int64;
+                string recvVar = fnState.NextTemp($"selr_{index}");
+                CEmissionState.AppendLine(sb, indent, $"{types.CType(elemType)} {recvVar} = {types.ZeroExpr(elemType)};");
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].kind = SHARD_SELECT_RECV;");
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].chan = (ShardChannel*)({chTmp}).data;");
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].value_ptr = &{recvVar};");
+                return new SelectArmMeta(recvVar, elemType, false, false, r.BindingName);
+            }
+            case SelectSendArm s:
+            {
+                var (chTmp, chType) = EmitHoistedOwnedExpr(s.ChannelExpr, sb, scope, fnState, indent);
+                var elemType = (chType as IrInterfaceType)?.TypeArgs.FirstOrDefault();
+                var sendVal = exprs.EmitExpr(s.ValueExpr, sb, scope, fnState, indent, elemType);
+                if (elemType is not null)
+                    sendVal = types.EmitConvert(sb, fnState, sendVal, elemType, indent);
+                sendVal = types.EnsureOwned(sb, fnState, sendVal, indent);
+                string sendTmp = types.HoistToTemp(sb, fnState, sendVal, indent);
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].kind = SHARD_SELECT_SEND;");
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].chan = (ShardChannel*)({chTmp}).data;");
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].value_ptr = &{sendTmp};");
+                return new SelectArmMeta(sendTmp, sendVal.Type, true, sendVal.IsOwned, null);
+            }
+            case SelectAfterArm a:
+            {
+                var (durTmp, _) = EmitHoistedOwnedExpr(a.DurationExpr, sb, scope, fnState, indent);
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].kind = SHARD_SELECT_AFTER;");
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].duration_ms = ({durTmp} != NULL ? {durTmp}->millis : INT64_C(0));");
+                return default;
+            }
+            case SelectCancelledArm:
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].kind = SHARD_SELECT_CANCELLED;");
+                return default;
+            case SelectElseArm:
+                CEmissionState.AppendLine(sb, indent, $"{opsVar}[{index}].kind = SHARD_SELECT_ELSE;");
+                return default;
+            default:
+                return default;
+        }
+    }
+
+    private void EmitUnselectedSendReleases(SelectArmMeta[] armMeta, string opsVar, string winVar, StringBuilder sb, int indent)
+    {
+        for (int i = 0; i < armMeta.Length; i++)
+        {
+            var meta = armMeta[i];
+            if (!meta.IsSend || !meta.SendOwned || meta.ValVar is null || meta.ElemType is not { ContainsRef: true })
+                continue;
+            CEmissionState.AppendLine(sb, indent, $"if ({winVar} != {i} || shard_channel_is_shared({opsVar}[{i}].chan)) {{");
+            types.EmitReleaseStmt(sb, meta.ValVar, meta.ElemType, indent + 1);
+            CEmissionState.AppendLine(sb, indent, "}");
+        }
+    }
+
+    private void EmitSelectArmBranch(
+        SelectArm arm,
+        SelectArmMeta meta,
+        string winVar,
+        int index,
+        bool isStatement,
+        string? resultVar,
+        IrType resultType,
+        StringBuilder sb,
+        CEmitterScope scope,
+        CFunctionState fnState,
+        int indent)
+    {
+        string cond = index == 0 ? $"if ({winVar} == {index}) {{" : $"}} else if ({winVar} == {index}) {{";
+        CEmissionState.AppendLine(sb, indent, cond);
+        int armCleanupStart = fnState.Cleanups.Count;
+        var armScope = new CEmitterScope(scope, armCleanupStart);
+        BindRecvArmValue(meta, armScope, fnState, sb, indent + 1);
+
+        if (arm.BodyStmt is not null)
+            stmts.EmitStmt(sb, arm.BodyStmt, armScope, fnState, indent + 1);
+        else if (arm.BodyExpr is not null)
+            EmitSelectArmExpr(arm.BodyExpr, isStatement, resultVar, resultType, sb, armScope, fnState, indent + 1);
+
+        types.PopAndEmitCleanupReleases(sb, fnState, armCleanupStart, indent + 1);
+    }
+
+    private void BindRecvArmValue(SelectArmMeta meta, CEmitterScope armScope, CFunctionState fnState, StringBuilder sb, int indent)
+    {
+        if (meta.IsSend || meta.ValVar is null || meta.ElemType is null)
+            return;
+        if (meta.BindingName is not null)
+        {
+            armScope.Locals[meta.BindingName] = new CLocalVar(meta.BindingName, meta.ValVar, meta.ElemType, false, false, false);
+            if (meta.ElemType.ContainsRef)
+                fnState.PushCleanup(meta.ValVar, meta.ElemType);
+        }
+        else if (meta.ElemType.ContainsRef)
+        {
+            types.EmitReleaseStmt(sb, meta.ValVar, meta.ElemType, indent);
+        }
+    }
+
+    private void EmitSelectArmExpr(Expr bodyExpr, bool isStatement, string? resultVar, IrType resultType, StringBuilder sb, CEmitterScope armScope, CFunctionState fnState, int indent)
+    {
+        if (isStatement || resultVar is null)
+        {
+            var br = exprs.EmitExpr(bodyExpr, sb, armScope, fnState, indent, IrType.Void);
+            if (br.IsOwned && br.Type.ContainsRef && !string.IsNullOrEmpty(br.Code))
+            {
+                string tmp = types.HoistToTemp(sb, fnState, br, indent);
+                types.EmitReleaseStmt(sb, tmp, br.Type, indent);
+            }
+            return;
+        }
+        var val = exprs.EmitExpr(bodyExpr, sb, armScope, fnState, indent, resultType);
+        val = types.EmitConvert(sb, fnState, val, resultType, indent);
+        val = types.EnsureOwned(sb, fnState, val, indent);
+        fnState.MarkCleanupMoved(val.Code);
+        CEmissionState.AppendLine(sb, indent, $"{resultVar} = {val.Code};");
     }
 }

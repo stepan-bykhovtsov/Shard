@@ -29,26 +29,30 @@ public abstract record ShardType
             && IsMutable == other.IsMutable
             && TypeArgsEqual(TypeArgs, other.TypeArgs);
 
-        public override int GetHashCode()
-        {
-            var hash = new HashCode();
-            hash.Add(Name);
-            hash.Add(Depth);
-            hash.Add(IsMutable);
-            if (TypeArgs is not null)
-            {
-                foreach (var arg in TypeArgs)
-                    hash.Add(arg);
-            }
-            return hash.ToHashCode();
-        }
+        public override int GetHashCode() => ComputeTypeHash(Name, Depth, IsMutable, TypeArgs);
+    }
 
-        private static bool TypeArgsEqual(IReadOnlyList<ShardType>? a, IReadOnlyList<ShardType>? b)
+    private static bool TypeArgsEqual(IReadOnlyList<ShardType>? a, IReadOnlyList<ShardType>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return (a?.Count ?? 0) == 0 && (b?.Count ?? 0) == 0;
+        return a.SequenceEqual(b);
+    }
+
+    private static int ComputeTypeHash(string primary, int depth, bool isMutable, IReadOnlyList<ShardType>? typeArgs, string? secondary = null)
+    {
+        var hash = new HashCode();
+        hash.Add(primary);
+        if (secondary is not null)
+            hash.Add(secondary);
+        hash.Add(depth);
+        hash.Add(isMutable);
+        if (typeArgs is not null)
         {
-            if (ReferenceEquals(a, b)) return true;
-            if (a is null || b is null) return (a?.Count ?? 0) == 0 && (b?.Count ?? 0) == 0;
-            return a.SequenceEqual(b);
+            foreach (var arg in typeArgs)
+                hash.Add(arg);
         }
+        return hash.ToHashCode();
     }
 
     public sealed record ImplType(
@@ -67,24 +71,9 @@ public abstract record ShardType
             && InterfaceName == other.InterfaceName
             && Depth == other.Depth
             && IsMutable == other.IsMutable
-            && ((TypeArgs is null && other.TypeArgs is null)
-                || (TypeArgs is not null && other.TypeArgs is not null && TypeArgs.SequenceEqual(other.TypeArgs))
-                || ((TypeArgs?.Count ?? 0) == 0 && (other.TypeArgs?.Count ?? 0) == 0));
+            && TypeArgsEqual(TypeArgs, other.TypeArgs);
 
-        public override int GetHashCode()
-        {
-            var hash = new HashCode();
-            hash.Add(ImplName);
-            hash.Add(InterfaceName);
-            hash.Add(Depth);
-            hash.Add(IsMutable);
-            if (TypeArgs is not null)
-            {
-                foreach (var arg in TypeArgs)
-                    hash.Add(arg);
-            }
-            return hash.ToHashCode();
-        }
+        public override int GetHashCode() => ComputeTypeHash(ImplName, Depth, IsMutable, TypeArgs, InterfaceName);
     }
     public sealed record ErrorUnionType(ShardType ValueType, string ErrorTypeName) : ShardType;
     public sealed record ErrorFamilyType(string Name) : ShardType;
@@ -276,37 +265,41 @@ public abstract record ShardType
 
     public static ShardType FromExternalName(string? name)
     {
-        if (name is null or "" or "unknown") return Unknown;
-        if (name == "null") return Null;
-        if (name == "void") return Void;
-        if (name == "never") return Never;
+        if (TryParseBuiltinExternalName(name) is { } builtin)
+            return builtin;
 
-        int orIdx = name.IndexOf(" or ", StringComparison.Ordinal);
+        int orIdx = name!.IndexOf(" or ", StringComparison.Ordinal);
         if (orIdx > 0)
-        {
-            var valuePart = name[..orIdx];
-            var errorPart = name[(orIdx + 4)..];
-            return ErrorUnion(FromExternalName(valuePart), errorPart);
-        }
+            return ErrorUnion(FromExternalName(name[..orIdx]), name[(orIdx + 4)..]);
 
-        bool isMutable = false;
-        if (name.StartsWith("mut ", StringComparison.Ordinal))
-        {
-            isMutable = true;
-            name = name[4..];
-        }
+        bool isMutable = name.StartsWith("mut ", StringComparison.Ordinal);
+        string stripped = isMutable ? name[4..] : name;
+        (string baseName, int nullDepth) = StripNullableSuffix(stripped);
+        baseName = NumericTypes.Canonicalize(baseName);
+        var baseType = SymbolTable.TryParseImplKey(baseName, out var key)
+            ? Impl(key.ImplName, key.IfaceName, nullDepth > 0, isMutable)
+            : Named(baseName, nullDepth > 0, isMutable);
+        return nullDepth > 1 ? baseType.WithNullableDepth(nullDepth) : baseType;
+    }
 
-        int nullDepth = 0;
+    private static ShardType? TryParseBuiltinExternalName(string? name) => name switch
+    {
+        null or "" or "unknown" => Unknown,
+        "null" => Null,
+        "void" => Void,
+        "never" => Never,
+        _ => null
+    };
+
+    private static (string Name, int NullDepth) StripNullableSuffix(string name)
+    {
+        int depth = 0;
         while (name.EndsWith('?'))
         {
-            nullDepth++;
+            depth++;
             name = name[..^1];
         }
-        name = NumericTypes.Canonicalize(name);
-        var baseType = SymbolTable.TryParseImplKey(name, out var key)
-            ? Impl(key.ImplName, key.IfaceName, nullDepth > 0, isMutable)
-            : Named(name, nullDepth > 0, isMutable);
-        return nullDepth > 1 ? baseType.WithNullableDepth(nullDepth) : baseType;
+        return (name, depth);
     }
 
     public string DisplayName => this switch

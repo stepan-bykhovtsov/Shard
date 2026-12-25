@@ -493,49 +493,33 @@ public sealed class IrProgram
     internal static string FormatTypeArgsKey(IReadOnlyList<IrType>? typeArgs) =>
         typeArgs is { Count: > 0 } ? string.Join(",", typeArgs.Select(a => a.CanonicalKey)) : "";
 
-    internal void RegisterRawArray(IrRawArrayType arr)
+    private static void RegisterUnique<T>(Dictionary<string, T> map, List<T> list, T item) where T : IrType
     {
-        if (RawArraysByMangled.TryAdd(arr.MangledName, arr))
-            RawArrays.Add(arr);
+        if (map.TryAdd(item.MangledName, item))
+            list.Add(item);
     }
 
-    internal void RegisterOption(IrOptionType opt)
-    {
-        if (OptionsByMangled.TryAdd(opt.MangledName, opt))
-            Options.Add(opt);
-    }
+    internal void RegisterRawArray(IrRawArrayType arr) => RegisterUnique(RawArraysByMangled, RawArrays, arr);
+    internal void RegisterOption(IrOptionType opt) => RegisterUnique(OptionsByMangled, Options, opt);
+    internal void RegisterResult(IrResultType res) => RegisterUnique(ResultsByMangled, Results, res);
+    internal void RegisterFunctionType(IrFunctionType fn) => RegisterUnique(FunctionTypesByMangled, FunctionTypes, fn);
 
-    internal void RegisterResult(IrResultType res)
+    private static void AddToSet<TKey, TVal>(Dictionary<TKey, HashSet<TVal>> map, TKey key, TVal value, IEqualityComparer<TVal> comparer)
+        where TKey : notnull
     {
-        if (ResultsByMangled.TryAdd(res.MangledName, res))
-            Results.Add(res);
-    }
-
-    internal void RegisterFunctionType(IrFunctionType fn)
-    {
-        if (FunctionTypesByMangled.TryAdd(fn.MangledName, fn))
-            FunctionTypes.Add(fn);
-    }
-
-    internal void RegisterDirectCall(object caller, object callee)
-    {
-        if (!DirectCalls.TryGetValue(caller, out var set))
+        if (!map.TryGetValue(key, out var set))
         {
-            set = new HashSet<object>(ReferenceEqualityComparer.Instance);
-            DirectCalls[caller] = set;
+            set = new HashSet<TVal>(comparer);
+            map[key] = set;
         }
-        set.Add(callee);
+        set.Add(value);
     }
 
-    internal void RegisterDirectAmbient(object owner, string capKey)
-    {
-        if (!DirectAmbientRefs.TryGetValue(owner, out var set))
-        {
-            set = new HashSet<string>(StringComparer.Ordinal);
-            DirectAmbientRefs[owner] = set;
-        }
-        set.Add(capKey);
-    }
+    internal void RegisterDirectCall(object caller, object callee) =>
+        AddToSet(DirectCalls, caller, callee, ReferenceEqualityComparer.Instance);
+
+    internal void RegisterDirectAmbient(object owner, string capKey) =>
+        AddToSet(DirectAmbientRefs, owner, capKey, StringComparer.Ordinal);
 
     internal void MarkDirectCompilerUse(object owner) => DirectCompilerUsers[owner] = true;
     internal void MarkDirectPanic(object owner) => DirectPanicSites[owner] = true;

@@ -213,27 +213,7 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
             string trampName = $"sh_rt_spawn_tramp_{slot.MangledSlotName}";
             string envDropName = $"sh_rt_spawn_drop_{slot.MangledSlotName}";
             string fnName = $"sh_rt_task_scope_spawn_{slot.MangledSlotName}";
-
-            sb.AppendLine($"static void {trampName}(void* env_raw, void* out_raw) {{");
-            sb.AppendLine($"    {types.CType(workFt)} clo = ({types.CType(workFt)})env_raw;");
-            if (elem is IrVoidType)
-            {
-                sb.AppendLine("    (void)out_raw;");
-                sb.AppendLine("    clo->fn((void*)clo);");
-            }
-            else
-            {
-                sb.AppendLine($"    {types.CType(elem)} r = clo->fn((void*)clo);");
-                sb.AppendLine("    memcpy(out_raw, &r, sizeof(r));");
-            }
-            sb.AppendLine("}");
-
-            sb.AppendLine($"static void {envDropName}(void* slot_raw) {{");
-            sb.AppendLine($"    {types.CType(workFt)} clo;");
-            sb.AppendLine("    memcpy(&clo, slot_raw, sizeof(clo));");
-            if (!workFt.IsScoped)
-                sb.AppendLine("    SHARD_RELEASE(clo);");
-            sb.AppendLine("}");
+            EmitSpawnTrampolineAndDrop(sb, trampName, envDropName, workFt, elem, releaseEnv: !workFt.IsScoped);
 
             sb.AppendLine($"static {taskDecl.MangledName} {fnName}(void* self, {types.CType(workFt)} work) {{");
             if (!workFt.IsScoped)
@@ -384,26 +364,7 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
             string trampName = $"sh_rt_thr_tramp_{slot.MangledSlotName}";
             string envDropName = $"sh_rt_thr_drop_{slot.MangledSlotName}";
             string fnName = $"sh_rt_threads_spawn_{slot.MangledSlotName}";
-
-            sb.AppendLine($"static void {trampName}(void* env_raw, void* out_raw) {{");
-            sb.AppendLine($"    {types.CType(workFt)} clo = ({types.CType(workFt)})env_raw;");
-            if (elem is IrVoidType)
-            {
-                sb.AppendLine("    (void)out_raw;");
-                sb.AppendLine("    clo->fn((void*)clo);");
-            }
-            else
-            {
-                sb.AppendLine($"    {types.CType(elem)} r = clo->fn((void*)clo);");
-                sb.AppendLine("    memcpy(out_raw, &r, sizeof(r));");
-            }
-            sb.AppendLine("}");
-
-            sb.AppendLine($"static void {envDropName}(void* slot_raw) {{");
-            sb.AppendLine($"    {types.CType(workFt)} clo;");
-            sb.AppendLine("    memcpy(&clo, slot_raw, sizeof(clo));");
-            sb.AppendLine("    SHARD_RELEASE(clo);");
-            sb.AppendLine("}");
+            EmitSpawnTrampolineAndDrop(sb, trampName, envDropName, workFt, elem, releaseEnv: true);
 
             sb.AppendLine($"static {thDecl.MangledName} {fnName}(void* self, {types.CType(workFt)} work) {{");
             sb.AppendLine("    (void)self;");
@@ -540,30 +501,37 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
         sb.AppendLine("}");
     }
 
+    private void EmitSpawnTrampolineAndDrop(StringBuilder sb, string trampName, string envDropName, IrFunctionType workFt, IrType elem, bool releaseEnv)
+    {
+        sb.AppendLine($"static void {trampName}(void* env_raw, void* out_raw) {{");
+        sb.AppendLine($"    {types.CType(workFt)} clo = ({types.CType(workFt)})env_raw;");
+        if (elem is IrVoidType)
+        {
+            sb.AppendLine("    (void)out_raw;");
+            sb.AppendLine("    clo->fn((void*)clo);");
+        }
+        else
+        {
+            sb.AppendLine($"    {types.CType(elem)} r = clo->fn((void*)clo);");
+            sb.AppendLine("    memcpy(out_raw, &r, sizeof(r));");
+        }
+        sb.AppendLine("}");
+
+        sb.AppendLine($"static void {envDropName}(void* slot_raw) {{");
+        sb.AppendLine($"    {types.CType(workFt)} clo;");
+        sb.AppendLine("    memcpy(&clo, slot_raw, sizeof(clo));");
+        if (releaseEnv)
+            sb.AppendLine("    SHARD_RELEASE(clo);");
+        sb.AppendLine("}");
+    }
+
     private void EmitSimpleVTable(
         StringBuilder sb,
         IrInterfaceDecl iface,
         string vtName,
         Dictionary<string, string> methodMap,
-        Dictionary<string, string>? slotMap = null)
-    {
-        var inits = new List<string>();
-        foreach (var _ in iface.BaseInterfaces)
-            inits.Add("NULL");
-        foreach (var f in iface.Fields)
-        {
-            inits.Add("NULL");
-            if (f.IsVar && f.SetterSlotName is not null)
-                inits.Add("NULL");
-        }
-        foreach (var m in iface.Methods)
-            inits.Add(methodMap.TryGetValue(m.MethodName, out var fn) ? fn : "NULL");
-        foreach (var s in iface.GenericSlots)
-            inits.Add(slotMap is not null && slotMap.TryGetValue(s.MangledSlotName, out var fn) ? fn : "NULL");
-        if (inits.Count == 0)
-            inits.Add("0u");
-        sb.AppendLine($"const {types.VTableTypeName(iface)} {vtName} = {{ {string.Join(", ", inits)} }};");
-    }
+        Dictionary<string, string>? slotMap = null) =>
+        ShardCEmitter.EmitSimpleVTable(sb, iface, types, vtName, methodMap, baseMap: null, fieldGetterMap: null, slotMap: slotMap);
 
     public CExprResult? TryEmitStaticCall(
         CallExpr call,

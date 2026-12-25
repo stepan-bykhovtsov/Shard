@@ -136,21 +136,12 @@ public static class IrPassRunner
             program.UsesUnwind = true;
     }
 
-    private static bool SyncCompilerAbi(IrImplMethodDecl implMethod, IrInterfaceMethodDecl ifaceMethod)
+    private static bool SyncCompilerAbi(object implMethod, object ifaceTarget)
     {
-        if (implMethod.UsesCompiler == ifaceMethod.UsesCompiler)
+        if (GetEffectFlag(implMethod, isPanic: false) == GetEffectFlag(ifaceTarget, isPanic: false))
             return false;
-        implMethod.UsesCompiler = true;
-        ifaceMethod.UsesCompiler = true;
-        return true;
-    }
-
-    private static bool SyncCompilerAbi(IrImplMethodDecl implMethod, IrGenericSlot slot)
-    {
-        if (implMethod.UsesCompiler == slot.UsesCompiler)
-            return false;
-        implMethod.UsesCompiler = true;
-        slot.UsesCompiler = true;
+        SetEffectFlag(implMethod, isPanic: false, value: true);
+        SetEffectFlag(ifaceTarget, isPanic: false, value: true);
         return true;
     }
 
@@ -173,59 +164,36 @@ public static class IrPassRunner
         }
     }
 
-    private static bool GetUsesCompiler(object node) => node switch
+    private static bool GetUsesCompiler(object node) => GetEffectFlag(node, isPanic: false);
+    private static void SetUsesCompiler(object node, bool value) => SetEffectFlag(node, isPanic: false, value);
+    private static bool GetMayPanic(object node) => GetEffectFlag(node, isPanic: true);
+    private static void SetMayPanic(object node, bool value) => SetEffectFlag(node, isPanic: true, value);
+
+    private static bool GetEffectFlag(object node, bool isPanic) => node switch
     {
-        IrFunctionDecl fn => fn.UsesCompiler,
-        IrImplMethodDecl im => im.UsesCompiler,
-        IrInterfaceMethodDecl ifm => ifm.UsesCompiler,
-        IrGenericSlot s => s.UsesCompiler,
-        IrImplDecl impl => impl.UsesCompiler,
-        IrLambdaDecl lam => lam.UsesCompiler,
-        IrTestEntry t => t.UsesCompiler,
-        IrAmbientDecl a => a.UsesCompiler,
+        IrFunctionDecl fn => isPanic ? fn.MayPanic : fn.UsesCompiler,
+        IrImplMethodDecl im => isPanic ? im.MayPanic : im.UsesCompiler,
+        IrInterfaceMethodDecl ifm => isPanic ? ifm.MayPanic : ifm.UsesCompiler,
+        IrGenericSlot s => isPanic ? s.MayPanic : s.UsesCompiler,
+        IrImplDecl impl => isPanic ? impl.MayPanic : impl.UsesCompiler,
+        IrLambdaDecl lam => isPanic ? lam.MayPanic : lam.UsesCompiler,
+        IrTestEntry t => isPanic ? t.MayPanic : t.UsesCompiler,
+        IrAmbientDecl a => isPanic ? a.MayPanic : a.UsesCompiler,
         _ => false
     };
 
-    private static void SetUsesCompiler(object node, bool value)
+    private static void SetEffectFlag(object node, bool isPanic, bool value)
     {
         switch (node)
         {
-            case IrFunctionDecl fn: fn.UsesCompiler = value; break;
-            case IrImplMethodDecl im: im.UsesCompiler = value; break;
-            case IrInterfaceMethodDecl ifm: ifm.UsesCompiler = value; break;
-            case IrGenericSlot s: s.UsesCompiler = value; break;
-            case IrImplDecl impl: impl.UsesCompiler = value; break;
-            case IrLambdaDecl lam: lam.UsesCompiler = value; break;
-            case IrTestEntry t: t.UsesCompiler = value; break;
-            case IrAmbientDecl a: a.UsesCompiler = value; break;
-        }
-    }
-
-    private static bool GetMayPanic(object node) => node switch
-    {
-        IrFunctionDecl fn => fn.MayPanic,
-        IrImplMethodDecl im => im.MayPanic,
-        IrInterfaceMethodDecl ifm => ifm.MayPanic,
-        IrGenericSlot s => s.MayPanic,
-        IrImplDecl impl => impl.MayPanic,
-        IrLambdaDecl lam => lam.MayPanic,
-        IrTestEntry t => t.MayPanic,
-        IrAmbientDecl a => a.MayPanic,
-        _ => false
-    };
-
-    private static void SetMayPanic(object node, bool value)
-    {
-        switch (node)
-        {
-            case IrFunctionDecl fn: fn.MayPanic = value; break;
-            case IrImplMethodDecl im: im.MayPanic = value; break;
-            case IrInterfaceMethodDecl ifm: ifm.MayPanic = value; break;
-            case IrGenericSlot s: s.MayPanic = value; break;
-            case IrImplDecl impl: impl.MayPanic = value; break;
-            case IrLambdaDecl lam: lam.MayPanic = value; break;
-            case IrTestEntry t: t.MayPanic = value; break;
-            case IrAmbientDecl a: a.MayPanic = value; break;
+            case IrFunctionDecl fn: if (isPanic) fn.MayPanic = value; else fn.UsesCompiler = value; break;
+            case IrImplMethodDecl im: if (isPanic) im.MayPanic = value; else im.UsesCompiler = value; break;
+            case IrInterfaceMethodDecl ifm: if (isPanic) ifm.MayPanic = value; else ifm.UsesCompiler = value; break;
+            case IrGenericSlot s: if (isPanic) s.MayPanic = value; else s.UsesCompiler = value; break;
+            case IrImplDecl impl: if (isPanic) impl.MayPanic = value; else impl.UsesCompiler = value; break;
+            case IrLambdaDecl lam: if (isPanic) lam.MayPanic = value; else lam.UsesCompiler = value; break;
+            case IrTestEntry t: if (isPanic) t.MayPanic = value; else t.UsesCompiler = value; break;
+            case IrAmbientDecl a: if (isPanic) a.MayPanic = value; else a.UsesCompiler = value; break;
         }
     }
 }

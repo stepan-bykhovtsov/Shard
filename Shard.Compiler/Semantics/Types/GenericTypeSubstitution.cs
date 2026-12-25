@@ -32,10 +32,13 @@ internal static class GenericTypeSubstitution
         ISymbolTable symbols,
         IDiagnosticSink? diagnostics = null,
         string ownerDisplay = "",
-        SemanticScope? scope = null)
+        SemanticScope? scope = null,
+        IReadOnlyDictionary<string, ShardType>? baseTypeMap = null)
     {
-        var typeMap = BuildTypeMap(typeParams, typeArgs);
+        var typeMap = baseTypeMap is not null ? new Dictionary<string, ShardType>(baseTypeMap) : new Dictionary<string, ShardType>();
         int count = Math.Min(typeParams.Count, typeArgs.Count);
+        for (int i = 0; i < count; i++)
+            typeMap[typeParams[i].Name] = typeArgs[i];
         bool allValid = true;
         for (int i = 0; i < count; i++)
         {
@@ -204,18 +207,26 @@ internal static class GenericTypeSubstitution
             if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca)
                 localMap = BuildTypeMap(tp, ca);
 
-            foreach (var baseRef in ifaceDecl.BaseInterfaces)
-            {
-                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
-                {
-                    if (localMap is not null)
-                        baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
-                    queue.Enqueue(baseNamed);
-                }
-            }
+            EnqueueBaseInterfaces(ifaceDecl, localMap, symbols, queue);
         }
 
         return matches;
+    }
+
+    private static void EnqueueBaseInterfaces(
+        InterfaceDecl ifaceDecl,
+        Dictionary<string, ShardType>? localMap,
+        ISymbolTable symbols,
+        Queue<ShardType.NamedType> queue)
+    {
+        foreach (var baseRef in ifaceDecl.BaseInterfaces)
+        {
+            if (ShardType.FromTypeRef(baseRef, symbols) is not ShardType.NamedType baseNamed)
+                continue;
+            if (localMap is not null)
+                baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
+            queue.Enqueue(baseNamed);
+        }
     }
 
     private static ShardType ApplyModifiers(ShardType sub, int addedNullableDepth, bool isMutable)
@@ -331,15 +342,7 @@ internal static class GenericTypeSubstitution
                 return null;
             }
 
-            foreach (var baseRef in ifaceDecl.BaseInterfaces)
-            {
-                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
-                {
-                    if (localMap is not null)
-                        baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
-                    queue.Enqueue(baseNamed);
-                }
-            }
+            EnqueueBaseInterfaces(ifaceDecl, localMap, symbols, queue);
         }
 
         return merged;

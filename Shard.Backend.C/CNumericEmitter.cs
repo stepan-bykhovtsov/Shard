@@ -48,11 +48,7 @@ internal static class CNumericEmitter
     public static string FormatIntLiteral(IntLiteralExpr lit, IrType targetType)
     {
         if (lit.RawText is { } raw)
-        {
-            if (targetType is IrPrimitiveType { Kind: IrPrimitiveKind.UInt64 })
-                return $"UINT64_C({raw})";
             return $"UINT64_C({raw})";
-        }
 
         long v = lit.Value;
         return targetType switch
@@ -200,50 +196,8 @@ internal static class CNumericEmitter
         int indent)
     {
         var opt = IrTypeConverter.MakeOption(targetIr);
-        string helper = target.Type switch
-        {
-            IrPrimitiveType { Kind: IrPrimitiveKind.Double } => targetName switch
-            {
-                "int8" => "shard_double_to_i8_checked",
-                "int16" => "shard_double_to_i16_checked",
-                "int32" => "shard_double_to_i32_checked",
-                "int" => "shard_double_to_i64_trunc_checked",
-                "uint8" => "shard_double_to_u8_checked",
-                "uint16" => "shard_double_to_u16_checked",
-                "uint32" => "shard_double_to_u32_checked",
-                "uint64" => "shard_double_to_u64_checked",
-                _ => "shard_double_to_i64_trunc_checked"
-            },
-            IrPrimitiveType p when IsSignedInteger(p) => targetName switch
-            {
-                "int8" => "shard_i64_to_i8",
-                "int16" => "shard_i64_to_i16",
-                "int32" => "shard_i64_to_i32",
-                "uint8" => "shard_i64_to_u8",
-                "uint16" => "shard_i64_to_u16",
-                "uint32" => "shard_i64_to_u32",
-                "uint64" => "shard_i64_to_u64",
-                _ => "shard_i64_to_i32"
-            },
-            _ => targetName switch
-            {
-                "int8" => "shard_u64_to_i8",
-                "int16" => "shard_u64_to_i16",
-                "int32" => "shard_u64_to_i32",
-                "int" => "shard_u64_to_i64",
-                "uint8" => "shard_u64_to_u8",
-                "uint16" => "shard_u64_to_u16",
-                "uint32" => "shard_u64_to_u32",
-                _ => "shard_u64_to_i64"
-            }
-        };
-
-        string widenedArg = target.Type switch
-        {
-            IrPrimitiveType { Kind: IrPrimitiveKind.Double } => target.Code,
-            IrPrimitiveType p when IsSignedInteger(p) => $"(int64_t)({target.Code})",
-            _ => $"(uint64_t)({target.Code})"
-        };
+        string helper = GetCheckedConversionHelper(target.Type, targetName);
+        string widenedArg = FormatWidenedArg(target);
 
         string outVar = fnState.NextTemp("nv");
         string optVar = fnState.NextTemp("opt");
@@ -251,6 +205,56 @@ internal static class CNumericEmitter
         CEmissionState.AppendLine(preamble, indent, $"{types.CType(opt)} {optVar} = {helper}({widenedArg}, &{outVar}) ? {types.FormatWrapOption(outVar, opt)} : {types.NullExpr(opt)};");
         return new CExprResult(optVar, opt, false);
     }
+
+    private static string GetCheckedConversionHelper(IrType sourceType, string targetName)
+    {
+        if (sourceType is IrPrimitiveType { Kind: IrPrimitiveKind.Double })
+            return DoubleCheckedHelpers.GetValueOrDefault(targetName, "shard_double_to_i64_trunc_checked");
+        if (IsSignedInteger(sourceType))
+            return SignedCheckedHelpers.GetValueOrDefault(targetName, "shard_i64_to_i32");
+        return UnsignedCheckedHelpers.GetValueOrDefault(targetName, "shard_u64_to_i64");
+    }
+
+    private static string FormatWidenedArg(CExprResult target)
+    {
+        if (target.Type is IrPrimitiveType { Kind: IrPrimitiveKind.Double })
+            return target.Code;
+        return IsSignedInteger(target.Type) ? $"(int64_t)({target.Code})" : $"(uint64_t)({target.Code})";
+    }
+
+    private static readonly Dictionary<string, string> DoubleCheckedHelpers = new(StringComparer.Ordinal)
+    {
+        ["int8"] = "shard_double_to_i8_checked",
+        ["int16"] = "shard_double_to_i16_checked",
+        ["int32"] = "shard_double_to_i32_checked",
+        ["int"] = "shard_double_to_i64_trunc_checked",
+        ["uint8"] = "shard_double_to_u8_checked",
+        ["uint16"] = "shard_double_to_u16_checked",
+        ["uint32"] = "shard_double_to_u32_checked",
+        ["uint64"] = "shard_double_to_u64_checked"
+    };
+
+    private static readonly Dictionary<string, string> SignedCheckedHelpers = new(StringComparer.Ordinal)
+    {
+        ["int8"] = "shard_i64_to_i8",
+        ["int16"] = "shard_i64_to_i16",
+        ["int32"] = "shard_i64_to_i32",
+        ["uint8"] = "shard_i64_to_u8",
+        ["uint16"] = "shard_i64_to_u16",
+        ["uint32"] = "shard_i64_to_u32",
+        ["uint64"] = "shard_i64_to_u64"
+    };
+
+    private static readonly Dictionary<string, string> UnsignedCheckedHelpers = new(StringComparer.Ordinal)
+    {
+        ["int8"] = "shard_u64_to_i8",
+        ["int16"] = "shard_u64_to_i16",
+        ["int32"] = "shard_u64_to_i32",
+        ["int"] = "shard_u64_to_i64",
+        ["uint8"] = "shard_u64_to_u8",
+        ["uint16"] = "shard_u64_to_u16",
+        ["uint32"] = "shard_u64_to_u32"
+    };
 
     public static CExprResult EmitMathStaticCall(
         CallExpr call,

@@ -134,16 +134,7 @@ public static class IrMangler
         sb.Append(prefix);
         sb.Append('_');
         sb.Append(MangleSegment(canonicalKey));
-        if (typeArgs is { Count: > 0 })
-        {
-            sb.Append("_A");
-            sb.Append(typeArgs.Count);
-            foreach (var arg in typeArgs)
-            {
-                sb.Append("__");
-                sb.Append(MangleSegment(arg.CanonicalKey));
-            }
-        }
+        AppendTypeArgs(sb, typeArgs);
         return BoundLength(sb.ToString());
     }
 
@@ -174,17 +165,21 @@ public static class IrMangler
             sb.Append("_ov");
             sb.Append(overloadInfo.OverloadIndex);
         }
-        if (typeArgs is { Count: > 0 })
-        {
-            sb.Append("_A");
-            sb.Append(typeArgs.Count);
-            foreach (var arg in typeArgs)
-            {
-                sb.Append("__");
-                sb.Append(MangleSegment(arg.CanonicalKey));
-            }
-        }
+        AppendTypeArgs(sb, typeArgs);
         return BoundLength(sb.ToString());
+    }
+
+    private static void AppendTypeArgs(StringBuilder sb, IReadOnlyList<IrType>? typeArgs)
+    {
+        if (typeArgs is not { Count: > 0 })
+            return;
+        sb.Append("_A");
+        sb.Append(typeArgs.Count);
+        foreach (var arg in typeArgs)
+        {
+            sb.Append("__");
+            sb.Append(MangleSegment(arg.CanonicalKey));
+        }
     }
 
     /// <summary>

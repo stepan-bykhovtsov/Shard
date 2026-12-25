@@ -288,24 +288,16 @@ internal sealed class CollectionAndControlExprAnalyzer(
             return directElem;
         }
 
-        var listMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, listKey, symbols);
-        if (listMatches.Count == 1 && listMatches[0].TypeArgs is [var listElem])
-            return listElem;
+        return TryExtractInterfaceElement(expectedType, listKey)
+            ?? TryExtractInterfaceElement(expectedType, collectionKey)
+            ?? TryExtractInterfaceElement(expectedType, iterableKey);
+    }
 
-        if (collectionKey is not null)
-        {
-            var collMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, collectionKey, symbols);
-            if (collMatches.Count == 1 && collMatches[0].TypeArgs is [var collElem])
-                return collElem;
-        }
-
-        if (iterableKey is not null)
-        {
-            var iterMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, iterableKey, symbols);
-            if (iterMatches.Count == 1 && iterMatches[0].TypeArgs is [var iterElem])
-                return iterElem;
-        }
-
-        return null;
+    private ShardType? TryExtractInterfaceElement(ShardType expectedType, string? ifaceKey)
+    {
+        if (ifaceKey is null)
+            return null;
+        var matches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, ifaceKey, symbols);
+        return matches.Count == 1 && matches[0].TypeArgs is [var elem] ? elem : null;
     }
 }

@@ -83,25 +83,26 @@ internal sealed class CEmitterScope
         }
     }
 
-    public CLocalVar? TryLookupLocal(string name)
+    private T? TryLookupInScopes<T>(Func<CEmitterScope, T?> selector) where T : class
     {
         for (var s = this; s is not null; s = s.Parent)
         {
-            if (s.Locals.TryGetValue(name, out var v))
-                return v;
+            if (selector(s) is { } found)
+                return found;
         }
         return null;
     }
 
-    public CCapEntry? TryLookupCapability(string capKeyOrAlias)
-    {
-        for (var s = this; s is not null; s = s.Parent)
+    public CLocalVar? TryLookupLocal(string name) =>
+        TryLookupInScopes(s => s.Locals.GetValueOrDefault(name));
+
+    public CCapEntry? TryLookupCapability(string capKeyOrAlias) =>
+        TryLookupInScopes(s =>
         {
             for (int i = s.Capabilities.Count - 1; i >= 0; i--)
             {
-                var c = s.Capabilities[i];
-                if (c.CapabilityKey == capKeyOrAlias)
-                    return c;
+                if (s.Capabilities[i].CapabilityKey == capKeyOrAlias)
+                    return s.Capabilities[i];
             }
             for (int i = s.Capabilities.Count - 1; i >= 0; i--)
             {
@@ -109,57 +110,33 @@ internal sealed class CEmitterScope
                 if (c.Alias == capKeyOrAlias || c.BaseName == capKeyOrAlias)
                     return c;
             }
-        }
-        return null;
-    }
+            return null;
+        });
 
     public string? TryLookupSelectedLibrary(string interfaceKey)
     {
-        for (var s = this; s is not null; s = s.Parent)
+        string shortKey = ModulePathHelper.ShortName(interfaceKey);
+        return TryLookupInScopes(s =>
         {
             if (s.SelectedLibraries.TryGetValue(interfaceKey, out var libKey))
                 return libKey;
-            string shortKey = ModulePathHelper.ShortName(interfaceKey);
             foreach (var (k, v) in s.SelectedLibraries)
             {
                 if (ModulePathHelper.ShortName(k) == shortKey)
                     return v;
             }
-        }
-        return null;
-    }
-
-    public CLocalFnEntry? TryLookupLocalFunction(string name)
-    {
-        for (var s = this; s is not null; s = s.Parent)
-        {
-            if (s.LocalFunctions.TryGetValue(name, out var lf))
-                return lf;
-        }
-        return null;
-    }
-
-    public CLocalFnEntry? TryLookupLocalFunctionByDecl(Shard.Compiler.Ast.FunctionDecl? decl)
-    {
-        if (decl is null)
             return null;
-        for (var s = this; s is not null; s = s.Parent)
-        {
-            if (s.LocalFunctionsByDecl.TryGetValue(decl, out var lf))
-                return lf;
-        }
-        return null;
+        });
     }
 
-    public IrType? TryLookupNarrowedType(string name)
-    {
-        for (var s = this; s is not null; s = s.Parent)
-        {
-            if (s.NarrowedVars.TryGetValue(name, out var t))
-                return t;
-        }
-        return null;
-    }
+    public CLocalFnEntry? TryLookupLocalFunction(string name) =>
+        TryLookupInScopes(s => s.LocalFunctions.GetValueOrDefault(name));
+
+    public CLocalFnEntry? TryLookupLocalFunctionByDecl(Shard.Compiler.Ast.FunctionDecl? decl) =>
+        decl is null ? null : TryLookupInScopes(s => s.LocalFunctionsByDecl.GetValueOrDefault(decl));
+
+    public IrType? TryLookupNarrowedType(string name) =>
+        TryLookupInScopes(s => s.NarrowedVars.GetValueOrDefault(name));
 
     public void AddCapability(CCapEntry entry)
     {

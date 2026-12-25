@@ -237,26 +237,35 @@ public sealed partial class ExpressionParser
 
     private static bool LooksLikeNextLineVariantPattern(ITokenStream tokens)
     {
-        int i = 0;
-        while (tokens.Peek(i).Kind == TokenKind.NewLine)
-            i++;
+        int i = SkipNewLinesAt(tokens, 0);
         if (tokens.Peek(i).Kind != TokenKind.Dot || tokens.Peek(i + 1).Kind != TokenKind.Identifier)
             return false;
-        i += 2;
-        if (tokens.Peek(i).Kind == TokenKind.LParen)
-        {
-            int depth = 1;
-            i++;
-            while (depth > 0 && tokens.Peek(i).Kind != TokenKind.EndOfFile)
-            {
-                if (tokens.Peek(i).Kind == TokenKind.LParen) depth++;
-                else if (tokens.Peek(i).Kind == TokenKind.RParen) depth--;
-                i++;
-            }
-        }
+        i = SkipBalancedParensAt(tokens, i + 2);
         if (tokens.Peek(i).Kind == TokenKind.KwAs && tokens.Peek(i + 1).Kind == TokenKind.Identifier)
             i += 2;
         return tokens.Peek(i).Kind is TokenKind.Arrow or TokenKind.Pipe or TokenKind.KwIf;
+    }
+
+    private static int SkipNewLinesAt(ITokenStream tokens, int index)
+    {
+        while (tokens.Peek(index).Kind == TokenKind.NewLine)
+            index++;
+        return index;
+    }
+
+    private static int SkipBalancedParensAt(ITokenStream tokens, int index)
+    {
+        if (tokens.Peek(index).Kind != TokenKind.LParen)
+            return index;
+        int depth = 1;
+        index++;
+        while (depth > 0 && tokens.Peek(index).Kind != TokenKind.EndOfFile)
+        {
+            var kind = tokens.Peek(index).Kind;
+            depth += kind == TokenKind.LParen ? 1 : kind == TokenKind.RParen ? -1 : 0;
+            index++;
+        }
+        return index;
     }
 
     private bool LooksLikeExtendedIsPattern(ITokenStream tokens)

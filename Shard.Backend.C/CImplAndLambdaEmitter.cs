@@ -173,35 +173,23 @@ internal sealed class CImplAndLambdaEmitter(
                 scope.Locals[c.Alias] = new CLocalVar(c.Alias, $"sh_self->{c.MangledName}", c.InterfaceType, false, false, c.IsMutable);
         }
 
-        // Initialize delegates
         foreach (var del in im.Delegates)
         {
             if (del.InterfaceType is null) continue;
             string delField = del.IsDelegateAll ? "sh_delegate" : $"sh_del_{IrMangler.MangleSegment(del.InterfaceType.CanonicalKey)}";
-            var val = exprs.EmitExpr(del.TargetExpr, sb, scope, fnState, 1, del.InterfaceType);
-            val = types.EmitConvert(sb, fnState, val, del.InterfaceType, 1);
-            val = types.EnsureOwned(sb, fnState, val, 1);
-            sb.AppendLine($"    sh_self->{delField} = {val.Code};");
+            EmitMemberValueInit(sb, scope, fnState, 1, $"sh_self->{delField}", del.InterfaceType, del.TargetExpr);
         }
 
         // Initialize fields in declaration order (handling MemberAssignDecl too)
         foreach (var member in im.Members)
         {
-            if (member is MemberAssignDecl ma)
-            {
-                var f = im.Fields.FirstOrDefault(x => x.Name == ma.Name);
-                if (f is null) continue;
-                var val = exprs.EmitExpr(ma.Value, sb, scope, fnState, 1, f.Type);
-                val = types.EmitConvert(sb, fnState, val, f.Type, 1);
-                val = types.EnsureOwned(sb, fnState, val, 1);
-                sb.AppendLine($"    sh_self->{f.MangledName} = {val.Code};");
-            }
+            if (member is MemberAssignDecl ma && im.Fields.FirstOrDefault(x => x.Name == ma.Name) is { } f)
+                EmitMemberValueInit(sb, scope, fnState, 1, $"sh_self->{f.MangledName}", f.Type, ma.Value);
         }
         foreach (var f in im.Fields)
         {
             if (f.Initializer is null)
             {
-                // Auto-bind matching ctor param if not assigned by MemberAssignDecl
                 if (im.Members.OfType<MemberAssignDecl>().All(a => a.Name != f.Name)
                     && im.CtorParams.FirstOrDefault(p => p.Name == f.Name) is { } cp)
                 {
@@ -211,10 +199,7 @@ internal sealed class CImplAndLambdaEmitter(
                 }
                 continue;
             }
-            var val = exprs.EmitExpr(f.Initializer, sb, scope, fnState, 1, f.Type);
-            val = types.EmitConvert(sb, fnState, val, f.Type, 1);
-            val = types.EnsureOwned(sb, fnState, val, 1);
-            sb.AppendLine($"    sh_self->{f.MangledName} = {val.Code};");
+            EmitMemberValueInit(sb, scope, fnState, 1, $"sh_self->{f.MangledName}", f.Type, f.Initializer);
         }
 
         types.PopAndEmitCleanupReleases(sb, fnState, 0, 1);
@@ -223,21 +208,18 @@ internal sealed class CImplAndLambdaEmitter(
         sb.AppendLine();
     }
 
+    private void EmitMemberValueInit(StringBuilder sb, CEmitterScope scope, CFunctionState fnState, int indent, string targetExpr, IrType targetType, Expr valueExpr)
+    {
+        var val = exprs.EmitExpr(valueExpr, sb, scope, fnState, indent, targetType);
+        val = types.EmitConvert(sb, fnState, val, targetType, indent);
+        val = types.EnsureOwned(sb, fnState, val, indent);
+        CEmissionState.AppendLine(sb, indent, $"{targetExpr} = {val.Code};");
+    }
+
     private string BuildImplMethodSignature(IrImplDecl im, IrImplMethodDecl m)
     {
-        var sig = new List<string> { "void* sh_self_raw" };
-        foreach (var p in m.Parameters)
-            sig.Add($"{types.CType(p.Type)} {p.MangledName}");
-        foreach (var c in m.CapParams)
-            sig.Add($"{types.CType(c.InterfaceType)} {c.MangledName}");
-        if (m.UsesCompiler)
-        {
-            sig.Add("const char* const* sh_arg_names");
-            sig.Add("const char* const* sh_arg_exprs");
-            sig.Add("int64_t sh_arg_count");
-        }
         _ = im;
-        return $"{types.CReturnType(m.ReturnType)} {m.MangledName}({string.Join(", ", sig)})";
+        return CStatementEmitter.BuildCallableSignature(types, m.Parameters, m.CapParams, m.ReturnType, m.UsesCompiler, m.MangledName, "void* sh_self_raw");
     }
 
     private void EmitImplMethod(StringBuilder sb, IrImplDecl im, IrImplMethodDecl m)
@@ -315,20 +297,7 @@ internal sealed class CImplAndLambdaEmitter(
             else
                 scope.Locals[cv.SourceName] = new CLocalVar(cv.SourceName, $"sh_self->{cv.FieldName}", cv.Type, cv.ByRef, cv.ByRef, cv.IsMutable);
         }
-        foreach (var p in m.Parameters)
-        {
-            scope.Locals[p.Name] = new CLocalVar(p.Name, p.MangledName, p.Type, false, false, p.IsMutable);
-            sb.AppendLine($"    (void){p.MangledName};");
-        }
-        foreach (var c in m.CapParams)
-        {
-            scope.AddCapability(new CCapEntry(c.CapabilityKey, ModulePathHelper.ShortName(c.InterfaceType.BaseCanonicalKey), c.InterfaceType, c.Alias, c.MangledName, c.IsMutable));
-            if (c.Alias is not null)
-                scope.Locals[c.Alias] = new CLocalVar(c.Alias, c.MangledName, c.InterfaceType, false, false, c.IsMutable);
-            sb.AppendLine($"    (void){c.MangledName};");
-        }
-        if (m.UsesCompiler)
-            sb.AppendLine("    (void)sh_arg_names; (void)sh_arg_exprs; (void)sh_arg_count;");
+        CStatementEmitter.BindParametersAndCapabilities(sb, m.Parameters, m.CapParams, m.UsesCompiler, scope, registerAliasLocals: true);
 
         if (m.Decl.Body is not null)
             stmts.EmitBodyCore(sb, m.Decl.Body, m.ReturnType, scope, fnState, 1, m.Decl, m.Parameters);
@@ -502,16 +471,18 @@ internal sealed class CImplAndLambdaEmitter(
         return adName;
     }
 
+    private static bool MatchesImplMethodSignature(IrImplMethodDecl x, IrInterfaceMethodDecl m) =>
+        x.MethodName == m.MethodName
+        && x.Parameters.Count == m.Parameters.Count
+        && x.GenericSlotId is null
+        && x.IsMutable == m.IsMutable;
+
     private IrImplMethodDecl? FindImplMethodForInterfaceMethod(IrImplDecl im, IrInterfaceMethodDecl m)
     {
         var dedup = DeduplicateImplMethods(im);
         return dedup.FirstOrDefault(x => x.InterfaceMethodDecl is not null && ReferenceEquals(x.InterfaceMethodDecl, m.Decl))
-            ?? dedup.FirstOrDefault(x => x.MethodName == m.MethodName
-                && x.Parameters.Count == m.Parameters.Count
-                && x.GenericSlotId is null
-                && x.IsMutable == m.IsMutable
-                && x.Parameters.Zip(m.Parameters).All(p => p.First.Type.Equals(p.Second.Type)))
-            ?? dedup.FirstOrDefault(x => x.MethodName == m.MethodName && x.Parameters.Count == m.Parameters.Count && x.GenericSlotId is null && x.IsMutable == m.IsMutable);
+            ?? dedup.FirstOrDefault(x => MatchesImplMethodSignature(x, m) && x.Parameters.Zip(m.Parameters).All(p => p.First.Type.Equals(p.Second.Type)))
+            ?? dedup.FirstOrDefault(x => MatchesImplMethodSignature(x, m));
     }
 
     private List<IrInterfaceDecl> CollectAllBaseInterfaces(string rootKey)
@@ -530,6 +501,56 @@ internal sealed class CImplAndLambdaEmitter(
         return result;
     }
 
+    private void EmitCapturedFieldInits(
+        StringBuilder sb,
+        CEmitterScope scope,
+        CFunctionState fnState,
+        int indent,
+        string targetVar,
+        string accessOp,
+        IReadOnlyList<IrCapturedVar> captures,
+        bool retainOnHeap)
+    {
+        foreach (var cv in captures)
+        {
+            string? srcExpr = null;
+            if (cv.IsThisCapture && scope.EnclosingThisCExpr is not null)
+            {
+                srcExpr = scope.EnclosingThisCExpr;
+            }
+            else if (cv.IsCapability)
+            {
+                srcExpr = calls.ResolveCapabilityExpr(cv.SourceName, (IrInterfaceType)cv.Type, scope, sb, fnState, indent);
+            }
+            else if (scope.TryLookupLocal(cv.SourceName) is { } loc)
+            {
+                srcExpr = retainOnHeap
+                    ? (loc.IsByRef ? $"(*{loc.CName})" : loc.CName)
+                    : (loc.IsByRef ? (cv.ByRef ? loc.CName : $"(*{loc.CName})") : (cv.ByRef ? $"&{loc.CName}" : loc.CName));
+            }
+            if (srcExpr is null)
+                continue;
+            if (retainOnHeap)
+                types.EmitRetainStmt(sb, srcExpr, cv.Type, indent);
+            CEmissionState.AppendLine(sb, indent, $"{targetVar}{accessOp}{cv.FieldName} = {srcExpr};");
+        }
+    }
+
+    private void EmitImplFieldInits(StringBuilder sb, IrImplDecl im, CEmitterScope outerScope, CFunctionState fnState, int indent, string targetVar, string accessOp, string thisExpr)
+    {
+        var fieldScope = new CEmitterScope(outerScope, fnState.Cleanups.Count)
+        {
+            EnclosingImpl = im,
+            EnclosingThisType = new IrImplType(im.ImplKey, im.TypeArgs, im.MangledName),
+            EnclosingThisCExpr = thisExpr
+        };
+        foreach (var f in im.Fields)
+        {
+            if (f.Initializer is not null)
+                EmitMemberValueInit(sb, fieldScope, fnState, indent, $"{targetVar}{accessOp}{f.MangledName}", f.Type, f.Initializer);
+        }
+    }
+
     public string EmitScopedStackImpl(StringBuilder sb, IrImplDecl im, CEmitterScope outerScope, CFunctionState fnState, int indent)
     {
         string varName = fnState.NextTemp("simp");
@@ -537,40 +558,8 @@ internal sealed class CImplAndLambdaEmitter(
         CEmissionState.AppendLine(sb, indent, $"atomic_init(&{varName}.header.strong_rc, INT64_C(1));");
         CEmissionState.AppendLine(sb, indent, $"atomic_init(&{varName}.header.weak_rc, INT64_C(1));");
         CEmissionState.AppendLine(sb, indent, $"{varName}.header.flags = SHARD_RC_IMMORTAL;");
-
-        foreach (var cv in im.CapturedVars)
-        {
-            if (cv.IsThisCapture && outerScope.EnclosingThisCExpr is not null)
-            {
-                CEmissionState.AppendLine(sb, indent, $"{varName}.{cv.FieldName} = {outerScope.EnclosingThisCExpr};");
-            }
-            else if (cv.IsCapability)
-            {
-                string capExpr = calls.ResolveCapabilityExpr(cv.SourceName, (IrInterfaceType)cv.Type, outerScope, sb, fnState, indent);
-                CEmissionState.AppendLine(sb, indent, $"{varName}.{cv.FieldName} = {capExpr};");
-            }
-            else if (outerScope.TryLookupLocal(cv.SourceName) is { } loc)
-            {
-                string srcExpr = loc.IsByRef ? (cv.ByRef ? loc.CName : $"(*{loc.CName})") : (cv.ByRef ? $"&{loc.CName}" : loc.CName);
-                CEmissionState.AppendLine(sb, indent, $"{varName}.{cv.FieldName} = {srcExpr};");
-            }
-        }
-
-        // Initialize own fields on stack impl
-        var fieldScope = new CEmitterScope(outerScope, fnState.Cleanups.Count)
-        {
-            EnclosingImpl = im,
-            EnclosingThisType = new IrImplType(im.ImplKey, im.TypeArgs, im.MangledName),
-            EnclosingThisCExpr = $"(&{varName})"
-        };
-        foreach (var f in im.Fields)
-        {
-            if (f.Initializer is null) continue;
-            var val = exprs.EmitExpr(f.Initializer, sb, fieldScope, fnState, indent, f.Type);
-            val = types.EmitConvert(sb, fnState, val, f.Type, indent);
-            val = types.EnsureOwned(sb, fnState, val, indent);
-            CEmissionState.AppendLine(sb, indent, $"{varName}.{f.MangledName} = {val.Code};");
-        }
+        EmitCapturedFieldInits(sb, outerScope, fnState, indent, varName, ".", im.CapturedVars, retainOnHeap: false);
+        EmitImplFieldInits(sb, im, outerScope, fnState, indent, varName, ".", $"(&{varName})");
         return varName;
     }
 
@@ -590,40 +579,8 @@ internal sealed class CImplAndLambdaEmitter(
 
         string objVar = fnState.NextTemp("aimpl");
         CEmissionState.AppendLine(preamble, indent, $"{im.MangledName}* {objVar} = SHARD_ALLOC({im.MangledName}, &{types.TypeInfoName(im.MangledName)});");
-        foreach (var cv in im.CapturedVars)
-        {
-            if (cv.IsThisCapture && scope.EnclosingThisCExpr is not null)
-            {
-                types.EmitRetainStmt(preamble, scope.EnclosingThisCExpr, cv.Type, indent);
-                CEmissionState.AppendLine(preamble, indent, $"{objVar}->{cv.FieldName} = {scope.EnclosingThisCExpr};");
-            }
-            else if (cv.IsCapability)
-            {
-                string capExpr = calls.ResolveCapabilityExpr(cv.SourceName, (IrInterfaceType)cv.Type, scope, preamble, fnState, indent);
-                types.EmitRetainStmt(preamble, capExpr, cv.Type, indent);
-                CEmissionState.AppendLine(preamble, indent, $"{objVar}->{cv.FieldName} = {capExpr};");
-            }
-            else if (scope.TryLookupLocal(cv.SourceName) is { } loc)
-            {
-                string srcExpr = loc.IsByRef ? $"(*{loc.CName})" : loc.CName;
-                types.EmitRetainStmt(preamble, srcExpr, cv.Type, indent);
-                CEmissionState.AppendLine(preamble, indent, $"{objVar}->{cv.FieldName} = {srcExpr};");
-            }
-        }
-        var fieldScope = new CEmitterScope(scope, fnState.Cleanups.Count)
-        {
-            EnclosingImpl = im,
-            EnclosingThisType = new IrImplType(im.ImplKey, im.TypeArgs, im.MangledName),
-            EnclosingThisCExpr = objVar
-        };
-        foreach (var f in im.Fields)
-        {
-            if (f.Initializer is null) continue;
-            var val = exprs.EmitExpr(f.Initializer, preamble, fieldScope, fnState, indent, f.Type);
-            val = types.EmitConvert(preamble, fnState, val, f.Type, indent);
-            val = types.EnsureOwned(preamble, fnState, val, indent);
-            CEmissionState.AppendLine(preamble, indent, $"{objVar}->{f.MangledName} = {val.Code};");
-        }
+        EmitCapturedFieldInits(preamble, scope, fnState, indent, objVar, "->", im.CapturedVars, retainOnHeap: true);
+        EmitImplFieldInits(preamble, im, scope, fnState, indent, objVar, "->", objVar);
 
         string vt = types.GetImplVTableCastExpr(new IrImplType(im.ImplKey, im.TypeArgs, im.MangledName), ifaceType);
         return new CExprResult($"(({ifaceType.MangledName}){{ (void*){objVar}, {vt} }})", ifaceType, true);
@@ -735,41 +692,14 @@ internal sealed class CImplAndLambdaEmitter(
         {
             string envVar = fnState.NextTemp("lenv");
             CEmissionState.AppendLine(preamble, indent, $"{lam.MangledName} {envVar} = {{ 0 }};");
-            foreach (var cv in lam.CapturedVars)
-            {
-                if (cv.IsThisCapture && scope.EnclosingThisCExpr is not null)
-                    CEmissionState.AppendLine(preamble, indent, $"{envVar}.{cv.FieldName} = {scope.EnclosingThisCExpr};");
-                else if (cv.IsCapability)
-                    CEmissionState.AppendLine(preamble, indent, $"{envVar}.{cv.FieldName} = {calls.ResolveCapabilityExpr(cv.SourceName, (IrInterfaceType)cv.Type, scope, preamble, fnState, indent)};");
-                else if (scope.TryLookupLocal(cv.SourceName) is { } loc)
-                    CEmissionState.AppendLine(preamble, indent, $"{envVar}.{cv.FieldName} = {(loc.IsByRef ? (cv.ByRef ? loc.CName : $"(*{loc.CName})") : (cv.ByRef ? $"&{loc.CName}" : loc.CName))};");
-            }
+            EmitCapturedFieldInits(preamble, scope, fnState, indent, envVar, ".", lam.CapturedVars, retainOnHeap: false);
             return new CExprResult($"(({ft.MangledName}){{ (void*)&{envVar}, {lam.MangledName}_fn }})", ft, false);
         }
 
         string cloVar = fnState.NextTemp("clo");
         CEmissionState.AppendLine(preamble, indent, $"{lam.MangledName}* {cloVar} = SHARD_ALLOC({lam.MangledName}, &{types.TypeInfoName(lam.MangledName)});");
         CEmissionState.AppendLine(preamble, indent, $"{cloVar}->fn = {lam.MangledName}_fn;");
-        foreach (var cv in lam.CapturedVars)
-        {
-            if (cv.IsThisCapture && scope.EnclosingThisCExpr is not null)
-            {
-                types.EmitRetainStmt(preamble, scope.EnclosingThisCExpr, cv.Type, indent);
-                CEmissionState.AppendLine(preamble, indent, $"{cloVar}->{cv.FieldName} = {scope.EnclosingThisCExpr};");
-            }
-            else if (cv.IsCapability)
-            {
-                string capExpr = calls.ResolveCapabilityExpr(cv.SourceName, (IrInterfaceType)cv.Type, scope, preamble, fnState, indent);
-                types.EmitRetainStmt(preamble, capExpr, cv.Type, indent);
-                CEmissionState.AppendLine(preamble, indent, $"{cloVar}->{cv.FieldName} = {capExpr};");
-            }
-            else if (scope.TryLookupLocal(cv.SourceName) is { } loc)
-            {
-                string srcExpr = loc.IsByRef ? $"(*{loc.CName})" : loc.CName;
-                types.EmitRetainStmt(preamble, srcExpr, cv.Type, indent);
-                CEmissionState.AppendLine(preamble, indent, $"{cloVar}->{cv.FieldName} = {srcExpr};");
-            }
-        }
+        EmitCapturedFieldInits(preamble, scope, fnState, indent, cloVar, "->", lam.CapturedVars, retainOnHeap: true);
         return new CExprResult($"(({types.CType(ft)}){cloVar})", ft, true);
     }
 }

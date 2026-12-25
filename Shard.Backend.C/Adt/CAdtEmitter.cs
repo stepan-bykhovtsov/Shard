@@ -169,13 +169,18 @@ internal sealed class CAdtEmitter(
         ifaceDecl.GenericSlots.FirstOrDefault(s =>
             s.MethodName == "field" && s.MethodTypeArgs.Count == 1 && s.MethodTypeArgs[0].Equals(fieldType));
 
-    public CExprResult? TryEmitEnumOrUnionMemberAccess(MemberAccessExpr ma, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent)
+    private string? TryResolveStaticAdtTarget(MemberAccessExpr ma, CEmitterScope scope)
     {
         if (ma.Target is IdentifierExpr id && (scope.TryLookupLocal(id.Name) is not null
             || ExprEmitter.TryResolveEnclosingImplMember(id.Name, scope.EnclosingImpl, scope.EnclosingThisCExpr) is not null))
             return null;
+        return ResolveTargetKey(ma.Target);
+    }
 
-        string targetKey = ResolveTargetKey(ma.Target);
+    public CExprResult? TryEmitEnumOrUnionMemberAccess(MemberAccessExpr ma, StringBuilder preamble, CEmitterScope scope, CFunctionState fnState, int indent)
+    {
+        if (TryResolveStaticAdtTarget(ma, scope) is not { } targetKey)
+            return null;
 
         if (Ir.FindEnum(targetKey) is { } irEnum)
         {
@@ -298,12 +303,7 @@ internal sealed class CAdtEmitter(
         CFunctionState fnState,
         int indent)
     {
-        if (ma.Target is IdentifierExpr id && (scope.TryLookupLocal(id.Name) is not null
-            || ExprEmitter.TryResolveEnclosingImplMember(id.Name, scope.EnclosingImpl, scope.EnclosingThisCExpr) is not null))
-            return null;
-
-        string targetKey = ResolveTargetKey(ma.Target);
-        if (!Symbols.Unions.ContainsKey(targetKey))
+        if (TryResolveStaticAdtTarget(ma, scope) is not { } targetKey || !Symbols.Unions.ContainsKey(targetKey))
             return null;
 
         if (Symbols.GetExprType(call) is ShardType.NamedType uShard && Symbols.Unions.ContainsKey(uShard.Name))
@@ -480,6 +480,20 @@ internal sealed class CAdtEmitter(
         CEmissionState.AppendLine(sb, indent, "}");
     }
 
+    private static void EmitUnionSwitch(StringBuilder sb, string acc, IEnumerable<IrErrorVariant> variants, int indent, Action<IrErrorVariant, int> emitCaseBody)
+    {
+        CEmissionState.AppendLine(sb, indent, $"switch ({acc}tag) {{");
+        foreach (var v in variants)
+        {
+            CEmissionState.AppendLine(sb, indent + 1, $"case {v.Tag}: {{");
+            emitCaseBody(v, indent + 2);
+            CEmissionState.AppendLine(sb, indent + 2, "break;");
+            CEmissionState.AppendLine(sb, indent + 1, "}");
+        }
+        CEmissionState.AppendLine(sb, indent + 1, "default: break;");
+        CEmissionState.AppendLine(sb, indent, "}");
+    }
+
     public void EmitUnionHashBody(IrUnionType uType, StringBuilder sb, string val, string outVar, int indent, int depth)
     {
         var uDecl = Ir.FindUnion(uType.CanonicalKey);
@@ -494,26 +508,21 @@ internal sealed class CAdtEmitter(
             CEmissionState.AppendLine(sb, indent, $"if (({val}) != NULL) {{");
         int inner = uType.IsHeap ? indent + 1 : indent;
         CEmissionState.AppendLine(sb, inner, $"{outVar} = shard_hash_combine({outVar}, (int64_t){acc}tag);");
-        if (uDecl.Variants.Any(v => v.Fields.Count > 0))
-        {
-            CEmissionState.AppendLine(sb, inner, $"switch ({acc}tag) {{");
-            foreach (var v in uDecl.Variants.Where(v => v.Fields.Count > 0))
-            {
-                CEmissionState.AppendLine(sb, inner + 1, $"case {v.Tag}: {{");
-                foreach (var f in v.Fields)
-                {
-                    string fOut = $"{outVar}_f{v.Tag}_{f.MangledName}_{depth}";
-                    ambients.EmitHashBody(sb, f.Type, $"{acc}u.{v.MangledName}.{f.MangledName}", fOut, inner + 2, depth + 1);
-                    CEmissionState.AppendLine(sb, inner + 2, $"{outVar} = shard_hash_combine({outVar}, {fOut});");
-                }
-                CEmissionState.AppendLine(sb, inner + 2, "break;");
-                CEmissionState.AppendLine(sb, inner + 1, "}");
-            }
-            CEmissionState.AppendLine(sb, inner + 1, "default: break;");
-            CEmissionState.AppendLine(sb, inner, "}");
-        }
+        var payloadVariants = uDecl.Variants.Where(v => v.Fields.Count > 0).ToList();
+        if (payloadVariants.Count > 0)
+            EmitUnionSwitch(sb, acc, payloadVariants, inner, (v, ind) => EmitVariantHashFields(sb, v, acc, outVar, ind, depth));
         if (uType.IsHeap)
             CEmissionState.AppendLine(sb, indent, "}");
+    }
+
+    private void EmitVariantHashFields(StringBuilder sb, IrErrorVariant v, string acc, string outVar, int indent, int depth)
+    {
+        foreach (var f in v.Fields)
+        {
+            string fOut = $"{outVar}_f{v.Tag}_{f.MangledName}_{depth}";
+            ambients.EmitHashBody(sb, f.Type, $"{acc}u.{v.MangledName}.{f.MangledName}", fOut, indent, depth + 1);
+            CEmissionState.AppendLine(sb, indent, $"{outVar} = shard_hash_combine({outVar}, {fOut});");
+        }
     }
 
     public void EmitUnionDisplayAppend(IrUnionType uType, StringBuilder sb, string sbVar, string expr, int indent)
@@ -525,28 +534,41 @@ internal sealed class CAdtEmitter(
         if (uType.IsHeap)
             CEmissionState.AppendLine(sb, indent, $"if (({expr}) == NULL) {{ shard_sb_append_cstr(&{sbVar}, \"null\"); }} else {{");
         int inner = uType.IsHeap ? indent + 1 : indent;
-        CEmissionState.AppendLine(sb, inner, $"switch ({acc}tag) {{");
-        foreach (var v in uDecl.Variants)
+        EmitUnionSwitch(sb, acc, uDecl.Variants, inner, (v, ind) =>
         {
-            CEmissionState.AppendLine(sb, inner + 1, $"case {v.Tag}: {{");
-            CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, {state.FormatCStringLiteral(v.Name)});");
-            if (v.Fields.Count > 0)
+            CEmissionState.AppendLine(sb, ind, $"shard_sb_append_cstr(&{sbVar}, {state.FormatCStringLiteral(v.Name)});");
+            if (v.Fields.Count == 0)
+                return;
+            CEmissionState.AppendLine(sb, ind, $"shard_sb_append_cstr(&{sbVar}, \"(\");");
+            for (int i = 0; i < v.Fields.Count; i++)
             {
-                CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \"(\");");
-                for (int i = 0; i < v.Fields.Count; i++)
-                {
-                    if (i > 0) CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \", \");");
-                    ambients.EmitAppendInterpValue(sb, sbVar, $"{acc}u.{v.MangledName}.{v.Fields[i].MangledName}", v.Fields[i].Type, inner + 2);
-                }
-                CEmissionState.AppendLine(sb, inner + 2, $"shard_sb_append_cstr(&{sbVar}, \")\");");
+                if (i > 0) CEmissionState.AppendLine(sb, ind, $"shard_sb_append_cstr(&{sbVar}, \", \");");
+                ambients.EmitAppendInterpValue(sb, sbVar, $"{acc}u.{v.MangledName}.{v.Fields[i].MangledName}", v.Fields[i].Type, ind);
             }
-            CEmissionState.AppendLine(sb, inner + 2, "break;");
-            CEmissionState.AppendLine(sb, inner + 1, "}");
-        }
-        CEmissionState.AppendLine(sb, inner + 1, "default: break;");
-        CEmissionState.AppendLine(sb, inner, "}");
+            CEmissionState.AppendLine(sb, ind, $"shard_sb_append_cstr(&{sbVar}, \")\");");
+        });
         if (uType.IsHeap)
             CEmissionState.AppendLine(sb, indent, "}");
+    }
+
+    private void EmitInvalidValueReturn(StringBuilder sb, IrResultType resType, string message, int indent)
+    {
+        string resCt = types.CType(resType);
+        string zeroVal = types.ZeroExpr(resType.ValueType);
+        string zeroErr = types.ZeroExpr(resType.ErrorType);
+        var errDecl = resType.ErrorType is IrErrorFamilyType ef ? Ir.FindError(ef.BaseCanonicalKey) : null;
+        var invVariant = errDecl?.Variants.FirstOrDefault(v => v.Name == "InvalidValue");
+        if (invVariant is not null && invVariant.Fields.Count == 1)
+        {
+            CEmissionState.AppendLine(sb, indent, $"{types.CType(resType.ErrorType)} sh_err = {zeroErr};");
+            CEmissionState.AppendLine(sb, indent, $"sh_err.tag = {invVariant.Tag};");
+            CEmissionState.AppendLine(sb, indent, $"sh_err.u.{invVariant.MangledName}.{invVariant.Fields[0].MangledName} = {state.InternString(message)};");
+            CEmissionState.AppendLine(sb, indent, $"return ({resCt}){{ false, {zeroVal}, sh_err }};");
+        }
+        else
+        {
+            CEmissionState.AppendLine(sb, indent, $"return ({resCt}){{ false, {zeroVal}, {zeroErr} }};");
+        }
     }
 
     public void EmitEnumDecodeBody(
@@ -561,23 +583,6 @@ internal sealed class CAdtEmitter(
         string zeroVal = types.ZeroExpr(resType.ValueType);
         string zeroErr = types.ZeroExpr(resType.ErrorType);
         string m = enDecl.MangledName;
-        var errDecl = resType.ErrorType is IrErrorFamilyType ef ? Ir.FindError(ef.BaseCanonicalKey) : null;
-        var invVariant = errDecl?.Variants.FirstOrDefault(v => v.Name == "InvalidValue");
-
-        void ReturnInvalid(string msg, int ind)
-        {
-            if (invVariant is not null && invVariant.Fields.Count == 1)
-            {
-                CEmissionState.AppendLine(sb, ind, $"{types.CType(resType.ErrorType)} sh_err = {zeroErr};");
-                CEmissionState.AppendLine(sb, ind, $"sh_err.tag = {invVariant.Tag};");
-                CEmissionState.AppendLine(sb, ind, $"sh_err.u.{invVariant.MangledName}.{invVariant.Fields[0].MangledName} = {state.InternString(msg)};");
-                CEmissionState.AppendLine(sb, ind, $"return ({resCt}){{ false, {zeroVal}, sh_err }};");
-            }
-            else
-            {
-                CEmissionState.AppendLine(sb, ind, $"return ({resCt}){{ false, {zeroVal}, {zeroErr} }};");
-            }
-        }
 
         if (enDecl.ValueType is null || enDecl.EnumType.IsStringEnum)
         {
@@ -601,7 +606,7 @@ internal sealed class CAdtEmitter(
             }
             if (enDecl.ValueType is null)
                 CEmissionState.AppendLine(sb, indent, "shard_str_release(sh_sr.value);");
-            ReturnInvalid($"Invalid enum value for {enDecl.DisplayName}", indent);
+            EmitInvalidValueReturn(sb, resType, $"Invalid enum value for {enDecl.DisplayName}", indent);
             return;
         }
 
@@ -614,7 +619,7 @@ internal sealed class CAdtEmitter(
             CEmissionState.AppendLine(sb, indent, $"if (!sh_cr.is_ok) return ({resCt}){{ false, {zeroVal}, sh_cr.error }};");
             CEmissionState.AppendLine(sb, indent, $"{types.CType(optIr)} sh_ev = {m}_from_value(sh_cr.value);");
             CEmissionState.AppendLine(sb, indent, $"if (sh_ev.has_value) return ({resCt}){{ true, sh_ev.value, {zeroErr} }};");
-            ReturnInvalid($"Invalid enum char for {enDecl.DisplayName}", indent);
+            EmitInvalidValueReturn(sb, resType, $"Invalid enum char for {enDecl.DisplayName}", indent);
             return;
         }
 
@@ -625,7 +630,7 @@ internal sealed class CAdtEmitter(
         CEmissionState.AppendLine(sb, indent, $"if (!sh_ir.is_ok) return ({resCt}){{ false, {zeroVal}, sh_ir.error }};");
         CEmissionState.AppendLine(sb, indent, $"{types.CType(optInt)} sh_ev = {m}_from_value(({types.CType(enDecl.ValueType)})sh_ir.value);");
         CEmissionState.AppendLine(sb, indent, $"if (sh_ev.has_value) return ({resCt}){{ true, sh_ev.value, {zeroErr} }};");
-        ReturnInvalid($"Invalid enum integer for {enDecl.DisplayName}", indent);
+        EmitInvalidValueReturn(sb, resType, $"Invalid enum integer for {enDecl.DisplayName}", indent);
     }
 
     public void EmitUnionEncodeBody(
@@ -742,18 +747,6 @@ internal sealed class CAdtEmitter(
         }
         CEmissionState.AppendLine(sb, indent, "shard_str_release(sh_tag.value);");
         CEmissionState.AppendLine(sb, indent, "SHARD_RELEASE(sh_sr.value.data);");
-        var errDecl = resType.ErrorType is IrErrorFamilyType ef ? Ir.FindError(ef.BaseCanonicalKey) : null;
-        var invVariant = errDecl?.Variants.FirstOrDefault(v => v.Name == "InvalidValue");
-        if (invVariant is not null && invVariant.Fields.Count == 1)
-        {
-            CEmissionState.AppendLine(sb, indent, $"{types.CType(resType.ErrorType)} sh_err = {zeroErr};");
-            CEmissionState.AppendLine(sb, indent, $"sh_err.tag = {invVariant.Tag};");
-            CEmissionState.AppendLine(sb, indent, $"sh_err.u.{invVariant.MangledName}.{invVariant.Fields[0].MangledName} = {state.InternString($"Unknown variant for {uDecl.DisplayName}")};");
-            CEmissionState.AppendLine(sb, indent, $"return ({resCt}){{ false, {zeroVal}, sh_err }};");
-        }
-        else
-        {
-            CEmissionState.AppendLine(sb, indent, $"return ({resCt}){{ false, {zeroVal}, {zeroErr} }};");
-        }
+        EmitInvalidValueReturn(sb, resType, $"Unknown variant for {uDecl.DisplayName}", indent);
     }
 }
