@@ -17,12 +17,8 @@ internal static class TempProjectRunner
     private const string CSharpBackendId = "dotnet-csharp";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly JsonSerializerOptions ManifestJsonOptions = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
 
-    private sealed record ArtifactManifest(
+    internal sealed record ArtifactManifest(
         string Backend,
         string? EntryExecutable = null,
         string? EntryAssembly = null,
@@ -202,7 +198,7 @@ internal static class TempProjectRunner
         ArtifactManifest? manifest;
         try
         {
-            manifest = JsonSerializer.Deserialize<ArtifactManifest>(File.ReadAllText(manifestPath, Utf8NoBom));
+            manifest = JsonSerializer.Deserialize(File.ReadAllText(manifestPath, Utf8NoBom), TempArtifactManifestJsonContext.Default.ArtifactManifest);
         }
         catch (Exception ex)
         {
@@ -299,7 +295,7 @@ internal static class TempProjectRunner
     private static void WriteManifest(string outputDir, ArtifactManifest manifest)
     {
         string manifestPath = Path.Combine(outputDir, ArtifactManifestFileName);
-        File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, ManifestJsonOptions), Utf8NoBom);
+        File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, TempArtifactManifestJsonContext.Default.ArtifactManifest), Utf8NoBom);
     }
 
     internal static IReadOnlyList<string> BuildC11CompilerArgs(
@@ -687,4 +683,10 @@ internal static class TempProjectRunner
             // Best-effort temp cleanup.
         }
     }
+}
+
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(TempProjectRunner.ArtifactManifest))]
+internal sealed partial class TempArtifactManifestJsonContext : JsonSerializerContext
+{
 }

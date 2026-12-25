@@ -13,6 +13,12 @@ public sealed record ArtifactManifestData(
     bool HasEntryPoint = false,
     string? Profile = null);
 
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(ArtifactManifestData))]
+internal sealed partial class ArtifactManifestJsonContext : JsonSerializerContext
+{
+}
+
 /// <summary>
 /// Writes and executes <c>shard-artifact.json</c> artifacts and direct executables
 /// with full <c>stdin</c>/<c>stdout</c>/<c>stderr</c> and <c>-- &lt;app-args...&gt;</c> forwarding.
@@ -24,16 +30,12 @@ public static class ArtifactRunner
     public const string CSharpBackendId = "dotnet-csharp";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
 
     public static void WriteManifest(string outputDir, ArtifactManifestData manifest)
     {
         Directory.CreateDirectory(outputDir);
         string path = Path.Combine(outputDir, ArtifactManifestFileName);
-        File.WriteAllText(path, JsonSerializer.Serialize(manifest, JsonOptions), Utf8NoBom);
+        File.WriteAllText(path, JsonSerializer.Serialize(manifest, ArtifactManifestJsonContext.Default.ArtifactManifestData), Utf8NoBom);
     }
 
     public static int RunArtifact(
@@ -54,7 +56,7 @@ public static class ArtifactRunner
         ArtifactManifestData? manifest;
         try
         {
-            manifest = JsonSerializer.Deserialize<ArtifactManifestData>(File.ReadAllText(manifestPath, Utf8NoBom));
+            manifest = JsonSerializer.Deserialize(File.ReadAllText(manifestPath, Utf8NoBom), ArtifactManifestJsonContext.Default.ArtifactManifestData);
         }
         catch (Exception ex)
         {
