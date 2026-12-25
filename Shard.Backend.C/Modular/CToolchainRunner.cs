@@ -32,6 +32,15 @@ public static class CToolchainRunner
         string headerPath = Path.Combine(headerDir, "shard_rt.h");
         if (!File.Exists(headerPath) || File.ReadAllText(headerPath, Utf8NoBom) != ShardCRuntimeResources.HeaderSource)
             File.WriteAllText(headerPath, ShardCRuntimeResources.HeaderSource, Utf8NoBom);
+        foreach (var (relPath, headerSource) in ShardCRuntimeResources.GetExtraHeaders())
+        {
+            string extraPath = Path.Combine(headerDir, relPath.Replace('/', Path.DirectorySeparatorChar));
+            string? extraDir = Path.GetDirectoryName(extraPath);
+            if (!string.IsNullOrEmpty(extraDir))
+                Directory.CreateDirectory(extraDir);
+            if (!File.Exists(extraPath) || File.ReadAllText(extraPath, Utf8NoBom) != headerSource)
+                File.WriteAllText(extraPath, headerSource, Utf8NoBom);
+        }
 
         if (File.Exists(archivePath) && File.Exists(stampPath) && File.ReadAllText(stampPath, Utf8NoBom) == expectedStamp)
             return true;
@@ -45,7 +54,8 @@ public static class CToolchainRunner
             string cPath = Path.Combine(objDir, fileName);
             string oPath = Path.Combine(objDir, Path.ChangeExtension(fileName, ".o"));
             File.WriteAllText(cPath, source, Utf8NoBom);
-            if (!CompileObject(cPath, oPath, headerDir, buildMode, out error))
+            bool allowWarnings = ShardCRuntimeResources.IsThirdPartyImplementation(fileName);
+            if (!CompileObject(cPath, oPath, headerDir, buildMode, out error, allowWarnings))
                 return false;
             objPaths.Add(oPath);
         }
@@ -62,7 +72,8 @@ public static class CToolchainRunner
         string objectPath,
         string includeDir,
         SmetaBuildMode buildMode,
-        out string? error)
+        out string? error,
+        bool allowWarnings = false)
     {
         if (!TryResolveCCompiler(out string cc, out var prefixArgs, out error))
             return false;
@@ -72,7 +83,7 @@ public static class CToolchainRunner
             Directory.CreateDirectory(outDir);
 
         var args = new List<string>(prefixArgs);
-        AddCommonCFlags(args, buildMode);
+        AddCommonCFlags(args, buildMode, allowWarnings);
         args.Add($"-I{includeDir}");
         args.Add("-c");
         args.Add(cPath);
@@ -137,7 +148,7 @@ public static class CToolchainRunner
         return RunTool(cc, args, "linker", out error);
     }
 
-    public static void AddCommonCFlags(List<string> args, SmetaBuildMode buildMode)
+    public static void AddCommonCFlags(List<string> args, SmetaBuildMode buildMode, bool allowWarnings = false)
     {
         args.Add("-std=c11");
         if (OperatingSystem.IsWindows())
@@ -163,9 +174,12 @@ public static class CToolchainRunner
             args.Add("-O0");
         }
 
-        args.Add("-Wall");
-        args.Add("-Wextra");
-        args.Add("-Werror");
+        if (!allowWarnings)
+        {
+            args.Add("-Wall");
+            args.Add("-Wextra");
+            args.Add("-Werror");
+        }
     }
 
     public static bool TryResolveCCompiler(out string executable, out List<string> prefixArgs, out string? error)

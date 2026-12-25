@@ -7,6 +7,9 @@ public static class ShardCRuntimeResources
 {
     private const string ResourcePrefix = "Shard.Backend.C.Runtime.";
     private const string HeaderFileName = "shard_rt.h";
+    private const string MinicoroHeaderRelativePath = "ThirdParty/minicoro.h";
+    private const string MinicoroHeaderResourceName = "Shard.Backend.C.Runtime.ThirdParty.minicoro.h";
+    private const string MinicoroImplFileName = "shard_minicoro_impl.c";
 
     private static readonly (string FileName, string ResourceName)[] ImplementationEntries =
     [
@@ -16,17 +19,25 @@ public static class ShardCRuntimeResources
         ("shard_rt_bytes.c", "Shard.Backend.C.Runtime.shard_rt_bytes.c"),
         ("shard_rt_io.c", "Shard.Backend.C.Runtime.shard_rt_io.c"),
         ("shard_rt_num.c", "Shard.Backend.C.Runtime.shard_rt_num.c"),
+        (MinicoroImplFileName, "Shard.Backend.C.Runtime.ThirdParty.shard_minicoro_impl.c"),
         ("shard_rt_fiber.c", "Shard.Backend.C.Runtime.shard_rt_fiber.c"),
         ("shard_rt_conc.c", "Shard.Backend.C.Runtime.shard_rt_conc.c"),
         ("shard_rt_net.c", "Shard.Backend.C.Runtime.shard_rt_net.c")
     ];
 
     private static readonly Lazy<string> LazyHeader = new(() => LoadResource(ResourcePrefix + HeaderFileName));
+    private static readonly Lazy<string> LazyMinicoroHeader = new(() => LoadResource(MinicoroHeaderResourceName));
     private static readonly Lazy<IReadOnlyList<(string FileName, string Source)>> LazyImplementations =
         new(() => ImplementationEntries.Select(e => (e.FileName, LoadResource(e.ResourceName))).ToArray());
     private static readonly Lazy<string> LazyBundled = new(BuildBundledSource);
 
     public static string HeaderSource => LazyHeader.Value;
+
+    public static IReadOnlyList<(string RelativePath, string Source)> GetExtraHeaders() =>
+        [(MinicoroHeaderRelativePath, LazyMinicoroHeader.Value)];
+
+    public static bool IsThirdPartyImplementation(string fileName) =>
+        string.Equals(fileName, MinicoroImplFileName, StringComparison.Ordinal);
 
     public static IReadOnlyList<(string FileName, string Source)> GetImplementationSources() =>
         LazyImplementations.Value;
@@ -50,7 +61,14 @@ public static class ShardCRuntimeResources
 
         sections.Add((HeaderFileName, ExtractTopLevelIncludes(HeaderSource, seenSystemIncludes, includeLines, isHeader: true)));
         foreach (var (fileName, source) in LazyImplementations.Value)
-            sections.Add((fileName, ExtractTopLevelIncludes(source, seenSystemIncludes, includeLines, isHeader: false)));
+        {
+            string body = ExtractTopLevelIncludes(source, seenSystemIncludes, includeLines, isHeader: false);
+            if (string.Equals(fileName, MinicoroImplFileName, StringComparison.Ordinal))
+                body = body.Replace($"#include \"{MinicoroHeaderRelativePath}\"", LazyMinicoroHeader.Value, StringComparison.Ordinal);
+            else if (string.Equals(fileName, "shard_rt_fiber.c", StringComparison.Ordinal))
+                body = body.Replace($"#include \"{MinicoroHeaderRelativePath}\"", string.Empty, StringComparison.Ordinal);
+            sections.Add((fileName, body));
+        }
 
         var sb = new StringBuilder(64 * 1024);
         sb.AppendLine("/* Bundled Shard C11 runtime (libshard_rt) */");

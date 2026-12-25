@@ -1,0 +1,168 @@
+import std/bytes
+import std/collections
+import std/concurrency
+import std/env
+import std/net
+import std/string
+import std/system
+
+fun buildHttpResponse(int status, string statusText, string contentType, string body, bool keepAlive) -> Bytes {
+    val bodyBytes = Bytes::fromUtf8(body)
+    val conn = if (keepAlive) "keep-alive" else "close"
+    val head = "HTTP/1.1 {status} {statusText}\r\n" +
+    "Content-Type: {contentType}\r\n" +
+    "Content-Length: {bodyBytes.length()}\r\n" +
+    "Connection: {conn}\r\n\r\n"
+
+    mut val buf = ByteBuffer::withCapacity(head.length() + bodyBytes.length())
+    buf.appendUtf8(head)
+    buf.appendBytes(bodyBytes)
+    return buf.freeze()
+}
+
+data HttpAssets {
+    Bytes headerEndMarker
+    byte spaceByte
+    byte crByte
+    byte slashByte
+    Bytes pathHealth
+    Bytes respOk
+    Bytes respHealth
+    Bytes respNotFound
+    Bytes respBadRequest
+}
+
+fun createHttpAssets() -> HttpAssets {
+    return HttpAssets::{
+        headerEndMarker = Bytes::fromUtf8("\r\n\r\n"),
+        spaceByte = 32.toByte() ?: panic("invalid space byte"),
+        crByte = 13.toByte() ?: panic("invalid cr byte"),
+        slashByte = 47.toByte() ?: panic("invalid slash byte"),
+        pathHealth = Bytes::fromUtf8("/health"),
+        respOk = buildHttpResponse(200, "OK", "text/plain; charset=utf-8", "Hello from Shard!\n", true),
+        respHealth = buildHttpResponse(200, "OK", "application/json", "\{\"status\":\"ok\"}\n", true),
+        respNotFound = buildHttpResponse(404, "Not Found", "text/plain", "Not Found\n", true),
+        respBadRequest = buildHttpResponse(400, "Bad Request", "text/plain", "Bad Request", false)
+    }
+}
+
+fun pickResponse(Bytes headBytes, HttpAssets assets) -> Bytes {
+    val lineEnd = headBytes.indexOf(assets.crByte, 0) ?: headBytes.length()
+    val sp1 = headBytes.indexOf(assets.spaceByte, 0) ?: -1
+    if (sp1 < 0 || sp1 >= lineEnd) {
+        return assets.respOk
+    }
+    val sp2 = headBytes.indexOf(assets.spaceByte, sp1 + 1) ?: -1
+    if (sp2 <= sp1 || sp2 >= lineEnd) {
+        return assets.respOk
+    }
+    val pathStart = sp1 + 1
+    val pathLen = sp2 - pathStart
+    if (pathLen == 1 && headBytes[pathStart] == assets.slashByte) {
+        return assets.respOk
+    }
+    if (pathLen == assets.pathHealth.length() && headBytes.slice(pathStart, sp2).startsWith(assets.pathHealth)) {
+        return assets.respHealth
+    }
+    return assets.respNotFound
+}
+
+fun handleClient(TcpStream stream, HttpAssets assets) with Async, Cancellation {
+    stream.setNoDelay(true) or {}
+    mut val buf = ByteBuffer::empty()
+
+    while (!Cancellation.isCancelled()) {
+        use Cancellation::withTimeout(Duration::seconds(5))
+
+        var int headerEnd = -1
+        var Bytes headBytes = Bytes::empty()
+
+        if (buf.isEmpty()) {
+            val chunk = stream.read(4096) or { stream.close(); return }
+            if (chunk.isEmpty()) { stream.close(); return }
+            val fastEnd = chunk.indexOfBytes(assets.headerEndMarker, 0)
+            if (fastEnd is not null && fastEnd + 4 == chunk.length()) {
+                stream.writeAll(pickResponse(chunk, assets)) or { stream.close(); return }
+                continue
+            }
+            buf.appendBytes(chunk)
+        }
+
+        while (headerEnd < 0 && buf.length() < 16384) {
+            val existing = buf.indexOfBytes(assets.headerEndMarker, 0)
+            if (existing is not null) {
+                headerEnd = existing
+                break
+            }
+            val chunk = stream.read(4096) or { stream.close(); return }
+            if (chunk.isEmpty()) { stream.close(); return }
+            buf.appendBytes(chunk)
+        }
+
+        if (headerEnd < 0) {
+            stream.writeAll(assets.respBadRequest) or {}
+            stream.close()
+            return
+        }
+
+        headBytes = buf.drainPrefix(headerEnd + 4)
+        stream.writeAll(pickResponse(headBytes, assets)) or { stream.close(); return }
+    }
+
+    stream.close()
+}
+
+fun runWorker(int port) with Async, Cancellation, Net {
+    val listener = Net.listenReusePort("0.0.0.0", port) or {
+        return
+    }
+    val assets = createHttpAssets()
+
+    Async.scope { s ->
+        while (!Cancellation.isCancelled()) {
+            val client = listener.accept() or { break }
+            s.spawn { handleClient(client, assets) }
+        }
+    }
+
+    listener.close()
+}
+
+fun main(System sys) {
+    use sys.console
+    use sys.async
+    use sys.env
+    use sys.net
+    use sys.threads
+    use sys.cancellation
+
+    val port = (Env::getInt("PORT") or {
+        Console.writeLine("Invalid PORT env var")
+        return
+    }) ?: 8080
+
+    val defaultWorkers = if (Env.os() == OsKind.Windows) 4 else Threads.cpuCount()
+    val rawWorkers = (Env::getInt("WORKERS") or {
+        Console.writeLine("Invalid WORKERS env var")
+        return
+    }) ?: defaultWorkers
+    val workerCount = if (rawWorkers < 1) 1 else rawWorkers
+
+    Console.writeLine("Shard HTTP listening on http://127.0.0.1:{port} (workers={workerCount})")
+
+    mut val handles = List::empty<ThreadHandle<void>>()
+    var i = 0
+    while (i < workerCount) {
+        val h = Threads.spawn {
+            runWorker(port)
+        }
+        handles.add(h)
+        i += 1
+    }
+
+    for (h in handles) {
+        h.join() or {}
+    }
+
+    Console.writeLine("Server stopped cleanly.")
+}

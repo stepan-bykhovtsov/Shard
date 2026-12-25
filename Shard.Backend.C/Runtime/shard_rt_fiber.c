@@ -11,10 +11,9 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
-#include <sys/mman.h>
 #include <time.h>
-#include <ucontext.h>
 #include <unistd.h>
+#include "ThirdParty/minicoro.h"
 #if defined(__linux__)
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
@@ -128,7 +127,7 @@ static void shard_conc_oom(void) {
 #define SHARD_FIBER_DONE      3
 
 #define SHARD_FIBER_STACK_SIZE ((size_t)(256u * 1024u))
-#define SHARD_FIBER_GUARD_SIZE ((size_t)4096u)
+#define SHARD_FIBER_FREELIST_MAX ((size_t)128u)
 
 struct ShardTimerEntry {
     int64_t deadline_ms;
@@ -158,9 +157,7 @@ struct ShardFiber {
 #ifdef _WIN32
     LPVOID os_fiber;
 #else
-    ucontext_t uctx;
-    void* stack_mem;
-    size_t stack_size;
+    mco_coro* mco;
 #endif
     bool is_main;
     int32_t state;
@@ -216,6 +213,8 @@ struct ShardWorker {
     ShardFiber* ready_head;
     ShardFiber* ready_tail;
     ShardFiber* dead_head;
+    ShardFiber* freelist_head;
+    size_t freelist_len;
     ShardOsMutex remote_mu;
     ShardFiber* remote_head;
     ShardFiber* remote_tail;
@@ -939,39 +938,58 @@ static void shard_worker_fire_timers(ShardWorker* w) {
  * Fiber context switch & dead fiber reaping
  * ============================================================================ */
 
+static void shard_fiber_destroy_os(ShardFiber* f) {
+#ifdef _WIN32
+    if (f->os_fiber != NULL) {
+        DeleteFiber(f->os_fiber);
+        f->os_fiber = NULL;
+    }
+#else
+    if (f->mco != NULL) {
+        (void)mco_destroy(f->mco);
+        f->mco = NULL;
+    }
+#endif
+}
+
 static void shard_worker_reap_dead(ShardWorker* w) {
     while (w->dead_head != NULL) {
         ShardFiber* dead = w->dead_head;
         w->dead_head = dead->dead_next;
         dead->dead_next = NULL;
         if (!dead->is_main) {
-#ifdef _WIN32
-            if (dead->os_fiber != NULL) {
-                DeleteFiber(dead->os_fiber);
-                dead->os_fiber = NULL;
-            }
-#else
-            if (dead->stack_mem != NULL) {
-                (void)munmap(dead->stack_mem, dead->stack_size);
-                dead->stack_mem = NULL;
-            }
-#endif
             shard_panic_state_clear(&dead->panic);
+            memset(&dead->panic, 0, sizeof(dead->panic));
             free(dead->tests.roots);
             free(dead->tests.stack);
+            memset(&dead->tests, 0, sizeof(dead->tests));
             if (dead->task_cancel) {
                 shard_cancel_node_release(dead->task_cancel);
                 dead->task_cancel = NULL;
             }
+            dead->active_cancel = NULL;
+            dead->active_scope = NULL;
             if (dead->task) {
                 shard_task_release(dead->task);
                 dead->task = NULL;
             }
-            free(dead);
+            dead->queue_next = NULL;
+            dead->remote_next = NULL;
+            dead->in_ready_queue = false;
+            if (w->freelist_len < SHARD_FIBER_FREELIST_MAX) {
+                dead->state = SHARD_FIBER_DONE;
+                dead->dead_next = w->freelist_head;
+                w->freelist_head = dead;
+                w->freelist_len++;
+            } else {
+                shard_fiber_destroy_os(dead);
+                free(dead);
+            }
         }
     }
 }
 
+#ifdef _WIN32
 static void shard_fiber_switch(ShardFiber* from, ShardFiber* to) {
     if (from == to) {
         return;
@@ -979,17 +997,27 @@ static void shard_fiber_switch(ShardFiber* from, ShardFiber* to) {
     ShardWorker* w = from->worker;
     w->current_fiber = to;
     to->state = SHARD_FIBER_RUNNING;
-#ifdef _WIN32
     SwitchToFiber(to->os_fiber);
-#else
-    (void)swapcontext(&from->uctx, &to->uctx);
-#endif
     shard_worker_reap_dead(w);
 }
+#endif
 
 void shard_worker_schedule(ShardWorker* w) {
     shard_worker_ensure_main_os_fiber(w);
     ShardFiber* cur = w->current_fiber;
+
+#ifndef _WIN32
+    if (!cur->is_main) {
+        if (cur->state == SHARD_FIBER_RUNNING) {
+            return;
+        }
+        if (cur->state == SHARD_FIBER_READY && !cur->in_ready_queue) {
+            shard_worker_push_ready_local(w, cur);
+        }
+        (void)mco_yield(cur->mco);
+        return;
+    }
+#endif
 
     for (;;) {
         shard_worker_drain_remote(w);
@@ -1004,8 +1032,21 @@ void shard_worker_schedule(ShardWorker* w) {
             if (cur->state == SHARD_FIBER_READY && !cur->in_ready_queue) {
                 shard_worker_push_ready_local(w, cur);
             }
+#ifdef _WIN32
             shard_fiber_switch(cur, next);
             return;
+#else
+            w->current_fiber = next;
+            next->state = SHARD_FIBER_RUNNING;
+            mco_result res = mco_resume(next->mco);
+            w->current_fiber = cur;
+            if (res != MCO_SUCCESS) {
+                shard_panic_cstr(mco_result_description(res));
+                exit(101);
+            }
+            shard_worker_reap_dead(w);
+            continue;
+#endif
         }
 
         if (cur->state == SHARD_FIBER_RUNNING || cur->state == SHARD_FIBER_READY) {
@@ -1046,9 +1087,11 @@ void shard_fiber_mark_dead_and_switch(void) {
     cur->state = SHARD_FIBER_DONE;
     cur->dead_next = w->dead_head;
     w->dead_head = cur;
+#ifdef _WIN32
     shard_worker_schedule(w);
-    /* unreachable */
-    abort();
+#else
+    (void)mco_yield(cur->mco);
+#endif
 }
 
 void shard_conc_shutdown_thread(void) {
@@ -1057,6 +1100,14 @@ void shard_conc_shutdown_thread(void) {
         return;
     }
     shard_worker_reap_dead(w);
+    while (w->freelist_head != NULL) {
+        ShardFiber* f = w->freelist_head;
+        w->freelist_head = f->dead_next;
+        f->dead_next = NULL;
+        shard_fiber_destroy_os(f);
+        free(f);
+    }
+    w->freelist_len = 0u;
     if (w->timers_len > 0u) {
         for (size_t i = 0u; i < w->timers_len; i++) {
             shard_timer_release_entry(w->timers[i]);
@@ -1606,14 +1657,19 @@ static void shard_task_run_body(ShardFiber* f) {
     shard_fiber_mark_dead_and_switch();
 }
 
+static void shard_fiber_entry_loop(ShardFiber* f) {
+    for (;;) {
+        shard_task_run_body(f);
+    }
+}
+
 #ifdef _WIN32
 static void WINAPI shard_win32_fiber_trampoline(LPVOID param) {
-    shard_task_run_body((ShardFiber*)param);
+    shard_fiber_entry_loop((ShardFiber*)param);
 }
 #else
-static void shard_posix_fiber_trampoline(uint32_t lo, uint32_t hi) {
-    uintptr_t addr = ((uintptr_t)hi << 32) | (uintptr_t)lo;
-    shard_task_run_body((ShardFiber*)addr);
+static void shard_mco_fiber_trampoline(mco_coro* co) {
+    shard_fiber_entry_loop((ShardFiber*)mco_get_user_data(co));
 }
 #endif
 
@@ -1696,47 +1752,40 @@ ShardTask* shard_scope_spawn(
         }
     }
 
-    ShardFiber* fiber = shard_fiber_alloc_struct(w, false);
+    ShardFiber* fiber = NULL;
+    if (w->freelist_head != NULL) {
+        fiber = w->freelist_head;
+        w->freelist_head = fiber->dead_next;
+        fiber->dead_next = NULL;
+        w->freelist_len--;
+        fiber->state = SHARD_FIBER_READY;
+    } else {
+        fiber = shard_fiber_alloc_struct(w, false);
+#ifdef _WIN32
+        fiber->os_fiber = CreateFiberEx(
+            0u,
+            SHARD_FIBER_STACK_SIZE,
+            FIBER_FLAG_FLOAT_SWITCH,
+            shard_win32_fiber_trampoline,
+            fiber);
+        if (!fiber->os_fiber) {
+            shard_panic_cstr("failed to create Win32 fiber");
+            exit(101);
+        }
+#else
+        mco_desc desc = mco_desc_init(shard_mco_fiber_trampoline, SHARD_FIBER_STACK_SIZE);
+        desc.user_data = fiber;
+        mco_result res = mco_create(&fiber->mco, &desc);
+        if (res != MCO_SUCCESS || !fiber->mco) {
+            shard_conc_oom();
+        }
+#endif
+    }
     fiber->task_cancel = shard_cancel_node_retain(task->cancel_node);
     fiber->active_cancel = task->cancel_node;
+    fiber->active_scope = NULL;
     fiber->task = task;
     shard_task_retain(task); /* Held by fiber until reaped */
-
-#ifdef _WIN32
-    fiber->os_fiber = CreateFiberEx(
-        0u,
-        SHARD_FIBER_STACK_SIZE,
-        FIBER_FLAG_FLOAT_SWITCH,
-        shard_win32_fiber_trampoline,
-        fiber);
-    if (!fiber->os_fiber) {
-        shard_panic_cstr("failed to create Win32 fiber");
-        exit(101);
-    }
-#else
-    fiber->stack_size = SHARD_FIBER_STACK_SIZE;
-    fiber->stack_mem = mmap(
-        NULL,
-        fiber->stack_size,
-        PROT_READ | PROT_WRITE,
-        MAP_PRIVATE | MAP_ANONYMOUS,
-        -1,
-        0);
-    if (fiber->stack_mem == MAP_FAILED) {
-        shard_conc_oom();
-    }
-    (void)mprotect(fiber->stack_mem, SHARD_FIBER_GUARD_SIZE, PROT_NONE);
-    if (getcontext(&fiber->uctx) != 0) {
-        shard_conc_oom();
-    }
-    fiber->uctx.uc_stack.ss_sp = (uint8_t*)fiber->stack_mem + SHARD_FIBER_GUARD_SIZE;
-    fiber->uctx.uc_stack.ss_size = fiber->stack_size - SHARD_FIBER_GUARD_SIZE;
-    fiber->uctx.uc_link = NULL;
-    uintptr_t addr = (uintptr_t)fiber;
-    uint32_t lo = (uint32_t)(addr & UINT32_MAX);
-    uint32_t hi = (uint32_t)((sizeof(uintptr_t) > 4u) ? (addr >> 32) : 0u);
-    makecontext(&fiber->uctx, (void (*)(void))shard_posix_fiber_trampoline, 2, lo, hi);
-#endif
 
     task->fiber = fiber;
     if (scope->tasks_len == scope->tasks_cap) {
