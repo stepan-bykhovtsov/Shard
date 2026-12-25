@@ -1,0 +1,86 @@
+import std/collections
+import std/system
+import domain
+import services
+import reporting
+
+// # File shard analysis
+// Composition root for `booking-calendar`, living in the root namespace and importing the three layered namespaces (`domain`, `services`, `reporting`) alongside `std/collections` and `std/system`.
+// Wires `RoomCatalog`, `NotificationSink` (coexisting safely with `RoomCatalog : Sized`), a deterministic minute-of-day `Clock` stub (since `sys.clock.now()` returns Unix seconds rather than minutes since midnight), and `Audited:BookingService(Default:BookingService())`, then demonstrates booking, graceful `or` error handling, cancellation, free-gap reporting, both lexical `select` schedule styles, and the notification log.
+
+// # Description
+// Attempts to reserve a meeting room via the active `BookingService` capability and writes either a confirmation or a formatted `BookingError` diagnostic to `ConsoleOutput`.
+// # Shard analysis
+// Decouples orchestration from concrete implementations using `with mut BookingService, ConsoleOutput` and handles expected scheduling rejections cleanly via `or { ...; return }`.
+fun attemptBooking(string id, string roomId, string organizer, TimeSlot slot, int attendees, string? notes) with mut BookingService, ConsoleOutput {
+    val reservation = BookingService.book(id, roomId, organizer, slot, attendees, notes) or {
+        ConsoleOutput.writeLine("REJECTED {id} -> {BookingFmt::formatBookingError(error)}")
+        return
+    }
+    ConsoleOutput.writeLine("CONFIRMED {reservation.id}: {reservation.roomId} {SlotMath::formatSlot(reservation.slot)} host={reservation.organizer}")
+}
+
+// # Description
+// Entry point for the `booking-calendar` demo: registers rooms, executes bookings including conflict and capacity failures, cancels a reservation, prints remaining free slots and summaries, renders schedules in both `Compact` and `Agenda` `select` styles, and dumps notification logs.
+// # Shard analysis
+// Activates capabilities in dependency order (`use sys.console`, deterministic `use Clock { fun now() -> int = 510 }`, `use catalog`, `use sink`, then `use Audited:BookingService(Default:BookingService())`), renders compact schedules via `BookingFmt::formatRoomSchedule`, and demonstrates direct lexical `select Agenda:ScheduleStyle` dispatch.
+fun main(System sys) {
+    use sys.console
+    use Clock {
+        fun now() -> int = 510
+    }
+
+    mut val catalog = InMemory:RoomCatalog()
+    catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8, hasVideo = true }) or panic("failed to register R-101")
+    catalog.register(Room::{ id = "R-102", name = "Orion", capacity = 4, hasVideo = false }) or panic("failed to register R-102")
+    catalog.register(Room::{ id = "R-103", name = "Beacon", capacity = 12, hasVideo = true }) or panic("failed to register R-103")
+
+    mut val sink = InMemory:NotificationSink()
+    use catalog
+    use sink
+    use Audited:BookingService(Default:BookingService())
+
+    val dayStart = 540
+    val dayEnd = 1020
+
+    Console.writeLine("=== Booking Operations ===")
+    attemptBooking("B-101", "R-101", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 6, "Architecture review")
+    attemptBooking("B-102", "R-101", "Leo", TimeSlot::{ startMinute = 600, endMinute = 660 }, 4, null)
+    attemptBooking("B-103", "R-101", "Mia", TimeSlot::{ startMinute = 780, endMinute = 870 }, 7, "Customer demo")
+    attemptBooking("B-104", "R-101", "Zoe", TimeSlot::{ startMinute = 630, endMinute = 690 }, 3, "Conflict attempt")
+    attemptBooking("B-105", "R-102", "Eli", TimeSlot::{ startMinute = 600, endMinute = 660 }, 6, "Overflow attempt")
+    attemptBooking("B-106", "R-102", "Eli", TimeSlot::{ startMinute = 600, endMinute = 660 }, 4, "Moved to fit Orion")
+    attemptBooking("B-107", "R-103", "Nia", TimeSlot::{ startMinute = 570, endMinute = 690 }, 10, "Quarterly kickoff")
+    attemptBooking("B-108", "R-103", "Sam", TimeSlot::{ startMinute = 480, endMinute = 540 }, 5, "Past cutoff check")
+
+    Console.writeLine("=== Cancellation ===")
+    val cancelled = BookingService.cancel("B-102") or {
+        Console.writeLine("CANCEL FAILED -> {BookingFmt::formatBookingError(error)}")
+        return
+    }
+    Console.writeLine("CANCELLED {cancelled.id}: freed {SlotMath::formatSlot(cancelled.slot)} in {cancelled.roomId}")
+
+    Console.writeLine("=== Compact Schedules (BookingFmt) ===")
+    for (room in catalog.listAll()) {
+        val reservations = BookingService.listForRoom(room.id)
+        Console.writeLine(BookingFmt::formatRoomSchedule(room, reservations, false))
+        val freeGaps = BookingService.freeSlotsForRoom(room.id, dayStart, dayEnd) or panic("unexpected free-slot error")
+        val summary = BookingService.summarizeRoom(room.id, dayStart, dayEnd) or panic("unexpected summary error")
+        Console.writeLine("  free[{SlotMath::formatMinute(dayStart)}-{SlotMath::formatMinute(dayEnd)}]: {BookingFmt::formatFreeSlots(freeGaps)}")
+        Console.writeLine("  summary: {BookingFmt::formatSummary(summary)}")
+    }
+
+    Console.writeLine("=== Agenda Sample (select Agenda:ScheduleStyle) ===")
+    val atlas = catalog.findById("R-101") ?: panic("R-101 missing")
+    val atlasList = BookingService.listForRoom(atlas.id)
+    uselib Agenda:ScheduleStyle
+    Console.writeLine("[{ScheduleStyle::styleName()}] {ScheduleStyle::formatHeader(atlas)}")
+    for (res in atlasList) {
+        Console.writeLine(ScheduleStyle::formatEntry(res))
+    }
+
+    Console.writeLine("=== Notification Log ({sink.count()} events) ===")
+    for (entry in sink.messages()) {
+        Console.writeLine("  {entry}")
+    }
+}

@@ -41,9 +41,9 @@ fun submitOrder(string raw) with mut Inventory -> OrderReceipt or OrderError {
 
 ---
 
-## Коллекции STL: `List`, `Set`, `Map` и роль `RawArray`
+## Коллекции STD: `List`, `Set`, `Map` и роль `RawArray`
 
-Стандартная библиотека (`import stl/collections`) содержит интерфейсы `Iterator<T>`, `Iterable<T>`, `Sized`, `Collection<T>`, `Indexed<T, K>`, `List<T>`, `Set<T>`, `Map<K, V>`.
+Стандартная библиотека (`import std/collections`) содержит интерфейсы `Iterator<T>`, `Iterable<T>`, `Sized`, `Collection<T>`, `Indexed<T, K>`, `List<T>`, `Set<T>`, `Map<K, V>`.
 
 ```shard
 mut val nums = [1, 2, 3]                      // литерал по умолчанию даёт mut List<int>
@@ -59,7 +59,7 @@ tags.add("vip")
 
 > [!IMPORTANT]
 > **`RawArray<T>` — низкоуровневый системный хендл, а не прикладная коллекция.**
-> `RawArray<T>` нужен авторам самой STL (`Array<T>:List<T>`, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`) как обёртка над сырым массивом с фиксированной длиной. В прикладном коде и даже в библиотеке строк (`String::join`, `String::concat`, `s.split`, `s.splitChar`, `s.splitLines`, `s.toChars`) идиоматичным контейнером всегда выступает `List<T>`.
+> `RawArray<T>` нужен авторам самой STD (`Array<T>:List<T>`, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`) как обёртка над сырым массивом с фиксированной длиной. В прикладном коде и даже в библиотеке строк (`String::join`, `String::concat`, `s.split`, `s.splitChar`, `s.splitLines`, `s.toChars`) идиоматичным контейнером всегда выступает `List<T>`.
 
 Ещё две практические детали `shard-v0.2`:
 - Литерал `[OrderReceipt::{ ... }]` выводит тип элемента `mut OrderReceipt` (`mut List<mut OrderReceipt>`). Если вам нужен `List<OrderReceipt>` с read-only элементами, укажите тип явно: `mut val List<OrderReceipt> list = [ ... ]`.
@@ -67,7 +67,7 @@ tags.add("vip")
 
 ---
 
-## Строки (`import stl/string`)
+## Строки (`import std/string`)
 
 `string` сочетает богатый набор методов экземпляра и статические фабрики/утилиты в `library String`:
 

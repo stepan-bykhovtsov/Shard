@@ -22,7 +22,7 @@
 10. [Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)](#10-система-ошибок-t-error-t-or-e-or-panic)
 11. [Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)](#11-управляющие-конструкции-if-while-for-return-break-continue)
 12. [Пространства имён, модули и `import`](#12-пространства-имён-папка-как-namespace-модули-и-import)
-13. [Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)](#13-стандартная-библиотека-shardclistlshard)
+13. [Стандартная библиотека (`Shard.Cli/std/**/*.shard`)](#13-стандартная-библиотека-shardclistdshard)
 14. [Локальные функции](#14-локальные-функции)
 15. [Встроенная конструкция `test`](#15-встроенная-конструкция-test)
 16. [Конструкции на этапе парсинга / семантики (AST / Семантика)](#16-конструкции-на-этапе-парсинга--семантики-ast--семантика)
@@ -45,10 +45,16 @@
 [mut] var [<Тип>] <имя> = <выражение> // Изменяемая ссылка (mut — право мутации объекта)
 [mut] <Тип> <имя> [= <выражение>]     // Неизменяемая ссылка (val по умолчанию)
 ```
-Примитивные типы: `int`, `double`, `string`, `bool`, `char`, `void`. Модификаторы: `T?` (nullable), `mut T` (право изменения состояния объекта).
+Примитивные типы: `int` (алиас `int64`), `int8`, `int16`, `int32`, `int64`, `uint8` (алиас `byte`), `uint16`, `uint32`, `uint64`, `double`, `string`, `bool`, `char`, `void`. Модификаторы: `T?` (nullable), `mut T` (право изменения состояния объекта).
 
 - `val` / `var` управляют только переприсваиванием самой переменной или поля (`x = ...`). Без указания `val`/`var` используется `val`.
 - `mut` разрешает вызов `mut fun` и изменение `var`-полей объекта (для примитивов `mut` запрещён; для изменяемой переменной примитивного типа используется `var int x`).
+- **Строгие числовые преобразования:** неявные сужающие и `signed ↔ unsigned` преобразования (а также смешивание переменных разных целочисленных типов в арифметике/сравнениях) запрещены; оператор `as` остаётся **только** для апкаста интерфейсов/реализаций. Целочисленные литералы в пределах диапазона принимают контекстный целочисленный тип (`val byte b = 255`, `b + 1`). Целочисленная арифметика выполняется с **wrapping**-семантикой (в C11 — через беззнаковые касты без UB) и проверками `/ 0`, `% 0`, `MIN / -1` → `panic`; унарный `-` запрещён для беззнаковых типов.
+- **Явные числовые конвертации (методы числовых типов):**
+  - расширяющие без потерь возвращают `T`: `toDouble()`, `toInt()` / `toInt64()` (кроме `uint64` и `double`), `toInt16()`, `toInt32()`, `toUInt16()`, `toUInt32()`, `toUInt64()`;
+  - сужающие, `signed ↔ unsigned` и `double -> int*` (с усечением к нулю и проверкой конечности/границ) возвращают `T?` (`null` при `NaN`, `Infinity` или выходе за диапазон);
+  - явные wrapping-варианты возвращают `T`: `toIntWrapping()`, `toInt8Wrapping()`, `toInt16Wrapping()`, `toInt32Wrapping()`, `toInt64Wrapping()`, `toUInt8Wrapping()`, `toByteWrapping()`, `toUInt16Wrapping()`, `toUInt32Wrapping()`, `toUInt64Wrapping()`.
+- **Ambient-политики для целых чисел:** `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`, `Encode<T>`, `Decode<T>` поддерживаются для всех типов `int8..int64` / `uint8..uint64` (`byte` канонизируется в `uint8`, `int64` — в `int`; при `Decode<T>` выход за диапазон возвращает `DecodeError.InvalidValue`).
 - **Совместимость типов:** `mut T` неявно расширяется до read-only `T` (`mut T -> T`, `mut T? -> T?`). Обратное сужение `T -> mut T` запрещено (включая `as`). При выводе типа без `mut` (`val x = expr`, `var x = expr`) тип расширяется до read-only `T`; `mut val x = expr` / `mut var x = expr` сохраняют `mut`.
 - **Ортогональность в дженериках:** `List<mut User>` — read-only список изменяемых элементов; `mut List<User>` — изменяемый список read-only элементов.
 - **Символьные литералы (`char`):** `'a'`, `'\n'`, `'\t'`, `'\r'`, `'\b'`, `'\f'`, `'\''`, `'\"'`, `'\\'`, `'\0'`.
@@ -344,11 +350,11 @@ library <Имя>[: <ИмяИф>] {
 // Вызов статического метода библиотеки:
 <Имя>::<метод>[<АргументыТипа>](...)
 <Имя>:<ИмяИф>::<метод>[<АргументыТипа>](...)
-select <Имя>:<ИмяИф>              // выбор реализации в лексическом блоке
+uselib <Имя>:<ИмяИф>              // выбор реализации в лексическом блоке
 <ИмяИф>::<метод>[<АргументыТипа>](...)
 ```
 - Полное имя библиотеки с интерфейсом — `<Имя>:<ИмяИф>` (аналогично `Impl:Interface`, поэтому не нужно дублировать суффикс вроде `FastMath:MathOps`). Две библиотеки `Fast:MathOps` и `Fast:StringOps` не конфликтуют между собой.
-- Обычные методы таких библиотек вызываются по полному имени (`Fast:MathOps::mul(3, 4)`), а после `select Fast:MathOps` в текущем лексическом блоке можно писать коротко `MathOps::mul(3, 4)`. Вложенный `select` перекрывает выбор только внутри своего блока `{ ... }`.
+- Обычные методы таких библиотек вызываются по полному имени (`Fast:MathOps::mul(3, 4)`), а после `uselib Fast:MathOps` в текущем лексическом блоке можно писать коротко `MathOps::mul(3, 4)`. Вложенный `uselib` перекрывает выбор только внутри своего блока `{ ... }`. (Ключевое слово `select` зарезервировано для будущего модуля конкурентности.)
 - Делегирование `by Base:MathOps` проксирует нереализованные методы интерфейса.
 - Самостоятельные библиотеки без интерфейса (`library List`, `library RawArray`) вызываются напрямую по имени (`List::empty<int>()`, `RawArray::alloc<int>(4)`).
 - Директива верхнего уровня `use <Library>` или `use <Impl>:<LibraryInterface>` (например `use List`, `use Fast:MathOps`) импортирует функции библиотеки в область видимости текущего файла, позволяя вызывать их без префикса библиотеки (`empty<int>()`, `mul(3, 4)` вместо `List::empty<int>()` и `Fast:MathOps::mul(3, 4)`).
@@ -373,7 +379,7 @@ library Fast:MathOps {
 
 fun calc() -> int {
     val direct = Fast:MathOps::mul(3, 4)
-    select Fast:MathOps
+    uselib Fast:MathOps
     return direct + MathOps::add(1, 2) + MathOps::mul(3, 4)
 }
 ```
@@ -392,10 +398,13 @@ fun calc() -> int {
 <выражение> is [not] null
 <выражение> is [not] <DataТип>
 <выражение> is [not] <ErrorТип>[.<Вариант>]
+<выражение> is [not] <UnionТип>.<Вариант>[(<паттерны>)]
+<выражение> is [not] <EnumТип>.<Вариант>
+<выражение> is [not] .<Вариант>[(<паттерны>)] [| .<Вариант2> ...]
 ```
 - `as` для интерфейсов и реализаций разрешает только апкаст (реализация -> её интерфейс/базовый интерфейс, интерфейс -> базовый интерфейс); даункаст и сужение read-only `T` к `mut T` запрещены семантикой.
-- `is` разрешён для `null`, `data`-типов и `error`-типов/вариантов; применение `is` к интерфейсам запрещено.
-- Для `is [not] Error.Variant` выполняется smart-cast переменной ошибки с прямым доступом к полям варианта.
+- `is` разрешён для `null`, `data`-типов, `enum`, `union`, `error`-типов/вариантов, литералов/диапазонов и паттернов; применение `is` к интерфейсам запрещено.
+- Для `is [not] Error.Variant` и `is [not] Union.Variant` выполняется smart-cast переменной с прямым доступом к полям варианта (`if (err is IoError.Missing) err.path`, `if (node is JsonValue.Object) node.entries`).
 
 ### Примеры
 ```shard
@@ -497,7 +506,7 @@ for (<переменная> = <начало>..<конец>) <инструкци�
 for ([val] <переменная> in <коллекция>) <инструкция>   // работает для RawArray<T>, string (char), Iterable<T> и mut Iterator<T>
 for (<инициализация>; <условие>; <шаг>) <инструкция>
 ```
-*(Оператор диапазона `..` допустим только внутри `for (i = a..b)`. В выражении `if (...) ... else ...` ветка `else` обязательна, обе ветки поддерживают блоки `{ ...; result }`, цепочки `else if`, `return`/`panic` и smart-cast по условию.)*
+*(Оператор диапазона `..` является включительным `[a, b]` и допустим внутри `for (i = a..b)` и в паттернах `match` (`200..299`, `'a'..'z'`) с идентичной семантикой границ. В выражении `if (...) ... else ...` ветка `else` обязательна, обе ветки поддерживают блоки `{ ...; result }`, цепочки `else if`, `return`/`panic` и smart-cast по условию.)*
 
 ### Примеры
 ```shard
@@ -523,7 +532,7 @@ fun countChars(string s) -> int {
 
 ## 12. Пространства имён (папка как namespace), модули и `import`
 
-Физический относительный путь файла от корня проекта задаёт его `namespace`: файлы в корне проекта находятся в корневом namespace (`""`), а файл `stl/collections/list.shard` принадлежит namespace `stl/collections` (и модулю файла `stl/collections/list`).
+Физический относительный путь файла от корня проекта задаёт его `namespace`: файлы в корне проекта находятся в корневом namespace (`""`), а файл `std/collections/list.shard` принадлежит namespace `std/collections` (и модулю файла `std/collections/list`).
 
 - **Видимость в пределах одного namespace:** все файлы, лежащие в одной папке (одном namespace), автоматически видят объявления друг друга без `import`. Дублирование имён в одном namespace запрещено; разные namespace могут объявлять одноимённые символы независимо.
 - **Расположение `import`:** директивы `import` допускаются только в начале файла, до любых объявлений (`data`, `interface`, `error`, `library`, `fun`, `Impl:Iface`).
@@ -532,55 +541,73 @@ fun countChars(string s) -> int {
 ### Формы `import` и `#`-квалификация
 
 ```shard
-import stl                              // Только namespace stl (нерекурсивно)
-import stl/*                            // Рекурсивно stl и все вложенные namespaces
-import stl/collections                  // Весь namespace stl/collections
-import stl/collections/*                // stl/collections и все под-namespaces рекурсивно
-import stl/collections {list, set}      // Конкретные файлы list.shard, set.shard
-import stl/collections/list             // Один файл-модуль
-import stl/collections/list as stdlist  // Алиас: обращение через stdlist#...
+import std                              // Только namespace std (нерекурсивно)
+import std/*                            // Рекурсивно std и все вложенные namespaces
+import std/collections                  // Весь namespace std/collections
+import std/collections/*                // std/collections и все под-namespaces рекурсивно
+import std/collections {list, set}      // Конкретные файлы list.shard, set.shard
+import std/collections/list             // Один файл-модуль
+import std/collections/list as stdlist  // Алиас: обращение через stdlist#...
 
 // Прямое указание namespace/модуля или алиаса через `#` (в выражениях и типах):
-val list = stl/collections/list#List::empty<int>()
+val list = std/collections/list#List::empty<int>()
 val list2 = stdlist#List::empty<int>()
 fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 ```
 
-Квалификатор `ns#` / `alias#` поддерживается во всех контекстах имён и типов: вызовы (`ns#fn()`), статический доступ (`ns#Lib::method()`), конструкторы `data` (`ns#User::{ ... }`), именованные и анонимные реализации (`ns#Impl:Iface()`, `ns#Iface { ... }`), `is` / `as`, `use` / `revoke` / `select` и типы (`ns#Type<T>`).
+Квалификатор `ns#` / `alias#` поддерживается во всех контекстах имён и типов: вызовы (`ns#fn()`), статический доступ (`ns#Lib::method()`), конструкторы `data` (`ns#User::{ ... }`), именованные и анонимные реализации (`ns#Impl:Iface()`, `ns#Iface { ... }`), `is` / `as`, `use` / `revoke` / `uselib` и типы (`ns#Type<T>`).
 
 ---
 
-## 13. Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)
+## 13. Стандартная библиотека (`Shard.Cli/std/**/*.shard`)
 
-Стандартная библиотека организована в пространстве имён `stl/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import stl/*`, `import stl/system/*` или `import stl/collections/list as stdlist`).
+Стандартная библиотека организована в пространстве имён `std/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import std/*`, `import std/system/*` или `import std/collections/list as stdlist`).
 
-### Система и утилиты (`stl/system/`, `stl/util/`)
+### Система и утилиты (`std/system/`, `std/util/`)
 - `Clock` (`fun now() -> int`)
 - `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
-- `System` (`Console console`, `Clock clock`)
+- `System` (`Console console`, `Clock clock`, `Async async`, `Threads threads`, `Cancellation cancellation`, `Env env`, `Net net`)
 - `Random` (`mut fun nextIntBetween(int from, int to) -> int`), `Seeded:Random(int seed)`, `Clocked:Random uses Clock`
 
-В рантайме `ShardApp` предоставляются системные реализации `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
+В C11-рантайме предоставляются системные реализации `sh_rt_console`, `sh_rt_clock`, `sh_rt_async`, `sh_rt_threads`, `sh_rt_cancel_root`, `sh_rt_env`, `sh_rt_net`, `sh_rt_system` (а в deprecated C#-бэкенде — `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`).
+
+### Байты, окружение и сеть (`std/bytes/`, `std/env/`, `std/net/`)
+- **`std/bytes/bytes.shard`:**
+  - `error Utf8Error { InvalidSequence(int byteOffset) }`
+  - `interface Bytes : Indexed<byte, int>, Sized`: `length()`, `slice(from, to)`, `sliceFrom(from)`, `indexOf`, `indexOfBytes`, `startsWith`, `endsWith`, `toUtf8() -> string or Utf8Error`, `toUtf8Lossy()`, `toHex()`, `toRawArray()`, `readUInt{16,32,64}{BE,LE}`. Атомарный RC (`is_atomic = 1, is_cyclic = 0`), $O(1)$ zero-copy слайсинг и zero-copy передача между OS-потоками, автоматические `Eq<Bytes>`, `Hash<Bytes>`, `Ord<Bytes>`, `Display<Bytes>`.
+  - `library Bytes`: `empty()`, `fromUtf8(string)`, `fromArray(RawArray<byte>)`, `fromHex(string) -> Bytes?`, `concat(List<Bytes>)`.
+  - `interface ByteBuffer : Indexed<byte, int>, Sized`: `length()`, `capacity()`, `mut fun set(int, byte)`, `reserve`, `clear`, `appendByte`/`appendBytes`/`appendUtf8`/`appendUInt{16,32,64}{BE,LE}`, `indexOfBytes`, `drainPrefix`, `toBytes`, `freeze`; `library ByteBuffer`: `empty()`, `withCapacity(int)`.
+- **`std/env/env.shard`:**
+  - `enum OsKind { Linux, MacOs, Windows, Unknown }`, `enum ArchKind { X86_64, Arm64, Unknown }`, `error EnvError { Missing(string key), InvalidInt(string key, string actual), InvalidBool(string key, string actual) }`.
+  - `interface Env`: `args() -> List<string>`, `programPath() -> string`, `get(string) -> string?`, `all() -> Map<string, string>`, `currentDir() -> string`, `os() -> OsKind`, `arch() -> ArchKind` (полностью мокируемо через `use Env { ... }`).
+  - `library Env`: `require(string)`, `getInt(string)`, `requireInt(string)`, `getBool(string)`.
+- **`std/net/net.shard`:**
+  - `data SocketAddr { string host; int port }`, `error NetError { AddressInUse(string), ConnectionRefused(string), ConnectionReset, BrokenPipe, TimedOut, Cancelled, HostNotFound(string), InvalidAddress(string), Closed, IoError(int, string) }`.
+  - `interface TcpStream`: `read(int) with Cancellation -> Bytes or NetError`, `readExact(int) with Cancellation`, `write(Bytes) with Cancellation`, `writeAll(Bytes) with Cancellation`, `peerAddr()`, `localAddr()`, `setNoDelay(bool)`, `shutdownWrite()`, `close()`, `isClosed()`.
+  - `interface TcpListener`: `accept() with Cancellation -> TcpStream or NetError`, `localAddr()`, `close()`, `isClosed()`.
+  - `interface Net`: `listen(string, int)`, `listenReusePort(string, int)`, `connect(string, int) with Cancellation`, `resolve(string) with Cancellation -> List<string> or NetError`.
 
 ### Операторы индексации (`target[key]`)
 - **Чтение `target[key]`:** поддерживается для `RawArray<T>`, `string` (возвращает `char` через `get(int)`) и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
 - **Запись и составное присваивание (`target[key] = val`, `+=`, `-=`, `++`, `--`):** поддерживаются для `mut RawArray<T>` и любых `mut`-объектов с 2-аргументным методом `mut fun set(K, V)` (для `+=`, `-=`, `++`, `--` требуется также `get`). Цель и индекс вычисляются ровно один раз; для `+=`/`-=`/`++`/`--` над nullable результатом `get` (например `T?`) выполняется unwrap с `panic("unexpected null")` при `null`.
 
-### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
-- **Массивы (`stl/collections/array.shard`):**
+### Коллекции и стандартные полиморфные capabilities (`std/collections/`)
+- **Массивы (`std/collections/array.shard`):**
   - `interface RawArray<T>`: `length() -> int`, `get(int index) -> T`, `mut fun set(int index, T value) -> void`
   - `library RawArray`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
   - Литералы списков и массивов: `[1, 2, 3]` по умолчанию имеет тип `mut List<T>`, а при ожидаемом типе `RawArray<T>` контекстно преобразуется в `mut RawArray<T>`. Пустой литерал `[]` выводится из ожидаемого типа (`mut List<T>` по умолчанию, либо `mut RawArray<T>` при ожидаемом `RawArray<T>`).
-- **Базовые интерфейсы (`stl/collections/collections.shard`):**
+- **Базовые интерфейсы (`std/collections/collections.shard`):**
   - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size()`, `isEmpty() -> bool`)
   - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`)
   - `Indexed<T, K>` (`get(K index) -> T`, `getOrNull(K index) -> T?`)
-  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`stl/reflection/compiler.shard`, см. [standard-capabilities.md](standard-capabilities.md)).
-- **Списки (`stl/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
+  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`std/reflection/compiler.shard`, см. [standard-capabilities.md](standard-capabilities.md)).
+- **Списки (`std/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
   - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`), реализация `Array<T>:List<T>` и `library List` (`empty<T>() -> mut List<T>`, `orderedEq<T>()`)
   - `Set<T>` / `Hash<T>:Set<T>` / `library Set` (`empty<T>()`) и `Map<K, V>` / `HashMap<K, V>:Map<K, V>` / `library Map` (`empty<K, V>()`)
 
-### Строки (`stl/string/string.shard`)
+### Строки (`std/string/string.shard`, `std/string/string_cursor.shard`)
+- **Литералы строк:** обычные `"..."` (с интерполяцией `{expr}` и escape-последовательностями), raw-строки `r"..."` (без escape и интерполяции), многострочные интерполируемые `"""..."""` и raw многострочные `r"""..."""` (допускают переносы строк и встроенные `"`, `\r\n` нормализуется в `\n`).
+- **UTF-8 курсор (`StringCursor`):** `s.byteLength() -> int`, `s.sliceBytes(int start, int end) -> string`, `s.cursor() -> mut StringCursor` с методами $O(1)$: `hasNext() -> bool`, `peek() -> char?`, `next() -> char?`, `prev() -> char?`, `bytePos() -> int`, `charPos() -> int`.
 - **`library String`** (статические методы):
   - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(List<char> chars) -> string`
   - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
@@ -595,11 +622,24 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
   - Разбиение: `split(string separator) -> mut List<string>`, `splitChar(char separator) -> mut List<string>`, `splitLines() -> mut List<string>`
 
-### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
-- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).
-- `Encode<T>` / `Decode<T>` (`stl/reflection/codec.shard`) — compile-time синтезируемые структурные capabilities без `System.Reflection` (`Encoder`, `StructEncoder`, `SeqEncoder`, `MapEncoder`, `Decoder`, `StructDecoder`, `SeqDecoder`, `MapDecoder`, `error DecodeError`: `MissingField`, `UnexpectedType`, `InvalidValue`). Поддерживают примитивы, `T?`, `data` (в т. ч. вложенные, рекурсивные и generic), `List<T>`, `Set<T>`, `Map<K, V>` (и `Iterable<T>` для `Encode`), уважают `mut` vs read-only, работают через `or`, `use` и `revoke`.
-- `TestRunner` (`stl/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
-- `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`stl/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
+### Математика (`std/math/math.shard`)
+- **`library Math`** (компиляторные интринсики):
+  - Округление: `floor(double) -> double`, `ceil(double) -> double`, `round(double) -> double` (половинные значения от нуля), `trunc(double) -> double`
+  - Проверяемая конвертация в `int` (`int64`, `null` при `NaN`/`Infinity`/переполнении): `floorToInt(double) -> int?`, `ceilToInt(double) -> int?`, `roundToInt(double) -> int?`, `truncToInt(double) -> int?`
+  - Сравнение и ограничение (перегрузки `int` и `double`): `min`, `max`, `clamp` (`panic` при `minValue > maxValue`), `abs` (для `int` `INT64_MIN` оборачивается без UB)
+  - Степень и корень: `pow(double baseValue, double exponent) -> double`, `sqrt(double x) -> double`
+
+### JSON (`std/json/json.shard`, `std/json/json_codec.shard`)
+- `SerializationOptions`, `CompactOptions:SerializationOptions`, `PrettyOptions:SerializationOptions`.
+- `union JsonValue` (`Null`, `Bool(bool value)`, `Number(double value)`, `String(string value)`, `Array(List<JsonValue> items)`, `Object(Map<string, JsonValue> entries)`) и `error JsonParseError` (`UnexpectedEof`, `UnexpectedChar`, `UnterminatedString`, `InvalidEscape`, `InvalidNumber`, `TrailingData`, `Expected`).
+- `library Json`: `parse(string s) -> JsonValue or JsonParseError` ($O(n)$ UTF-8 курсор `StringCursor` + `match`), `serialize(JsonValue value) with SerializationOptions -> string`, `formatError(JsonParseError err) -> string`, `escapeString(string str) -> string`.
+- `library JsonSerializer`: структурный `Encode<T>`/`Decode<T>` бэкенд поверх `JsonValue` (`toJsonValue`, `serialize`, `deserialize`, `deserializeJson`).
+
+### Рефлексия и тестирование (`std/reflection/`, `std/testing/`)
+- `Compiler` (`std/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).
+- `Encode<T>` / `Decode<T>` (`std/reflection/codec.shard`) — compile-time синтезируемые структурные capabilities без `System.Reflection` (`Encoder`, `StructEncoder`, `SeqEncoder`, `MapEncoder`, `Decoder`, `StructDecoder`, `SeqDecoder`, `MapDecoder`, `error DecodeError`: `MissingField`, `UnexpectedType`, `InvalidValue`). Поддерживают примитивы, `T?`, `data` (в т. ч. вложенные, рекурсивные и generic), `List<T>`, `Set<T>`, `Map<K, V>` (и `Iterable<T>` для `Encode`), уважают `mut` vs read-only, работают через `or`, `use` и `revoke`.
+- `TestRunner` (`std/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
+- `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`std/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
 
 ---
 
@@ -625,7 +665,7 @@ fun main(System sys) {
 Правила:
 - Локальная функция видна с точки объявления до конца текущего блока (поддерживается саморекурсия).
 - Запрещены `mut fun`, делегирование `by` и объявление без тела.
-- Локальные переменные и `use`/`revoke`/`select` захватываются лексически (на момент объявления).
+- Локальные переменные и `use`/`revoke`/`uselib` захватываются лексически (на момент объявления).
 - `return` внутри локальной функции возвращает из неё; `break`/`continue` не пересекают её границу.
 
 ---
@@ -652,14 +692,45 @@ test on([1, 2, 3])
 - Тело `test` — отдельная лексическая `immut`-область (`void`-контекст):
   - Нельзя изменять внешние `var`-переменные/поля и вызывать `mut`-методы или изменять `var`-поля на внешних `mut`-объектах/capabilities (внешние `mut`-значения и capabilities проецируются как read-only).
   - Внутри `test` можно объявлять собственные `var`/`mut`-объекты и изменять их (в т. ч. в локальных функциях внутри этого `test`). Вложенный `test` образует новую `immut`-границу.
-  - `use`/`revoke`/`select` внутри не выходят наружу, `return` без значения завершает текущий узел, `return value` и `break`/`continue` через границу `test` запрещены.
+  - `use`/`revoke`/`uselib` внутри не выходят наружу, `return` без значения завершает текущий узел, `return value` и `break`/`continue` через границу `test` запрещены.
+  - Эта же лексическая `immut`-проекция переиспользуется для будущих задач файберов `Async::scope` / `s.spawn { ... }` в одном OS-потоке: внешние `var`/`mut`-переменные и `mut`-capabilities видны внутри задачи как read-only (0 копий, без гонок на мутациях), а локальные `var`/`mut` внутри задачи создаются свободно.
 - У `test` верхнего уровня нет `System` (доступны ambient-дефолты `Eq`, `Hash`, `Ord`, `Display`, `Compiler` и встроенная изменяемая capability `mut TestRunner` для проверок вроде `expect(...).toBe(...)` и `TestRunner.assert(...)`).
 - В обычном режиме запуска (`dotnet run --project Shard.Cli -- main.shard`) `test`-узлы проходят полную проверку типов, но код для них не генерируется и `*.tests.shard` не загружаются.
 - В тестовом режиме (`dotnet run --project Shard.Cli -- --test [path]`) загружаются в том числе `*.tests.shard`, `Main` запускает все `test` верхнего уровня с активным `TestRunner`, строит динамическое дерево результатов в консоли (падение ассерта или `panic` одного узла изолировано и не прерывает соседние), печатает отчёт и возвращает код выхода `0` или `1`.
 
 ---
 
-## 16. Конструкции на этапе парсинга / семантики (AST / Семантика)
+## 16. `enum`, `union`, `match`, расширенный `is` и `typealias`
+
+- **`enum`:** обычные (`enum LogLevel { Debug, Info, Warn, Error }`) с `ordinal()`, `fromOrdinal(int) -> T?`, `values() -> List<T>`, ambient `Eq`/`Hash`/`Ord`/`Display`/`Encode`/`Decode`, и типизированные (`enum HttpCode(int) { Ok = 200, NotFound = 404 }`, поддерживаются `int`/`int8..64`/`uint8..64`/`byte`/`char`/`string`, явное значение на каждом варианте, уникальность значений на этапе компиляции, `.value`, `::fromValue(V) -> T?`, без неявных приведений). Доступ к вариантам строго через `.` (`HttpCode.Ok`), статические методы — строго через `::` (`HttpCode::fromValue(200)`).
+- **`union`:** закрытые алгебраические типы данных (чистые данные, как `data`: без методов, интерфейсов, наследования и `inner`). Единый синтаксис вариантов для `union` и `error` — только `Variant` и `Variant(Type field, ...)` (форма `Variant { ... }` удалена): например `JsonValue.Null`, `JsonValue.Number(42.0)`, `HttpEvent.Closed(1000, null)` и дженерики (`union Tree<T>`). Поддерживаются единое представление с `error` в IR/C11 (плоский стек или RC heap по результатам SCC), глубокое распространение `mut`/`val` и ambient `Eq`/`Hash`/`Display`/`Encode`/`Decode`.
+- **`typealias`:** прозрачные псевдонимы типов, функциональных типов и дженериков (`typealias Pred = (int) -> bool`, `typealias StringMap<V> = Map<string, V>`) с проверкой циклов и сохранением `mut`/`?`.
+- **`match`:** выражение с каноническим контекстным синтаксисом `.Variant` (для `error` обратная совместимость `return Missing("empty")` и `or IoError(error)` сохраняется), строгой проверкой исчерпываемости (`enum`, `union`, `error`, `bool`, конечные мульти-match кортежи до 64 комбинаций), ошибкой недостижимого `else`, guard-условиями `if`, `|` or-паттернами (с совпадающими именами привязок), литералами и включительными диапазонами (`'a'..'z'`, `200..299`, идентичными `for`), позиционной деструктуризацией (`.Closed(code, _)`, `.Closed(1000, null)`) и псевдонимом варианта (`.Closed as c -> c.code`).
+- **Расширенный `is`:** smart-cast с прямым доступом к полям варианта (`if (node is JsonValue.Object) node.entries`, как у `if (err is IoError.Missing) err.path`), а также короткая форма и деструктуризация (`if (m is .Get | .Head)`, `if (doc is .Array(items))`, `if (cur.peek() is '}')`). Для интерфейсов `is` по-прежнему запрещён.
+
+---
+
+## 17. Многопоточность, файберы и `select` (`std/concurrency`)
+
+Реализована модель Thread-per-Core + Thread-Pinned Fibers без раскраски функций (`async`/`await`): подробная спецификация приведена в [concurrency-and-multithreading.md](../architecture/concurrency-and-multithreading.md).
+
+- **`Async.scope { s -> ... }` и `s.spawn { ... }`:** structured concurrency на файберах внутри одного OS-потока с переиспользованием `immut`-проекции из `test` (внешние `val` — zero-copy, внешние `var`/`mut` — read-only). Ранний `return` или `panic` отменяет соседние задачи скоупа и ожидает их завершения.
+- **`Threads.spawn { ... }` и `ThreadHandle<T>`:** изолированные OS-потоки со своим RC/CC/event loop; захват внешних `var`/`mut` и `Impl` с `inner` запрещён; данные передаются deep copy (`string`, `Shared<T>`, `Channel<T>` — zero-copy через атомарный RC). `join()` приостанавливает только текущий файбер.
+- **`Channel<T>` (`bounded`, `unbounded`), `Shared<T>` (`Shared::of`), `Cancellation` (`create`, `withTimeout`, корневой `SIGINT`/`SIGTERM` в `System.cancellation`).**
+- **Оператор `select`:** мультиожидание каналов, `after(Duration)`, `cancelled` и опционального `else` с псевдослучайным выбором (fairness):
+
+```shard
+select {
+    val msg = inbox.recv()      -> handle(msg)
+    outbox.send(nextItem)       -> onSent()
+    after(Duration::seconds(5)) -> sendHeartbeat()
+    cancelled                   -> break
+}
+```
+
+---
+
+## 18. Конструкции на этапе парсинга / семантики (AST / Семантика)
 
 Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
 

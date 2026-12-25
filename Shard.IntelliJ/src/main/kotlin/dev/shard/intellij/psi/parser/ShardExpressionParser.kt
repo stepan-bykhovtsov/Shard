@@ -94,9 +94,32 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             val litMark = ctx.mark()
             ctx.advance()
             litMark.done(ShardElementTypes.LITERAL_EXPR)
+        } else if (looksLikeExtendedIsPattern()) {
+            parsePattern()
         } else {
             types.parseTypeRef(allowOrUnion = false)
         }
+    }
+
+    private fun looksLikeExtendedIsPattern(): Boolean = when (ctx.tokenType) {
+        ShardTokenTypes.DOT,
+        ShardTokenTypes.INT_LITERAL,
+        ShardTokenTypes.DOUBLE_LITERAL,
+        ShardTokenTypes.CHAR_LITERAL,
+        ShardTokenTypes.STRING_START,
+        ShardTokenTypes.KW_TRUE,
+        ShardTokenTypes.KW_FALSE,
+        ShardTokenTypes.MINUS,
+        ShardTokenTypes.LPAREN -> true
+        ShardTokenTypes.IDENTIFIER -> {
+            var i = 1
+            while (ctx.lookAhead(i) == ShardTokenTypes.HASH || ctx.lookAhead(i) == ShardTokenTypes.DOT || ctx.lookAhead(i) == ShardTokenTypes.IDENTIFIER) {
+                i++
+            }
+            val next = ctx.lookAhead(i)
+            next == ShardTokenTypes.LPAREN || next == ShardTokenTypes.PIPE || next == ShardTokenTypes.KW_AS
+        }
+        else -> false
     }
 
     private fun parseUnaryExpr() {
@@ -115,15 +138,21 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
         parsePrimaryExpr()
         while (true) {
             mark = when (ctx.tokenType) {
-                ShardTokenTypes.DOT -> advancePostfix(mark) {
-                    ctx.advance()
-                    ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected member name")
-                    if (ctx.tokenType == ShardTokenTypes.LESS && lookahead.looksLikeTypeArgListForExpr()) {
-                        types.parseTypeArgList()
+                ShardTokenTypes.DOT -> {
+                    if (ctx.hasNewlineBeforeCurrent() && (inMatchArm || looksLikeNextLineVariantPattern())) break
+                    advancePostfix(mark) {
+                        ctx.advance()
+                        ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected member name")
+                        if (ctx.tokenType == ShardTokenTypes.LESS && lookahead.looksLikeTypeArgListForExpr()) {
+                            types.parseTypeArgList()
+                        }
+                        ShardElementTypes.MEMBER_EXPR
                     }
-                    ShardElementTypes.MEMBER_EXPR
                 }
-                ShardTokenTypes.DOUBLE_COLON -> parseStaticMemberOrStructInit(mark)
+                ShardTokenTypes.DOUBLE_COLON -> {
+                    if (ctx.hasNewlineBeforeCurrent()) break
+                    parseStaticMemberOrStructInit(mark)
+                }
                 ShardTokenTypes.LPAREN -> {
                     if (ctx.hasNewlineBeforeCurrent()) break
                     advancePostfix(mark) {
@@ -239,6 +268,9 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             ShardTokenTypes.LPAREN -> parseParenExpr()
             ShardTokenTypes.LBRACE -> parseLambdaExpr()
             ShardTokenTypes.KW_IF -> parseIfExpr()
+            ShardTokenTypes.KW_MATCH -> parseMatchExpr()
+            ShardTokenTypes.KW_SELECT -> parseSelectExpr()
+            ShardTokenTypes.DOT -> parseContextualVariantExpr()
             ShardTokenTypes.IDENTIFIER -> parseIdentifierOrImplExpr()
             else -> {
                 ctx.error("Expected expression")
@@ -266,6 +298,259 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             parseLambdaExpr()
         } else {
             parseExpr()
+        }
+    }
+
+    private fun parseContextualVariantExpr() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.DOT, "Expected '.'")
+        ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected variant name")
+        if (ctx.tokenType == ShardTokenTypes.LPAREN && !ctx.hasNewlineBeforeCurrent()) {
+            parseArgList()
+        }
+        mark.done(ShardElementTypes.CONTEXTUAL_VARIANT_EXPR)
+    }
+
+    private fun parseMatchExpr() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.KW_MATCH, "Expected 'match'")
+        ctx.parseDelimitedList(
+            openToken = ShardTokenTypes.LPAREN,
+            openError = "Expected '('",
+            closeToken = ShardTokenTypes.RPAREN,
+            closeError = "Expected ')'",
+            itemError = "Expected match scrutinee",
+            skipLeadingSeparators = ShardParserContext.COMMA_ONLY,
+        ) {
+            parseExpr()
+        }
+        ctx.parseMemberBlock {
+            if (ctx.tokenType == ShardTokenTypes.COMMA || ctx.tokenType == ShardTokenTypes.SEMICOLON) {
+                ctx.advance()
+            } else {
+                parseMatchArm()
+                if (ctx.tokenType == ShardTokenTypes.COMMA) ctx.advance()
+            }
+        }
+        mark.done(ShardElementTypes.MATCH_EXPR)
+    }
+
+    private fun parseSelectExpr() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.KW_SELECT, "Expected 'select'")
+        ctx.parseMemberBlock {
+            if (ctx.tokenType == ShardTokenTypes.COMMA || ctx.tokenType == ShardTokenTypes.SEMICOLON) {
+                ctx.advance()
+            } else {
+                parseSelectArm()
+                if (ctx.tokenType == ShardTokenTypes.COMMA || ctx.tokenType == ShardTokenTypes.SEMICOLON) {
+                    ctx.advance()
+                }
+            }
+        }
+        mark.done(ShardElementTypes.SELECT_EXPR)
+    }
+
+    private fun parseSelectArm() {
+        val mark = ctx.mark()
+        when {
+            ctx.tokenType == ShardTokenTypes.KW_ELSE -> ctx.advance()
+            ctx.tokenType == ShardTokenTypes.IDENTIFIER && ctx.builder.tokenText == "cancelled" && ctx.lookAhead(1) == ShardTokenTypes.ARROW -> {
+                ctx.advance()
+            }
+            ctx.tokenType == ShardTokenTypes.IDENTIFIER && ctx.builder.tokenText == "after" && ctx.lookAhead(1) == ShardTokenTypes.LPAREN -> {
+                ctx.advance()
+                ctx.parseDelimitedList(
+                    openToken = ShardTokenTypes.LPAREN,
+                    openError = "Expected '('",
+                    closeToken = ShardTokenTypes.RPAREN,
+                    closeError = "Expected ')'",
+                    itemError = "Expected duration expression",
+                    skipLeadingSeparators = ShardParserContext.COMMA_ONLY,
+                ) {
+                    parseExpr()
+                }
+            }
+            ctx.tokenType == ShardTokenTypes.KW_VAL || ctx.tokenType == ShardTokenTypes.KW_MUT -> {
+                if (ctx.tokenType == ShardTokenTypes.KW_MUT) ctx.advance()
+                val hasVal = ctx.tokenType == ShardTokenTypes.KW_VAL
+                if (hasVal) ctx.advance()
+                if (!(ctx.tokenType == ShardTokenTypes.IDENTIFIER && ctx.lookAhead(1) == ShardTokenTypes.EQUALS)) {
+                    types.parseTypeRef(allowOrUnion = false)
+                }
+                ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected binding name in select receive arm")
+                ctx.expect(ShardTokenTypes.EQUALS, "Expected '=' in select receive arm")
+                parseExpr()
+            }
+            else -> parseExpr()
+        }
+        ctx.expect(ShardTokenTypes.ARROW, "Expected '->'")
+        val prevInMatchArm = inMatchArm
+        inMatchArm = true
+        try {
+            when (ctx.tokenType) {
+                ShardTokenTypes.KW_BREAK -> {
+                    val m = ctx.mark()
+                    ctx.advance()
+                    m.done(ShardElementTypes.BREAK_STMT)
+                }
+                ShardTokenTypes.KW_CONTINUE -> {
+                    val m = ctx.mark()
+                    ctx.advance()
+                    m.done(ShardElementTypes.CONTINUE_STMT)
+                }
+                ShardTokenTypes.KW_RETURN -> {
+                    val retMark = ctx.mark()
+                    ctx.advance()
+                    if (!ctx.isAtStatementTerminator() && ctx.tokenType != ShardTokenTypes.COMMA && ctx.tokenType != ShardTokenTypes.RBRACE) {
+                        parseExpr()
+                    }
+                    retMark.done(ShardElementTypes.RETURN_STMT)
+                }
+                ShardTokenTypes.LBRACE -> parseLambdaExpr()
+                else -> parseExpr()
+            }
+        } finally {
+            inMatchArm = prevInMatchArm
+        }
+        mark.done(ShardElementTypes.SELECT_ARM)
+    }
+
+    private var inMatchArm: Boolean = false
+
+    private fun looksLikeNextLineVariantPattern(): Boolean {
+        var i = 1
+        if (ctx.lookAhead(i) != ShardTokenTypes.IDENTIFIER) return false
+        i++
+        if (ctx.lookAhead(i) == ShardTokenTypes.LPAREN) {
+            var depth = 1
+            i++
+            while (depth > 0 && ctx.lookAhead(i) != null) {
+                when (ctx.lookAhead(i)) {
+                    ShardTokenTypes.LPAREN -> depth++
+                    ShardTokenTypes.RPAREN -> depth--
+                }
+                i++
+            }
+        }
+        if (ctx.lookAhead(i) == ShardTokenTypes.KW_AS && ctx.lookAhead(i + 1) == ShardTokenTypes.IDENTIFIER) {
+            i += 2
+        }
+        val next = ctx.lookAhead(i)
+        return next == ShardTokenTypes.ARROW || next == ShardTokenTypes.PIPE || next == ShardTokenTypes.KW_IF
+    }
+
+    private fun parseMatchArm() {
+        val mark = ctx.mark()
+        parsePattern()
+        if (ctx.tokenType == ShardTokenTypes.KW_IF) {
+            ctx.advance()
+            parseExpr()
+        }
+        ctx.expect(ShardTokenTypes.ARROW, "Expected '->'")
+        val prevInMatchArm = inMatchArm
+        inMatchArm = true
+        try {
+            if (ctx.tokenType == ShardTokenTypes.KW_RETURN) {
+                val retMark = ctx.mark()
+                ctx.advance()
+                if (!ctx.isAtStatementTerminator() && ctx.tokenType != ShardTokenTypes.COMMA && ctx.tokenType != ShardTokenTypes.RBRACE) {
+                    parseExpr()
+                }
+                retMark.done(ShardElementTypes.RETURN_STMT)
+            } else if (ctx.tokenType == ShardTokenTypes.LBRACE) {
+                parseLambdaExpr()
+            } else {
+                parseExpr()
+            }
+        } finally {
+            inMatchArm = prevInMatchArm
+        }
+        mark.done(ShardElementTypes.MATCH_ARM)
+    }
+
+    private fun parsePattern() {
+        val mark = ctx.mark()
+        parseSinglePattern()
+        while (ctx.tokenType == ShardTokenTypes.PIPE) {
+            ctx.advance()
+            parseSinglePattern()
+        }
+        mark.done(ShardElementTypes.PATTERN)
+    }
+
+    private fun parseSinglePattern() {
+        when (ctx.tokenType) {
+            ShardTokenTypes.KW_ELSE -> ctx.advance()
+            ShardTokenTypes.DOT -> {
+                ctx.advance()
+                ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected variant name")
+                parsePatternVariantPayload()
+            }
+            ShardTokenTypes.LPAREN -> {
+                ctx.parseDelimitedList(
+                    openToken = ShardTokenTypes.LPAREN,
+                    openError = "Expected '('",
+                    closeToken = ShardTokenTypes.RPAREN,
+                    closeError = "Expected ')'",
+                    itemError = "Expected pattern",
+                    skipLeadingSeparators = ShardParserContext.COMMA_ONLY,
+                ) {
+                    parsePattern()
+                }
+            }
+            ShardTokenTypes.KW_TRUE,
+            ShardTokenTypes.KW_FALSE,
+            ShardTokenTypes.KW_NULL,
+            ShardTokenTypes.STRING_START -> parsePrimaryOrRangePattern()
+            ShardTokenTypes.MINUS,
+            ShardTokenTypes.INT_LITERAL,
+            ShardTokenTypes.DOUBLE_LITERAL,
+            ShardTokenTypes.CHAR_LITERAL -> parsePrimaryOrRangePattern()
+            ShardTokenTypes.IDENTIFIER -> {
+                ctx.consumeOptionalNamespacePrefix()
+                ctx.advance()
+                if (ctx.tokenType == ShardTokenTypes.DOT) {
+                    ctx.advance()
+                    ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected variant name")
+                    parsePatternVariantPayload()
+                }
+            }
+            else -> {
+                ctx.error("Expected pattern")
+                if (!ctx.eof() && ctx.tokenType != ShardTokenTypes.ARROW && ctx.tokenType != ShardTokenTypes.RBRACE) {
+                    ctx.advance()
+                }
+            }
+        }
+    }
+
+    private fun parsePrimaryOrRangePattern() {
+        if (ctx.tokenType == ShardTokenTypes.MINUS) ctx.advance()
+        if (ctx.tokenType == ShardTokenTypes.STRING_START) parseStringExpr() else ctx.advance()
+        if (ctx.tokenType == ShardTokenTypes.RANGE) {
+            ctx.advance()
+            if (ctx.tokenType == ShardTokenTypes.MINUS) ctx.advance()
+            if (ctx.tokenType == ShardTokenTypes.STRING_START) parseStringExpr() else ctx.advance()
+        }
+    }
+
+    private fun parsePatternVariantPayload() {
+        if (ctx.tokenType == ShardTokenTypes.LPAREN && !ctx.hasNewlineBeforeCurrent()) {
+            ctx.parseDelimitedList(
+                openToken = ShardTokenTypes.LPAREN,
+                openError = "Expected '('",
+                closeToken = ShardTokenTypes.RPAREN,
+                closeError = "Expected ')'",
+                itemError = "Expected pattern argument",
+                skipLeadingSeparators = ShardParserContext.COMMA_ONLY,
+            ) {
+                parsePattern()
+            }
+        }
+        if (ctx.tokenType == ShardTokenTypes.KW_AS && !ctx.hasNewlineBeforeCurrent()) {
+            ctx.advance()
+            ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected alias name after 'as'")
         }
     }
 

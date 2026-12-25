@@ -1,0 +1,46 @@
+// # File shard analysis
+// Declares token kind constants, the immutable `Token` record, and the `EvalReport` summary record for `expr-evaluator` in namespace `ast`.
+// Exemplifies Shard's pure `data` modeling (PascalCase names, immutable `val` fields by default, field defaults like `usedApproxEq = false`, and zero methods inside `data`) paired with a stateless `library TokenKind` holding immutable `val string` constants.
+
+// # Description
+// Stateless namespace of string constants identifying every token kind emitted by `Lexer::tokenize` and consumed by `Parser::parse`.
+// # Shard analysis
+// Modeled as an immutable `library` containing typed `val string` fields accessed statically via `TokenKind::NUMBER`, `TokenKind::PLUS`, and so on; Shard forbids `var` or `mut` members inside any `library`.
+library TokenKind {
+    val string NUMBER = "NUMBER"
+    val string IDENT = "IDENT"
+    val string PLUS = "PLUS"
+    val string MINUS = "MINUS"
+    val string STAR = "STAR"
+    val string SLASH = "SLASH"
+    val string EQ = "EQ"
+    val string NEQ = "NEQ"
+    val string LT = "LT"
+    val string LTE = "LTE"
+    val string GT = "GT"
+    val string GTE = "GTE"
+    val string LPAREN = "LPAREN"
+    val string RPAREN = "RPAREN"
+    val string EOF = "EOF"
+}
+
+// # Description
+// Immutable lexical token storing its `kind` tag (from `TokenKind`), raw source `lexeme`, and zero-based character `position` in the input string.
+// # Shard analysis
+// Pure `data` type with default immutable `val` fields and no methods; automatically receives structural `Eq`, `Hash`, and `Display` capabilities from the compiler and is constructed via `Token::{ kind = ..., lexeme = ..., position = ... }`.
+data Token {
+    string kind
+    string lexeme
+    int position
+}
+
+// # Description
+// Immutable evaluation summary combining the original `source` expression, numeric result `value`, parenthesized `formattedAst`, and whether an approximate `Eq<double>` policy was active (`usedApproxEq`, defaulting to `false`).
+// # Shard analysis
+// Demonstrates Shard's `data` default field value (`bool usedApproxEq = false`) and keeps formatting logic outside the data model inside `library CalcFmt`.
+data EvalReport {
+    string source
+    double value
+    string formattedAst
+    bool usedApproxEq = false
+}

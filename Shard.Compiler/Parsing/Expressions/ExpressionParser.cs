@@ -13,6 +13,7 @@ public sealed partial class ExpressionParser(
     private const int OrElsePrecedence = 5;
 
     private readonly LambdaAndAnonImplParser _lambdaParser = new(typeParser);
+    private bool _inMatchArm;
 
     public Expr ParseExpression(
         ITokenStream tokens,
@@ -135,6 +136,12 @@ public sealed partial class ExpressionParser(
 
         tokens.Advance();
         bool negated = tokens.Match(TokenKind.KwNot);
+        if (LooksLikeExtendedIsPattern(tokens))
+        {
+            var pattern = ParsePattern(tokens, statements);
+            next = new IsExpr(left, negated, new NullLiteralExpr()) { MatchPattern = pattern };
+            return true;
+        }
         var right = ParseUnary(tokens, statements, allowTrailingLambda);
         next = new IsExpr(left, negated, right);
         return true;
@@ -177,12 +184,16 @@ public sealed partial class ExpressionParser(
 
     private Expr ParsePostfix(ITokenStream tokens, IStatementParser statements, bool allowTrailingLambda)
     {
-        int primaryLine = tokens.Peek().Span.Line;
+        var firstTok = tokens.Peek();
+        int primaryLine = firstTok.Span.Line;
+        int primaryCol = firstTok.Span.Column;
         Expr expr = ParsePrimary(tokens, statements).WithLine(primaryLine);
 
         while (true)
         {
-            if (tokens.Check(TokenKind.NewLine) && tokens.PeekSkippingNewLines().Kind == TokenKind.Dot)
+            if (tokens.Check(TokenKind.NewLine)
+                && tokens.PeekSkippingNewLines().Kind == TokenKind.Dot
+                && CanContinueDotAcrossNewline(tokens, expr, primaryCol))
                 tokens.SkipNewLines();
 
             int stepLine = tokens.Peek().Span.Line;
@@ -236,7 +247,8 @@ public sealed partial class ExpressionParser(
             typeArgs = typeParser.ParseTypeArgs(tokens);
         }
 
-        return new StaticAccessExpr(target, member, typeArgs);
+        var sa = new StaticAccessExpr(target, member, typeArgs);
+        return sa;
     }
 
     private CallExpr ParseCallPostfix(ITokenStream tokens, IStatementParser statements, Expr target)

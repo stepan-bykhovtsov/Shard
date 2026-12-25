@@ -1,0 +1,146 @@
+import std/collections
+import std/system
+import domain
+import services
+
+// # File shard analysis
+// Core scheduling engine for `task-scheduler` in namespace `engine` (calling sibling `validateTasks` directly without `import`).
+// Showcases Shard's two strategy mechanisms side-by-side: local lexical `select` on `library interface SchedulingPolicy` inside `shouldPreferTask`, versus compile-time DI `with TaskStore, mut TaskExecutor, mut ExecutionLog, Clock` and layered `ScheduleError` wrapping in `runSchedule`.
+
+// # Description
+// Compares two ready tasks under either `DeadlineFirst:SchedulingPolicy` (when `deadlineFirst` is `true`) or `Fifo:SchedulingPolicy` (when `false`), returning `true` if `candidate` should execute before `current`.
+// # Shard analysis
+// Demonstrates lexical `select` for stateless `library interface` strategies: each `select` binds `SchedulingPolicy::shouldRunBefore` strictly within its block and never leaks down the call stack.
+fun shouldPreferTask(bool deadlineFirst, TaskSpec candidate, TaskSpec current) -> bool {
+    if (deadlineFirst) {
+        uselib DeadlineFirst:SchedulingPolicy
+        return SchedulingPolicy::shouldRunBefore(candidate, current)
+    }
+    uselib Fifo:SchedulingPolicy
+    return SchedulingPolicy::shouldRunBefore(candidate, current)
+}
+
+// # Description
+// Returns the name of the scheduling policy corresponding to `deadlineFirst` (`"deadline-first"` or `"fifo"`) using lexical `select`.
+// # Shard analysis
+// Mirrors `shouldPreferTask` by dispatching `SchedulingPolicy::policyName()` statically within each branch's lexical `select` scope.
+fun activePolicyName(bool deadlineFirst) -> string {
+    if (deadlineFirst) {
+        uselib DeadlineFirst:SchedulingPolicy
+        return SchedulingPolicy::policyName()
+    }
+    uselib Fifo:SchedulingPolicy
+    return SchedulingPolicy::policyName()
+}
+
+// # Description
+// Selects the winning `TaskSpec` from a non-empty `ready` list by scanning in registration order and replacing the current best whenever `shouldPreferTask` returns `true`.
+// # Shard analysis
+// Guards the non-empty precondition explicitly with `panic(...)` (internal invariant) rather than returning a nullable sentinel.
+fun pickNextReady(List<TaskSpec> ready, bool deadlineFirst) -> TaskSpec {
+    if (ready.isEmpty()) {
+        panic("pickNextReady called with empty ready list")
+    }
+    var best = ready[0]
+    for (var int i = 1; i < ready.size(); i++) {
+        val candidate = ready[i]
+        if (shouldPreferTask(deadlineFirst, candidate, best)) {
+            best = candidate
+        }
+    }
+    return best
+}
+
+// # Description
+// Returns `true` if every dependency ID listed in `task.dependsOn` is already contained in `completed`, or `false` otherwise.
+// # Shard analysis
+// Pure predicate taking read-only `TaskSpec` and read-only `Set<string>`, relying on ambient `Eq<string>` for membership checks.
+fun allDependenciesMet(TaskSpec task, Set<string> completed) -> bool {
+    for (dep in task.dependsOn) {
+        if (!completed.contains(dep)) {
+            return false
+        }
+    }
+    return true
+}
+
+// # Description
+// Removes the first task whose `id` matches `taskId` from `remaining` in place, preserving the relative order of all other pending tasks.
+// # Shard analysis
+// Signals in-place mutation honestly via `mut List<TaskSpec>` and uses a half-open `for` loop with `removeAt(i)`.
+fun removeTaskById(mut List<TaskSpec> remaining, string taskId) {
+    for (var int i = 0; i < remaining.size(); i++) {
+        if (remaining[i].id == taskId) {
+            remaining.removeAt(i)
+            return
+        }
+    }
+}
+
+// # Description
+// Computes an immutable `ScheduleSummary` from `totalPlanned`, `completedCount`, and `failedCount`, clamping `skippedCount` at `0` minimum.
+// # Shard analysis
+// Uses an `if`-expression so `skipped` remains an immutable `val` binding and constructs `ScheduleSummary::{ ... }` directly.
+fun summarizeSchedule(int totalPlanned, int completedCount, int failedCount) -> ScheduleSummary {
+    val rawSkipped = totalPlanned - completedCount - failedCount
+    val skipped = if (rawSkipped < 0) 0 else rawSkipped
+    return ScheduleSummary::{
+        completedCount = completedCount,
+        failedCount = failedCount,
+        skippedCount = skipped
+    }
+}
+
+// # Description
+// Validates the plan from `TaskStore`, executes all tasks in dependency-safe order according to the chosen `SchedulingPolicy`, logs lifecycle events to `ExecutionLog`, and returns the completed `List<TaskExecution>` or a layered `ScheduleError`.
+// # Shard analysis
+// Flagship capability-oriented orchestrator: declares minimal permissions (`TaskStore` read-only, `mut TaskExecutor`, `mut ExecutionLog`, `Clock`), wraps `ValidationError` via `or ScheduleError.InvalidPlan(error)`, wraps `ExecError` via `or { ...; return ScheduleError.TaskFailed(...) }`, and records `attempts = 1` as the scheduler-level dispatch count (while `Retrying:TaskExecutor` logs per-attempt retry traces).
+fun runSchedule(bool deadlineFirst) with TaskStore, mut TaskExecutor, mut ExecutionLog, Clock -> List<TaskExecution> or ScheduleError {
+    val tasks = TaskStore.all()
+    validateTasks(tasks) or ScheduleError.InvalidPlan(error)
+
+    val policyLabel = activePolicyName(deadlineFirst)
+    ExecutionLog.record("schedule-start:policy={policyLabel}:tasks={tasks.size()}:executor={TaskExecutor.executorName()}")
+
+    mut val Set<string> completed = Set::empty<string>()
+    mut val List<TaskSpec> remaining = List::empty<TaskSpec>()
+    for (task in tasks) {
+        remaining.add(task)
+    }
+
+    mut val List<TaskExecution> executions = List::empty<TaskExecution>()
+    while (!remaining.isEmpty()) {
+        mut val List<TaskSpec> ready = List::empty<TaskSpec>()
+        for (task in remaining) {
+            if (allDependenciesMet(task, completed)) {
+                ready.add(task)
+            }
+        }
+        if (ready.isEmpty()) {
+            panic("validated DAG unexpectedly has no ready tasks")
+        }
+
+        val chosen = pickNextReady(ready, deadlineFirst)
+        removeTaskById(remaining, chosen.id)
+
+        val startedAt = Clock.now()
+        val output = TaskExecutor.execute(chosen) or {
+            ExecutionLog.record("schedule-failed:{chosen.id}:{TaskFmt::formatExecError(error)}")
+            return ScheduleError.TaskFailed(chosen.id, error)
+        }
+        val finishedAt = Clock.now()
+
+        completed.add(chosen.id)
+        executions.add(TaskExecution::{
+            taskId = chosen.id,
+            startedAt = startedAt,
+            finishedAt = finishedAt,
+            attempts = 1,
+            output = output
+        })
+        ExecutionLog.record("task-done:{chosen.id}:t={startedAt}..{finishedAt}")
+    }
+
+    ExecutionLog.record("schedule-complete:completed={executions.size()}")
+    return executions
+}

@@ -1,5 +1,6 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Capabilities;
 using Shard.Compiler.Semantics.Expressions;
 using Shard.Compiler.Semantics.Symbols;
 using Shard.Compiler.Semantics.Types;
@@ -23,7 +24,7 @@ internal sealed class CallInferenceAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr))
+        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr or MatchExpr or SelectExpr or ContextualVariantExpr or IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr }))
         {
             var eagerArgTypes = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
             return calls.DispatchCall(call, eagerArgTypes, scope, diagnostics);
@@ -38,6 +39,25 @@ internal sealed class CallInferenceAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
+        if (expectedType is not null && call.Callee is StaticAccessExpr staticCallee
+            && MatchAndPatternAnalyzer.LooksLikeEnumOrUnionStaticTarget(staticCallee.Target, scope, symbols))
+        {
+            var argTypesArr = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
+            if (expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionStaticCall(call, staticCallee, call.Arguments, argTypesArr, expectedType, scope, diagnostics, out var adtRes))
+                return adtRes;
+            return calls.DispatchCall(call, argTypesArr, scope, diagnostics);
+        }
+
+        if (call.Callee is MemberAccessExpr memberCallee
+            && scope.LookupLocalShardType((memberCallee.Target as IdentifierExpr)?.Name ?? "") is null
+            && MatchAndPatternAnalyzer.LooksLikeEnumOrUnionStaticTarget(memberCallee.Target, scope, symbols))
+        {
+            var argTypesArr = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
+            if (expressions.MatchAndPatterns.TryAnalyzeUnionVariantCall(call, memberCallee, call.Arguments, argTypesArr, expectedType, scope, diagnostics, out var uvRes))
+                return uvRes;
+            return calls.DispatchCall(call, argTypesArr, scope, diagnostics);
+        }
+
         var info = ResolveCallCandidates(call, scope, diagnostics);
         if (info.Candidates.Count == 0 && info.FallbackFnParams is null)
         {
@@ -66,6 +86,12 @@ internal sealed class CallInferenceAnalyzer(
             : info.PreTypeMap;
 
         Dictionary<string, ShardType>? inferredMap = baseMap is not null ? new(baseMap) : null;
+        if (info.IsMemberCall && info.PreTypeMap is { Count: > 0 })
+        {
+            inferredMap ??= new Dictionary<string, ShardType>();
+            foreach (var (k, v) in info.PreTypeMap)
+                inferredMap[k] = v;
+        }
         if (typeParams is { Count: > 0 } && expectedType is not null && returnType is not null)
         {
             inferredMap ??= new Dictionary<string, ShardType>();
@@ -87,6 +113,7 @@ internal sealed class CallInferenceAnalyzer(
         if (typeParams is { Count: > 0 } && parameters is not null)
             InferRemainingTypeParamsFromPass1(call, typeParams, parameters, argTypes, ref inferredMap, scope);
 
+        var spawnBoundary = ConcurrencyValidator.DetectSpawnBoundary(call, info.MemberTargetType);
         var unresolvedSet = UnresolvedTypeParams(typeParams, inferredMap);
         for (int i = 0; i < call.Arguments.Count; i++)
         {
@@ -94,7 +121,16 @@ internal sealed class CallInferenceAnalyzer(
                 continue;
 
             var expectedParam = ResolveExpectedArgType(parameters, i, inferredMap, unresolvedSet);
-            argTypes[i] = expressions.AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            if (call.Arguments[i] is LambdaExpr spawnLambda && spawnBoundary != ImmutBoundaryKind.None)
+            {
+                argTypes[i] = expressions.AnalyzeLambdaWithBoundary(spawnLambda, expectedParam, scope, diagnostics, spawnBoundary);
+                if (spawnBoundary == ImmutBoundaryKind.ThreadSpawn)
+                    ConcurrencyValidator.ValidateThreadSpawnLambda(spawnLambda, scope, symbols, diagnostics);
+            }
+            else
+            {
+                argTypes[i] = expressions.AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            }
         }
 
         return calls.DispatchCall(call, [.. argTypes], scope, diagnostics);
@@ -283,7 +319,7 @@ internal sealed class CallInferenceAnalyzer(
                 break;
 
             case MemberAccessExpr ma when !access.TryResolveErrorQualifier(ma.Target, scope, out _, out _, out _):
-                ResolveMemberCallCandidates(ma, scope, diagnostics, candidates, ref memberTargetType, ref isMemberCall, ref fallbackFnParams);
+                ResolveMemberCallCandidates(ma, scope, diagnostics, candidates, ref memberTargetType, ref isMemberCall, ref explicitTypeArgs, ref preTypeMap, ref fallbackFnParams);
                 break;
 
             case StaticAccessExpr sa:
@@ -357,8 +393,13 @@ internal sealed class CallInferenceAnalyzer(
         List<FunctionDecl> candidates,
         ref ShardType? memberTargetType,
         ref bool isMemberCall,
+        ref IReadOnlyList<ShardType>? explicitTypeArgs,
+        ref Dictionary<string, ShardType>? preTypeMap,
         ref IReadOnlyList<Parameter>? fallbackFnParams)
     {
+        if (ma.TypeArgs is { Count: > 0 })
+            explicitTypeArgs = TypeArgumentHelper.ResolveTypeArgs(ma.TypeArgs, symbols);
+
         var targetType = expressions.AnalyzeExpr(ma.Target, scope, diagnostics);
         if (targetType.ToSymbolName() is not string rawTypeName)
             return;
@@ -370,6 +411,8 @@ internal sealed class CallInferenceAnalyzer(
         {
             isMemberCall = true;
             candidates.AddRange(methodOverloads);
+            if (candidates.Count == 1 && candidates[0].TypeParams is { Count: > 0 } tp && explicitTypeArgs is not null)
+                preTypeMap = GenericTypeSubstitution.BuildTypeMap(tp, explicitTypeArgs);
             return;
         }
 
@@ -429,7 +472,7 @@ internal sealed class CallInferenceAnalyzer(
         IReadOnlyDictionary<string, ShardType>? map) =>
         typeParams?.Select(t => t.Name).Where(n => map is null || !map.ContainsKey(n)).ToHashSet();
 
-    private static bool IsDeferredArg(Expr expr) => expr is LambdaExpr or ArrayLiteralExpr { Elements.Count: 0 };
+    private static bool IsDeferredArg(Expr expr) => expr is LambdaExpr or ArrayLiteralExpr { Elements.Count: 0 } or ContextualVariantExpr;
 
     private static ShardType ReplaceUnresolvedWithUnknown(ShardType type, HashSet<string> unresolvedNames) => type switch
     {

@@ -2,7 +2,7 @@
 
 > [Центр пособий](README.md) · [Документация проекта](../README.md) · [Справочник языка](../language/reference.md) · [Стандартные capabilities](../language/standard-capabilities.md)
 
-Этот документ фиксирует точный срез языка **Shard**, стандартной библиотеки (STL) и компилятора в C# / `.NET 10`, по которому написаны и проверены все три учебных пособия в `docs/guides/`.
+Этот документ фиксирует точный срез языка **Shard**, стандартной библиотеки (STD) и компилятора в C# / `.NET 10`, по которому написаны и проверены все три учебных пособия в `docs/guides/`.
 
 ---
 
@@ -36,7 +36,7 @@
 | **Capabilities и политики** | `use`, `revoke`, `with`, `uses`, `inner uses`; ambient `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`, `Compiler`; `==`/`!=` и `===`/`!==` | `Eq`/`Hash`/`Display` автосинтезируются для примитивов, `data` и `error`; `Ord` автопредоставляется для примитивов; `Display` рекурсивно синтезируется для `List`, `Map`, `Iterable` |
 | **Ошибки** | `error` (одиночный и вариантный), `T or E`, `void or E`, `T? or E`, `or` (`error`, `Variant(...)`, fallback, `{ ... }`, `null`, `return`, `panic`), `is [not] Error.Variant` | Оператор `!` работает только для `T?`, не для `T or E`; для smart-cast по `error` внутри `or { ... }` присвойте `val err = error` и проверяйте `err is ...` |
 | **Модули и `import`** | Папка как `namespace`; видимость внутри папки без `import`; `import dir`, `import dir/*`, `import dir {a, b}`, `import dir/file [as alias]`, `#`-квалификация | Все `import` располагаются только в начале файла |
-| **STL (`Shard.Cli/stl/`)** | `stl/system` (`System`, `Console`, `Clock`), `stl/util` (`Random`), `stl/collections` (`Iterator`, `Iterable`, `Sized`, `Collection`, `Indexed`, `List`, `Set`, `Map`, `RawArray`), `stl/string` (`String`, `string`), `stl/reflection` (`Compiler`), `stl/testing` (`TestRunner`, `Expect`) | `RawArray<T>` — низкоуровневый системный хендл для реализации коллекций; прикладной и строковый API (`String::join`, `String::concat`, `String::fromChars`, `s.split`, `s.splitChar`, `s.splitLines`, `s.toChars`) использует `List<T>`. В `List<T>` нет встроенного `.sort()` — сортировка пишется через `with Ord<T>` |
+| **STD (`Shard.Cli/std/`)** | `std/system` (`System`, `Console`, `Clock`), `std/util` (`Random`), `std/collections` (`Iterator`, `Iterable`, `Sized`, `Collection`, `Indexed`, `List`, `Set`, `Map`, `RawArray`), `std/string` (`String`, `string`), `std/reflection` (`Compiler`), `std/testing` (`TestRunner`, `Expect`) | `RawArray<T>` — низкоуровневый системный хендл для реализации коллекций; прикладной и строковый API (`String::join`, `String::concat`, `String::fromChars`, `s.split`, `s.splitChar`, `s.splitLines`, `s.toChars`) использует `List<T>`. В `List<T>` нет встроенного `.sort()` — сортировка пишется через `with Ord<T>` |
 | **Тестирование** | `test "name" { ... }`, `test stmt`, `*.tests.shard`, `--test`, `immut`-граница, `Expect`, spy-моки с `inner` | Внешние `mut`-переменные и `mut`-capabilities из родительского `test` видны во вложенном `test` как read-only |
 
 ---

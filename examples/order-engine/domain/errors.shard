@@ -1,3 +1,11 @@
+// # File shard analysis
+// Defines the layered domain error hierarchy for `OrderEngine` in namespace `domain` with zero external imports.
+// Exemplifies Shard's error-handling architecture: instead of exceptions or a single monolithic `AppError`, each layer returns its own narrow `error` union (`ParseError`, `InventoryError`, `PaymentError`), and the orchestrator layer (`OrderError`) wraps them explicitly at layer boundaries via `or OrderError.Variant(error)`.
+
+// # Description
+// Closed error family describing malformed order input strings: `EmptyInput`, `BadFormat(raw)`, `InvalidQuantity(sku, rawQty)`, and `InvalidPrice(sku, rawPrice)`.
+// # Shard
+// Mixes payload-free (`EmptyInput`) and payload-carrying variants in a single `error` union so `parseOrder` returns `OrderDraft or ParseError` without throwing exceptions or losing context.
 error ParseError {
     EmptyInput
     BadFormat(string raw)
@@ -5,16 +13,28 @@ error ParseError {
     InvalidPrice(string sku, string rawPrice)
 }
 
+// # Description
+// Closed error family for inventory reservation failures: `UnknownSku(sku)` and `InsufficientStock(sku, requested, available)`.
+// # Shard
+// Narrow service-layer error returned by `Inventory.reserve(...) -> void or InventoryError`, keeping inventory contracts decoupled from parsing and payment errors.
 error InventoryError {
     UnknownSku(string sku)
     InsufficientStock(string sku, int requested, int available)
 }
 
+// # Description
+// Closed error family for payment processing failures: `ZeroOrNegativeAmount(cents)` and `Declined(reason)`.
+// # Shard
+// Narrow service-layer error returned by `PaymentGateway.charge(...) -> string or PaymentError`, enabling callers and decorators to inspect or propagate failures explicitly via `or`.
 error PaymentError {
     ZeroOrNegativeAmount(int cents)
     Declined(string reason)
 }
 
+// # Description
+// Top-level orchestrator error union wrapping lower-layer failures: `InvalidInput(ParseError cause)`, `OutOfStock(InventoryError cause)`, and `PaymentFailed(PaymentError cause)`.
+// # Shard
+// Compositional layered error design: `submitOrder` translates each downstream error in one line (`or OrderError.InvalidInput(error)`, `or OrderError.OutOfStock(error)`, `or OrderError.PaymentFailed(error)`), and formatters inspect nested causes by binding `val cause = err.cause` before `if (cause is ...)`.
 error OrderError {
     InvalidInput(ParseError cause)
     OutOfStock(InventoryError cause)

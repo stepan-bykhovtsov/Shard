@@ -83,18 +83,18 @@ fun main(System sys) {
 > - `mut` в `with mut Inventory` гарантирует, что в контейнер нельзя случайно передать read-only заглушку, если операция меняет склад.
 
 ### Точный критерий выбора: `uses` или `with`?
-Эта дилемма регулярно возникает и в STL, и в прикладных сервисах:
+Эта дилемма регулярно возникает и в STD, и в прикладных сервисах:
 
 1. **Выбирайте `uses` на типе (`Impl:Interface uses ...`), если от зависимости зависит инвариант состояния объекта на всём времени его жизни:**
-   - В [`map.shard`](../../../../Shard.Cli/stl/collections/map.shard#L18) объявлено:
+   - В [`map.shard`](../../../../Shard.Cli/std/collections/map.shard#L18) объявлено:
      ```shard
      HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> { ... }
      ```
      Если бы `put` и `get` брали `Eq<K>` через `with` при каждом вызове, в одном блоке можно было бы положить ключ с одним компаратором, а в другом — искать с другим, разрушив инвариант таблицы.
-   - В [`set.shard`](../../../../Shard.Cli/stl/collections/set.shard#L8): `Hash<T>:Set<T> uses Hash<T>, Eq<T>`.
+   - В [`set.shard`](../../../../Shard.Cli/std/collections/set.shard#L8): `Hash<T>:Set<T> uses Hash<T>, Eq<T>`.
    - В [`services/decorators.shard`](../../../../examples/order-engine/services/decorators.shard#L3): `Audited:PaymentGateway(mut PaymentGateway next) uses mut AuditLog` — декоратор обязан вести аудит в тот самый журнал, с которым его сконструировали, независимо от того, какой `AuditLog` окажется активен в точке вызова `charge`.
 2. **Выбирайте `with` на функции или методе, если зависимость нужна для разовой операции или должна гибко подменяться в месте вызова:**
-   - В [`collections.shard`](../../../../Shard.Cli/stl/collections/collections.shard#L31-L33):
+   - В [`collections.shard`](../../../../Shard.Cli/std/collections/collections.shard#L31-L33):
      ```shard
      interface Collection<T> : Iterable<T>, Sized {
          fun contains(T item) with Eq<T> -> bool

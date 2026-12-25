@@ -1,6 +1,6 @@
 # Тестирование, верификация и CI
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · Тесты
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen (C11)](codegen-c-design.md) · [CodeGen (C#)](codegen-csharp.md) · [CLI и STD](cli-and-std.md) · [IntelliJ](intellij-plugin.md) · Тесты
 
 ## 1. Набор тестов .NET (`Shard.Tests/`, xUnit)
 
@@ -8,10 +8,10 @@
 
 ### Тестовая обвязка
 - [`ShardTestHarness.cs`](../../Shard.Tests/Integration/ShardTestHarness.cs):
-  - `LoadStlSources()`: автоматически загружает STL из `Shard.Cli/stl/**/*.shard`, исключая `*.tests.shard` (либо с возможностью включения в тест-режиме).
-  - `Compile` / `CompileSingle` / `CompileAndRunMain`: запускает полный пайплайн `ShardCompiler`, затем компилирует полученный C# через Roslyn (`CSharpCompilation`) в сборку в памяти.
-  - **Строгий контроль предупреждений:** любое предупреждение C# (`DiagnosticSeverity.Warning`) в сгенерированном коде вызывает исключение теста.
-  - Исполняет `ShardApp.Program.Main` под синхронизированным перехватом `Console.In`/`Console.Out`.
+  - `LoadStdSources()`: автоматически загружает STD из `Shard.Cli/std/**/*.shard`, исключая `*.tests.shard` (либо с возможностью включения в тест-режиме).
+  - `Compile` / `CompileSingle` / `CompileAndRunMain`: запускает полный пайплайн `ShardCompiler` (по умолчанию C11-бэкенд `CompileBackend.C`), затем компилирует сгенерированный C11 через GCC/Clang с флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm` и запускает бинарник (необработанная паника с кодом `101` и строкой `panic: <msg>` отображается на `ShardPanicException`).
+  - **Строгий контроль предупреждений:** любое предупреждение C11 (`-Werror`) в сгенерированном коде вызывает исключение теста (для опционального C#-бэкенда сохранена проверка через Roslyn с Warnings=Errors).
+  - Исполняет бинарник под перехватом `stdin`/`stdout`/`stderr`.
 
 ### Unit-тесты (`Shard.Tests/Unit/`)
 | Папка | Файлы | Что проверяется |
@@ -19,14 +19,14 @@
 | `Lexing/` | `ShardLexerTests.cs` | Ключевые слова, числа, `char`, интерполяция строк, операторы (`===`, `!==`, `!`, `?:`, `..`, `::`), комментарии |
 | `Parsing/` | `TokenStreamTests.cs`, `TypeRefParserTests.cs`, `ExpressionParserTests.cs`, `StatementAndDeclarationParserTests.cs` | Lookahead потока токенов, все типы (`T?`, `mut T`, `T or E`, `(A)->B`), приоритеты Pratt-парсера, `IfExpr`, `AnonImplExpr`, `SelectStmt`, `ForInStmt`, `!`, составная индексация |
 | `Semantics/` | `SymbolTableTests.cs`, `CapabilityContainerTests.cs`, `MutabilityModelTests.cs`, `NullSafetyAndSmartCastTests.cs`, `ErrorHandlingSemanticsTests.cs`, `SemanticAnalyzerUnitTests.cs` | Ключи `Impl:Interface` и `Lib:Interface`, `use`/`revoke`/композиты, `mut`/`inner`/`readonly`, `is [not] null` и smart-cast, `or`/`Error`, контекстные префиксы диагностик |
-| `CodeGen/` | `CSharpTypeMapperTests.cs`, `CaptureAnalyzerTests.cs`, `ErrorHandlingAndNullSafetyCodeGenTests.cs`, `CSharpCodeGenAndPipelineTests.cs` | Маппинг C#-имён, захват переменных/полей/capabilities, генерация `ShardOption`/`ShardResult`, сквозная интеграция с STL |
+| `CodeGen/` | `CSharpTypeMapperTests.cs`, `CaptureAnalyzerTests.cs`, `ErrorHandlingAndNullSafetyCodeGenTests.cs`, `CSharpCodeGenAndPipelineTests.cs` | Маппинг C#-имён, захват переменных/полей/capabilities, генерация `ShardOption`/`ShardResult`, сквозная интеграция с STD |
 | `Cli/` | `AstPrinterTests.cs`, `CliRunnerTests.cs`, `StandardCliTests.cs` | Вывод AST, обработка аргументов CLI, стандартные команды `build`/`run`/`run --artifact`, диагностики и паники |
 
 ### Интеграционные тесты (`Shard.Tests/Integration/`)
 - [`AstParsingIntegrationTests.cs`](../../Shard.Tests/Integration/AstParsingIntegrationTests.cs) — сложные конструкции парсинга (`Impl:Interface`, `library`, `for`, `return` в `?:`).
 - [`LanguageExamplesIntegrationTests.cs`](../../Shard.Tests/Integration/LanguageExamplesIntegrationTests.cs) — end-to-end выполнение программ (циклы, `use`/`revoke`, `Base:MathOps` / `Fast:MathOps` + `select`, `Random`, `String`, `RawArrays`, `data`, лямбды, `List`).
 - [`CapabilityPolicyAndOptionTests.cs`](../../Shard.Tests/Integration/CapabilityPolicyAndOptionTests.cs) — `Eq`/`Hash`/`Ord`/`Display`, `===`/`!==`, `ShardOption<T>.Some(null)`, анонимные `Iterator<T>`, `!` (null-unwrap), `target[key]` операторы, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`, `IfExpr`, `for-each`, `select`, запрет изменяемых членов в библиотеках.
-- [`LocalFunctionsAndTestsIntegrationTests.cs`](../../Shard.Tests/Integration/LocalFunctionsAndTestsIntegrationTests.cs) — локальные функции, лексический захват и встроенная конструкция `test` (включая `immut`-границу, `TestRunner`, `Expect`, `CompileMode.Test`, `Cli_TestMode_RunsStlListTests_WithExpectationsAndTestRunner` и изоляцию падений).
+- [`LocalFunctionsAndTestsIntegrationTests.cs`](../../Shard.Tests/Integration/LocalFunctionsAndTestsIntegrationTests.cs) — локальные функции, лексический захват и встроенная конструкция `test` (включая `immut`-границу, `TestRunner`, `Expect`, `CompileMode.Test`, `Cli_TestMode_RunsStdListTests_WithExpectationsAndTestRunner` и изоляцию падений).
 - [`NamespaceAndImportTests.cs`](../../Shard.Tests/Integration/NamespaceAndImportTests.cs) — пространства имён (папки), автоматическая видимость в одном namespace, все 7 форм `import`, алиасы (`as`), `#`-квалификация типов/функций/библиотек/реализаций и диагностика неоднозначности/дубликатов.
 - [`SemanticDiagnosticsIntegrationTests.cs`](../../Shard.Tests/Integration/SemanticDiagnosticsIntegrationTests.cs) — негативные сценарии: ошибки capabilities, невалидные `or`/`is`/`as`/индексации/дженерики/обращения к `library interface`.
 
@@ -56,7 +56,7 @@
 
 ### DRY (поиск дублирования через `jscpd`)
 - Конфигурация: [`.jscpd.json`](../../.jscpd.json) и [`package.json`](../../package.json) (`jscpd`).
-- Область анализа: `Shard.Compiler`, `Shard.Cli`, `Shard.IntelliJ/src/main` (форматы `csharp` и `kotlin`; исключены `bin`, `obj`, `build`, `.gradle`, `TestResults`, `node_modules`).
+- Область анализа: `Shard.Compiler`, `Shard.Backend.C`, `Shard.Backend.CSharp`, `Shard.Cli`, `Shard.IntelliJ/src/main` (форматы `csharp` и `kotlin`; исключены `bin`, `obj`, `build`, `.gradle`, `TestResults`, `node_modules`).
 - Пороги: `minTokens: 50`, `minLines: 5`, `similarity: 0.8`, `threshold: 3`%.
 - Локальный запуск (после `npm.cmd ci`):
   ```powershell
@@ -65,7 +65,7 @@
 
 ### CRAP (`crap_report.py` и `check-quality.ps1`)
 - Скрипт [`tools/quality/crap_report.py`](../../tools/quality/crap_report.py) (unit-тесты: [`tools/quality/test_crap_report.py`](../../tools/quality/test_crap_report.py)) вычисляет метрику `CRAP(m) = comp(m)^2 * (1 - cov(m))^3 + comp(m)` по XML-отчётам:
-  - **Coverlet OpenCover (.NET):** собирается с настройками [`Shard.Tests/coverlet.runsettings`](../../Shard.Tests/coverlet.runsettings) в `TestResults/coverlet/**/coverage.opencover.xml`.
+  - **Coverlet OpenCover (.NET):** собирается с настройками [`Shard.Tests/coverlet.runsettings`](../../Shard.Tests/coverlet.runsettings) (`Shard.Compiler`, `Shard.Backend.C`, `Shard.Backend.CSharp`, `Shard.Cli`) в `TestResults/coverlet/**/coverage.opencover.xml`.
   - **JaCoCo (IntelliJ-плагин):** `Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`.
 - Оркестратор [`tools/quality/check-quality.ps1`](../../tools/quality/check-quality.ps1) запускает DRY (`jscpd`), `dotnet test` со сбором OpenCover и `crap_report.py` (поддерживает `-SkipTests`, `-SkipDry`, `-SkipCrap`, `-CrapThreshold`, `-FailOnCrap`, `-DryThreshold`, `-Top`, `-JacocoPath`).
   ```powershell

@@ -1,0 +1,225 @@
+import std/collections
+import std/system
+import domain
+
+// # File shard analysis
+// Declares `interface BookingService`, its core implementation `Default:BookingService`, and its logging decorator `Audited:BookingService` in namespace `services` (seeing `RoomCatalog` and `NotificationSink` from sibling `store.shard` without `import`).
+// Showcases Shard's capability-oriented composition: `Default:BookingService uses RoomCatalog, Clock` locks invariants at construction time, while `Audited:BookingService(mut BookingService next) uses mut NotificationSink, Clock` delegates read-only queries via `by next` and intercepts mutations cleanly with `or { ...; return error }`.
+
+// # Description
+// Reservation management service interface supporting booking, cancellation, ID lookup, chronological room listing, free-gap calculation, and room utilization summaries.
+// # Shard analysis
+// Separates state-changing commands (`mut fun book`, `mut fun cancel`) from read-only queries (`findById`, `listForRoom`, `freeSlotsForRoom`, `summarizeRoom`) and applies Shard's failure triad (`Reservation?` for lookup absence, `T or BookingError` for domain rejections).
+interface BookingService {
+    // # Description
+    // Books `roomId` for `organizer` during `slot` with `attendees` and optional `notes`, returning the confirmed `Reservation` or a `BookingError` on unknown room, invalid slot, past start time, capacity overflow, or overlap conflict.
+    // # Shard analysis
+    // Declared `mut fun` and returns `Reservation or BookingError` rather than throwing exceptions for expected scheduling failures.
+    mut fun book(string id, string roomId, string organizer, TimeSlot slot, int attendees, string? notes) -> Reservation or BookingError
+    // # Description
+    // Cancels the reservation identified by `id`, returning the removed `Reservation` or `BookingError.BookingNotFound(id)` if absent.
+    // # Shard analysis
+    // Declared `mut fun` returning `Reservation or BookingError` so callers receive the freed reservation details or handle missing IDs explicitly via `or`.
+    mut fun cancel(string id) -> Reservation or BookingError
+    // # Description
+    // Finds the active reservation matching `id`, returning `null` if none exists.
+    // # Shard analysis
+    // Returns nullable `Reservation?` because an absent booking ID during lookup is unambiguous absence rather than a multi-cause domain error.
+    fun findById(string id) -> Reservation?
+    // # Description
+    // Returns all active reservations for `roomId` sorted chronologically by start time as a read-only `List<Reservation>`.
+    // # Shard analysis
+    // Read-only `fun` returning an immutable `List<Reservation>` snapshot sorted via `ReservationOrder::sortReservations`.
+    fun listForRoom(string roomId) -> List<Reservation>
+    // # Description
+    // Computes all free half-open `TimeSlot` gaps for `roomId` inside `[dayStart, dayEnd)`, returning `BookingError` if the room is unknown or the window is invalid.
+    // # Shard analysis
+    // Combines read-only room/window validation with `SlotMath::findFreeGaps`, returning `List<TimeSlot> or BookingError`.
+    fun freeSlotsForRoom(string roomId, int dayStart, int dayEnd) -> List<TimeSlot> or BookingError
+    // # Description
+    // Builds a `BookingSummary` for `roomId` across `[dayStart, dayEnd)` counting overlapping bookings, clipped booked minutes, and remaining free minutes, or returns `BookingError` if the room or window is invalid.
+    // # Shard analysis
+    // Pure read-only aggregation returning `BookingSummary or BookingError` without mutating reservation storage.
+    fun summarizeRoom(string roomId, int dayStart, int dayEnd) -> BookingSummary or BookingError
+}
+
+// # Description
+// Produces a compact lowercase reason tag summarizing a `BookingError` for audit notifications without depending on `reporting/`.
+// # Shard analysis
+// Keeps namespace dependencies acyclic (`reporting` depends on `services`, never the reverse) and uses `val cause = err.cause` before `is`-narrowing because Shard restricts smart-casts to local identifiers.
+fun bookingErrorTag(BookingError err) -> string {
+    if (err is BookingError.InvalidSlot) {
+        val cause = err.cause
+        if (cause is SlotError.NegativeTime) return "negative-time"
+        if (cause is SlotError.EmptyOrReversed) return "empty-or-reversed"
+        if (cause is SlotError.OutsideBusinessHours) return "outside-hours"
+        return "invalid-slot"
+    }
+    if (err is BookingError.RoomIssue) {
+        val cause = err.cause
+        if (cause is RoomError.DuplicateRoom) return "duplicate-room"
+        if (cause is RoomError.UnknownRoom) return "unknown-room"
+        if (cause is RoomError.CapacityExceeded) return "capacity-exceeded"
+        return "room-issue"
+    }
+    if (err is BookingError.TimeConflict) return "time-conflict:{err.existingId}"
+    if (err is BookingError.BookingNotFound) return "not-found"
+    if (err is BookingError.InPast) return "in-past"
+    return "unknown"
+}
+
+// # Description
+// Default in-memory `BookingService` storing active reservations in a single `Map<string, Reservation>` and enforcing room existence, slot bounds, `Clock` past-time cutoff, capacity, and overlap rules.
+// # Shard analysis
+// Captures read-only `uses RoomCatalog, Clock` at construction time so callers of `BookingService` stay decoupled from clock and catalog plumbing, uses a single `_byId` map as the source of truth to prevent dual-index drift, and uses short composite naming (`Default:BookingService`).
+Default:BookingService uses RoomCatalog, Clock {
+    mut val Map<string, Reservation> _byId = Map::empty<string, Reservation>()
+
+    // # Description
+    // Validates room lookup, slot bounds, past cutoff against `Clock.now()`, room capacity, and chronological overlap conflicts before storing and returning the new `Reservation`.
+    // # Shard analysis
+    // Translates lower-layer failures inline (`or BookingError.InvalidSlot(error)`), unwraps room absence with `?: return BookingError.RoomIssue(...)`, and scans `listForRoom(roomId)` so `TimeConflict` reports the earliest conflicting booking deterministically.
+    mut fun book(string id, string roomId, string organizer, TimeSlot slot, int attendees, string? notes) -> Reservation or BookingError {
+        val room = RoomCatalog.findById(roomId) ?: return BookingError.RoomIssue(RoomError.UnknownRoom(roomId))
+        SlotMath::validate(slot) or BookingError.InvalidSlot(error)
+
+        val now = Clock.now()
+        if (slot.startMinute < now) {
+            return BookingError.InPast(slot.startMinute, now)
+        }
+        if (attendees > room.capacity) {
+            return BookingError.RoomIssue(RoomError.CapacityExceeded(roomId, attendees, room.capacity))
+        }
+
+        for (existing in listForRoom(roomId)) {
+            if (SlotMath::overlaps(existing.slot, slot)) {
+                return BookingError.TimeConflict(roomId, existing.id)
+            }
+        }
+
+        val reservation = Reservation::{
+            id = id,
+            roomId = roomId,
+            organizer = organizer,
+            slot = slot,
+            attendees = attendees,
+            createdAt = now,
+            notes = notes
+        }
+        _byId.put(id, reservation)
+        return reservation
+    }
+
+    // # Description
+    // Removes the reservation with key `id` from `_byId` and returns it, or returns `BookingError.BookingNotFound(id)` if no matching reservation exists.
+    // # Shard analysis
+    // Pairs `Map.remove(id)` (`Reservation?`) directly with `?: return BookingError.BookingNotFound(id)` for a concise, panic-free cancellation path.
+    mut fun cancel(string id) -> Reservation or BookingError {
+        val removed = _byId.remove(id) ?: return BookingError.BookingNotFound(id)
+        return removed
+    }
+
+    // # Description
+    // Returns the active `Reservation` matching `id`, or `null` if not found.
+    // # Shard analysis
+    // Single-expression read-only lookup delegating to `_byId.getOrNull(id)`.
+    fun findById(string id) -> Reservation? = _byId.getOrNull(id)
+
+    // # Description
+    // Filters `_byId.values()` to reservations matching `roomId` and returns them sorted chronologically via `ReservationOrder::sortReservations`.
+    // # Shard analysis
+    // Explicitly types `mut val List<Reservation>`, activates `use ReservationOrder::byStartAsc()` lexically for sorting, and widens the result to read-only `List<Reservation>` on return.
+    fun listForRoom(string roomId) -> List<Reservation> {
+        mut val List<Reservation> result = List::empty<Reservation>()
+        for (reservation in _byId.values()) {
+            if (reservation.roomId == roomId) {
+                result.add(reservation)
+            }
+        }
+        use ReservationOrder::byStartAsc()
+        ReservationOrder::sortReservations(result)
+        return result
+    }
+
+    // # Description
+    // Verifies `roomId` exists and `[dayStart, dayEnd)` passes `SlotMath::validate`, then computes unbooked gaps via `SlotMath::findFreeGaps`.
+    // # Shard analysis
+    // Reuses `SlotMath::validate` with inline `or BookingError.InvalidSlot(error)` so invalid query windows surface typed domain errors instead of silently returning empty lists.
+    fun freeSlotsForRoom(string roomId, int dayStart, int dayEnd) -> List<TimeSlot> or BookingError {
+        val _ = RoomCatalog.findById(roomId) ?: return BookingError.RoomIssue(RoomError.UnknownRoom(roomId))
+        SlotMath::validate(TimeSlot::{ startMinute = dayStart, endMinute = dayEnd }) or BookingError.InvalidSlot(error)
+
+        mut val List<TimeSlot> booked = List::empty<TimeSlot>()
+        for (reservation in listForRoom(roomId)) {
+            booked.add(reservation.slot)
+        }
+        return SlotMath::findFreeGaps(booked, dayStart, dayEnd)
+    }
+
+    // # Description
+    // Verifies `roomId` exists and `[dayStart, dayEnd)` is valid, then aggregates overlapping booking count, clipped booked minutes, and free minutes into a `BookingSummary`.
+    // # Shard analysis
+    // Clips each reservation against `[dayStart, dayEnd)` using immutable `val` `if`-expressions so bookings extending beyond the queried window never inflate `bookedMinutes` or produce negative `freeMinutes`.
+    fun summarizeRoom(string roomId, int dayStart, int dayEnd) -> BookingSummary or BookingError {
+        val _ = RoomCatalog.findById(roomId) ?: return BookingError.RoomIssue(RoomError.UnknownRoom(roomId))
+        val window = TimeSlot::{ startMinute = dayStart, endMinute = dayEnd }
+        SlotMath::validate(window) or BookingError.InvalidSlot(error)
+
+        var int count = 0
+        var int bookedMinutes = 0
+        for (reservation in listForRoom(roomId)) {
+            if (SlotMath::overlaps(reservation.slot, window)) {
+                count++
+                val clipStart = if (reservation.slot.startMinute > dayStart) reservation.slot.startMinute else dayStart
+                val clipEnd = if (reservation.slot.endMinute < dayEnd) reservation.slot.endMinute else dayEnd
+                bookedMinutes += clipEnd - clipStart
+            }
+        }
+
+        val freeMinutes = SlotMath::duration(window) - bookedMinutes
+        return BookingSummary::{
+            roomId = roomId,
+            totalBookings = count,
+            bookedMinutes = bookedMinutes,
+            freeMinutes = freeMinutes
+        }
+    }
+}
+
+// # Description
+// Decorator implementation of `BookingService` wrapping `mut BookingService next` to emit timestamped audit messages to `NotificationSink` on every `book` and `cancel` attempt.
+// # Shard analysis
+// Idiomatic Shard decorator: takes `mut BookingService next` as a constructor parameter (avoiding same-type capability slot collisions), delegates `findById`, `listForRoom`, `freeSlotsForRoom`, and `summarizeRoom` automatically via `by next`, and captures `uses mut NotificationSink, Clock` without using `inner`.
+Audited:BookingService(mut BookingService next) uses mut NotificationSink, Clock {
+    by next
+
+    // # Description
+    // Delegates booking creation to `next.book`, notifies `NotificationSink` with either a `BOOKED` confirmation or a `BOOK_FAILED` reason tag, and transparently returns the `Reservation` or original `BookingError`.
+    // # Shard analysis
+    // Uses `or { ...; return error }` to log failure metadata while preserving the exact `BookingError`; formats raw `startMinute..endMinute` on failure so invalid negative slots never trigger `SlotMath::formatMinute`'s panic.
+    mut fun book(string id, string roomId, string organizer, TimeSlot slot, int attendees, string? notes) -> Reservation or BookingError {
+        val ts = Clock.now()
+        val reservation = next.book(id, roomId, organizer, slot, attendees, notes) or {
+            val tag = bookingErrorTag(error)
+            NotificationSink.notify("[{SlotMath::formatMinute(ts)}] BOOK_FAILED {id} room={roomId} raw={slot.startMinute}..{slot.endMinute} reason={tag}")
+            return error
+        }
+        NotificationSink.notify("[{SlotMath::formatMinute(ts)}] BOOKED {reservation.id} room={reservation.roomId} {SlotMath::formatSlot(reservation.slot)} host={reservation.organizer} attendees={reservation.attendees}")
+        return reservation
+    }
+
+    // # Description
+    // Delegates reservation cancellation to `next.cancel`, records a `CANCELLED` or `CANCEL_FAILED` entry in `NotificationSink`, and propagates the removed `Reservation` or original `BookingError`.
+    // # Shard analysis
+    // Mirrors `book` by logging side effects inside `or { ...; return error }` while forwarding the exact `BookingError` unchanged.
+    mut fun cancel(string id) -> Reservation or BookingError {
+        val ts = Clock.now()
+        val removed = next.cancel(id) or {
+            val tag = bookingErrorTag(error)
+            NotificationSink.notify("[{SlotMath::formatMinute(ts)}] CANCEL_FAILED {id} reason={tag}")
+            return error
+        }
+        NotificationSink.notify("[{SlotMath::formatMinute(ts)}] CANCELLED {removed.id} room={removed.roomId} {SlotMath::formatSlot(removed.slot)}")
+        return removed
+    }
+}

@@ -1,0 +1,75 @@
+import std/collections
+
+error Utf8Error {
+    InvalidSequence(int byteOffset)
+}
+
+// Иммутабельный вид на байты (бинарный аналог string).
+// Под капотом: атомарный RC (`is_atomic = 1, is_cyclic = 0`, GREEN),
+// zero-copy slice и zero-copy передача между OS-потоками (Channel/Threads/Shared).
+// Автоматические ambient-политики: Eq<Bytes>, Hash<Bytes>, Ord<Bytes>, Display<Bytes>.
+interface Bytes : Indexed<byte, int>, Sized {
+    fun length() -> int
+    fun slice(int from, int to) -> Bytes            // [from, to); panic при нарушении 0 <= from <= to <= length()
+    fun sliceFrom(int from) -> Bytes                // [from, length())
+
+    fun indexOf(byte target, int from) -> int?
+    fun indexOfBytes(Bytes needle, int from) -> int? // критично для HTTP `\r\n\r\n`
+    fun startsWith(Bytes prefix) -> bool
+    fun endsWith(Bytes suffix) -> bool
+
+    fun toUtf8() -> string or Utf8Error             // строгая UTF-8 валидация
+    fun toUtf8Lossy() -> string                     // замена битых последовательностей на U+FFFD
+    fun toHex() -> string
+    fun toRawArray() -> mut RawArray<byte>          // копия
+
+    // Безопасное чтение чисел с заданным порядком байт (null при выходе за границы)
+    fun readUInt16BE(int offset) -> uint16?
+    fun readUInt32BE(int offset) -> uint32?
+    fun readUInt64BE(int offset) -> uint64?
+    fun readUInt16LE(int offset) -> uint16?
+    fun readUInt32LE(int offset) -> uint32?
+    fun readUInt64LE(int offset) -> uint64?
+}
+
+library Bytes {
+    fun empty() -> Bytes = panic("DONE BY COMPILER")
+    fun fromUtf8(string value) -> Bytes = panic("DONE BY COMPILER")
+    fun fromArray(RawArray<byte> src) -> Bytes = panic("DONE BY COMPILER")
+    fun fromHex(string hex) -> Bytes? = panic("DONE BY COMPILER")
+    fun concat(List<Bytes> parts) -> Bytes = panic("DONE BY COMPILER")
+}
+
+// Изменяемый растущий буфер байт (бинарный аналог StringBuilder + фрейминг TCP/HTTP).
+interface ByteBuffer : Indexed<byte, int>, Sized {
+    fun length() -> int
+    fun capacity() -> int
+    mut fun set(int index, byte value) -> void
+
+    mut fun reserve(int additional) -> void
+    mut fun clear() -> void
+
+    mut fun appendByte(byte value) -> void
+    mut fun appendBytes(Bytes src) -> void
+    mut fun appendUtf8(string value) -> void
+    mut fun appendUInt16BE(uint16 value) -> void
+    mut fun appendUInt32BE(uint32 value) -> void
+    mut fun appendUInt64BE(uint64 value) -> void
+    mut fun appendUInt16LE(uint16 value) -> void
+    mut fun appendUInt32LE(uint32 value) -> void
+    mut fun appendUInt64LE(uint64 value) -> void
+
+    // Поиск прямо в буфере без копирования (для разбора потокового HTTP/протоколов)
+    fun indexOfBytes(Bytes needle, int from) -> int?
+
+    // Вырезает первые `count` байт в иммутабельный `Bytes` и сдвигает хвост буфера (memmove)
+    mut fun drainPrefix(int count) -> Bytes
+
+    fun toBytes() -> Bytes                          // копирует текущее содержимое
+    mut fun freeze() -> Bytes                       // zero-copy перенос буфера в Bytes + сброс буфера в пустой
+}
+
+library ByteBuffer {
+    fun empty() -> mut ByteBuffer = panic("DONE BY COMPILER")
+    fun withCapacity(int capacity) -> mut ByteBuffer = panic("DONE BY COMPILER")
+}

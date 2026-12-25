@@ -67,8 +67,8 @@ class ShardLexerBehaviorTest {
 
     @Test
     fun `all shard keywords and identifiers are distinguished`() {
-        val input = "as interface library data fun uses with use revoke select by val var mut " +
-            "for while in if else return break continue is not null true false this error or custom_id1 _priv fun2 panic error2"
+        val input = "as interface library data fun uses with use revoke uselib by val var mut " +
+            "for while in if else return break continue is not null true false this error or select custom_id1 _priv fun2 panic error2"
 
         val expected = listOf(
             ShardTokenTypes.KW_AS,
@@ -80,7 +80,7 @@ class ShardLexerBehaviorTest {
             ShardTokenTypes.KW_WITH,
             ShardTokenTypes.KW_USE,
             ShardTokenTypes.KW_REVOKE,
-            ShardTokenTypes.KW_SELECT,
+            ShardTokenTypes.KW_USELIB,
             ShardTokenTypes.KW_BY,
             ShardTokenTypes.KW_VAL,
             ShardTokenTypes.KW_VAR,
@@ -101,6 +101,7 @@ class ShardLexerBehaviorTest {
             ShardTokenTypes.KW_THIS,
             ShardTokenTypes.KW_ERROR,
             ShardTokenTypes.KW_OR,
+            ShardTokenTypes.KW_SELECT,
             ShardTokenTypes.IDENTIFIER,
             ShardTokenTypes.IDENTIFIER,
             ShardTokenTypes.IDENTIFIER,
@@ -424,7 +425,16 @@ class ShardLexerBehaviorTest {
         )
 
         val badChars = nonWhitespaceTypes("@ $ ~ & |")
-        assertEquals(List(5) { TokenType.BAD_CHARACTER }, badChars)
+        assertEquals(
+            listOf(
+                TokenType.BAD_CHARACTER,
+                TokenType.BAD_CHARACTER,
+                TokenType.BAD_CHARACTER,
+                TokenType.BAD_CHARACTER,
+                ShardTokenTypes.PIPE,
+            ),
+            badChars,
+        )
     }
 
     @Test
@@ -512,9 +522,9 @@ class ShardLexerBehaviorTest {
     @Test
     fun `import wildcard and hash tokens lex cleanly including incremental states`() {
         val sample = """
-            import /* header */ stl/*
-            import stl/collections/*
-            import stl/collections/list as stdlist
+            import /* header */ std/*
+            import std/collections/*
+            import std/collections/list as stdlist
             val x = stdlist#Lists::empty<int>() /* real comment */
         """.trimIndent()
 
@@ -556,6 +566,39 @@ class ShardLexerBehaviorTest {
             ),
             nonWhitespaceTypes(sample),
         )
+
+        val fullLexer = ShardLexer()
+        fullLexer.start(sample)
+        val fullTokens = mutableListOf<Triple<IElementType, Int, Int>>()
+        val statesBeforeToken = mutableListOf<Int>()
+        while (fullLexer.tokenType != null) {
+            statesBeforeToken.add(fullLexer.state)
+            fullTokens.add(Triple(fullLexer.tokenType!!, fullLexer.tokenStart, fullLexer.tokenEnd))
+            fullLexer.advance()
+        }
+
+        val incrementalLexer = ShardLexer()
+        for (i in fullTokens.indices) {
+            incrementalLexer.start(sample, fullTokens[i].second, sample.length, statesBeforeToken[i])
+            val resumed = mutableListOf<Triple<IElementType, Int, Int>>()
+            while (incrementalLexer.tokenType != null) {
+                resumed.add(Triple(incrementalLexer.tokenType!!, incrementalLexer.tokenStart, incrementalLexer.tokenEnd))
+                incrementalLexer.advance()
+            }
+            assertEquals(fullTokens.subList(i, fullTokens.size), resumed)
+        }
+    }
+
+    @Test
+    fun `wave B keywords, pipe, raw strings, and multiline interpolated strings tokenize and round-trip incrementally`() {
+        val sample = "enum union typealias match | r\"C:\\a\\{b}\" \"\"\"hi \"q\" { \"in\" }\nend\"\"\" r\"\"\"{\"k\":1}\n\"\"\""
+        val types = nonWhitespaceTypes(sample)
+        assertTrue(ShardTokenTypes.KW_ENUM in types)
+        assertTrue(ShardTokenTypes.KW_UNION in types)
+        assertTrue(ShardTokenTypes.KW_TYPEALIAS in types)
+        assertTrue(ShardTokenTypes.KW_MATCH in types)
+        assertTrue(ShardTokenTypes.PIPE in types)
+        assertTrue(ShardTokenTypes.INTERPOLATION_START in types)
 
         val fullLexer = ShardLexer()
         fullLexer.start(sample)

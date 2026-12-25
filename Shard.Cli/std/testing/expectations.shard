@@ -1,0 +1,1359 @@
+﻿import std/collections
+import std/reflection
+
+// # File shard analysis
+// Implements Shard's built-in fluent assertion library (`library Expect`, `library ExpectSupport`, and specialized `*Expectation` interfaces/implementations) in pure Shard without special compiler syntax.
+// Showcases four core Shard features working in concert:
+// 1. `first-match` overload ordering in `library Expect` (from narrowest `() -> void`/`bool`/`string`/`Map`/`List` down to `Collection`/`Iterable`/`Sized`/`T?`/`T`).
+// 2. Constraint-based hidden type parameter inference (`expect<V, T : Collection<V>>(T actual)`).
+// 3. Ambient `Compiler.getMyArgumentExpression(...)` reflection to produce readable failure messages without manual labels.
+// 4. Explicit capability signatures (`with mut TestRunner, Display<T>, Eq<T>`) so assertions only compile inside `test` blocks (or contexts providing `mut TestRunner`).
+
+// # Description
+// Base assertion interface providing semantic equality (`toBe`) and inequality (`toNotBe`) checks for any value of type `T`.
+// # Shard
+// Excludes reference identity (`===`) so value-only primitives like `bool` can extend `EqualityExpectation<bool>` without exposing illegal `===` checks on primitives.
+interface EqualityExpectation<T> {
+    // # Description
+    // Asserts that the actual value of type `T` equals `expected` using `Eq<T>`, formatting mismatch diagnostics via `Display<T>`.
+    // # Shard
+    // Requests `with mut TestRunner, Display<T>, Eq<T>` at call time so callers can override `Eq<T>` or `Display<T>` lexically with `use` inside a test.
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T>
+    // # Description
+    // Asserts that the actual value of type `T` does not equal `unexpected` using `Eq<T>`, formatting failure messages via `Display<T>`.
+    // # Shard
+    // Declares `with mut TestRunner, Display<T>, Eq<T>` explicitly because `T` is generic and assertion recording mutates `TestRunner`.
+    fun toNotBe(T unexpected) with mut TestRunner, Display<T>, Eq<T>
+}
+
+// # Description
+// General assertion interface for type `T` extending `EqualityExpectation<T>` with reference-identity matchers (`toRef`, `toNotRef`).
+// # Shard
+// Separates reference identity (`===` / `!==`, requiring no `Eq<T>` or `Display<T>`) from value equality (`==` / `!=`), enabling identity assertions even on interfaces that have no `Eq<T>`.
+interface GeneralExpectation<T> : EqualityExpectation<T> {
+    // # Description
+    // Asserts that the actual value of type `T` refers to the exact same object instance as `expected` (`===`).
+    // # Shard
+    // Needs only `with mut TestRunner` (no `Eq<T>`) because Shard's `===` operator checks reference identity directly.
+    fun toRef(T expected) with mut TestRunner
+    // # Description
+    // Asserts that the actual value of type `T` does not refer to the same object instance as `unexpected` (`!==`).
+    // # Shard
+    // Uses reference inequality (`!==`), requiring only `with mut TestRunner` and working on any reference or interface type.
+    fun toNotRef(T unexpected) with mut TestRunner
+}
+
+// # Description
+// Assertion interface for zero-argument `() -> void` actions to verify whether invoking an action panics or completes normally.
+// # Shard
+// Enables testing Shard's `panic(...)` failure category via `TestRunner.runCatchingPanic` without introducing `try/catch` into application code.
+interface ActionExpectation {
+    // # Description
+    // Asserts that executing the wrapped `() -> void` action triggers a runtime panic with any message.
+    // # Shard
+    // Requires `with mut TestRunner` because panic interception and assertion reporting go through the built-in `TestRunner` capability.
+    fun toPanic() with mut TestRunner
+    // # Description
+    // Asserts that executing the wrapped `() -> void` action panics with a message containing `expectedSubstring`.
+    // # Shard
+    // Idiomatic matcher for verifying contract-violation panic diagnostics (such as `"Index out of bounds!"`) in `*.tests.shard`.
+    fun toPanicWith(string expectedSubstring) with mut TestRunner
+    // # Description
+    // Asserts that executing the wrapped `() -> void` action completes normally without panicking.
+    // # Shard
+    // Useful for verifying that complex lifecycles or nullable collection operations never trigger unexpected panics.
+    fun toNotPanic() with mut TestRunner
+}
+
+// # Description
+// Specialized assertion interface for `bool` values extending `EqualityExpectation<bool>` with `toBeTrue()` and `toBeFalse()`.
+// # Shard
+// Extends `EqualityExpectation<bool>` instead of `GeneralExpectation<bool>` because Shard forbids reference-identity `===` on primitives like `bool`.
+interface BoolExpectation : EqualityExpectation<bool> {
+    // # Description
+    // Asserts that the actual `bool` value is `true`.
+    // # Shard
+    // Avoids needing `Eq<bool>` or `Display<bool>` by reporting directly against `actual` via `mut TestRunner`.
+    fun toBeTrue() with mut TestRunner
+    // # Description
+    // Asserts that the actual `bool` value is `false`.
+    // # Shard
+    // Expressive boolean matcher preferred over `expect(cond).toBe(false)` for clearer failure messages.
+    fun toBeFalse() with mut TestRunner
+}
+
+// # Description
+// Specialized assertion interface for `string` values extending `GeneralExpectation<string>` with length and emptiness matchers.
+// # Shard
+// Selected before generic `expect<T>` in `library Expect` thanks to Shard's top-down `first-match` overload resolution.
+interface StringExpectation : GeneralExpectation<string> {
+    // # Description
+    // Asserts that the actual `string` has length equal to `expected`.
+    // # Shard
+    // Uses `string.length()` and ambient `Eq<int>` internally without exposing `with Eq<int>`.
+    fun toHaveLength(int expected) with mut TestRunner
+    // # Description
+    // Asserts that the actual `string` is empty (`""`).
+    // # Shard
+    // Specialized matcher on `StringExpectation` reporting the unexpected non-empty content on failure.
+    fun toBeEmpty() with mut TestRunner
+    // # Description
+    // Asserts that the actual `string` is not empty.
+    // # Shard
+    // Complements `toBeEmpty()` for readable string assertions with `with mut TestRunner`.
+    fun toNotBeEmpty() with mut TestRunner
+}
+
+// # Description
+// Specialized assertion interface for nullable values `T?` providing null checks, unwrapping equality (`toBeSome`), and nullable equality (`toBe`/`toNotBe`).
+// # Shard
+// Operates over generic `T?` (`ShardOption<T>`) and requires only `Display<T>` and `Eq<T>` (never forcing callers to supply `Eq<T?>` explicitly).
+interface NullableExpectation<T> {
+    // # Description
+    // Asserts that the actual `T?` value is `null` (`None`), formatting any unexpected non-null value with `Display<T>`.
+    // # Shard
+    // Requires `with mut TestRunner, Display<T>` so non-null failures render cleanly without needing `Eq<T>`.
+    fun toBeNull() with mut TestRunner, Display<T>
+    // # Description
+    // Asserts that the actual `T?` value is not `null`.
+    // # Shard
+    // Minimal capability signature (`with mut TestRunner` only), usable even for types without `Display<T>` or `Eq<T>`.
+    fun toNotBeNull() with mut TestRunner
+    // # Description
+    // Asserts that the actual `T?` value is non-null and equals non-null `expected` (`T`) under `Eq<T>`.
+    // # Shard
+    // Idiomatic matcher for `getOrNull`/`first`/`last`/`put`/`remove` results (`expect(list.first()).toBeSome(1)`), distinguishing `None` from `Some(expected)`.
+    fun toBeSome(T expected) with mut TestRunner, Display<T>, Eq<T>
+    // # Description
+    // Asserts that the actual `T?` value equals nullable `expected` (`T?`), treating two `null`s as equal and comparing non-null values via `Eq<T>`.
+    // # Shard
+    // Uses `ExpectSupport::nullableEqual<T>` so callers compare two `T?` values using only `Eq<T>`.
+    fun toBe(T? expected) with mut TestRunner, Display<T>, Eq<T>
+    // # Description
+    // Asserts that the actual `T?` value does not equal nullable `unexpected` (`T?`) under `Eq<T>`.
+    // # Shard
+    // Negated counterpart to `NullableExpectation<T>.toBe(T?)`, delegating to `ExpectSupport::nullableEqual<T>`.
+    fun toNotBe(T? unexpected) with mut TestRunner, Display<T>, Eq<T>
+}
+
+// # Description
+// Assertion interface for any `T : Sized` container extending `GeneralExpectation<T>` with emptiness and exact size matchers.
+// # Shard
+// Constrained via `<T : Sized>` so custom user containers implementing `Sized` automatically gain `toBeEmpty`, `toNotBeEmpty`, and `toHaveSize`.
+interface SizedExpectation<T : Sized> : GeneralExpectation<T> {
+    // # Description
+    // Asserts that the actual `Sized` container is empty (`isEmpty() == true`).
+    // # Shard
+    // Relies only on `Sized` contract methods and `mut TestRunner`.
+    fun toBeEmpty() with mut TestRunner
+    // # Description
+    // Asserts that the actual `Sized` container is non-empty (`isEmpty() == false`).
+    // # Shard
+    // Relies only on `Sized` and `mut TestRunner`, requiring no `Display` or `Eq` on elements.
+    fun toNotBeEmpty() with mut TestRunner
+    // # Description
+    // Asserts that the actual `Sized` container has `size() == expected`.
+    // # Shard
+    // Uses `Compiler.getMyArgumentExpression(0)` in its implementation to print both the expression and numeric mismatch on failure.
+    fun toHaveSize(int expected) with mut TestRunner
+}
+
+// # Description
+// Assertion interface for any `T : Iterable<V>` extending `GeneralExpectation<T>` with membership and unordered multiset containment matchers.
+// # Shard
+// Demonstrates Shard's two-parameter constrained generics `<V, T : Iterable<V>>`: `V` is automatically inferred from `T`'s `Iterable<V>` super-interface at `expect(...)` call sites.
+interface IterableExpectation<V, T : Iterable<V>> : GeneralExpectation<T> {
+    // # Description
+    // Asserts that the actual `Iterable<V>` contains at least one element equal to `expected` under `Eq<V>`.
+    // # Shard
+    // Requests `Display<V>, Display<T>, Eq<V>` at call time so both element and container diagnostics format clearly via ambient or custom policies.
+    fun toContain(V expected) with mut TestRunner, Display<V>, Display<T>, Eq<V>
+    // # Description
+    // Asserts that the actual `Iterable<V>` does not contain any element equal to `unexpected` under `Eq<V>`.
+    // # Shard
+    // Call-site `with Eq<V>` allows tests to verify containment under custom lexical `use Eq<V> { ... }` policies.
+    fun toNotContain(V unexpected) with mut TestRunner, Display<V>, Display<T>, Eq<V>
+    // # Description
+    // Asserts that every element in `Iterable<V> expected` is present in the actual iterable under `Eq<V>`.
+    // # Shard
+    // Accepts any `Iterable<V>` (such as a `[...]` list literal or a `Set<V>`) rather than over-constraining the argument to `List<V>`.
+    fun toContainAll(Iterable<V> expected) with mut TestRunner, Display<V>, Display<T>, Eq<V>
+    // # Description
+    // Asserts that the actual iterable contains the exact same multiset of elements (same count and multiplicities, any order) as `expected` under `Eq<V>`.
+    // # Shard
+    // Essential for testing unordered collections like `Set<T>`, `Map.keys()`, and `Map.values()` deterministically.
+    fun toContainExactlyUnordered(Iterable<V> expected) with mut TestRunner, Display<V>, Display<T>, Eq<V>
+}
+
+// # Description
+// Composite assertion interface for any `T : Collection<V>` combining `SizedExpectation<T>` and `IterableExpectation<V, T>`.
+// # Shard
+// Demonstrates multiple interface composition in Shard; matches `Set<V>` and custom `Collection<V>` types without duplicating matcher declarations.
+interface CollectionExpectation<V, T : Collection<V>> : SizedExpectation<T>, IterableExpectation<V, T> {
+}
+
+// # Description
+// Specialized assertion interface for `List<V>` extending `CollectionExpectation<V, List<V>>` with element-wise ordered equality matchers (`toEqual`, `toNotEqual`).
+// # Shard
+// Solves an ergonomic gap cleanly: unlike `toBe(other)` (which requires explicit `use List::orderedEq<V>()`), `toEqual(other)` needs only `Eq<V>` and `Display<V>` (already ambient for primitives and `data`).
+interface ListExpectation<V> : CollectionExpectation<V, List<V>> {
+    // # Description
+    // Asserts that the actual `List<V>` has the same size and equal elements in the same order as `expected` under `Eq<V>`.
+    // # Shard
+    // Preferred over `toBe` for list assertions because it requires only element-level `Eq<V>` and `Display<V>` instead of `Eq<List<V>>`.
+    fun toEqual(List<V> expected) with mut TestRunner, Display<V>, Eq<V>
+    // # Description
+    // Asserts that the actual `List<V>` differs in size or element order/values from `unexpected` under `Eq<V>`.
+    // # Shard
+    // Negated counterpart to `ListExpectation<V>.toEqual`, requiring only `Eq<V>` and `Display<V>`.
+    fun toNotEqual(List<V> unexpected) with mut TestRunner, Display<V>, Eq<V>
+}
+
+// # Description
+// Specialized assertion interface for `Map<K, V>` extending `SizedExpectation<Map<K, V>>` with key, value, entry, and key-lookup matchers.
+// # Shard
+// Selected before `SizedExpectation` by `first-match` overload ordering in `library Expect`; notice `toContainKey` does not ask for `Eq<K>` because `Map` uses its construction-time `uses Hash<K>, Eq<K>`, whereas value matchers ask for `with Eq<V>`.
+interface MapExpectation<K, V> : SizedExpectation<Map<K, V>> {
+    // # Description
+    // Asserts that the actual `Map<K, V>` contains `key`.
+    // # Shard
+    // Needs only `Display<K>, Display<Map<K, V>>` (no `Eq<K>`) because `Map.containsKey` uses the key policy captured at construction via `uses`.
+    fun toContainKey(K key) with mut TestRunner, Display<K>, Display<Map<K, V>>
+    // # Description
+    // Asserts that the actual `Map<K, V>` does not contain `key`.
+    // # Shard
+    // Uses `Map.containsKey` directly without requesting `Eq<K>` at the call site.
+    fun toNotContainKey(K key) with mut TestRunner, Display<K>, Display<Map<K, V>>
+    // # Description
+    // Asserts that at least one entry in the actual `Map<K, V>` has a value equal to `value` under `Eq<V>`.
+    // # Shard
+    // Propagates call-site `with Eq<V>` into `Map.containsValue(value)`.
+    fun toContainValue(V value) with mut TestRunner, Display<V>, Display<Map<K, V>>, Eq<V>
+    // # Description
+    // Asserts that the actual `Map<K, V>` contains `key` mapped to a value equal to `value` under `Eq<V>`.
+    // # Shard
+    // Combines key membership check (`containsKey`) with `Eq<V>.eq` and captures both argument expressions (`0` and `1`) via `Compiler`.
+    fun toContainEntry(K key, V value) with mut TestRunner, Display<K>, Display<V>, Display<Map<K, V>>, Eq<V>
+    // # Description
+    // Asserts that the actual `Map<K, V>` either lacks `key` or maps `key` to a value unequal to `value` under `Eq<V>`.
+    // # Shard
+    // Negated counterpart to `toContainEntry`, requiring `Eq<V>` only for value comparison.
+    fun toNotContainEntry(K key, V value) with mut TestRunner, Display<K>, Display<V>, Display<Map<K, V>>, Eq<V>
+    // # Description
+    // Asserts that `key` exists in the actual `Map<K, V>` and its mapped value equals `expected` under `Eq<V>`, distinguishing missing-key failures from value mismatches.
+    // # Shard
+    // Produces targeted diagnostics for missing key vs wrong value using `TestRunner.fail` and `TestRunner.assert`.
+    fun toHaveValueAt(K key, V expected) with mut TestRunner, Display<K>, Display<V>, Display<Map<K, V>>, Eq<V>
+}
+
+// # Description
+// Stateless internal helper library implementing shared assertion, equality, formatting, and iterable matching routines for all `*Expectation` implementations.
+// # Shard
+// Modeled as a pure stateless `library` whose generic methods accept explicit capability requirements (`with mut TestRunner, Display<T>, Eq<T>`) and avoid duplicating assertion logic across the 10 `Default:*Expectation` implementations.
+library ExpectSupport {
+    // # Description
+    // Records an equality assertion comparing `actual` and `expected` via `==` (`Eq<T>`) and formatting diagnostics with `Display<T>` and call-site expressions `actualExpr`/`expectedExpr`.
+    // # Shard
+    // Demonstrates Shard's `==` lowering to `Eq<T>.eq` inside a generic function constrained by `with Eq<T>`.
+    fun assertEq<T>(T actual, string actualExpr, T expected, string expectedExpr) with mut TestRunner, Display<T>, Eq<T> {
+        TestRunner.assert(
+            "{actualExpr} should be {expectedExpr}",
+            "{actualExpr} should be {Display<T>.display(expected)} but was {Display<T>.display(actual)}",
+            actual == expected)
+    }
+
+    // # Description
+    // Records an inequality assertion verifying `actual != unexpected` via `Eq<T>` and formatting diagnostics with `Display<T>`.
+    // # Shard
+    // Uses `!=` backed by the caller's `with Eq<T>` capability and string interpolation for readable assertion messages.
+    fun assertNotEq<T>(T actual, string actualExpr, T unexpected, string unexpectedExpr) with mut TestRunner, Display<T>, Eq<T> {
+        TestRunner.assert(
+            "{actualExpr} should not be {unexpectedExpr}",
+            "{actualExpr} should not be {Display<T>.display(unexpected)}",
+            actual != unexpected)
+    }
+
+    // # Description
+    // Records a reference-identity assertion verifying `actual === expected`.
+    // # Shard
+    // Uses `===` so no `Eq<T>` or `Display<T>` capability is required.
+    fun assertRef<T>(T actual, string actualExpr, T expected, string expectedExpr) with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should be same instance as {expectedExpr}",
+            "{actualExpr} should be same instance as {expectedExpr}",
+            actual === expected)
+    }
+
+    // # Description
+    // Records a reference-inequality assertion verifying `actual !== unexpected`.
+    // # Shard
+    // Uses `!==` directly without `Eq<T>`, suitable for asserting independent container or service instances.
+    fun assertNotRef<T>(T actual, string actualExpr, T unexpected, string unexpectedExpr) with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should not be same instance as {unexpectedExpr}",
+            "{actualExpr} should not be same instance as {unexpectedExpr}",
+            actual !== unexpected)
+    }
+
+    // # Description
+    // Records an assertion verifying that `Sized` container `actual` is empty (`actual.isEmpty()`).
+    // # Shard
+    // Generic over `<T : Sized>` so `String`, `List`, `Set`, `Map`, and user `Sized` types share one helper.
+    fun assertEmpty<T : Sized>(T actual, string actualExpr) with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should be empty",
+            "{actualExpr} should be empty, but had size {actual.size()}",
+            actual.isEmpty())
+    }
+
+    // # Description
+    // Records an assertion verifying that `Sized` container `actual` is not empty (`!actual.isEmpty()`).
+    // # Shard
+    // Constrained strictly to `<T : Sized>` with only `with mut TestRunner`.
+    fun assertNotEmpty<T : Sized>(T actual, string actualExpr) with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should not be empty",
+            "{actualExpr} should not be empty, but was empty",
+            !actual.isEmpty())
+    }
+
+    // # Description
+    // Records an assertion verifying `actual.size() == expected` for any `T : Sized`.
+    // # Shard
+    // Compares integer sizes with ambient `Eq<int>` rather than requesting `with Eq<int>`.
+    fun assertSize<T : Sized>(T actual, string actualExpr, int expected, string expectedExpr) with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should have size {expectedExpr}",
+            "{actualExpr} should have size {expected}, but was {actual.size()}",
+            actual.size() == expected)
+    }
+
+    // # Description
+    // Formats a nullable generic value `T? value` as `"null"` when empty or via `Display<T>.display(value!)` otherwise.
+    // # Shard
+    // Shows one of the two sanctioned uses of `!` in Shard: immediately following an explicit `if (value == null) return "null"` guard on generic `T?` (`ShardOption<T>`).
+    fun formatNullable<T>(T? value) with Display<T> -> string {
+        if (value == null) return "null"
+        return Display<T>.display(value!)
+    }
+
+    // # Description
+    // Compares two nullable generic values `T? a` and `T? b` for equality, returning `true` if both are `null`, `false` if only one is `null`, or `Eq<T>.eq(a!, b!)` otherwise.
+    // # Shard
+    // Manually bridges `T?` (`ShardOption<T>`) to `Eq<T>` after explicit null guards, allowing `NullableExpectation<T>` to require only `Eq<T>`.
+    fun nullableEqual<T>(T? a, T? b) with Eq<T> -> bool {
+        if (a == null && b == null) return true
+        if (a == null || b == null) return false
+        return Eq<T>.eq(a!, b!)
+    }
+
+    // # Description
+    // Materializes any `T : Iterable<V>` into a fresh mutable `List<V>` in iteration order.
+    // # Shard
+    // Uses constraint-based type parameter `<V, T : Iterable<V>>`, `for (item in items)`, and returns `mut List<V>` following Shard's "return `mut`" rule.
+    fun toList<V, T : Iterable<V>>(T items) -> mut List<V> {
+        mut val result = List::empty<V>()
+        for (item in items) {
+            result.add(item)
+        }
+        return result
+    }
+
+    // # Description
+    // Linearly scans `T : Iterable<V>` and returns `true` if any element matches `target` under `Eq<V>`.
+    // # Shard
+    // Enables `IterableExpectation` to support `toContain`/`toNotContain` even on bare `Iterable<V>` types (such as `Map.keys()`) that do not implement `Collection<V>`.
+    fun iterableContains<V, T : Iterable<V>>(T items, V target) with Eq<V> -> bool {
+        for (item in items) {
+            if (Eq<V>.eq(item, target)) return true
+        }
+        return false
+    }
+
+    // # Description
+    // Records a containment assertion using precomputed boolean `found`, formatting both container `T` and element `V` with `Display`.
+    // # Shard
+    // Separates membership computation (linear scan for `Iterable` vs `actual.contains` for `Collection`) from uniform diagnostic formatting.
+    fun assertContains<V, T>(T actual, string actualExpr, V expected, string expectedExpr, bool found) with mut TestRunner, Display<V>, Display<T> {
+        TestRunner.assert(
+            "{actualExpr} should contain {expectedExpr}",
+            "{Display<T>.display(actual)} should contain {Display<V>.display(expected)}",
+            found)
+    }
+
+    // # Description
+    // Records a non-containment assertion asserting `!found`, formatting both container `T` and unexpected element `V` with `Display`.
+    // # Shard
+    // Mirrors `assertContains` while keeping `TestRunner` reporting logic centralized inside `library ExpectSupport`.
+    fun assertNotContains<V, T>(T actual, string actualExpr, V unexpected, string unexpectedExpr, bool found) with mut TestRunner, Display<V>, Display<T> {
+        TestRunner.assert(
+            "{actualExpr} should not contain {unexpectedExpr}",
+            "{Display<T>.display(actual)} should not contain {Display<V>.display(unexpected)}",
+            !found)
+    }
+
+    // # Description
+    // Asserts that `actual` (`T : Iterable<V>`) contains every element yielded by `expected` under `Eq<V>`, failing immediately with the first missing element.
+    // # Shard
+    // Materializes `actual` once via `toList<V, T>` so single-pass or lazy iterables are not re-traversed repeatedly.
+    fun assertContainsAll<V, T : Iterable<V>>(T actual, string actualExpr, Iterable<V> expected, string expectedExpr) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val actualList = toList<V, T>(actual)
+        for (item in expected) {
+            if (!iterableContains<V, List<V>>(actualList, item)) {
+                TestRunner.fail("{Display<T>.display(actual)} should contain all of {expectedExpr}, missing {Display<V>.display(item)}")
+                return
+            }
+        }
+        TestRunner.assert("{actualExpr} should contain all of {expectedExpr}", "", true)
+    }
+
+    // # Description
+    // Asserts that `actual` (`T : Iterable<V>`) and `expected` contain the exact same multiset of elements (including duplicates) in any order under `Eq<V>`.
+    // # Shard
+    // Uses low-level `RawArray::filled<bool>` inside STD (`ExpectSupport`) as a fixed-size matched-index bitmap so duplicate elements are tracked accurately without requiring `Hash<V>`.
+    fun assertContainsExactlyUnordered<V, T : Iterable<V>>(T actual, string actualExpr, Iterable<V> expected, string expectedExpr) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val actualList = toList<V, T>(actual)
+        val expectedList = toList<V, Iterable<V>>(expected)
+        if (actualList.size() != expectedList.size()) {
+            TestRunner.fail("{Display<T>.display(actual)} should contain exact elements of {expectedExpr} (size {expectedList.size()}), but had size {actualList.size()}")
+            return
+        }
+        mut val matched = RawArray::filled<bool>(expectedList.size(), false)
+        for (item in actualList) {
+            var foundMatch = false
+            for (var int i = 0; i < expectedList.size(); i++) {
+                if (!matched.get(i) && Eq<V>.eq(item, expectedList.get(i))) {
+                    matched.set(i, true)
+                    foundMatch = true
+                    break
+                }
+            }
+            if (!foundMatch) {
+                TestRunner.fail("{Display<T>.display(actual)} should contain exact elements of {expectedExpr}, unexpected element {Display<V>.display(item)}")
+                return
+            }
+        }
+        TestRunner.assert("{actualExpr} should contain exact elements of {expectedExpr}", "", true)
+    }
+
+    // # Description
+    // Returns `true` if lists `a` and `b` have equal length and equal elements at every index under `Eq<V>`.
+    // # Shard
+    // Powers `ListExpectation.toEqual`/`toNotEqual` with only `with Eq<V>`, avoiding a dependency on `Eq<List<V>>`.
+    fun listsEqual<V>(List<V> a, List<V> b) with Eq<V> -> bool {
+        if (a.size() != b.size()) return false
+        for (var int i = 0; i < a.size(); i++) {
+            if (!Eq<V>.eq(a.get(i), b.get(i))) return false
+        }
+        return true
+    }
+
+    // # Description
+    // Formats a `List<V>` as `"[e0, e1, ...]"` by invoking `Display<V>.display` on each element.
+    // # Shard
+    // Requires only `with Display<V>` so `ListExpectation.toEqual` formats mismatches cleanly even if a custom `Display<V>` is active.
+    fun formatList<V>(List<V> list) with Display<V> -> string {
+        var string s = "["
+        for (var int i = 0; i < list.size(); i++) {
+            if (i > 0) s += ", "
+            s += Display<V>.display(list.get(i))
+        }
+        s += "]"
+        return s
+    }
+}
+
+// # Description
+// Default generic implementation of `GeneralExpectation<T>` capturing the `actual` value and its source expression `actualExpr`.
+// # Shard
+// Uses short composite name `Default<T>:GeneralExpectation<T>` and reads `Compiler.getMyArgumentExpression(0)` in each matcher to enrich diagnostics without manual labels.
+Default<T>:GeneralExpectation<T>(T actual, string actualExpr) {
+    // # Description
+    // Implements `GeneralExpectation<T>.toBe(T expected)` by capturing the argument expression via `Compiler` and delegating to `ExpectSupport::assertEq<T>`.
+    // # Shard
+    // Calls ambient `Compiler.getMyArgumentExpression(0)` at the matcher call site and forwards `mut TestRunner`, `Display<T>`, and `Eq<T>`.
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `GeneralExpectation<T>.toNotBe(T unexpected)` by capturing the argument expression and delegating to `ExpectSupport::assertNotEq<T>`.
+    // # Shard
+    // Propagates call-site `Eq<T>` and `Display<T>` capabilities into `ExpectSupport::assertNotEq<T>`.
+    fun toNotBe(T unexpected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `GeneralExpectation<T>.toRef(T expected)` by asserting reference identity (`===`) through `ExpectSupport::assertRef<T>`.
+    // # Shard
+    // Requires only `with mut TestRunner`, allowing reference identity checks on interfaces without `Eq<T>`.
+    fun toRef(T expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `GeneralExpectation<T>.toNotRef(T unexpected)` by asserting reference inequality (`!==`) through `ExpectSupport::assertNotRef<T>`.
+    // # Shard
+    // Captures the argument source text via ambient `Compiler` and delegates to `ExpectSupport::assertNotRef<T>`.
+    fun toNotRef(T unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+}
+
+// # Description
+// Default implementation of `ActionExpectation` wrapping a zero-argument `() -> void` action lambda and its call-site expression `actualExpr`.
+// # Shard
+// Uses `TestRunner.runCatchingPanic(action) -> string?` to assert expected or forbidden panics without language-level `try/catch`.
+Default:ActionExpectation(() -> void action, string actualExpr) {
+    // # Description
+    // Implements `ActionExpectation.toPanic()` by executing `action` under `TestRunner.runCatchingPanic` and asserting the returned panic message is non-null.
+    // # Shard
+    // Checks `msg != null` against the `string?` returned by `TestRunner.runCatchingPanic`.
+    fun toPanic() with mut TestRunner {
+        val msg = TestRunner.runCatchingPanic(action)
+        TestRunner.assert(
+            "{actualExpr} should panic",
+            "{actualExpr} should panic, but completed without panicking",
+            msg != null)
+    }
+
+    // # Description
+    // Implements `ActionExpectation.toPanicWith(string expectedSubstring)` by verifying `action` panics and that the captured message contains `expectedSubstring`.
+    // # Shard
+    // Safely unwraps `msg!` inside the `else` branch immediately after checking `if (msg == null)` and uses `Compiler.getMyArgumentExpression(0)` in the assertion title.
+    fun toPanicWith(string expectedSubstring) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        val msg = TestRunner.runCatchingPanic(action)
+        if (msg == null) {
+            TestRunner.fail("{actualExpr} should panic with {expectedExpr} (\"{expectedSubstring}\"), but completed without panicking")
+        } else {
+            val actualMsg = msg!
+            TestRunner.assert(
+                "{actualExpr} should panic with {expectedExpr}",
+                "{actualExpr} should panic with message containing \"{expectedSubstring}\", but panicked with \"{actualMsg}\"",
+                actualMsg.contains(expectedSubstring))
+        }
+    }
+
+    // # Description
+    // Implements `ActionExpectation.toNotPanic()` by failing if `TestRunner.runCatchingPanic(action)` captures a non-null panic message.
+    // # Shard
+    // Reports the exact unexpected panic text in `TestRunner.fail` for immediate debugging in `*.tests.shard`.
+    fun toNotPanic() with mut TestRunner {
+        val msg = TestRunner.runCatchingPanic(action)
+        if (msg != null) {
+            TestRunner.fail("{actualExpr} should not panic, but panicked with \"{msg}\"")
+        } else {
+            TestRunner.assert("{actualExpr} should not panic", "", true)
+        }
+    }
+}
+
+// # Description
+// Default implementation of `BoolExpectation` wrapping a `bool` value and its source expression `actualExpr`.
+// # Shard
+// Implements only value equality (`toBe`/`toNotBe`) and boolean matchers (`toBeTrue`/`toBeFalse`), respecting Shard's ban on `===` for primitives.
+Default:BoolExpectation(bool actual, string actualExpr) {
+    // # Description
+    // Implements `BoolExpectation.toBe(bool expected)` by delegating to `ExpectSupport::assertEq<bool>`.
+    // # Shard
+    // Captures the expected boolean expression via `Compiler.getMyArgumentExpression(0)`.
+    fun toBe(bool expected) with mut TestRunner, Display<bool>, Eq<bool> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<bool>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `BoolExpectation.toNotBe(bool unexpected)` by delegating to `ExpectSupport::assertNotEq<bool>`.
+    // # Shard
+    // Captures the unexpected boolean expression via `Compiler` and forwards to `ExpectSupport::assertNotEq<bool>`.
+    fun toNotBe(bool unexpected) with mut TestRunner, Display<bool>, Eq<bool> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<bool>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `BoolExpectation.toBeTrue()` by asserting `actual` is `true` directly via `TestRunner.assert`.
+    // # Shard
+    // Minimal capability signature (`with mut TestRunner`) with descriptive interpolation of `actualExpr`.
+    fun toBeTrue() with mut TestRunner {
+        TestRunner.assert("{actualExpr} should be true", "{actualExpr} should be true but was false", actual)
+    }
+
+    // # Description
+    // Implements `BoolExpectation.toBeFalse()` by asserting `!actual` directly via `TestRunner.assert`.
+    // # Shard
+    // Minimal capability signature (`with mut TestRunner`) producing clear `"should be false but was true"` diagnostics.
+    fun toBeFalse() with mut TestRunner {
+        TestRunner.assert("{actualExpr} should be false", "{actualExpr} should be false but was true", !actual)
+    }
+}
+
+// # Description
+// Default implementation of `StringExpectation` wrapping a `string` value and its call-site expression `actualExpr`.
+// # Shard
+// Combines `GeneralExpectation<string>` checks with string-specific `length()` and `isEmpty()` assertions.
+Default:StringExpectation(string actual, string actualExpr) {
+    // # Description
+    // Implements `StringExpectation.toBe(string expected)` via `ExpectSupport::assertEq<string>`.
+    // # Shard
+    // Uses `Compiler.getMyArgumentExpression(0)` and honors any lexical `use Eq<string> { ... }` override.
+    fun toBe(string expected) with mut TestRunner, Display<string>, Eq<string> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<string>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `StringExpectation.toNotBe(string unexpected)` via `ExpectSupport::assertNotEq<string>`.
+    // # Shard
+    // Delegates inequality checking to `ExpectSupport::assertNotEq<string>` with call-site `Eq<string>`.
+    fun toNotBe(string unexpected) with mut TestRunner, Display<string>, Eq<string> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<string>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `StringExpectation.toRef(string expected)` via `ExpectSupport::assertRef<string>`.
+    // # Shard
+    // Delegates reference identity (`===`) comparison on strings to `ExpectSupport::assertRef<string>`.
+    fun toRef(string expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<string>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `StringExpectation.toNotRef(string unexpected)` via `ExpectSupport::assertNotRef<string>`.
+    // # Shard
+    // Delegates reference inequality (`!==`) on strings to `ExpectSupport::assertNotRef<string>`.
+    fun toNotRef(string unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<string>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `StringExpectation.toHaveLength(int expected)` by comparing `actual.length() == expected`.
+    // # Shard
+    // Uses ambient `Eq<int>` internally while capturing the expected length expression via `Compiler.getMyArgumentExpression(0)`.
+    fun toHaveLength(int expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should have length {expectedExpr}",
+            "{actualExpr} should have length {expected}, but was {actual.length()}",
+            actual.length() == expected)
+    }
+
+    // # Description
+    // Implements `StringExpectation.toBeEmpty()` by asserting `actual.isEmpty()` and printing the quoted actual string on failure.
+    // # Shard
+    // Uses Shard string interpolation with escaped quotes (`\"{actual}\"`) for clear failure output.
+    fun toBeEmpty() with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should be empty",
+            "{actualExpr} should be empty, but was \"{actual}\"",
+            actual.isEmpty())
+    }
+
+    // # Description
+    // Implements `StringExpectation.toNotBeEmpty()` by asserting `!actual.isEmpty()`.
+    // # Shard
+    // Read-only matcher requiring only `with mut TestRunner`.
+    fun toNotBeEmpty() with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should not be empty",
+            "{actualExpr} should not be empty, but was \"\"",
+            !actual.isEmpty())
+    }
+}
+
+// # Description
+// Default generic implementation of `NullableExpectation<T>` wrapping a nullable `T? actual` value and its source expression `actualExpr`.
+// # Shard
+// Handles generic `T?` (`ShardOption<T>`) cleanly, using `ExpectSupport::formatNullable<T>` and `ExpectSupport::nullableEqual<T>` so tests need only `Display<T>` and `Eq<T>`.
+Default<T>:NullableExpectation<T>(T? actual, string actualExpr) {
+    // # Description
+    // Implements `NullableExpectation<T>.toBeNull()` by asserting `actual == null` and formatting unexpected non-null values with `ExpectSupport::formatNullable<T>`.
+    // # Shard
+    // Tests `ShardOption<T>` emptiness (`None`) via `actual == null`.
+    fun toBeNull() with mut TestRunner, Display<T> {
+        TestRunner.assert(
+            "{actualExpr} should be null",
+            "{actualExpr} should be null, but was {ExpectSupport::formatNullable<T>(actual)}",
+            actual == null)
+    }
+
+    // # Description
+    // Implements `NullableExpectation<T>.toNotBeNull()` by asserting `actual != null`.
+    // # Shard
+    // Checks `ShardOption<T>` presence (`Some`) without requiring `Display<T>` or `Eq<T>`.
+    fun toNotBeNull() with mut TestRunner {
+        TestRunner.assert(
+            "{actualExpr} should not be null",
+            "{actualExpr} should not be null, but was null",
+            actual != null)
+    }
+
+    // # Description
+    // Implements `NullableExpectation<T>.toBeSome(T expected)` by failing if `actual == null` and otherwise asserting `Eq<T>.eq(actual!, expected)`.
+    // # Shard
+    // Safe use of `actual!` after explicit `if (actual == null)` guard; validates both non-nullness and wrapped value equality in one fluent step.
+    fun toBeSome(T expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        if (actual == null) {
+            TestRunner.fail("{actualExpr} should be {Display<T>.display(expected)}, but was null")
+        } else {
+            TestRunner.assert(
+                "{actualExpr} should be {expectedExpr}",
+                "{actualExpr} should be {Display<T>.display(expected)}, but was {Display<T>.display(actual!)}",
+                Eq<T>.eq(actual!, expected))
+        }
+    }
+
+    // # Description
+    // Implements `NullableExpectation<T>.toBe(T? expected)` via `ExpectSupport::nullableEqual<T>` and `ExpectSupport::formatNullable<T>`.
+    // # Shard
+    // Compares two nullable `T?` values using only `Eq<T>` and `Display<T>` capabilities.
+    fun toBe(T? expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should be {expectedExpr}",
+            "{actualExpr} should be {ExpectSupport::formatNullable<T>(expected)}, but was {ExpectSupport::formatNullable<T>(actual)}",
+            ExpectSupport::nullableEqual<T>(actual, expected))
+    }
+
+    // # Description
+    // Implements `NullableExpectation<T>.toNotBe(T? unexpected)` by asserting `!ExpectSupport::nullableEqual<T>(actual, unexpected)`.
+    // # Shard
+    // Negated nullable equality using `Compiler` reflection and `ExpectSupport` helpers.
+    fun toNotBe(T? unexpected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should not be {expectedExpr}",
+            "{actualExpr} should not be {ExpectSupport::formatNullable<T>(unexpected)}",
+            !ExpectSupport::nullableEqual<T>(actual, unexpected))
+    }
+}
+
+// # Description
+// Default generic implementation of `SizedExpectation<T>` for any `T : Sized`, delegating equality, identity, and size assertions to `ExpectSupport`.
+// # Shard
+// Applies interface constraint `<T : Sized>` on a named implementation `Impl:Interface`.
+Default<T : Sized>:SizedExpectation<T>(T actual, string actualExpr) {
+    // # Description
+    // Implements `SizedExpectation<T>.toBe(T expected)` via `ExpectSupport::assertEq<T>`.
+    // # Shard
+    // Captures `expectedExpr` with `Compiler` and forwards `Display<T>` and `Eq<T>`.
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `SizedExpectation<T>.toNotBe(T unexpected)` via `ExpectSupport::assertNotEq<T>`.
+    // # Shard
+    // Captures `expectedExpr` with `Compiler` and checks `!=` through `ExpectSupport::assertNotEq<T>`.
+    fun toNotBe(T unexpected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `SizedExpectation<T>.toRef(T expected)` via `ExpectSupport::assertRef<T>`.
+    // # Shard
+    // Checks reference identity (`===`) on `T : Sized` without needing `Eq<T>`.
+    fun toRef(T expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `SizedExpectation<T>.toNotRef(T unexpected)` via `ExpectSupport::assertNotRef<T>`.
+    // # Shard
+    // Checks reference inequality (`!==`) on `T : Sized` without needing `Eq<T>`.
+    fun toNotRef(T unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `SizedExpectation<T>.toBeEmpty()` via `ExpectSupport::assertEmpty<T>`.
+    // # Shard
+    // Delegates directly to `ExpectSupport::assertEmpty<T>` using the `<T : Sized>` constraint.
+    fun toBeEmpty() with mut TestRunner {
+        ExpectSupport::assertEmpty<T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `SizedExpectation<T>.toNotBeEmpty()` via `ExpectSupport::assertNotEmpty<T>`.
+    // # Shard
+    // Delegates directly to `ExpectSupport::assertNotEmpty<T>` with only `with mut TestRunner`.
+    fun toNotBeEmpty() with mut TestRunner {
+        ExpectSupport::assertNotEmpty<T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `SizedExpectation<T>.toHaveSize(int expected)` by capturing the expected size expression and delegating to `ExpectSupport::assertSize<T>`.
+    // # Shard
+    // Combines `Compiler.getMyArgumentExpression(0)` with the shared `ExpectSupport::assertSize<T>` helper.
+    fun toHaveSize(int expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertSize<T>(actual, actualExpr, expected, expectedExpr)
+    }
+}
+
+// # Description
+// Default generic implementation of `IterableExpectation<V, T>` for any `T : Iterable<V>`, using linear scanning for membership and multiset checks.
+// # Shard
+// Uses `ExpectSupport::iterableContains<V, T>` rather than `Collection.contains` because bare `Iterable<V>` (e.g., `Map.keys()`) does not implement `Collection<V>`.
+Default<V, T : Iterable<V>>:IterableExpectation<V, T>(T actual, string actualExpr) {
+    // # Description
+    // Implements `IterableExpectation<V, T>.toBe(T expected)` via `ExpectSupport::assertEq<T>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and delegates container equality to `ExpectSupport::assertEq<T>`.
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toNotBe(T unexpected)` via `ExpectSupport::assertNotEq<T>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and delegates container inequality to `ExpectSupport::assertNotEq<T>`.
+    fun toNotBe(T unexpected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toRef(T expected)` via `ExpectSupport::assertRef<T>`.
+    // # Shard
+    // Compares iterable instances by reference (`===`) without requiring `Eq<T>`.
+    fun toRef(T expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toNotRef(T unexpected)` via `ExpectSupport::assertNotRef<T>`.
+    // # Shard
+    // Asserts iterable reference inequality (`!==`) via `ExpectSupport::assertNotRef<T>`.
+    fun toNotRef(T unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toContain(V expected)` by scanning `actual` with `ExpectSupport::iterableContains<V, T>` and reporting via `ExpectSupport::assertContains`.
+    // # Shard
+    // Works on any `Iterable<V>` without requiring `Collection<V>` by performing a linear scan with `Eq<V>`.
+    fun toContain(V expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContains<V, T>(actual, actualExpr, expected, expectedExpr, ExpectSupport::iterableContains<V, T>(actual, expected))
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toNotContain(V unexpected)` by scanning `actual` with `ExpectSupport::iterableContains<V, T>` and reporting via `ExpectSupport::assertNotContains`.
+    // # Shard
+    // Linearly scans `Iterable<V>` using call-site `Eq<V>` and formats failures with `Display<V>` and `Display<T>`.
+    fun toNotContain(V unexpected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotContains<V, T>(actual, actualExpr, unexpected, expectedExpr, ExpectSupport::iterableContains<V, T>(actual, unexpected))
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toContainAll(Iterable<V> expected)` via `ExpectSupport::assertContainsAll<V, T>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and delegates subset verification to `ExpectSupport::assertContainsAll<V, T>`.
+    fun toContainAll(Iterable<V> expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContainsAll<V, T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `IterableExpectation<V, T>.toContainExactlyUnordered(Iterable<V> expected)` via `ExpectSupport::assertContainsExactlyUnordered<V, T>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and delegates order-independent multiset matching to `ExpectSupport`.
+    fun toContainExactlyUnordered(Iterable<V> expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContainsExactlyUnordered<V, T>(actual, actualExpr, expected, expectedExpr)
+    }
+}
+
+// # Description
+// Default generic implementation of `CollectionExpectation<V, T>` for any `T : Collection<V>`, combining `Sized` checks with `Collection.contains` membership assertions.
+// # Shard
+// Uses `actual.contains(expected)` directly (e.g., O(1) hash lookup on `Set<V>`) instead of falling back to linear `iterableContains`.
+Default<V, T : Collection<V>>:CollectionExpectation<V, T>(T actual, string actualExpr) {
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toBe(T expected)` via `ExpectSupport::assertEq<T>`.
+    // # Shard
+    // Requires `Eq<T>` (such as `use Set::eq<V>()`) and captures `expectedExpr` via `Compiler`.
+    fun toBe(T expected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toNotBe(T unexpected)` via `ExpectSupport::assertNotEq<T>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and checks collection inequality using `Eq<T>`.
+    fun toNotBe(T unexpected) with mut TestRunner, Display<T>, Eq<T> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toRef(T expected)` via `ExpectSupport::assertRef<T>`.
+    // # Shard
+    // Asserts reference identity (`===`) on `T : Collection<V>` without requiring `Eq<T>`.
+    fun toRef(T expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toNotRef(T unexpected)` via `ExpectSupport::assertNotRef<T>`.
+    // # Shard
+    // Asserts reference inequality (`!==`) on `T : Collection<V>` without requiring `Eq<T>`.
+    fun toNotRef(T unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<T>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toBeEmpty()` via `ExpectSupport::assertEmpty<T>`.
+    // # Shard
+    // Reuses `ExpectSupport::assertEmpty<T>` via the `Collection<V> : Sized` inheritance chain.
+    fun toBeEmpty() with mut TestRunner {
+        ExpectSupport::assertEmpty<T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toNotBeEmpty()` via `ExpectSupport::assertNotEmpty<T>`.
+    // # Shard
+    // Delegates emptiness negation for `T : Collection<V>` to `ExpectSupport::assertNotEmpty<T>`.
+    fun toNotBeEmpty() with mut TestRunner {
+        ExpectSupport::assertNotEmpty<T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toHaveSize(int expected)` via `ExpectSupport::assertSize<T>`.
+    // # Shard
+    // Captures the expected size expression via `Compiler` before calling `ExpectSupport::assertSize<T>`.
+    fun toHaveSize(int expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertSize<T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toContain(V expected)` using `actual.contains(expected)` and `ExpectSupport::assertContains<V, T>`.
+    // # Shard
+    // Exploits `Collection<V>.contains` (for example O(1) hash lookup on `Set<V>`) while forwarding `Eq<V>`.
+    fun toContain(V expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContains<V, T>(actual, actualExpr, expected, expectedExpr, actual.contains(expected))
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toNotContain(V unexpected)` using `actual.contains(unexpected)` and `ExpectSupport::assertNotContains<V, T>`.
+    // # Shard
+    // Delegates membership testing to `actual.contains(unexpected)` with the active `Eq<V>` capability.
+    fun toNotContain(V unexpected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotContains<V, T>(actual, actualExpr, unexpected, expectedExpr, actual.contains(unexpected))
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toContainAll(Iterable<V> expected)` via `ExpectSupport::assertContainsAll<V, T>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and checks all expected items appear in `actual`.
+    fun toContainAll(Iterable<V> expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContainsAll<V, T>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `CollectionExpectation<V, T>.toContainExactlyUnordered(Iterable<V> expected)` via `ExpectSupport::assertContainsExactlyUnordered<V, T>`.
+    // # Shard
+    // Verifies order-independent multiset equality on `T : Collection<V>` with `Eq<V>`.
+    fun toContainExactlyUnordered(Iterable<V> expected) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContainsExactlyUnordered<V, T>(actual, actualExpr, expected, expectedExpr)
+    }
+}
+
+// # Description
+// Default generic implementation of `ListExpectation<V>` wrapping a `List<V>` and its source expression, adding `toEqual` and `toNotEqual` element-wise matchers.
+// # Shard
+// Avoids forcing tests to activate `use List::orderedEq<V>()` by implementing `toEqual`/`toNotEqual` directly on `Eq<V>` and `Display<V>`.
+Default<V>:ListExpectation<V>(List<V> actual, string actualExpr) {
+    // # Description
+    // Implements `ListExpectation<V>.toBe(List<V> expected)` via `ExpectSupport::assertEq<List<V>>`.
+    // # Shard
+    // Requires an explicit `Eq<List<V>>` capability in scope (such as `use List::orderedEq<V>()`).
+    fun toBe(List<V> expected) with mut TestRunner, Display<List<V>>, Eq<List<V>> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<List<V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toNotBe(List<V> unexpected)` via `ExpectSupport::assertNotEq<List<V>>`.
+    // # Shard
+    // Requires an active `Eq<List<V>>` capability (contrast with `toNotEqual`, which only needs `Eq<V>`).
+    fun toNotBe(List<V> unexpected) with mut TestRunner, Display<List<V>>, Eq<List<V>> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<List<V>>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toRef(List<V> expected)` via `ExpectSupport::assertRef<List<V>>`.
+    // # Shard
+    // Asserts two `List<V>` variables point to the same instance (`===`) without needing `Eq<List<V>>`.
+    fun toRef(List<V> expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<List<V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toNotRef(List<V> unexpected)` via `ExpectSupport::assertNotRef<List<V>>`.
+    // # Shard
+    // Asserts two `List<V>` references are distinct instances (`!==`, e.g., verifying `slice()` or `List::empty()` allocates a new list).
+    fun toNotRef(List<V> unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<List<V>>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toBeEmpty()` via `ExpectSupport::assertEmpty<List<V>>`.
+    // # Shard
+    // Checks `actual.isEmpty()` with only `with mut TestRunner`.
+    fun toBeEmpty() with mut TestRunner {
+        ExpectSupport::assertEmpty<List<V>>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toNotBeEmpty()` via `ExpectSupport::assertNotEmpty<List<V>>`.
+    // # Shard
+    // Checks `!actual.isEmpty()` on `List<V>` via `ExpectSupport`.
+    fun toNotBeEmpty() with mut TestRunner {
+        ExpectSupport::assertNotEmpty<List<V>>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toHaveSize(int expected)` via `ExpectSupport::assertSize<List<V>>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and checks `actual.size() == expected`.
+    fun toHaveSize(int expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertSize<List<V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toContain(V expected)` using `actual.contains(expected)` and `ExpectSupport::assertContains<V, List<V>>`.
+    // # Shard
+    // Invokes `List<V>.contains` with the caller's `Eq<V>` capability and formats mismatches with `Display<V>` and ambient `Display<List<V>>`.
+    fun toContain(V expected) with mut TestRunner, Display<V>, Display<List<V>>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContains<V, List<V>>(actual, actualExpr, expected, expectedExpr, actual.contains(expected))
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toNotContain(V unexpected)` using `actual.contains(unexpected)` and `ExpectSupport::assertNotContains<V, List<V>>`.
+    // # Shard
+    // Negated element-membership assertion on `List<V>` respecting call-site `Eq<V>`.
+    fun toNotContain(V unexpected) with mut TestRunner, Display<V>, Display<List<V>>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotContains<V, List<V>>(actual, actualExpr, unexpected, expectedExpr, actual.contains(unexpected))
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toContainAll(Iterable<V> expected)` via `ExpectSupport::assertContainsAll<V, List<V>>`.
+    // # Shard
+    // Checks that `actual` (`List<V>`) contains every item in `expected` under `Eq<V>`.
+    fun toContainAll(Iterable<V> expected) with mut TestRunner, Display<V>, Display<List<V>>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContainsAll<V, List<V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toContainExactlyUnordered(Iterable<V> expected)` via `ExpectSupport::assertContainsExactlyUnordered<V, List<V>>`.
+    // # Shard
+    // Checks order-independent multiset equality between a `List<V>` and any `Iterable<V>`.
+    fun toContainExactlyUnordered(Iterable<V> expected) with mut TestRunner, Display<V>, Display<List<V>>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertContainsExactlyUnordered<V, List<V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toEqual(List<V> expected)` by comparing elements in order via `ExpectSupport::listsEqual<V>` and formatting diffs with `ExpectSupport::formatList<V>`.
+    // # Shard
+    // Idiomatic list equality assertion in Shard tests because it requires only element `Eq<V>` and `Display<V>` (ambient for primitives and `data`) rather than `use List::orderedEq<V>()`.
+    fun toEqual(List<V> expected) with mut TestRunner, Display<V>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should equal {expectedExpr}",
+            "{actualExpr} should equal {ExpectSupport::formatList<V>(expected)}, but was {ExpectSupport::formatList<V>(actual)}",
+            ExpectSupport::listsEqual<V>(actual, expected))
+    }
+
+    // # Description
+    // Implements `ListExpectation<V>.toNotEqual(List<V> unexpected)` by asserting `!ExpectSupport::listsEqual<V>(actual, unexpected)`.
+    // # Shard
+    // Element-wise list inequality matcher requiring only `Eq<V>` and `Display<V>`.
+    fun toNotEqual(List<V> unexpected) with mut TestRunner, Display<V>, Eq<V> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should not equal {expectedExpr}",
+            "{actualExpr} should not equal {ExpectSupport::formatList<V>(unexpected)}",
+            !ExpectSupport::listsEqual<V>(actual, unexpected))
+    }
+}
+
+// # Description
+// Default generic implementation of `MapExpectation<K, V>` wrapping a `Map<K, V>` and its source expression with size, key, value, entry, and lookup matchers.
+// # Shard
+// Mirrors `Map<K, V>`'s capability design: key checks use the map's construction-time `Hash<K>`/`Eq<K>`, while value checks request call-site `with Eq<V>`.
+Default<K, V>:MapExpectation<K, V>(Map<K, V> actual, string actualExpr) {
+    // # Description
+    // Implements `MapExpectation<K, V>.toBe(Map<K, V> expected)` via `ExpectSupport::assertEq<Map<K, V>>`.
+    // # Shard
+    // Requires an explicit `Eq<Map<K, V>>` capability in scope (such as `use Map::eq<K, V>()`).
+    fun toBe(Map<K, V> expected) with mut TestRunner, Display<Map<K, V>>, Eq<Map<K, V>> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertEq<Map<K, V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toNotBe(Map<K, V> unexpected)` via `ExpectSupport::assertNotEq<Map<K, V>>`.
+    // # Shard
+    // Compares two maps for inequality using the active `Eq<Map<K, V>>` capability.
+    fun toNotBe(Map<K, V> unexpected) with mut TestRunner, Display<Map<K, V>>, Eq<Map<K, V>> {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotEq<Map<K, V>>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toRef(Map<K, V> expected)` via `ExpectSupport::assertRef<Map<K, V>>`.
+    // # Shard
+    // Verifies two `Map<K, V>` references alias the exact same instance (`===`).
+    fun toRef(Map<K, V> expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertRef<Map<K, V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toNotRef(Map<K, V> unexpected)` via `ExpectSupport::assertNotRef<Map<K, V>>`.
+    // # Shard
+    // Verifies two `Map<K, V>` references point to distinct instances (`!==`).
+    fun toNotRef(Map<K, V> unexpected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertNotRef<Map<K, V>>(actual, actualExpr, unexpected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toBeEmpty()` via `ExpectSupport::assertEmpty<Map<K, V>>`.
+    // # Shard
+    // Checks `actual.isEmpty()` on `Map<K, V>` requiring only `with mut TestRunner`.
+    fun toBeEmpty() with mut TestRunner {
+        ExpectSupport::assertEmpty<Map<K, V>>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toNotBeEmpty()` via `ExpectSupport::assertNotEmpty<Map<K, V>>`.
+    // # Shard
+    // Checks `!actual.isEmpty()` on `Map<K, V>` via `ExpectSupport`.
+    fun toNotBeEmpty() with mut TestRunner {
+        ExpectSupport::assertNotEmpty<Map<K, V>>(actual, actualExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toHaveSize(int expected)` via `ExpectSupport::assertSize<Map<K, V>>`.
+    // # Shard
+    // Captures `expectedExpr` via `Compiler` and checks `actual.size() == expected`.
+    fun toHaveSize(int expected) with mut TestRunner {
+        val expectedExpr = Compiler.getMyArgumentExpression(0)
+        ExpectSupport::assertSize<Map<K, V>>(actual, actualExpr, expected, expectedExpr)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toContainKey(K key)` by checking `actual.containsKey(key)` and formatting failures with `Display<Map<K, V>>` and `Display<K>`.
+    // # Shard
+    // Does not require `Eq<K>` at call time because `actual.containsKey` uses the `Hash<K>`/`Eq<K>` captured at map construction.
+    fun toContainKey(K key) with mut TestRunner, Display<K>, Display<Map<K, V>> {
+        val keyExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should contain key {keyExpr}",
+            "{Display<Map<K, V>>.display(actual)} should contain key {Display<K>.display(key)}",
+            actual.containsKey(key))
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toNotContainKey(K key)` by asserting `!actual.containsKey(key)`.
+    // # Shard
+    // Captures `keyExpr` with `Compiler.getMyArgumentExpression(0)` and formats diagnostics via ambient/custom `Display`.
+    fun toNotContainKey(K key) with mut TestRunner, Display<K>, Display<Map<K, V>> {
+        val keyExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should not contain key {keyExpr}",
+            "{Display<Map<K, V>>.display(actual)} should not contain key {Display<K>.display(key)}",
+            !actual.containsKey(key))
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toContainValue(V value)` by calling `actual.containsValue(value)` under the active `Eq<V>`.
+    // # Shard
+    // Forwards call-site `with Eq<V>` into `Map.containsValue(value)`.
+    fun toContainValue(V value) with mut TestRunner, Display<V>, Display<Map<K, V>>, Eq<V> {
+        val valueExpr = Compiler.getMyArgumentExpression(0)
+        TestRunner.assert(
+            "{actualExpr} should contain value {valueExpr}",
+            "{Display<Map<K, V>>.display(actual)} should contain value {Display<V>.display(value)}",
+            actual.containsValue(value))
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toContainEntry(K key, V value)` by checking `actual.containsKey(key)` and `Eq<V>.eq(actual.get(key), value)`.
+    // # Shard
+    // Captures both argument source expressions (`0` and `1`) via `Compiler.getMyArgumentExpression` and short-circuits with `&&` so `actual.get(key)` never panics on missing keys.
+    fun toContainEntry(K key, V value) with mut TestRunner, Display<K>, Display<V>, Display<Map<K, V>>, Eq<V> {
+        val keyExpr = Compiler.getMyArgumentExpression(0)
+        val valueExpr = Compiler.getMyArgumentExpression(1)
+        val found = actual.containsKey(key) && Eq<V>.eq(actual.get(key), value)
+        TestRunner.assert(
+            "{actualExpr} should contain entry ({keyExpr}: {valueExpr})",
+            "{Display<Map<K, V>>.display(actual)} should contain entry ({Display<K>.display(key)}: {Display<V>.display(value)})",
+            found)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toNotContainEntry(K key, V value)` by asserting the `(key, value)` pair is absent or mapped to a different value.
+    // # Shard
+    // Uses short-circuiting `actual.containsKey(key) && Eq<V>.eq(...)` to safely avoid panics when `key` is missing.
+    fun toNotContainEntry(K key, V value) with mut TestRunner, Display<K>, Display<V>, Display<Map<K, V>>, Eq<V> {
+        val keyExpr = Compiler.getMyArgumentExpression(0)
+        val valueExpr = Compiler.getMyArgumentExpression(1)
+        val found = actual.containsKey(key) && Eq<V>.eq(actual.get(key), value)
+        TestRunner.assert(
+            "{actualExpr} should not contain entry ({keyExpr}: {valueExpr})",
+            "{Display<Map<K, V>>.display(actual)} should not contain entry ({Display<K>.display(key)}: {Display<V>.display(value)})",
+            !found)
+    }
+
+    // # Description
+    // Implements `MapExpectation<K, V>.toHaveValueAt(K key, V expected)` by failing with a missing-key message if absent, or asserting `Eq<V>.eq(actual.get(key), expected)` if present.
+    // # Shard
+    // Uses `Compiler.getMyArgumentExpression(0)` and `(1)` to format subscript-style assertions (`"{actualExpr}[{keyExpr}] should be {expectedExpr}"`).
+    fun toHaveValueAt(K key, V expected) with mut TestRunner, Display<K>, Display<V>, Display<Map<K, V>>, Eq<V> {
+        val keyExpr = Compiler.getMyArgumentExpression(0)
+        val expectedExpr = Compiler.getMyArgumentExpression(1)
+        if (!actual.containsKey(key)) {
+            TestRunner.fail("{Display<Map<K, V>>.display(actual)} should have value {Display<V>.display(expected)} at key {Display<K>.display(key)}, but key was missing")
+        } else {
+            val actualVal = actual.get(key)
+            TestRunner.assert(
+                "{actualExpr}[{keyExpr}] should be {expectedExpr}",
+                "{actualExpr}[{Display<K>.display(key)}] should be {Display<V>.display(expected)}, but was {Display<V>.display(actualVal)}",
+                Eq<V>.eq(actualVal, expected))
+        }
+    }
+}
+
+// # Description
+// Entry-point assertion library exposing 10 overloaded `expect(...)` factories ordered from most specific to most general.
+// # Shard
+// Idiomatically imported at the top of `*.tests.shard` files via top-level `use Expect` so callers write `expect(x).toBe(y)` directly. Overload order is semantic in Shard (`first-match` top-to-bottom): placing `expect<T>` above `expect(string)` or `expect<V, T : Collection<V>>` above `expect<V>(List<V>)` would shadow the specialized matchers and emit a compiler warning.
+library Expect {
+    // # Description
+    // Wraps a zero-argument `() -> void` action lambda in an `ActionExpectation` for panic testing (`toPanic`, `toPanicWith`, `toNotPanic`).
+    // # Shard
+    // Placed first in `library Expect` (`first-match`) so action lambdas bind to `ActionExpectation` instead of generic `GeneralExpectation<T>`, capturing the lambda source text via `Compiler.getMyArgumentExpression(0)`.
+    fun expect(() -> void action) -> ActionExpectation {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default:ActionExpectation(action, actualExpr)
+    }
+
+    // # Description
+    // Wraps a `bool` value in a `BoolExpectation` providing `toBeTrue`, `toBeFalse`, `toBe`, and `toNotBe`.
+    // # Shard
+    // Declared above generic `expect<T>` under Shard's `first-match` overload rule so booleans receive `BoolExpectation` (without illegal `toRef`/`===`).
+    fun expect(bool actual) -> BoolExpectation {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default:BoolExpectation(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps a `string` value in a `StringExpectation` providing `toHaveLength`, `toBeEmpty`, `toNotBeEmpty`, and general matchers.
+    // # Shard
+    // Declared above `expect<T>` under `first-match` resolution so string expressions resolve to `StringExpectation`.
+    fun expect(string actual) -> StringExpectation {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default:StringExpectation(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps a `Map<K, V>` in a `MapExpectation<K, V>` providing key, value, entry, and size matchers.
+    // # Shard
+    // Must appear above `expect<V, T : Iterable<V>>` and `expect<T : Sized>` under `first-match` ordering, because `Map<K, V>` also implements `Iterable<MapEntry<K, V>>` and `Sized`.
+    fun expect<K, V>(Map<K, V> actual) -> MapExpectation<K, V> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<K, V>:MapExpectation<K, V>(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps a `List<V>` in a `ListExpectation<V>` providing `toEqual`/`toNotEqual` alongside collection and size matchers.
+    // # Shard
+    // Must precede `expect<V, T : Collection<V>>` under Shard's `first-match` rule because `List<V>` extends `Collection<V>`; reversing them would shadow `ListExpectation<V>` and hide `toEqual`.
+    fun expect<V>(List<V> actual) -> ListExpectation<V> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<V>:ListExpectation<V>(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps any `T : Collection<V>` (such as `Set<V>`) in a `CollectionExpectation<V, T>` combining `Sized` and `Iterable` matchers.
+    // # Shard
+    // Demonstrates constraint-based hidden type inference: given `Set<string>`, Shard infers `T = Set<string>` and automatically deduces `V = string` from `T : Collection<V>`.
+    fun expect<V, T : Collection<V>>(T actual) -> CollectionExpectation<V, T> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<V, T>:CollectionExpectation<V, T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps any `T : Iterable<V>` (such as `map.keys()` or custom iterables) in an `IterableExpectation<V, T>`.
+    // # Shard
+    // Placed below `Collection<V>` and above `Sized`/`T` under `first-match` resolution, inferring element type `V` from the `T : Iterable<V>` bound.
+    fun expect<V, T : Iterable<V>>(T actual) -> IterableExpectation<V, T> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<V, T>:IterableExpectation<V, T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps any `T : Sized` container that is not a `Map`, `List`, `Collection`, or `Iterable` in a `SizedExpectation<T>`.
+    // # Shard
+    // Constrained `<T : Sized>` fallback positioned right above `T?` and `T` in `first-match` order.
+    fun expect<T : Sized>(T actual) -> SizedExpectation<T> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<T>:SizedExpectation<T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Wraps a nullable value `T?` in a `NullableExpectation<T>` providing `toBeNull`, `toNotBeNull`, `toBeSome`, `toBe`, and `toNotBe`.
+    // # Shard
+    // Placed directly before `expect<T>(T actual)` under `first-match` ordering so nullable expressions (`int?`, `string?`, `ShardOption<T>`) bind to `NullableExpectation<T>`.
+    fun expect<T>(T? actual) -> NullableExpectation<T> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<T>:NullableExpectation<T>(actual, actualExpr)
+    }
+
+    // # Description
+    // Catch-all overload wrapping any non-null value of type `T` in a `GeneralExpectation<T>` providing `toBe`, `toNotBe`, `toRef`, and `toNotRef`.
+    // # Shard
+    // Must appear last in `library Expect` because Shard resolves overloads top-to-bottom (`first-match`); any overload declared below `expect<T>(T actual)` would be unreachable and trigger a shadowing warning.
+    fun expect<T>(T actual) -> GeneralExpectation<T> {
+        val actualExpr = Compiler.getMyArgumentExpression(0)
+        return Default<T>:GeneralExpectation<T>(actual, actualExpr)
+    }
+}

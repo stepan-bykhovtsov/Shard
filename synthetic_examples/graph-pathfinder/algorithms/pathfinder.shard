@@ -1,0 +1,274 @@
+import std/collections
+import graph
+
+// # File shard analysis
+// Implements core graph traversal and analysis algorithms in stateless `library Pathfinder`: Dijkstra shortest path, unweighted BFS shortest hops, Kahn's topological sort with cycle detection, reachability search, and graph summary statistics.
+// Showcases `with EdgeCost` capability injection on `dijkstra`, explicit nullable tracking (`string?`) instead of magic infinity sentinels, `GraphError` return unions (`UnknownNode`, `Unreachable`, `NegativeWeight`, `CycleDetected`), and deterministic tie-breaking via `sortStrings`.
+
+// # Description
+// Stateless algorithm library providing shortest-path, topological ordering, reachability, and cycle-summary operations over read-only `WeightedGraph` instances.
+// # Shard analysis
+// Modeled as a pure `library` with zero mutable fields; every algorithm accepts read-only `WeightedGraph`, enforcing statically that traversal never mutates the graph.
+library Pathfinder {
+    // # Description
+    // Computes a minimum-cost path from `start` to `goal` using Dijkstra's algorithm under the active `EdgeCost` capability, breaking ties deterministically by lexicographical node ID.
+    // # Shard analysis
+    // Requests `with EdgeCost` at call time so callers switch weighting policies cleanly via `use Distance:EdgeCost()`, `use TrafficAdjusted:EdgeCost()`, or anonymous `use EdgeCost { ... }`. Uses nullable `string? bestNode = null` instead of magic infinity sentinels, and rejects negative custom weights with `GraphError.NegativeWeight`.
+    fun dijkstra(WeightedGraph g, string start, string goal) with EdgeCost -> PathResult or GraphError {
+        if (!g.containsNode(start)) return GraphError.UnknownNode(start)
+        if (!g.containsNode(goal)) return GraphError.UnknownNode(goal)
+        if (start == goal) {
+            return PathResult::{ nodes = [start], totalCost = 0.0, hops = 0 }
+        }
+
+        mut val sortedNodes = List::empty<string>()
+        for (node in g.nodes()) {
+            sortedNodes.add(node)
+        }
+        StringOrder::sortStrings(sortedNodes)
+
+        mut val Map<string, double> dist = Map::empty<string, double>()
+        mut val Map<string, string> prev = Map::empty<string, string>()
+        mut val Set<string> settled = Set::empty<string>()
+        dist.set(start, 0.0)
+
+        while (true) {
+            var string? bestNode = null
+            var double bestDist = 0.0
+
+            for (candidate in sortedNodes) {
+                if (settled.contains(candidate)) continue
+                val d = dist.getOrNull(candidate)
+                if (d is null) continue
+                if (bestNode is null || d < bestDist) {
+                    bestNode = candidate
+                    bestDist = d
+                }
+            }
+
+            if (bestNode is null) break
+            val current = bestNode
+            settled.add(current)
+            if (current == goal) break
+
+            for (edge in g.outgoing(current)) {
+                val weight = EdgeCost.cost(edge)
+                if (weight < 0.0) return GraphError.NegativeWeight(edge.from, edge.to, weight)
+                val neighbor = edge.to
+                if (settled.contains(neighbor)) continue
+
+                val alt = bestDist + weight
+                val existing = dist.getOrNull(neighbor)
+                if (existing is null || alt < existing) {
+                    dist.set(neighbor, alt)
+                    prev.set(neighbor, current)
+                }
+            }
+        }
+
+        val finalCost = dist.getOrNull(goal) ?: return GraphError.Unreachable(start, goal)
+        mut val reversed = List::empty<string>()
+        var string cursor = goal
+        while (cursor != start) {
+            reversed.add(cursor)
+            val parent = prev.getOrNull(cursor) ?: panic("Broken predecessor chain in Dijkstra")
+            cursor = parent
+        }
+        reversed.add(start)
+
+        mut val path = List::empty<string>()
+        for (var int i = reversed.size() - 1; i >= 0; i--) {
+            path.add(reversed[i])
+        }
+
+        return PathResult::{
+            nodes = path,
+            totalCost = finalCost,
+            hops = path.size() - 1
+        }
+    }
+
+    // # Description
+    // Computes a minimum-hop path from `start` to `goal` using breadth-first search with deterministic lexicographical neighbor expansion, summing base `distance` (picking the smallest parallel edge) for `totalCost`.
+    // # Shard analysis
+    // Uses a head-index queue (`List<string>` + `var int head`) to avoid shifting via `removeAt(0)`, returns `GraphError.UnknownNode` or `GraphError.Unreachable` on missing/disconnected endpoints, and widens local `mut List<string>` to read-only inside `PathResult`.
+    fun bfsShortestHops(WeightedGraph g, string start, string goal) -> PathResult or GraphError {
+        if (!g.containsNode(start)) return GraphError.UnknownNode(start)
+        if (!g.containsNode(goal)) return GraphError.UnknownNode(goal)
+        if (start == goal) {
+            return PathResult::{ nodes = [start], totalCost = 0.0, hops = 0 }
+        }
+
+        mut val queue = List::empty<string>()
+        mut val visited = Set::empty<string>()
+        mut val Map<string, string> prev = Map::empty<string, string>()
+        mut val Map<string, double> stepCost = Map::empty<string, double>()
+
+        queue.add(start)
+        visited.add(start)
+        var int head = 0
+        var bool found = false
+
+        while (head < queue.size()) {
+            val current = queue[head]
+            head++
+            if (current == goal) {
+                found = true
+                break
+            }
+
+            mut val Map<string, double> bestEdge = Map::empty<string, double>()
+            mut val neighbors = List::empty<string>()
+            for (edge in g.outgoing(current)) {
+                val existing = bestEdge.getOrNull(edge.to)
+                if (existing is null) {
+                    bestEdge.set(edge.to, edge.distance)
+                    neighbors.add(edge.to)
+                } else if (edge.distance < existing) {
+                    bestEdge.set(edge.to, edge.distance)
+                }
+            }
+            StringOrder::sortStrings(neighbors)
+
+            for (nextNode in neighbors) {
+                if (!visited.contains(nextNode)) {
+                    visited.add(nextNode)
+                    prev.set(nextNode, current)
+                    stepCost.set(nextNode, bestEdge.getOrNull(nextNode) ?: panic("Missing best edge cost"))
+                    queue.add(nextNode)
+                }
+            }
+        }
+
+        if (!found) return GraphError.Unreachable(start, goal)
+
+        mut val reversed = List::empty<string>()
+        var string cursor = goal
+        var double totalDistance = 0.0
+        while (cursor != start) {
+            reversed.add(cursor)
+            totalDistance += stepCost.getOrNull(cursor) ?: panic("Missing BFS step cost")
+            val parent = prev.getOrNull(cursor) ?: panic("Broken predecessor chain in BFS")
+            cursor = parent
+        }
+        reversed.add(start)
+
+        mut val path = List::empty<string>()
+        for (var int i = reversed.size() - 1; i >= 0; i--) {
+            path.add(reversed[i])
+        }
+
+        return PathResult::{
+            nodes = path,
+            totalCost = totalDistance,
+            hops = path.size() - 1
+        }
+    }
+
+    // # Description
+    // Computes a canonical lexicographical topological ordering of `g` using Kahn's algorithm, returning `GraphError.CycleDetected(remainingNodes)` if any cycle prevents full ordering.
+    // # Shard analysis
+    // Keeps the zero-in-degree frontier deterministically ordered via `sortStrings`, and collects unresolved nodes in sorted order into `GraphError.CycleDetected` without throwing exceptions.
+    fun topologicalSort(WeightedGraph g) -> List<string> or GraphError {
+        mut val sortedNodes = List::empty<string>()
+        for (node in g.nodes()) {
+            sortedNodes.add(node)
+        }
+        StringOrder::sortStrings(sortedNodes)
+
+        mut val Map<string, int> inDegree = Map::empty<string, int>()
+        for (node in sortedNodes) {
+            inDegree.set(node, 0)
+        }
+
+        for (node in sortedNodes) {
+            for (edge in g.outgoing(node)) {
+                val deg = inDegree.getOrNull(edge.to) ?: 0
+                inDegree.set(edge.to, deg + 1)
+            }
+        }
+
+        mut val ready = List::empty<string>()
+        for (node in sortedNodes) {
+            val deg = inDegree.getOrNull(node) ?: 0
+            if (deg == 0) {
+                ready.add(node)
+            }
+        }
+
+        mut val order = List::empty<string>()
+        mut val emitted = Set::empty<string>()
+
+        while (!ready.isEmpty()) {
+            StringOrder::sortStrings(ready)
+            val current = ready[0]
+            ready.removeAt(0)
+            order.add(current)
+            emitted.add(current)
+
+            for (edge in g.outgoing(current)) {
+                val nextDeg = (inDegree.getOrNull(edge.to) ?: 0) - 1
+                inDegree.set(edge.to, nextDeg)
+                if (nextDeg == 0) {
+                    ready.add(edge.to)
+                }
+            }
+        }
+
+        if (order.size() < sortedNodes.size()) {
+            mut val remaining = List::empty<string>()
+            for (node in sortedNodes) {
+                if (!emitted.contains(node)) {
+                    remaining.add(node)
+                }
+            }
+            return GraphError.CycleDetected(remaining)
+        }
+
+        return order
+    }
+
+    // # Description
+    // Returns the set of all node IDs reachable from `start` (including `start` itself), or `GraphError.UnknownNode(start)` if `start` is absent.
+    // # Shard analysis
+    // Returns read-only `Set<string>` widened implicitly from local `mut val visited = Set::empty<string>()`, ensuring callers cannot mutate the traversal result set.
+    fun reachableFrom(WeightedGraph g, string start) -> Set<string> or GraphError {
+        if (!g.containsNode(start)) return GraphError.UnknownNode(start)
+
+        mut val visited = Set::empty<string>()
+        mut val queue = List::empty<string>()
+        visited.add(start)
+        queue.add(start)
+        var int head = 0
+
+        while (head < queue.size()) {
+            val current = queue[head]
+            head++
+            for (edge in g.outgoing(current)) {
+                if (!visited.contains(edge.to)) {
+                    visited.add(edge.to)
+                    queue.add(edge.to)
+                }
+            }
+        }
+
+        return visited
+    }
+
+    // # Description
+    // Computes a `GraphStats` snapshot containing `nodeCount`, `edgeCount`, and `hasCycle` by running Kahn's topological sort.
+    // # Shard analysis
+    // Uses `or { ... }` on `topologicalSort(g)` to convert a cycle error cleanly into a boolean flag without losing type safety or catching exceptions.
+    fun stats(WeightedGraph g) -> GraphStats {
+        var bool hasCycle = false
+        val _ = topologicalSort(g) or {
+            hasCycle = true
+            List::empty<string>()
+        }
+        return GraphStats::{
+            nodeCount = g.size(),
+            edgeCount = g.edgeCount(),
+            hasCycle = hasCycle
+        }
+    }
+}

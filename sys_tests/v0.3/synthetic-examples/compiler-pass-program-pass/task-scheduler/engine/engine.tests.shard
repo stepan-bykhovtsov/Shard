@@ -1,0 +1,211 @@
+import std/collections
+import std/system
+import std/testing/expectations
+import domain
+import services
+
+use Expect
+
+// # File shard analysis
+// Co-located integration and unit tests for `engine/` (`validateTasks`, `summarizeSchedule`, and `runSchedule`).
+// Demonstrates Shard's testing idioms: building fresh `mut` capabilities inside each leaf `test` to satisfy the `immut` boundary, inspecting layered `ScheduleError` causes via `val cause = err.cause`, using `or panic(...)` for happy-path assertions, and stubbing `Clock` deterministically via `use Clock { ... }`.
+
+// # Description
+// Test group verifying `validateTasks` accepts valid acyclic DAGs (including repeated dependency names) and rejects empty IDs, duplicate task IDs, missing dependencies, self-cycles, and multi-node cycles.
+// # Shard analysis
+// Explicitly types every `List<TaskSpec>` literal and uses `or { val err = error; ...; return }; panic(...)` to assert exact `ValidationError` variants and payload fields without exceptions.
+test "validateTasks" {
+    test "validateTasks: accepts valid diamond DAG and duplicate dependency edge" {
+        val List<TaskSpec> tasks = [
+            TaskSpec::{ id = "a", priority = 1, deadline = 100, dependsOn = [] },
+            TaskSpec::{ id = "b", priority = 2, deadline = 100, dependsOn = ["a"] },
+            TaskSpec::{ id = "c", priority = 3, deadline = 100, dependsOn = ["a", "a"] },
+            TaskSpec::{ id = "d", priority = 4, deadline = 100, dependsOn = ["b", "c"] }
+        ]
+        validateTasks(tasks) or panic("expected valid DAG")
+    }
+
+    test "validateTasks: rejects blank task id" {
+        val List<TaskSpec> tasks = [
+            TaskSpec::{ id = "   ", priority = 1, deadline = 10, dependsOn = [] }
+        ]
+        validateTasks(tasks) or {
+            val err = error
+            expect(err is ValidationError.EmptyId).toBeTrue()
+            return
+        }
+        panic("expected EmptyId")
+    }
+
+    test "validateTasks: rejects duplicate task id" {
+        val List<TaskSpec> tasks = [
+            TaskSpec::{ id = "dup", priority = 1, deadline = 10, dependsOn = [] },
+            TaskSpec::{ id = "dup", priority = 2, deadline = 20, dependsOn = [] }
+        ]
+        validateTasks(tasks) or {
+            val err = error
+            if (err is ValidationError.DuplicateTask) {
+                expect(err.taskId).toBe("dup")
+                return
+            }
+            panic("expected DuplicateTask")
+        }
+        panic("expected DuplicateTask")
+    }
+
+    test "validateTasks: rejects missing dependency" {
+        val List<TaskSpec> tasks = [
+            TaskSpec::{ id = "deploy", priority = 1, deadline = 10, dependsOn = ["build"] }
+        ]
+        validateTasks(tasks) or {
+            val err = error
+            if (err is ValidationError.MissingDependency) {
+                expect(err.taskId).toBe("deploy")
+                expect(err.dependencyId).toBe("build")
+                return
+            }
+            panic("expected MissingDependency")
+        }
+        panic("expected MissingDependency")
+    }
+
+    test "validateTasks: rejects self cycle and multi-node cycle" {
+        val List<TaskSpec> selfCycle = [
+            TaskSpec::{ id = "self", priority = 1, deadline = 10, dependsOn = ["self"] }
+        ]
+        validateTasks(selfCycle) or {
+            val err = error
+            if (err is ValidationError.CyclicDependency) {
+                expect(err.taskId).toBe("self")
+            } else {
+                panic("expected CyclicDependency for self cycle")
+            }
+            val List<TaskSpec> ring = [
+                TaskSpec::{ id = "x", priority = 1, deadline = 10, dependsOn = ["y"] },
+                TaskSpec::{ id = "y", priority = 1, deadline = 10, dependsOn = ["z"] },
+                TaskSpec::{ id = "z", priority = 1, deadline = 10, dependsOn = ["x"] }
+            ]
+            validateTasks(ring) or {
+                val ringErr = error
+                expect(ringErr is ValidationError.CyclicDependency).toBeTrue()
+                return
+            }
+            panic("expected CyclicDependency for ring")
+        }
+        panic("expected CyclicDependency for self cycle")
+    }
+}
+
+// # Description
+// Test group verifying `runSchedule` honors dependencies, distinguishes `Fifo` from `DeadlineFirst` ordering, recovers via `Retrying:TaskExecutor`, and wraps validation and execution errors into `ScheduleError`.
+// # Shard analysis
+// Wires capabilities fresh in each leaf `test` (`use store`, `use log`, `use Clock`, `use retrying`) respecting the `immut` test boundary and verifies nested `ScheduleError` causes via `val cause = err.cause`.
+test "runSchedule" {
+    test "runSchedule: respects dependencies and FIFO order on priority tie" {
+        mut val store = InMemory:TaskStore()
+        store.register(TaskSpec::{ id = "first-tie", priority = 5, deadline = 90, dependsOn = [] })
+        store.register(TaskSpec::{ id = "second-tie", priority = 5, deadline = 20, dependsOn = [] })
+        store.register(TaskSpec::{ id = "final", priority = 10, deadline = 10, dependsOn = ["first-tie", "second-tie"] })
+
+        mut val log = Memory:ExecutionLog()
+        use store
+        use log
+        use Clock {
+            fun now() -> int = 10
+        }
+        mut val executor = Simulated:TaskExecutor(Map::empty<string, int>(), Set::empty<string>())
+        use executor
+
+        val execs = runSchedule(false) or panic("unexpected schedule error")
+        expect(execs).toHaveSize(3)
+        expect(execs[0].taskId).toBe("first-tie")
+        expect(execs[1].taskId).toBe("second-tie")
+        expect(execs[2].taskId).toBe("final")
+    }
+
+    test "runSchedule: DeadlineFirst picks earlier deadline on priority tie and retries transient failure" {
+        mut val store = InMemory:TaskStore()
+        store.register(TaskSpec::{ id = "late", priority = 5, deadline = 90, dependsOn = [] })
+        store.register(TaskSpec::{ id = "early", priority = 5, deadline = 20, dependsOn = [], maxRetries = 1 })
+        store.register(TaskSpec::{ id = "urgent", priority = 9, deadline = 100, dependsOn = ["early"] })
+
+        mut val log = Memory:ExecutionLog()
+        use store
+        use log
+        use Clock {
+            fun now() -> int = 10
+        }
+        mut val transient = Map::empty<string, int>()
+        transient.put("early", 1)
+        mut val base = Simulated:TaskExecutor(transient, Set::empty<string>())
+        mut val retrying = Retrying:TaskExecutor(base)
+        use retrying
+
+        val execs = runSchedule(true) or panic("unexpected schedule error")
+        expect(execs).toHaveSize(3)
+        expect(execs[0].taskId).toBe("early")
+        expect(execs[1].taskId).toBe("urgent")
+        expect(execs[2].taskId).toBe("late")
+    }
+
+    test "runSchedule: wraps ValidationError as ScheduleError.InvalidPlan" {
+        mut val store = InMemory:TaskStore()
+        store.register(TaskSpec::{ id = "a", priority = 1, deadline = 50, dependsOn = ["b"] })
+        store.register(TaskSpec::{ id = "b", priority = 1, deadline = 50, dependsOn = ["a"] })
+
+        mut val log = Memory:ExecutionLog()
+        use store
+        use log
+        use Clock {
+            fun now() -> int = 10
+        }
+        mut val executor = Simulated:TaskExecutor(Map::empty<string, int>(), Set::empty<string>())
+        use executor
+
+        runSchedule(true) or {
+            val err = error
+            if (err is ScheduleError.InvalidPlan) {
+                val cause = err.cause
+                expect(cause is ValidationError.CyclicDependency).toBeTrue()
+                return
+            }
+            panic("expected InvalidPlan")
+        }
+        panic("expected InvalidPlan")
+    }
+
+    test "runSchedule: wraps ExecError as ScheduleError.TaskFailed" {
+        mut val store = InMemory:TaskStore()
+        store.register(TaskSpec::{ id = "boom", priority = 1, deadline = 50, dependsOn = [], maxRetries = 2 })
+        store.register(TaskSpec::{ id = "after", priority = 1, deadline = 50, dependsOn = ["boom"] })
+
+        mut val log = Memory:ExecutionLog()
+        use store
+        use log
+        use Clock {
+            fun now() -> int = 10
+        }
+        mut val fatal = Set::empty<string>()
+        fatal.add("boom")
+        mut val base = Simulated:TaskExecutor(Map::empty<string, int>(), fatal)
+        mut val retrying = Retrying:TaskExecutor(base)
+        use retrying
+
+        runSchedule(true) or {
+            val err = error
+            if (err is ScheduleError.TaskFailed) {
+                val cause = err.cause
+                expect(err.taskId).toBe("boom")
+                expect(cause is ExecError.FatalFailure).toBeTrue()
+                return
+            }
+            panic("expected TaskFailed")
+        }
+        panic("expected TaskFailed")
+    }
+
+    test "summarizeSchedule: calculates skipped tasks and clamps at zero" {
+        expect(summarizeSchedule(5, 3, 1)).toBe(ScheduleSummary::{ completedCount = 3, failedCount = 1, skippedCount = 1 })
+        expect(summarizeSchedule(2, 2, 1)).toBe(ScheduleSummary::{ completedCount = 2, failedCount = 1, skippedCount = 0 })
+    }
+}

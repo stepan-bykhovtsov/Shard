@@ -108,7 +108,9 @@ public sealed class CapabilityPolicyAndOptionTests
     {
         string clockSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "clock.shard"));
         string consoleSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "console.shard"));
-        string systemSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard"));
+        string concurrencySrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "concurrency", "concurrency.shard"));
+        string systemSrc = ShardTestHarness.StripTopLevelImports(File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard")));
+        const string envNetStub = "interface Env {}\ninterface Net {}\n";
         const string source = $$"""
             {{StandardCapabilityPrelude}}
             interface Dummy {
@@ -198,10 +200,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        var result = ShardTestHarness.Compile([clockSrc, consoleSrc, systemSrc, source], includeStl: false);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
-        string output = ShardTestHarness.ExecuteAssemblyMain(asm);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, envNetStub, systemSrc, source], includeStl: false);
         Assert.Equal(
             "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\n",
             output);
@@ -212,7 +211,8 @@ public sealed class CapabilityPolicyAndOptionTests
     {
         string clockSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "clock.shard"));
         string consoleSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "console.shard"));
-        string systemSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard"));
+        string concurrencySrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "concurrency", "concurrency.shard"));
+        string systemSrc = ShardTestHarness.StripTopLevelImports(File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard")));
         string arraySrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "collections", "array.shard"));
         string collectionsSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "collections", "collections.shard"));
         const string source = """
@@ -309,10 +309,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        var result = ShardTestHarness.Compile([clockSrc, consoleSrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
-        string output = ShardTestHarness.ExecuteAssemblyMain(asm);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, "interface Env {}\ninterface Net {}\n", systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
         Assert.Equal("true\n42\n7\n42\ntrue\nfalse\ntrue\nfalse\ntrue\nhello\nfallback\ntrue\n123\ntrue\ntrue\n", output);
     }
 
@@ -321,7 +318,8 @@ public sealed class CapabilityPolicyAndOptionTests
     {
         string clockSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "clock.shard"));
         string consoleSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "console.shard"));
-        string systemSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard"));
+        string concurrencySrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "concurrency", "concurrency.shard"));
+        string systemSrc = ShardTestHarness.StripTopLevelImports(File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "system", "system.shard")));
         string arraySrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "collections", "array.shard"));
         string collectionsSrc = File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, "collections", "collections.shard"));
         const string source = """
@@ -352,10 +350,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        var result = ShardTestHarness.Compile([clockSrc, consoleSrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
-        string output = ShardTestHarness.ExecuteAssemblyMain(asm);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, concurrencySrc, "interface Env {}\ninterface Net {}\n", systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
         Assert.Equal("10\n20\n", output);
     }
 
@@ -622,7 +617,10 @@ public sealed class CapabilityPolicyAndOptionTests
                 ints.add(30)
 
                 Console.writeLine("{ints[0] == 10}:{ints[1] == null}:{ints[2] == 30}")
-                Console.writeLine("{ints.getOrNull(1) == null}:{ints.getOrNull(99) == null}")
+                val presentNull = ints.getOrNull(1)
+                val missingSlot = ints.getOrNull(99)
+                val unwrappedNull = presentNull ?: panic("expected Some(null)")
+                Console.writeLine("{presentNull == null}:{unwrappedNull == null}:{missingSlot == null}")
                 Console.writeLine("{ints.contains(null)}:{ints.contains(30)}:{ints.contains(99)}")
 
                 var int sum = 0
@@ -646,7 +644,7 @@ public sealed class CapabilityPolicyAndOptionTests
             """;
 
         string output = ShardTestHarness.CompileAndRunMain(source);
-        Assert.Equal("true:true:true\ntrue:true\ntrue:true:false\n40:1\n2:false\ntrue:true:true\n", output);
+        Assert.Equal("true:true:true\nfalse:true:true\ntrue:true:false\n40:1\n2:false\ntrue:true:true\n", output);
     }
 
     [Fact]
@@ -824,11 +822,11 @@ public sealed class CapabilityPolicyAndOptionTests
                 val fieldDirect = Base:Math::factor
                 val extra = Fast:Extra::tag()
 
-                select Base:Math
+                uselib Base:Math
                 val outer = Math::max(2, 5)
                 var inner = 0
                 {
-                    select Fast:Math
+                    uselib Fast:Math
                     inner = Math::max(2, 5) + Math::baseOffset()
                 }
                 val restored = Math::max(2, 5)
@@ -840,12 +838,12 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Equal("10:10:ok:ok:5:20:5\n", output);
 
         const string badSource = """
-            library interface Math {
+            library interface MathOps {
                 fun add(int a, int b) -> int
                 mut fun badIfaceMut() -> void
             }
 
-            library Base:Math {
+            library Base:MathOps {
                 var int a = 1
                 var b = 2
                 mut val c = 3
@@ -861,10 +859,10 @@ public sealed class CapabilityPolicyAndOptionTests
 
             fun testErrors() -> void {
                 val err1 = Base::add(1, 2)
-                val err2 = Math::add(1, 2)
-                select Standalone
-                select Math
-                select Missing:Math
+                val err2 = MathOps::add(1, 2)
+                uselib Standalone
+                uselib MathOps
+                uselib Missing:MathOps
             }
             """;
 
@@ -882,9 +880,258 @@ public sealed class CapabilityPolicyAndOptionTests
         Assert.Contains(errors, m => m.Contains("'mut' is not allowed on field 'mutList'"));
         Assert.Contains(errors, m => m.Contains("mut fun badLibMut"));
         Assert.Contains(errors, m => m.Contains("Base"));
-        Assert.Contains(errors, m => m.Contains("Cannot call method 'add' directly on library interface 'Math'"));
+        Assert.Contains(errors, m => m.Contains("Cannot call method 'add' directly on library interface 'MathOps'"));
         Assert.Contains(errors, m => m.Contains("Library 'Standalone' does not implement a 'library interface'"));
-        Assert.Contains(errors, m => m.Contains("Cannot 'select' library interface 'Math' directly"));
-        Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:Math'"));
+        Assert.Contains(errors, m => m.Contains("Cannot 'uselib' library interface 'MathOps' directly"));
+        Assert.Contains(errors, m => m.Contains("Unknown library 'Missing:MathOps'"));
+    }
+
+    [Fact]
+    public void EndToEnd_GenericDelegation_OpenAndSpecialized_WithInheritedGenericInterface_Works()
+    {
+        const string source = """
+            interface Cache<K, V> : Indexed<V, K>, Sized {
+                mut fun put(K key, V value) -> V?
+                fun peek(K key) -> V?
+                fun hasValue(K key, V expected) with Eq<V> -> bool
+            }
+
+            MapCache<K, V>:Cache<K, V>() uses Hash<K>, Eq<K> {
+                mut val _store = Map::empty<K, V>()
+
+                fun size() -> int = _store.size()
+                fun isEmpty() -> bool = _store.isEmpty()
+                fun get(K index) -> V = _store.get(index)
+                fun getOrNull(K index) -> V? = _store.getOrNull(index)
+                fun peek(K key) -> V? = _store.getOrNull(key)
+                mut fun put(K key, V value) -> V? = _store.put(key, value)
+                fun hasValue(K key, V expected) with Eq<V> -> bool {
+                    val found = _store.getOrNull(key)
+                    if (found is null) return false
+                    return found == expected
+                }
+            }
+
+            Metered<K, V>:Cache<K, V>(mut Cache<K, V> next) {
+                by next
+
+                var int _peeks = 0
+
+                fun peek(K key) -> V? = next.peek(key)
+                mut fun put(K key, V value) -> V? {
+                    _peeks++
+                    return next.put(key, value)
+                }
+            }
+
+            IntCache:Cache<string, int>(mut Cache<string, int> next) {
+                by next
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut Cache<string, int> inner = MapCache<string, int>:Cache<string, int>()
+                mut Cache<string, int> metered = Metered<string, int>:Cache<string, int>(inner)
+                mut Cache<string, int> specialized = IntCache:Cache<string, int>(metered)
+
+                val p1 = specialized.put("a", 10)
+                val p2 = specialized.put("a", 20)
+                val got = specialized.getOrNull("a")
+                val miss = specialized.getOrNull("z")
+
+                Console.writeLine("{p1 == null}:{p2 ?: -1}:{got ?: -1}:{miss == null}:{specialized.size()}:{specialized.hasValue("a", 20)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true:10:20:true:1:true\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_NestedOptionality_DistinguishesSomeNullFromNone_AcrossElvisNarrowingAndExpect()
+    {
+        const string source = """
+            interface Cache<K, V> {
+                mut fun put(K key, V value) -> V?
+                fun peek(K key) -> V?
+            }
+
+            Simple<K, V>:Cache<K, V>() uses Hash<K>, Eq<K> {
+                mut val _store = Map::empty<K, V>()
+
+                mut fun put(K key, V value) -> V? = _store.put(key, value)
+                fun peek(K key) -> V? = _store.getOrNull(key)
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut Cache<string, string?> cache = Simple<string, string?>:Cache<string, string?>()
+                val firstInsert = cache.put("null-key", null)
+                val overwriteNull = cache.put("null-key", "filled")
+                val backToNull = cache.put("null-key", null)
+
+                val peekPresentNull = cache.peek("null-key")
+                val peekMissing = cache.peek("missing")
+                val unwrappedElvis = peekPresentNull ?: panic("expected Some(null)")
+                val unwrappedBang = peekPresentNull!
+
+                var string narrowed = "miss"
+                if (peekPresentNull is not null) {
+                    if (peekPresentNull is null) {
+                        narrowed = "some-null"
+                    } else {
+                        narrowed = peekPresentNull
+                    }
+                }
+
+                val sameNullEntries = peekPresentNull == cache.peek("null-key")
+                val nullVsMiss = peekPresentNull == peekMissing
+
+                Console.writeLine("{firstInsert == null}:{overwriteNull == null}:{(overwriteNull ?: panic("x")) == null}:{backToNull ?: "none"}")
+                Console.writeLine("{peekPresentNull == null}:{peekMissing == null}:{unwrappedElvis == null}:{unwrappedBang == null}:{narrowed}:{sameNullEntries}:{nullVsMiss}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true:false:true:filled\nfalse:true:true:true:some-null:true:false\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_NestedOptionality_WorksWithExpectMatchers()
+    {
+        const string source = """
+            use Expect
+
+            test "nested optionality in Map<string, string?> with Expect" {
+                mut val m = Map::empty<string, string?>()
+                val inserted = m.put("k", null)
+                expect(inserted).toBeNull()
+
+                val peeked = m.getOrNull("k")
+                expect(peeked).toNotBeNull()
+                expect(peeked).toBeSome(null)
+
+                val unwrapped = peeked ?: panic("expected Some(null)")
+                expect(unwrapped).toBeNull()
+
+                val removed = m.remove("k")
+                expect(removed).toNotBeNull()
+                expect(removed).toBeSome(null)
+                expect(m.remove("k")).toBeNull()
+            }
+            """;
+
+        var (exitCode, testOutput) = ShardTestHarness.CompileAndRunTests(source);
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 passed, 0 failed", testOutput);
+    }
+
+    [Fact]
+    public void EndToEnd_GenericNullableErrorUnionReturn_AndLibraryCallingTopLevelFunction_Work()
+    {
+        const string source = """
+            error PutError {
+                InvalidTtl(int ttl)
+            }
+
+            interface Store<K, V> {
+                mut fun put(K key, V value, int ttl) -> V? or PutError
+            }
+
+            Mem<K, V>:Store<K, V>() uses Hash<K>, Eq<K> {
+                mut val Map<K, V> _data = Map::empty<K, V>()
+
+                mut fun put(K key, V value, int ttl) -> V? or PutError {
+                    if (ttl <= 0) return PutError.InvalidTtl(ttl)
+                    val prev = _data.put(key, value)
+                    if (prev is null) return null
+                    return prev
+                }
+            }
+
+            fun formatPct(int num, int den) -> string = if (den <= 0) "0%" else "{(num * 100) / den}%"
+
+            library Fmt {
+                fun render(int num, int den) -> string = "rate={formatPct(num, den)}"
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+
+                mut Store<string, int> ints = Mem<string, int>:Store<string, int>()
+                val i1 = ints.put("a", 10, 60) or panic("i1")
+                val i2 = ints.put("a", 20, 60) or panic("i2")
+                val iBad = ints.put("b", 1, 0) or -1
+
+                mut Store<string, string?> strs = Mem<string, string?>:Store<string, string?>()
+                val s1 = strs.put("k", null, 60) or panic("s1")
+                val s2 = strs.put("k", "hi", 60) or panic("s2")
+                val s2Val = s2 ?: panic("expected Some(null)")
+                val sBad = strs.put("bad", "x", 0) or {
+                    val _err = error
+                    null
+                }
+
+                Console.writeLine("{i1 == null}:{i2 ?: -1}:{iBad}:{s1 == null}:{s2 == null}:{s2Val == null}:{sBad is null}:{Fmt::render(3, 4)}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("true:10:-1:true:false:true:true:rate=75%\n", output);
+    }
+
+    [Fact]
+    public void EndToEnd_CrossNamespaceNullableErrorUnionReturnNull_Works()
+    {
+        var files = new Shard.Compiler.Pipeline.SourceFile[]
+        {
+            new("domain/models.shard", """
+                data Heading {
+                    int level
+                    string title
+                }
+
+                error ParseError {
+                    InvalidHeadingLevel(int level)
+                }
+                """),
+            new("parser/scanner.shard", """
+                import domain
+                import std/string
+
+                library HeadingScanner {
+                    fun parseAtxHeading(string line) -> Heading? or ParseError {
+                        if (line.isEmpty()) return null
+                        if (line == "bad") return ParseError.InvalidHeadingLevel(7)
+                        return Heading::{ level = 1, title = line }
+                    }
+                }
+                """),
+            new("main.shard", """
+                import domain
+                import parser
+                import std/system
+
+                fun main(System sys) -> void {
+                    use sys.console
+
+                    val emptyRes = HeadingScanner::parseAtxHeading("") or panic("empty")
+                    val okRes = HeadingScanner::parseAtxHeading("Intro") or panic("ok")
+                    var string errTag = "none"
+                    val badRes = HeadingScanner::parseAtxHeading("bad") or {
+                        val e = error
+                        if (e is ParseError.InvalidHeadingLevel) errTag = "level:{e.level}"
+                        null
+                    }
+                    val okTitle = if (okRes is not null) okRes.title else "none"
+                    Console.writeLine("{emptyRes is null}:{okTitle}:{badRes is null}:{errTag}")
+                }
+                """)
+        };
+
+        string output = ShardTestHarness.CompileAndRunProject(files);
+        Assert.Equal("true:Intro:true:level:7\n", output);
     }
 }

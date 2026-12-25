@@ -13,7 +13,7 @@
 3. [`data`, `interface`, `Impl:Interface`, `by`, `as` и `is`](3_Data_Interfaces_And_Implementations.md)
 4. [Capabilities, `inner`, `library`, `select`, `namespace` и `import`](4_Capabilities_Libraries_And_Modules.md)
 5. [Обработка ошибок: `error`, `T or E`, `or` и `panic`](5_Error_Handling.md)
-6. [Стандартная библиотека (STL)](6_Standard_Library.md)
+6. [Стандартная библиотека (STD)](6_Standard_Library.md)
 7. [Тестирование (`test`, `Expect`) и команды `Shard.Cli`](7_Testing_And_Cli.md)
 8. [**Идиомы и антипаттерны `shard-v0.2`**](8_Idioms.md)
 

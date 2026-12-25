@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RootNamespace>Shard.Build</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Shard.Compiler\Shard.Compiler.csproj" />
+        <ProjectReference Include="..\Shard.Backend.C\Shard.Backend.C.csproj" />
+        <ProjectReference Include="..\Shard.Backend.CSharp\Shard.Backend.CSharp.csproj" />
+    </ItemGroup>
+
+</Project>

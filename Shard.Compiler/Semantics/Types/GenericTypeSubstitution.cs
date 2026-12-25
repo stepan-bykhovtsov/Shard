@@ -32,10 +32,13 @@ internal static class GenericTypeSubstitution
         ISymbolTable symbols,
         IDiagnosticSink? diagnostics = null,
         string ownerDisplay = "",
-        SemanticScope? scope = null)
+        SemanticScope? scope = null,
+        IReadOnlyDictionary<string, ShardType>? baseTypeMap = null)
     {
-        var typeMap = BuildTypeMap(typeParams, typeArgs);
+        var typeMap = baseTypeMap is not null ? new Dictionary<string, ShardType>(baseTypeMap) : new Dictionary<string, ShardType>();
         int count = Math.Min(typeParams.Count, typeArgs.Count);
+        for (int i = 0; i < count; i++)
+            typeMap[typeParams[i].Name] = typeArgs[i];
         bool allValid = true;
         for (int i = 0; i < count; i++)
         {
@@ -71,7 +74,7 @@ internal static class GenericTypeSubstitution
         return type switch
         {
             ShardType.NamedType n when typeMap.TryGetValue(n.Name, out var sub)
-                => ApplyModifiers(sub, n.IsNullable, n.IsMutable),
+                => ApplyModifiers(sub, n.Depth, n.IsMutable),
             ShardType.NamedType { TypeArgs: { Count: > 0 } args } n
                 => n with { TypeArgs = args.Select(a => Substitute(a, typeMap)).ToList() },
             ShardType.ErrorUnionType u
@@ -204,23 +207,33 @@ internal static class GenericTypeSubstitution
             if (ifaceDecl.TypeParams is { Count: > 0 } tp && current.TypeArgs is { Count: > 0 } ca)
                 localMap = BuildTypeMap(tp, ca);
 
-            foreach (var baseRef in ifaceDecl.BaseInterfaces)
-            {
-                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
-                {
-                    if (localMap is not null)
-                        baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
-                    queue.Enqueue(baseNamed);
-                }
-            }
+            EnqueueBaseInterfaces(ifaceDecl, localMap, symbols, queue);
         }
 
         return matches;
     }
 
-    private static ShardType ApplyModifiers(ShardType sub, bool isNullable, bool isMutable)
+    private static void EnqueueBaseInterfaces(
+        InterfaceDecl ifaceDecl,
+        Dictionary<string, ShardType>? localMap,
+        ISymbolTable symbols,
+        Queue<ShardType.NamedType> queue)
     {
-        var result = isNullable ? sub.AsNullable() : sub;
+        foreach (var baseRef in ifaceDecl.BaseInterfaces)
+        {
+            if (ShardType.FromTypeRef(baseRef, symbols) is not ShardType.NamedType baseNamed)
+                continue;
+            if (localMap is not null)
+                baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
+            queue.Enqueue(baseNamed);
+        }
+    }
+
+    private static ShardType ApplyModifiers(ShardType sub, int addedNullableDepth, bool isMutable)
+    {
+        var result = addedNullableDepth > 0
+            ? sub.WithNullableDepth(sub.NullableDepth + addedNullableDepth)
+            : sub;
         return isMutable ? result.AsMutable() : result;
     }
 
@@ -235,7 +248,7 @@ internal static class GenericTypeSubstitution
 
         if (typeParams.Contains(paramType.Name))
         {
-            var baseArg = paramType.IsNullable ? argType.AsNonNullable() : argType;
+            var baseArg = paramType.IsNullable ? argType.UnwrapOptional() : argType;
             map.TryAdd(paramType.Name, baseArg.AsReadOnly());
             return;
         }
@@ -329,15 +342,7 @@ internal static class GenericTypeSubstitution
                 return null;
             }
 
-            foreach (var baseRef in ifaceDecl.BaseInterfaces)
-            {
-                if (ShardType.FromTypeRef(baseRef, symbols) is ShardType.NamedType baseNamed)
-                {
-                    if (localMap is not null)
-                        baseNamed = (ShardType.NamedType)Substitute(baseNamed, localMap);
-                    queue.Enqueue(baseNamed);
-                }
-            }
+            EnqueueBaseInterfaces(ifaceDecl, localMap, symbols, queue);
         }
 
         return merged;

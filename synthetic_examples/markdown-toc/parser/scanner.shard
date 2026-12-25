@@ -1,0 +1,288 @@
+import std/collections
+import std/string
+import domain
+
+// # File shard analysis
+// Implements line-oriented Markdown ATX heading scanning, fenced code-block tracking, parser statistics, and the `Tracing:HeadingParser` decorator in namespace `parser`.
+// Showcases Shard's interface design (`fun parserName()` vs `mut fun parse`), decorator composition (`by next` + `uses mut ParseStats` without `inner`), `T? or E` tri-state return (`Heading? or ParseError`), and `library` pure scanning helpers.
+
+// # Description
+// Immutable record describing an active fenced code-block opener by its delimiter character (`'`'` or `'~'`) and opening run `length` (at least `3`).
+// # Shard analysis
+// Pure `data` value stored as a nullable local `var FenceMarker? openFence = null` inside `Markdown:HeadingParser.parse` to track fence nesting state without magic sentinel values.
+data FenceMarker {
+    char ch
+    int length
+}
+
+// # Description
+// Immutable summary snapshot of parsing metrics recorded by `ParseStats`: `documentsScanned`, `headingsFound`, and `codeLinesSkipped`.
+// # Shard analysis
+// Returned as a read-only `data` snapshot so callers inspecting statistics cannot mutate the backing `ParseStats` counters.
+data ParseSnapshot {
+    int documentsScanned
+    int headingsFound
+    int codeLinesSkipped
+}
+
+// # Description
+// Capability interface for recording and reading Markdown parsing telemetry across successful document scans.
+// # Shard analysis
+// Separates state mutation (`mut fun recordDocument`) from read-only observation (`fun snapshot`) so reporting code can take a frozen `ParseStats` capability.
+interface ParseStats {
+    // # Description
+    // Adds one successfully parsed document to the accumulated metrics, incrementing `headingsFound` by `headings` and `codeLinesSkipped` by `skippedCodeLines`.
+    // # Shard analysis
+    // Marked `mut fun` because recording updates internal counters.
+    mut fun recordDocument(int headings, int skippedCodeLines)
+    // # Description
+    // Returns a read-only `ParseSnapshot` of all counters accumulated so far.
+    // # Shard analysis
+    // Read-only `fun` returning an immutable `data` record.
+    fun snapshot() -> ParseSnapshot
+}
+
+// # Description
+// In-memory `ParseStats` implementation storing document, heading, and skipped code-line totals in integer fields.
+// # Shard analysis
+// Uses the short composite name `Memory:ParseStats` and `var int` counters (never `mut var int`, since `mut` is forbidden on primitives in Shard).
+Memory:ParseStats {
+    var int _documents = 0
+    var int _headings = 0
+    var int _codeLines = 0
+
+    // # Description
+    // Increments `_documents` by `1`, `_headings` by `headings`, and `_codeLines` by `skippedCodeLines` inside `Memory:ParseStats`.
+    // # Shard analysis
+    // Marked `mut fun` to allow compound reassignment (`++`, `+=`) on the primitive counter fields.
+    mut fun recordDocument(int headings, int skippedCodeLines) {
+        _documents++
+        _headings += headings
+        _codeLines += skippedCodeLines
+    }
+
+    // # Description
+    // Builds and returns a `ParseSnapshot` copy of the current `_documents`, `_headings`, and `_codeLines` counters.
+    // # Shard analysis
+    // Read-only `fun` constructing an immutable `ParseSnapshot` record via `::{ ... }`.
+    fun snapshot() -> ParseSnapshot = ParseSnapshot::{
+        documentsScanned = _documents,
+        headingsFound = _headings,
+        codeLinesSkipped = _codeLines
+    }
+}
+
+// # Description
+// Parser contract converting raw Markdown text into either a `ParsedMarkdown` summary or a typed `ParseError`.
+// # Shard analysis
+// Pairs read-only `fun parserName()` (delegated cleanly via `by next` in decorators) with `mut fun parse(...)` so stateful decorators like `Tracing:HeadingParser` can record metrics through `uses mut ParseStats` without resorting to `inner`.
+interface HeadingParser {
+    // # Description
+    // Returns the identifier name of this heading parser implementation.
+    // # Shard analysis
+    // Read-only metadata member enabling zero-boilerplate forwarding through `by next`.
+    fun parserName() -> string
+    // # Description
+    // Parses ATX headings from `markdown` while skipping fenced code blocks, returning `ParsedMarkdown` on success or `ParseError` on syntax errors.
+    // # Shard analysis
+    // Marked `mut fun` so capability-tracking decorators can update telemetry cleanly; uses `-> ParsedMarkdown or ParseError` for expected parse failures.
+    mut fun parse(string markdown) -> ParsedMarkdown or ParseError
+}
+
+// # Description
+// Pure helper library containing line-level ATX heading and fenced code-block detection routines used by `Markdown:HeadingParser`.
+// # Shard analysis
+// Stateless `library` separating low-level character scanning from the stateful document loop; uses `FenceMarker?` and `Heading? or ParseError` to express absence and invalid heading levels cleanly.
+library HeadingScanner {
+    // # Description
+    // Counts consecutive leading ASCII space (`' '`) characters at the start of `line`.
+    // # Shard analysis
+    // Uses a `var int` cursor and `line.charAt(index)` bounds-checked against `line.length()`.
+    fun countLeadingSpaces(string line) -> int {
+        val len = line.length()
+        var int count = 0
+        while (count < len && line.charAt(count) == ' ') {
+            count++
+        }
+        return count
+    }
+
+    // # Description
+    // Counts consecutive occurrences of `char target` in `line` starting at `startIndex`.
+    // # Shard analysis
+    // Pure loop helper shared by both fence-marker detection and ATX hash counting.
+    fun countRun(string line, int startIndex, char target) -> int {
+        val len = line.length()
+        var int i = startIndex
+        while (i < len && line.charAt(i) == target) {
+            i++
+        }
+        return i - startIndex
+    }
+
+    // # Description
+    // Detects a CommonMark opening code fence (` ``` ` or `~~~`, at least 3 chars, up to 3 leading spaces, no backticks in a backtick info string), returning `FenceMarker?` or `null`.
+    // # Shard analysis
+    // Returns nullable `FenceMarker?` because a non-fence line is normal absence rather than an error.
+    fun detectOpeningFence(string line) -> FenceMarker? {
+        val spaces = countLeadingSpaces(line)
+        if (spaces > 3) return null
+        val len = line.length()
+        if (spaces >= len) return null
+        val ch = line.charAt(spaces)
+        if (ch != '`' && ch != '~') return null
+        val run = countRun(line, spaces, ch)
+        if (run < 3) return null
+        if (ch == '`') {
+            val info = line.substringFrom(spaces + run)
+            if (info.contains("`")) return null
+        }
+        return FenceMarker::{ ch = ch, length = run }
+    }
+
+    // # Description
+    // Returns `true` when `line` closes `opening`: at most 3 leading spaces, identical fence character, run length at least `opening.length`, and only whitespace afterward.
+    // # Shard analysis
+    // Takes read-only `FenceMarker` and returns `bool` using `string.substringFrom` and `string.isBlank`.
+    fun isClosingFence(string line, FenceMarker opening) -> bool {
+        val spaces = countLeadingSpaces(line)
+        if (spaces > 3) return false
+        val len = line.length()
+        if (spaces >= len) return false
+        if (line.charAt(spaces) != opening.ch) return false
+        val run = countRun(line, spaces, opening.ch)
+        if (run < opening.length) return false
+        return line.substringFrom(spaces + run).isBlank()
+    }
+
+    // # Description
+    // Trims outer whitespace from a heading body and strips an optional CommonMark closing `#` sequence (hashes preceded by `' '` or `'\t'`, or hashes comprising the entire text), preserving literal hashes such as `"C#"`.
+    // # Shard analysis
+    // Operates strictly on immutable `string` slices (`substring`, `trim`, `trimEnd`) without allocating character lists.
+    fun stripTrailingHashes(string text) -> string {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        val last = trimmed.length() - 1
+        var int idx = last
+        while (idx >= 0 && trimmed.charAt(idx) == '#') {
+            idx--
+        }
+        if (idx == last) return trimmed
+        if (idx < 0) return ""
+        val before = trimmed.charAt(idx)
+        if (before == ' ' || before == '\t') {
+            return trimmed.substring(0, idx + 1).trimEnd()
+        }
+        return trimmed
+    }
+
+    // # Description
+    // Parses a single line as an ATX heading (`#`..`######`) with 1-based `lineNumber`. Returns `Heading` for non-empty valid headings, `null` for non-heading lines, `#hashtag` tokens, indented lines (4+ spaces), or empty heading text, and `ParseError.InvalidHeadingLevel` for 7+ leading hashes followed by whitespace or end-of-line.
+    // # Shard analysis
+    // Combines nullable absence and typed failure in `-> Heading? or ParseError`, distinguishing non-headings (`null`) from malformed heading depth (`InvalidHeadingLevel`).
+    fun parseAtxHeading(string line, int lineNumber) -> Heading? or ParseError {
+        val spaces = countLeadingSpaces(line)
+        if (spaces > 3) return null
+        val len = line.length()
+        if (spaces >= len || line.charAt(spaces) != '#') return null
+
+        val hashCount = countRun(line, spaces, '#')
+        val after = spaces + hashCount
+        if (after < len) {
+            val nextCh = line.charAt(after)
+            if (nextCh != ' ' && nextCh != '\t') return null
+        }
+
+        if (hashCount > 6) {
+            return ParseError.InvalidHeadingLevel(lineNumber, hashCount)
+        }
+        if (after >= len) return null
+
+        val cleaned = stripTrailingHashes(line.substringFrom(after))
+        if (cleaned.isEmpty()) return null
+        return Heading::{ level = hashCount, title = cleaned, lineNumber = lineNumber }
+    }
+}
+
+// # Description
+// Stateless `HeadingParser` implementation scanning Markdown lines into `ParsedMarkdown` while ignoring content inside backtick or tilde fenced code blocks.
+// # Shard analysis
+// Uses composite name `Markdown:HeadingParser`; copies nullable `openFence` into local `activeFence` before `is not null` so Shard's flow-narrowing unlocks `FenceMarker` fields cleanly, and propagates `ParseError` via `or error`.
+Markdown:HeadingParser {
+    // # Description
+    // Returns `"markdown"` as the identifier name of `Markdown:HeadingParser`.
+    // # Shard analysis
+    // Expression-body read-only member forwarded by decorators using `by next`.
+    fun parserName() -> string = "markdown"
+
+    // # Description
+    // Splits `markdown` into lines, tracks fenced code blocks (counting body lines skipped inside closed fences), collects valid non-empty ATX headings, and fails with `ParseError.UnclosedCodeFence` or `ParseError.InvalidHeadingLevel` on invalid input.
+    // # Shard analysis
+    // Explicitly types `mut val List<Heading> headings = List::empty<Heading>()` and returns `ParsedMarkdown` or `ParseError` without panicking on malformed Markdown.
+    mut fun parse(string markdown) -> ParsedMarkdown or ParseError {
+        mut val List<Heading> headings = List::empty<Heading>()
+        if (markdown.isEmpty()) {
+            return ParsedMarkdown::{ headings = headings, skippedCodeLines = 0, totalLines = 0 }
+        }
+
+        val lines = markdown.splitLines()
+        var FenceMarker? openFence = null
+        var int openLine = 0
+        var int skippedCodeLines = 0
+        var int lineNumber = 0
+
+        for (line in lines) {
+            lineNumber++
+            val activeFence = openFence
+            if (activeFence is not null) {
+                if (HeadingScanner::isClosingFence(line, activeFence)) {
+                    openFence = null
+                    openLine = 0
+                } else {
+                    skippedCodeLines++
+                }
+                continue
+            }
+
+            val opening = HeadingScanner::detectOpeningFence(line)
+            if (opening is not null) {
+                openFence = opening
+                openLine = lineNumber
+                continue
+            }
+
+            val maybeHeading = HeadingScanner::parseAtxHeading(line, lineNumber) or error
+            if (maybeHeading is not null) {
+                headings.add(maybeHeading)
+            }
+        }
+
+        if (openFence is not null) {
+            return ParseError.UnclosedCodeFence(openLine)
+        }
+
+        return ParsedMarkdown::{
+            headings = headings,
+            skippedCodeLines = skippedCodeLines,
+            totalLines = lineNumber
+        }
+    }
+}
+
+// # Description
+// Decorator `HeadingParser` wrapping `mut HeadingParser next` to record successful scan counts into the captured `ParseStats` capability while transparently propagating `ParseError`.
+// # Shard analysis
+// Combines Shard's three decorator idioms cleanly: wrapped dependency passed as constructor parameter (`mut HeadingParser next`), zero-boilerplate delegation (`by next` for `parserName`), and construction-time `uses mut ParseStats` with no `inner` escape hatch.
+Tracing:HeadingParser(mut HeadingParser next) uses mut ParseStats {
+    by next
+
+    // # Description
+    // Delegates parsing of `markdown` to `next.parse`, records heading and skipped code-line counts in `ParseStats` only when parsing succeeds, and propagates any `ParseError` unchanged.
+    // # Shard analysis
+    // Uses `or error` so failed scans return immediately without recording partial telemetry.
+    mut fun parse(string markdown) -> ParsedMarkdown or ParseError {
+        val parsed = next.parse(markdown) or error
+        ParseStats.recordDocument(parsed.headings.size(), parsed.skippedCodeLines)
+        return parsed
+    }
+}

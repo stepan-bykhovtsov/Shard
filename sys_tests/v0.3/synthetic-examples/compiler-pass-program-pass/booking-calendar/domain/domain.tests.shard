@@ -1,0 +1,225 @@
+import std/collections
+import std/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `domain/` (`SlotMath` validation, overlap boundaries, formatting, free-gap sweeping, and `ReservationOrder` chronological sorting), co-located in `domain/domain.tests.shard`.
+// Demonstrates Shard's testing idioms: explicit `List<TimeSlot>`/`List<Reservation>` typing for `data` literals, `val err = error` before `is` narrowing inside `or { ... }`, `expect({ ... }).toPanicWith(...)` on `() -> void` lambdas, and local `use ReservationOrder::byStartAsc()` capability scoping.
+
+// # Description
+// Test group verifying `SlotMath::validate` accepts inclusive business-hours boundaries and rejects negative times, empty/reversed slots, and out-of-hours intervals with the matching `SlotError` variant.
+// # Shard analysis
+// Uses `or panic(...)` on `void or SlotError` for happy paths and copies keyword `error` into `val err = error` before `is`-narrowing to inspect `SlotError` payloads without silent `!`.
+test "SlotMath.validate" {
+    test "SlotMath.validate: accepts full business-hours boundary" {
+        SlotMath::validate(TimeSlot::{ startMinute = 480, endMinute = 1200 }) or panic("expected valid slot")
+        SlotMath::validate(TimeSlot::{ startMinute = 540, endMinute = 600 }) or panic("expected valid slot")
+    }
+
+    test "SlotMath.validate: rejects negative start or end minute" {
+        var int seenStart = 0
+        SlotMath::validate(TimeSlot::{ startMinute = -15, endMinute = 60 }) or {
+            val err = error
+            if (err is SlotError.NegativeTime) {
+                seenStart = err.minute
+            }
+            expect(seenStart).toBe(-15)
+            return
+        }
+        panic("expected NegativeTime for negative start")
+    }
+
+    test "SlotMath.validate: rejects negative end minute" {
+        var int seenEnd = 0
+        SlotMath::validate(TimeSlot::{ startMinute = 480, endMinute = -5 }) or {
+            val err = error
+            if (err is SlotError.NegativeTime) {
+                seenEnd = err.minute
+            }
+            expect(seenEnd).toBe(-5)
+            return
+        }
+        panic("expected NegativeTime for negative end")
+    }
+
+    test "SlotMath.validate: rejects empty and reversed slots" {
+        var bool gotEmpty = false
+        SlotMath::validate(TimeSlot::{ startMinute = 600, endMinute = 600 }) or {
+            val err = error
+            if (err is SlotError.EmptyOrReversed) {
+                gotEmpty = err.start == 600 && err.end == 600
+            }
+        }
+        expect(gotEmpty).toBeTrue()
+
+        var bool gotReversed = false
+        SlotMath::validate(TimeSlot::{ startMinute = 660, endMinute = 600 }) or {
+            val err = error
+            if (err is SlotError.EmptyOrReversed) {
+                gotReversed = err.start == 660 && err.end == 600
+            }
+        }
+        expect(gotReversed).toBeTrue()
+    }
+
+    test "SlotMath.validate: rejects intervals outside business hours" {
+        var bool gotEarly = false
+        SlotMath::validate(TimeSlot::{ startMinute = 450, endMinute = 540 }) or {
+            val err = error
+            if (err is SlotError.OutsideBusinessHours) {
+                gotEarly = err.start == 450 && err.end == 540
+            }
+        }
+        expect(gotEarly).toBeTrue()
+
+        var bool gotLate = false
+        SlotMath::validate(TimeSlot::{ startMinute = 1140, endMinute = 1230 }) or {
+            val err = error
+            if (err is SlotError.OutsideBusinessHours) {
+                gotLate = err.start == 1140 && err.end == 1230
+            }
+        }
+        expect(gotLate).toBeTrue()
+    }
+}
+
+// # Description
+// Test group verifying `SlotMath::overlaps` half-open boundary semantics including adjacent slots, partial overlaps, containment, identical ranges, disjoint ranges, and empty intervals.
+// # Shard analysis
+// Creates immutable `TimeSlot` values inside each leaf `test` so no mutable state crosses the nested `test` `immut` boundary.
+test "SlotMath.overlaps" {
+    test "SlotMath.overlaps: adjacent half-open slots do not overlap" {
+        val first = TimeSlot::{ startMinute = 540, endMinute = 600 }
+        val second = TimeSlot::{ startMinute = 600, endMinute = 660 }
+        expect(SlotMath::overlaps(first, second)).toBeFalse()
+        expect(SlotMath::overlaps(second, first)).toBeFalse()
+    }
+
+    test "SlotMath.overlaps: detects partial overlap containment and equality" {
+        val base = TimeSlot::{ startMinute = 540, endMinute = 630 }
+        val partial = TimeSlot::{ startMinute = 600, endMinute = 690 }
+        val innerSlot = TimeSlot::{ startMinute = 560, endMinute = 600 }
+        val disjoint = TimeSlot::{ startMinute = 700, endMinute = 760 }
+
+        expect(SlotMath::overlaps(base, partial)).toBeTrue()
+        expect(SlotMath::overlaps(partial, base)).toBeTrue()
+        expect(SlotMath::overlaps(base, innerSlot)).toBeTrue()
+        expect(SlotMath::overlaps(base, base)).toBeTrue()
+        expect(SlotMath::overlaps(base, disjoint)).toBeFalse()
+    }
+
+    test "SlotMath.overlaps: empty or reversed slots never overlap" {
+        val empty = TimeSlot::{ startMinute = 560, endMinute = 560 }
+        val reversed = TimeSlot::{ startMinute = 600, endMinute = 540 }
+        val normal = TimeSlot::{ startMinute = 540, endMinute = 630 }
+
+        expect(SlotMath::overlaps(empty, normal)).toBeFalse()
+        expect(SlotMath::overlaps(reversed, normal)).toBeFalse()
+    }
+}
+
+// # Description
+// Test group verifying `SlotMath::duration`, `SlotMath::formatMinute` (including negative-input panic), and `SlotMath::formatSlot`.
+// # Shard analysis
+// Uses `val _ = SlotMath::formatMinute(-1)` inside the `() -> void` lambda passed to `toPanicWith` so the lambda conforms to `void` return typing.
+test "SlotMath formatting and duration" {
+    test "SlotMath.duration: computes positive span and zero for empty or reversed" {
+        expect(SlotMath::duration(TimeSlot::{ startMinute = 540, endMinute = 630 })).toBe(90)
+        expect(SlotMath::duration(TimeSlot::{ startMinute = 600, endMinute = 600 })).toBe(0)
+        expect(SlotMath::duration(TimeSlot::{ startMinute = 660, endMinute = 600 })).toBe(0)
+    }
+
+    test "SlotMath.formatMinute: zero-pads hours and minutes and panics when negative" {
+        expect(SlotMath::formatMinute(0)).toBe("00:00")
+        expect(SlotMath::formatMinute(570)).toBe("09:30")
+        expect(SlotMath::formatMinute(605)).toBe("10:05")
+        expect(SlotMath::formatMinute(1200)).toBe("20:00")
+        expect({
+            val _ = SlotMath::formatMinute(-1)
+        }).toPanicWith("non-negative")
+    }
+
+    test "SlotMath.formatSlot: joins formatted start and end with hyphen" {
+        val slot = TimeSlot::{ startMinute = 540, endMinute = 630 }
+        expect(SlotMath::formatSlot(slot)).toBe("09:00-10:30")
+    }
+}
+
+// # Description
+// Test group verifying `SlotMath::findFreeGaps` across empty schedules, unsorted/adjacent bookings, overlapping intervals, out-of-window bookings, full coverage, and non-positive windows.
+// # Shard analysis
+// Explicitly types `mut val List<TimeSlot>` on list literals containing `TimeSlot::{ ... }` constructors because constructors return `mut TimeSlot`.
+test "SlotMath.findFreeGaps" {
+    test "SlotMath.findFreeGaps: returns full window when no bookings exist" {
+        mut val List<TimeSlot> booked = List::empty<TimeSlot>()
+        val gaps = SlotMath::findFreeGaps(booked, 480, 1080)
+        expect(gaps).toHaveSize(1)
+        expect(gaps[0]).toBe(TimeSlot::{ startMinute = 480, endMinute = 1080 })
+    }
+
+    test "SlotMath.findFreeGaps: finds leading middle and trailing gaps from unsorted bookings" {
+        mut val List<TimeSlot> booked = [
+            TimeSlot::{ startMinute = 660, endMinute = 720 },
+            TimeSlot::{ startMinute = 540, endMinute = 600 },
+            TimeSlot::{ startMinute = 600, endMinute = 660 }
+        ]
+        val gaps = SlotMath::findFreeGaps(booked, 480, 900)
+        expect(gaps).toHaveSize(2)
+        expect(gaps[0]).toBe(TimeSlot::{ startMinute = 480, endMinute = 540 })
+        expect(gaps[1]).toBe(TimeSlot::{ startMinute = 720, endMinute = 900 })
+    }
+
+    test "SlotMath.findFreeGaps: merges overlapping intervals and clips to window" {
+        mut val List<TimeSlot> booked = [
+            TimeSlot::{ startMinute = 420, endMinute = 510 },
+            TimeSlot::{ startMinute = 540, endMinute = 660 },
+            TimeSlot::{ startMinute = 600, endMinute = 720 },
+            TimeSlot::{ startMinute = 900, endMinute = 1000 }
+        ]
+        val gaps = SlotMath::findFreeGaps(booked, 480, 960)
+        expect(gaps).toHaveSize(2)
+        expect(gaps[0]).toBe(TimeSlot::{ startMinute = 510, endMinute = 540 })
+        expect(gaps[1]).toBe(TimeSlot::{ startMinute = 720, endMinute = 900 })
+    }
+
+    test "SlotMath.findFreeGaps: returns empty when fully booked or window is empty" {
+        mut val List<TimeSlot> full = [
+            TimeSlot::{ startMinute = 480, endMinute = 600 },
+            TimeSlot::{ startMinute = 600, endMinute = 720 }
+        ]
+        expect(SlotMath::findFreeGaps(full, 480, 720)).toBeEmpty()
+        expect(SlotMath::findFreeGaps(full, 720, 480)).toBeEmpty()
+    }
+}
+
+// # Description
+// Test group verifying `ReservationOrder::byStartAsc` and `ReservationOrder::sortReservations` sort chronologically with end-time and ID tie-breaking and handle `null` inputs safely.
+// # Shard analysis
+// Activates `use ReservationOrder::byStartAsc()` inside the leaf test scope and declares `mut val List<Reservation>` explicitly for the list literal of `Reservation::{ ... }` records.
+test "ReservationOrder" {
+    test "ReservationOrder.sortReservations: orders by start then end then id" {
+        mut val List<Reservation> items = [
+            Reservation::{ id = "B3", roomId = "R1", organizer = "Mia", slot = TimeSlot::{ startMinute = 600, endMinute = 660 }, attendees = 2, createdAt = 480 },
+            Reservation::{ id = "B2", roomId = "R1", organizer = "Leo", slot = TimeSlot::{ startMinute = 540, endMinute = 630 }, attendees = 3, createdAt = 480 },
+            Reservation::{ id = "B4", roomId = "R1", organizer = "Ada", slot = TimeSlot::{ startMinute = 540, endMinute = 600 }, attendees = 4, createdAt = 480 },
+            Reservation::{ id = "B1", roomId = "R1", organizer = "Eli", slot = TimeSlot::{ startMinute = 540, endMinute = 600 }, attendees = 4, createdAt = 480 }
+        ]
+
+        use ReservationOrder::byStartAsc()
+        ReservationOrder::sortReservations(items)
+
+        expect(items[0].id).toBe("B1")
+        expect(items[1].id).toBe("B4")
+        expect(items[2].id).toBe("B2")
+        expect(items[3].id).toBe("B3")
+    }
+
+    test "ReservationOrder.byStartAsc: sorts null before non-null reservations" {
+        val ord = ReservationOrder::byStartAsc()
+        val r = Reservation::{ id = "B1", roomId = "R1", organizer = "Ada", slot = TimeSlot::{ startMinute = 540, endMinute = 600 }, attendees = 2, createdAt = 480 }
+        expect(ord.compare(null, null)).toBe(0)
+        expect(ord.compare(null, r)).toBe(-1)
+        expect(ord.compare(r, null)).toBe(1)
+    }
+}

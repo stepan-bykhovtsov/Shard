@@ -1,0 +1,5 @@
+{
+  "expect": "run",
+  "stdoutMode": "ignore",
+  "description": "Synthetic example project: kv-cache (non-deterministic stdout order)"
+}

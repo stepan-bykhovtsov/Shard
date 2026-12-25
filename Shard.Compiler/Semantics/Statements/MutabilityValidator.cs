@@ -19,8 +19,13 @@ internal static class MutabilityValidator
     {
         if (target is IdentifierExpr id && scope.LookupDeclaredShardType(id.Name) is not null)
         {
-            if (scope.IsOuterToTestBoundary(id.Name))
+            var boundary = scope.GetOuterImmutBoundary(id.Name);
+            if (boundary == ImmutBoundaryKind.Test)
                 diagnostics.Error($"Cannot modify outer variable '{id.Name}' inside 'test'.");
+            else if (boundary == ImmutBoundaryKind.Spawn)
+                diagnostics.Error($"Cannot modify outer variable '{id.Name}' inside 'spawn'.");
+            else if (boundary == ImmutBoundaryKind.ThreadSpawn)
+                diagnostics.Error($"Cannot modify outer variable '{id.Name}' inside 'Threads.spawn'.");
             else if (!scope.IsVarBinding(id.Name))
                 diagnostics.Error($"Cannot reassign immutable 'val' binding '{id.Name}'.");
             else if (scope.IsInsideImpl && !scope.IsInsideMutableMethod && scope.IsMemberField(id.Name) && !scope.IsInnerBinding(id.Name))
@@ -45,14 +50,14 @@ internal static class MutabilityValidator
             {
                 if (!field.IsVar)
                     diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}' on '{objType.AsNonNullable().ToSymbolName()}'.");
-                if (!objType.IsMutableType && !(ma.Target is ThisExpr && field.IsInner))
+                if (!objType.IsMutableType && !(ma.Target is ThisExpr && field.IsInner && !scope.IsInsideSpawnBoundary))
                     diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
             }
             else if (ma.Target is ThisExpr && scope.IsMemberField(ma.MemberName))
             {
                 if (!scope.IsVarBinding(ma.MemberName))
                     diagnostics.Error($"Cannot assign to immutable 'val' field '{ma.MemberName}'.");
-                if (!objType.IsMutableType && !scope.IsInnerBinding(ma.MemberName))
+                if (!objType.IsMutableType && !(scope.IsInnerBinding(ma.MemberName) && !scope.IsInsideSpawnBoundary))
                     diagnostics.Error($"Cannot modify field '{ma.MemberName}' on read-only '{objType.DisplayName}'.");
             }
             else if (!objType.IsMutableType)

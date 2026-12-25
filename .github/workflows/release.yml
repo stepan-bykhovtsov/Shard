@@ -1,0 +1,251 @@
+name: Release
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLUGIN_BASE_VERSION: '0.1.0'
+
+jobs:
+  meta:
+    name: Compute Release Version & Tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.info.outputs.tag }}
+      plugin_version: ${{ steps.info.outputs.plugin_version }}
+      target_sha: ${{ steps.info.outputs.target_sha }}
+      can_publish: ${{ steps.info.outputs.can_publish }}
+    steps:
+      - name: Determine tag and version
+        id: info
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PR_NUM="${{ github.event.pull_request.number }}"
+            TAG="pr-${PR_NUM}"
+            PLUGIN_VER="${{ env.PLUGIN_BASE_VERSION }}-pr.${PR_NUM}.${{ github.run_number }}"
+            TARGET_SHA="${{ github.event.pull_request.head.sha }}"
+            if [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+              CAN_PUBLISH="true"
+            else
+              CAN_PUBLISH="false"
+            fi
+          else
+            TAG="dev-${{ github.run_number }}"
+            PLUGIN_VER="${{ env.PLUGIN_BASE_VERSION }}-dev.${{ github.run_number }}"
+            TARGET_SHA="${{ github.sha }}"
+            CAN_PUBLISH="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "plugin_version=${PLUGIN_VER}" >> "$GITHUB_OUTPUT"
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          echo "can_publish=${CAN_PUBLISH}" >> "$GITHUB_OUTPUT"
+
+  build-win64:
+    name: Build shard_win64.zip (Native AOT + prebuilt std)
+    needs: meta
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.target_sha }}
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup MSYS2 MinGW-w64 UCRT GCC
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+          path-type: inherit
+
+      - name: Publish Shard.Cli (Native AOT, win-x64)
+        shell: pwsh
+        run: |
+          dotnet publish Shard.Cli/Shard.Cli.csproj `
+            -c Release `
+            -r win-x64 `
+            -p:PublishAot=true `
+            -p:StripSymbols=true `
+            -o dist/shard_win64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Path dist/shard_win64/*.pdb -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path dist/shard_win64/main.shard -Force -ErrorAction SilentlyContinue
+
+      - name: Copy std sources and INSTALL.md
+        shell: pwsh
+        run: |
+          Copy-Item -Path Shard.Cli/std -Destination dist/shard_win64/std -Recurse -Force
+          Copy-Item -Path INSTALL.md -Destination dist/shard_win64/INSTALL.md -Force
+
+      - name: Prebuild std and runtime cache into SHARD_HOME
+        shell: pwsh
+        env:
+          SHARD_CC: C:\msys64\ucrt64\bin\gcc.exe
+          SHARD_AR: C:\msys64\ucrt64\bin\ar.exe
+        run: |
+          $root = (Resolve-Path dist/shard_win64).Path
+          $env:SHARD_HOME = $root
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          & "$root\shard.exe" prebuild-std --all-profiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "$root\cache")) {
+            throw "Expected prebuilt cache directory at $root\cache"
+          }
+
+      - name: Smoke test Native AOT shard.exe
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path dist/shard_win64).Path
+          $env:SHARD_HOME = $root
+          & "$root\shard.exe" --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Archive shard_win64.zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/shard_win64/* -DestinationPath dist/shard_win64.zip -Force
+
+      - name: Upload shard_win64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard_win64
+          path: dist/shard_win64.zip
+          if-no-files-found: error
+
+  build-jetbrains-plugin:
+    name: Build JetBrains Plugin & updatePlugins.xml
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.target_sha }}
+
+      - name: Setup Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Build IntelliJ plugin
+        working-directory: Shard.IntelliJ
+        run: |
+          chmod +x ./gradlew
+          ./gradlew buildPlugin -PpluginVersion="${{ needs.meta.outputs.plugin_version }}" --console=plain
+
+      - name: Stage plugin archive and generate updatePlugins.xml
+        shell: bash
+        run: |
+          mkdir -p dist
+          PLUGIN_ZIP=$(find Shard.IntelliJ/build/distributions -maxdepth 1 -name '*.zip' | head -n 1)
+          if [ -z "$PLUGIN_ZIP" ]; then
+            echo "No plugin zip found in Shard.IntelliJ/build/distributions" >&2
+            exit 1
+          fi
+          PLUGIN_NAME=$(basename "$PLUGIN_ZIP")
+          cp "$PLUGIN_ZIP" "dist/${PLUGIN_NAME}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          VER="${{ needs.meta.outputs.plugin_version }}"
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${PLUGIN_NAME}"
+          cat > dist/updatePlugins.xml <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plugins>
+            <plugin id="dev.shard.lang"
+                    url="${DOWNLOAD_URL}"
+                    version="${VER}">
+              <idea-version since-build="262"/>
+              <name>Shard Language</name>
+              <description><![CDATA[Language support for the Shard programming language: file type, lexical syntax highlighting, customizable color settings, brace matching, line/block commenting, and code formatting.]]></description>
+            </plugin>
+          </plugins>
+          EOF
+          echo "Generated dist/updatePlugins.xml:"
+          cat dist/updatePlugins.xml
+
+      - name: Upload JetBrains plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jetbrains-plugin
+          path: |
+            dist/*.zip
+            dist/updatePlugins.xml
+          if-no-files-found: error
+
+  publish-release:
+    name: Create/Update GitHub Release
+    needs: [meta, build-win64, build-jetbrains-plugin]
+    if: ${{ needs.meta.outputs.can_publish == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout INSTALL.md
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.target_sha }}
+          sparse-checkout: INSTALL.md
+          sparse-checkout-cone-mode: false
+
+      - name: Download shard_win64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: shard_win64
+          path: release-assets
+
+      - name: Download jetbrains-plugin artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jetbrains-plugin
+          path: release-assets
+
+      - name: Copy INSTALL.md to release assets
+        run: cp INSTALL.md release-assets/INSTALL.md
+
+      - name: Create or update prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          TARGET_SHA: ${{ needs.meta.outputs.target_sha }}
+          PLUGIN_VER: ${{ needs.meta.outputs.plugin_version }}
+        run: |
+          PLUGIN_XML_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/updatePlugins.xml"
+          NOTES=$(cat <<EOF
+          Automated preview release for \`${TAG}\` (\`${TARGET_SHA}\`).
+
+          ### Assets
+          - **\`shard_win64.zip\`** — Native AOT \`shard.exe\`, \`std/\`, prebuilt \`cache/\` (\`debug\`, \`release\`, \`test\`), and \`INSTALL.md\`.
+          - **\`updatePlugins.xml\`** — JetBrains custom plugin repository URL:
+            \`${PLUGIN_XML_URL}\`
+          - **\`Shard.IntelliJ-${PLUGIN_VER}.zip\`** — JetBrains plugin archive (\`dev.shard.lang\`).
+          - **\`INSTALL.md\`** — installation instructions (\`PATH\`, \`SHARD_HOME\`, JetBrains repository XML).
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "Shard ${TAG}" --notes "$NOTES" --prerelease --target "$TARGET_SHA"
+          else
+            gh release create "$TAG" release-assets/* --title "Shard ${TAG}" --notes "$NOTES" --prerelease --target "$TARGET_SHA"
+          fi

@@ -55,7 +55,7 @@ fun sumFactorialWindow(int from, int to) -> int {
 Для `Impl:Interface` и `library : LibraryInterface` порядок определяется порядком объявлений в самом интерфейсе.
 
 ### Под капотом и тонкие углы
-1. **Порядок имеет значение!** Посмотрите на перегрузки `expect` из [`expectations.shard`](../../../../Shard.Cli/stl/testing/expectations.shard#L673-L722):
+1. **Порядок имеет значение!** Посмотрите на перегрузки `expect` из [`expectations.shard`](../../../../Shard.Cli/std/testing/expectations.shard#L673-L722):
    - `expect(() -> void action)`
    - `expect(bool actual)`
    - `expect(string actual)`

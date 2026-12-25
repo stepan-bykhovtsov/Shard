@@ -1,0 +1,239 @@
+import std/collections
+import std/string
+import domain
+
+// # File shard analysis
+// Provides selectable schedule formatting styles (`library interface ScheduleStyle`, `library Compact:ScheduleStyle`, `library Agenda:ScheduleStyle`) and `StringBuilder`-backed schedule, summary, and layered-error formatters (`library BookingFmt`) in namespace `reporting`.
+// Demonstrates Shard's lexical `select` dispatch on stateless `library interface` strategies (strictly scoped inside each helper block, never leaking down the call stack) and safe local `val cause = err.cause` narrowing for nested `BookingError` unions.
+
+// # Description
+// Stateless library interface defining interchangeable text representations for room headers and reservation rows.
+// # Shard analysis
+// Declared as a `library interface` (not an instance `interface`) because formatting styles carry no mutable state and are selected lexically with `select Compact:ScheduleStyle` or `select Agenda:ScheduleStyle`.
+library interface ScheduleStyle {
+    // # Description
+    // Returns the lowercase identifier name of the selected schedule formatting style (`"compact"` or `"agenda"`).
+    // # Shard analysis
+    // Pure static member invoked via `ScheduleStyle::styleName()` inside a lexical `select` scope.
+    fun styleName() -> string
+    // # Description
+    // Formats the header line for `room` according to the active schedule style.
+    // # Shard analysis
+    // Takes read-only `Room` and dispatches lexically to the chosen `<Lib>:ScheduleStyle`.
+    fun formatHeader(Room room) -> string
+    // # Description
+    // Formats a single `Reservation` row according to the active schedule style.
+    // # Shard analysis
+    // Keeps presentation logic outside `data Reservation`, allowing multiple output layouts without modifying domain models.
+    fun formatEntry(Reservation reservation) -> string
+}
+
+// # Description
+// Concise single-line `ScheduleStyle` implementation tailored for dense tabular schedule overviews.
+// # Shard analysis
+// Uses composite `library Lib:LibraryInterface` syntax (`Compact:ScheduleStyle`); all members are pure immutable static functions.
+library Compact:ScheduleStyle {
+    // # Description
+    // Returns `"compact"` as the identifier of `Compact:ScheduleStyle`.
+    // # Shard analysis
+    // Expression-body static method fulfilling `ScheduleStyle.styleName()`.
+    fun styleName() -> string = "compact"
+
+    // # Description
+    // Renders a compact room header showing ID, name, capacity, and video flag (`video` or `no-video`).
+    // # Shard analysis
+    // Uses an `if`-expression so `av` remains an immutable `val` binding inside string interpolation.
+    fun formatHeader(Room room) -> string {
+        val av = if (room.hasVideo) "video" else "no-video"
+        return "{room.id} ({room.name}, cap={room.capacity}, {av})"
+    }
+
+    // # Description
+    // Renders a compact reservation line formatted as `"HH:MM-HH:MM <id> <organizer> (<attendees>)"`.
+    // # Shard analysis
+    // Reuses `SlotMath::formatSlot` directly inside an expression-body string interpolation.
+    fun formatEntry(Reservation reservation) -> string =
+        "{SlotMath::formatSlot(reservation.slot)} {reservation.id} {reservation.organizer} ({reservation.attendees})"
+}
+
+// # Description
+// Detailed bullet-style `ScheduleStyle` implementation displaying duration, attendee label, and optional reservation notes.
+// # Shard analysis
+// Pure stateless `library Agenda:ScheduleStyle` selectable via lexical `select Agenda:ScheduleStyle`; narrows nullable `reservation.notes` via a local `val` copy.
+library Agenda:ScheduleStyle {
+    // # Description
+    // Returns `"agenda"` as the identifier of `Agenda:ScheduleStyle`.
+    // # Shard analysis
+    // Expression-body static method fulfilling `ScheduleStyle.styleName()`.
+    fun styleName() -> string = "agenda"
+
+    // # Description
+    // Renders a verbose room header with name, bracketed ID, capacity label, and video capability label.
+    // # Shard analysis
+    // Uses an `if`-expression and string interpolation with no mutable state.
+    fun formatHeader(Room room) -> string {
+        val av = if (room.hasVideo) "Video: yes" else "Video: no"
+        return "Room {room.name} [{room.id}] | Capacity: {room.capacity} | {av}"
+    }
+
+    // # Description
+    // Renders an indented agenda bullet containing time range, duration in minutes, ID, organizer, attendee count, and optional `Notes` suffix when `reservation.notes` is non-null.
+    // # Shard analysis
+    // Copies `reservation.notes` into local `val noteVal` before checking `if (noteVal is not null)` because Shard flow-narrowing applies to local identifiers rather than member chains.
+    fun formatEntry(Reservation reservation) -> string {
+        val noteVal = reservation.notes
+        val noteSuffix = if (noteVal is not null) " | Notes: {noteVal}" else ""
+        return "  - {SlotMath::formatSlot(reservation.slot)} ({SlotMath::duration(reservation.slot)} min) {reservation.id}: {reservation.organizer} ({reservation.attendees} attendees){noteSuffix}"
+    }
+}
+
+// # Description
+// Formatting library rendering styled room schedules, free-slot lists, utilization summaries, and layered `SlotError`/`RoomError`/`BookingError` diagnostics.
+// # Shard analysis
+// Uses `StringBuilder::empty()` for multi-part string assembly, keeps `select` strictly scoped in single-purpose dispatch helpers, and unpacks nested error payloads via local `val cause = err.cause`.
+library BookingFmt {
+    // # Description
+    // Returns the active style label (`"agenda"` when `useAgenda` is `true`, otherwise `"compact"`) via lexical `select`.
+    // # Shard analysis
+    // Demonstrates lexical `select` scoping: each branch selects its `<Lib>:ScheduleStyle` directly above the `ScheduleStyle::styleName()` call.
+    fun activeStyleName(bool useAgenda) -> string {
+        if (useAgenda) {
+            uselib Agenda:ScheduleStyle
+            return ScheduleStyle::styleName()
+        }
+        uselib Compact:ScheduleStyle
+        return ScheduleStyle::styleName()
+    }
+
+    // # Description
+    // Formats a room header using `Agenda:ScheduleStyle` when `useAgenda` is `true` or `Compact:ScheduleStyle` otherwise.
+    // # Shard analysis
+    // Keeps `select` inside the calling block where `ScheduleStyle::formatHeader(room)` executes, matching Shard's non-propagating lexical `select` semantics.
+    fun styleHeader(bool useAgenda, Room room) -> string {
+        if (useAgenda) {
+            uselib Agenda:ScheduleStyle
+            return ScheduleStyle::formatHeader(room)
+        }
+        uselib Compact:ScheduleStyle
+        return ScheduleStyle::formatHeader(room)
+    }
+
+    // # Description
+    // Formats a single reservation entry using `Agenda:ScheduleStyle` when `useAgenda` is `true` or `Compact:ScheduleStyle` otherwise.
+    // # Shard analysis
+    // Mirrors `styleHeader` by binding `select` locally right before dispatching `ScheduleStyle::formatEntry(reservation)`.
+    fun styleEntry(bool useAgenda, Reservation reservation) -> string {
+        if (useAgenda) {
+            uselib Agenda:ScheduleStyle
+            return ScheduleStyle::formatEntry(reservation)
+        }
+        uselib Compact:ScheduleStyle
+        return ScheduleStyle::formatEntry(reservation)
+    }
+
+    // # Description
+    // Renders a complete multi-line schedule for `room` and its `reservations` using the chosen `ScheduleStyle` (`useAgenda`), emitting `"(no reservations)"` when empty.
+    // # Shard analysis
+    // Uses `mut val sb = StringBuilder::empty()` from `std/string` for incremental assembly and accepts read-only `List<Reservation>` so both `val` and `mut val` lists pass directly.
+    fun formatRoomSchedule(Room room, List<Reservation> reservations, bool useAgenda) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("[")
+        sb.append(activeStyleName(useAgenda))
+        sb.append("] ")
+        sb.append(styleHeader(useAgenda, room))
+        if (reservations.isEmpty()) {
+            sb.append("\n")
+            sb.append("  (no reservations)")
+            return sb.compile()
+        }
+        for (reservation in reservations) {
+            sb.append("\n")
+            sb.append(styleEntry(useAgenda, reservation))
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a read-only `List<TimeSlot>` of free gaps as a comma-separated `"HH:MM-HH:MM, ..."` string, returning `"none"` when the list is empty.
+    // # Shard analysis
+    // Accumulates segments incrementally in `mut val sb = StringBuilder::empty()` with an explicit index loop for clean comma placement.
+    fun formatFreeSlots(List<TimeSlot> slots) -> string {
+        if (slots.isEmpty()) {
+            return "none"
+        }
+        mut val sb = StringBuilder::empty()
+        for (var int i = 0; i < slots.size(); i++) {
+            if (i > 0) {
+                sb.append(", ")
+            }
+            sb.append(SlotMath::formatSlot(slots[i]))
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a `BookingSummary` record into a single-line utilization string showing room ID, booking count, booked minutes, and free minutes.
+    // # Shard analysis
+    // Expression-body formatter keeping display logic outside `data BookingSummary`.
+    fun formatSummary(BookingSummary summary) -> string =
+        "{summary.roomId}: bookings={summary.totalBookings}, booked={summary.bookedMinutes}m, free={summary.freeMinutes}m"
+
+    // # Description
+    // Converts any `SlotError` variant (`NegativeTime`, `EmptyOrReversed`, `OutsideBusinessHours`) into a readable diagnostic string.
+    // # Shard analysis
+    // Uses sequential `is` checks on the local parameter `err`; avoids calling `SlotMath::formatMinute` on potentially negative or out-of-range values.
+    fun formatSlotError(SlotError err) -> string {
+        if (err is SlotError.NegativeTime) {
+            return "negative minute ({err.minute})"
+        }
+        if (err is SlotError.EmptyOrReversed) {
+            return "empty or reversed interval ({err.start}..{err.end})"
+        }
+        if (err is SlotError.OutsideBusinessHours) {
+            return "outside business hours ({err.start}..{err.end}, allowed {SlotMath::businessStart()}..{SlotMath::businessEnd()})"
+        }
+        return "unknown slot error"
+    }
+
+    // # Description
+    // Converts any `RoomError` variant (`DuplicateRoom`, `UnknownRoom`, `CapacityExceeded`) into a readable diagnostic string.
+    // # Shard analysis
+    // Flow-narrows `err` cleanly across all three closed variants with zero runtime casts.
+    fun formatRoomError(RoomError err) -> string {
+        if (err is RoomError.DuplicateRoom) {
+            return "duplicate room '{err.id}'"
+        }
+        if (err is RoomError.UnknownRoom) {
+            return "unknown room '{err.id}'"
+        }
+        if (err is RoomError.CapacityExceeded) {
+            return "room '{err.roomId}' capacity exceeded (requested {err.requested}, capacity {err.capacity})"
+        }
+        return "unknown room error"
+    }
+
+    // # Description
+    // Converts any layered `BookingError` variant (`InvalidSlot`, `RoomIssue`, `TimeConflict`, `BookingNotFound`, `InPast`) into a structured diagnostic message.
+    // # Shard analysis
+    // Binds `val cause = err.cause` before delegating wrapped `SlotError` and `RoomError` payloads, obeying Shard's rule that `is`-narrowing applies to local identifiers rather than field chains.
+    fun formatBookingError(BookingError err) -> string {
+        if (err is BookingError.InvalidSlot) {
+            val cause = err.cause
+            return "INVALID_SLOT: {formatSlotError(cause)}"
+        }
+        if (err is BookingError.RoomIssue) {
+            val cause = err.cause
+            return "ROOM_ISSUE: {formatRoomError(cause)}"
+        }
+        if (err is BookingError.TimeConflict) {
+            return "TIME_CONFLICT: room '{err.roomId}' overlaps existing booking '{err.existingId}'"
+        }
+        if (err is BookingError.BookingNotFound) {
+            return "BOOKING_NOT_FOUND: '{err.id}'"
+        }
+        if (err is BookingError.InPast) {
+            return "IN_PAST: slot starts at {err.slotStart}, current minute is {err.currentMinute}"
+        }
+        return "BOOKING_ERROR: unknown"
+    }
+}

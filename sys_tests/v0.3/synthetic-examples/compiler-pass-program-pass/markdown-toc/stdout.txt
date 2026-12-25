@@ -1,0 +1,32 @@
+=== Markdown TOC (GitHub:SlugStyle, depth 1..3) ===
+- [Shard Markdown Guide](#shard-markdown-guide) (line 1)
+  - [Overview](#overview) (line 3)
+    - [Setup](#setup) (line 12)
+  - [Overview](#overview-1) (line 20)
+    - [C# & <XML> Notes](#c-xml-notes) (line 22)
+  - [Overview](#overview-2) (line 26)
+Stats meta: totalLines=26, skippedCodeLines=3, entries=6
+
+=== Indented Outline (AsciiCompact:SlugStyle, depth 1..3) ===
+H1 Shard Markdown Guide -> #shardmarkdownguide [L1]
+  H2 Overview -> #overview [L3]
+    H3 Setup -> #setup [L12]
+  H2 Overview -> #overview-1 [L20]
+    H3 C# & <XML> Notes -> #cxmlnotes [L22]
+  H2 Overview -> #overview-2 [L26]
+
+=== HTML TOC (GitHub:SlugStyle) ===
+<ul class="toc">
+  <li class="level-1"><a href="#shard-markdown-guide">Shard Markdown Guide</a> <span class="line">L1</span></li>
+  <li class="level-2"><a href="#overview">Overview</a> <span class="line">L3</span></li>
+  <li class="level-3"><a href="#setup">Setup</a> <span class="line">L12</span></li>
+  <li class="level-2"><a href="#overview-1">Overview</a> <span class="line">L20</span></li>
+  <li class="level-3"><a href="#c-xml-notes">C# &amp; &lt;XML&gt; Notes</a> <span class="line">L22</span></li>
+  <li class="level-2"><a href="#overview-2">Overview</a> <span class="line">L26</span></li>
+</ul>
+
+=== Error Handling Demo ===
+UNCLOSED -> PARSE_FAILED: unclosed code fence opened at line 3
+Parser stats after error: docs=2, headings=14, skippedCodeLines=6
+BAD_RANGE -> INVALID_DEPTH_RANGE: minLevel=4, maxLevel=2 (expected 1 <= minLevel <= maxLevel <= 6)
+Parser name: markdown

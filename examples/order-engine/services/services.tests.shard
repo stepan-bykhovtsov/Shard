@@ -1,11 +1,23 @@
-import stl/collections
-import stl/system
-import stl/util
-import stl/testing/expectations
+import std/collections
+import std/system
+import std/util
+import std/testing/expectations
 import domain
 
 use Expect
 
+// # File shard analysis
+// Unit tests for `services/` (`InMemory:Inventory`, `Sandbox:PaymentGateway`, `Audited:PaymentGateway`, `Memory:AuditLog`), co-located in `services/services.tests.shard`.
+// Showcases four pivotal Shard testing idioms:
+// 1. Separating read-only shared fixtures (`test "Inventory"`) from mutating leaf tests (`test "InMemory:Inventory mutations"`) to respect the nested `test` `immut` boundary.
+// 2. Smart-casting error payloads inside `or { ... }` by copying keyword `error` into a local identifier (`val err = error`) before `if (err is InventoryError.InsufficientStock)`.
+// 3. Using `or panic("...")` (never `!`) to assert non-error outcomes on `T or E` in tests, and `or { ...; return }; panic("expected ...")` for expected-error assertions.
+// 4. Zero-framework spy mocking via anonymous `PaymentGateway { inner var int calls = 0 ... }` at the leaf edge of the dependency graph (minimal `inner` blast radius).
+
+// # Description
+// Test group verifying read-only `Inventory.available(string)` returns `0` for unknown SKUs and the stocked count for restocked SKUs.
+// # Shard
+// Populates `mut val inv` once in the parent `test` block and reads it via read-only `inv.available(...)` in the child `test`, where the `immut` boundary safely projects `inv` as read-only `Inventory`.
 test "Inventory" {
     mut val inv = InMemory:Inventory()
     inv.restock("SKU-BOOK", 5)
@@ -16,6 +28,10 @@ test "Inventory" {
     }
 }
 
+// # Description
+// Test group verifying `InMemory:Inventory.reserve` deducts stock on valid reservations and returns `InventoryError.InsufficientStock` with the matching SKU when short.
+// # Shard
+// Instantiates fresh `mut val inv` inside each leaf `test` (required by the `immut` boundary), uses `or panic(...)` on `void or InventoryError`, and copies `val err = error` inside `or { ... }` because Shard flow-narrowing applies to local identifiers rather than the `error` keyword directly.
 test "InMemory:Inventory mutations" {
     test "InMemory:Inventory.reserve: deducts stock when sufficient" {
         mut val inv = InMemory:Inventory()
@@ -40,6 +56,10 @@ test "InMemory:Inventory mutations" {
     }
 }
 
+// # Description
+// Test group verifying `Audited:PaymentGateway` delegates `providerName()` via `by next`, records audit entries around `Sandbox:PaymentGateway`, and wraps an anonymous `PaymentGateway` spy.
+// # Shard
+// Demonstrates zero-framework mocking: deterministic `use Clock { fun now() -> int = 1700000000 }` and `use Seeded:Random(42)` drive `Sandbox:PaymentGateway`, while an inline `PaymentGateway { inner var int calls = 0 ... }` spy tests the decorator directly with minimal `inner` blast radius.
 test "Audited:PaymentGateway" {
     test "Audited:PaymentGateway.charge: delegates providerName and logs spy call" {
         mut val audit = Memory:AuditLog()

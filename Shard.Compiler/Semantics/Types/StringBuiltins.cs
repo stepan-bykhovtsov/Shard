@@ -13,21 +13,36 @@ internal static class StringBuiltins
     private static readonly TypeRef StringType = Type("string");
 
     private static readonly IReadOnlyDictionary<string, FunctionDecl> RootInstanceMethods = BuildMethods(listNamespace: null);
-    private static readonly IReadOnlyDictionary<string, FunctionDecl> StlInstanceMethods = BuildMethods(listNamespace: "stl/collections");
+    private static readonly IReadOnlyDictionary<string, FunctionDecl> StlInstanceMethods = BuildMethods(listNamespace: "std/collections");
 
     public static IReadOnlyDictionary<string, FunctionDecl> GetInstanceMethods(ISymbolTable symbols) =>
-        symbols.FindBuiltinInterfaceKey("List") == "stl/collections#List"
+        symbols.FindBuiltinInterfaceKey("List") == "std/collections#List"
             ? StlInstanceMethods
             : RootInstanceMethods;
+
+    public static IReadOnlyDictionary<string, FunctionDecl> GetCursorInstanceMethods { get; } =
+        new Dictionary<string, FunctionDecl>(StringComparer.Ordinal)
+        {
+            ["hasNext"] = Method("hasNext", BoolType),
+            ["peek"] = Method("peek", CharNullableType),
+            ["next"] = Method("next", CharNullableType, isMutable: true),
+            ["prev"] = Method("prev", CharNullableType, isMutable: true),
+            ["bytePos"] = Method("bytePos", IntType),
+            ["charPos"] = Method("charPos", IntType),
+        };
 
     private static IReadOnlyDictionary<string, FunctionDecl> BuildMethods(string? listNamespace)
     {
         var listCharType = ListOf(CharType, listNamespace);
         var listStringType = ListOf(StringType, listNamespace);
+        var cursorType = new TypeRef("StringCursor", [], IsMutable: true);
 
         return new Dictionary<string, FunctionDecl>
         {
             ["length"] = Method("length", IntType),
+            ["byteLength"] = Method("byteLength", IntType),
+            ["sliceBytes"] = Method("sliceBytes", StringType, Param("startByte", IntType), Param("endByte", IntType)),
+            ["cursor"] = Method("cursor", cursorType),
             ["isEmpty"] = Method("isEmpty", BoolType),
             ["isBlank"] = Method("isBlank", BoolType),
 
@@ -74,4 +89,7 @@ internal static class StringBuiltins
 
     private static FunctionDecl Method(string name, TypeRef returnType, params Parameter[] parameters) =>
         new(returnType, name, [.. parameters], [], Body: null);
+
+    private static FunctionDecl Method(string name, TypeRef returnType, bool isMutable, params Parameter[] parameters) =>
+        new(returnType, name, [.. parameters], [], Body: null, IsMutable: isMutable);
 }

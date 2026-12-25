@@ -1,0 +1,14 @@
+\AREJECTED -> OUT_OF_STOCK: SKU-LAPTOP requested 1, available 0
+REJECTED -> INVALID_INPUT: bad qty 'five' for SKU-PEN
+=== Accepted Receipts \(sorted by total\) ===
+\[ORD-105\] total=18\.00 USD tx=(tx-ORD-105-\d+-\d+) ts=\d+
+\[ORD-101\] total=32\.40 USD tx=(tx-ORD-101-\d+-\d+) ts=\d+
+\[ORD-102\] total=850\.00 USD tx=(tx-ORD-102-\d+-\d+) ts=\d+
+=== Audit Trail ===
+  payment-ok:ORD-101:\2
+  order-ok:ORD-101:3240
+  payment-ok:ORD-102:\3
+  order-ok:ORD-102:85000
+  payment-ok:ORD-105:\1
+  order-ok:ORD-105:1800
+\z

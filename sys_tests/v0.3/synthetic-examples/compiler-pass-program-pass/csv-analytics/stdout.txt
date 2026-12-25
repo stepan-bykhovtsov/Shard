@@ -1,0 +1,25 @@
+Loaded 7 records from inline-sales.csv
+
+Revenue by Region [ascii]
++-------+--------+-------+---------+--------------------+-------+-----+
+| Group | Orders | Units | Revenue | Avg                | Min   | Max |
++-------+--------+-------+---------+--------------------+-------+-----+
+| South | 2      | 4     | 274     | 137                | 54    | 220 |
+| East  | 2      | 6     | 248     | 124                | 78    | 170 |
+| North | 3      | 5     | 160.99  | 53.663333333333334 | 49.99 | 60  |
++-------+--------+-------+---------+--------------------+-------+-----+
+
+Filtered source 'inline-sales.csv' (North): 3 records
+North Revenue by Category [markdown]
+| Group  | Orders | Units | Revenue | Avg   | Min   | Max   |
+| ------ | ------ | ----- | ------- | ----- | ----- | ----- |
+| Office | 1      | 2     | 60      | 60    | 60    | 60    |
+| Books  | 1      | 2     | 51      | 51    | 51    | 51    |
+| Tech   | 1      | 1     | 49.99   | 49.99 | 49.99 | 49.99 |
+
+Compare North revenue (160.99) vs 160.994: strict=false, tol(0.01)=true
+
+Malformed CSV diagnostics:
+  ANALYTICS_ERROR: CSV_ERROR: unclosed quote on row 2
+  ANALYTICS_ERROR: missing column 'unit_price'
+  ANALYTICS_ERROR: invalid field 'quantity' value 'not-an-int' on row 2

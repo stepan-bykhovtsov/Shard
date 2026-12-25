@@ -21,7 +21,7 @@ public sealed class NamespaceAndImportTests
                 fun describe(Person p) -> string = "{p.name}:{p.age}"
                 """),
             new("main.shard", """
-                import stl/system/*
+                import std/system/*
                 import app
 
                 fun main(System sys) -> void {
@@ -48,14 +48,14 @@ public sealed class NamespaceAndImportTests
                 fun nestedFn() -> int = 20
                 """),
             new("main.shard", """
-                import stl/system/*
-                import stl/collections {list, set}
-                import stl/collections/list as stdlist
+                import std/system/*
+                import std/collections {list, set}
+                import std/collections/list as stdlist
                 import pkg
 
                 fun main(System sys) -> void {
                     use sys.console
-                    val a = stl/collections/list#List::empty<int>()
+                    val a = std/collections/list#List::empty<int>()
                     mut var b = stdlist#List::empty<int>()
                     b.add(10)
                     b.add(20)
@@ -84,7 +84,7 @@ public sealed class NamespaceAndImportTests
             new("lib/inner/b.shard", "fun fB() -> int = 2"),
             new("lib/inner/deep/c.shard", "fun fC() -> int = 3"),
             new("main.shard", """
-                import stl/system/*
+                import std/system/*
                 import lib/*
 
                 fun main(System sys) -> void {
@@ -128,7 +128,7 @@ public sealed class NamespaceAndImportTests
                 }
                 """),
             new("main.shard", """
-                import stl/system/*
+                import std/system/*
                 import alpha/ops as a
                 import beta/ops as b
 
@@ -138,7 +138,7 @@ public sealed class NamespaceAndImportTests
                     val b2 = b#Box::{ value = 4 }
                     val t1 = a#Named:Tag()
                     val t2 = b#Named:Tag()
-                    select alpha/ops#Impl:Calc
+                    uselib alpha/ops#Impl:Calc
                     val c1 = alpha/ops#Calc::apply(b1.value)
                     val r1 = a#run(5) or -1
                     val r2 = b#run(5) or -1
@@ -166,7 +166,7 @@ public sealed class NamespaceAndImportTests
                 }
                 """),
             new("main.shard", """
-                import stl/system/*
+                import std/system/*
                 import caps/sink as cs
 
                 fun send(cs#Sink<int> s, int x) -> string = s.emit(x)
@@ -249,7 +249,7 @@ public sealed class NamespaceAndImportTests
             [
                 new("main.shard", """
                     fun main() -> void {
-                        val s = stl/collections/list#Set::empty<int>()
+                        val s = std/collections/list#Set::empty<int>()
                     }
                     """)
             ],

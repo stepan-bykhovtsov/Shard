@@ -1,5 +1,10 @@
-import stl/system
+import std/system
 
+// # Description
+// Classic hello-world program.
+// # Shard analysis
+// `use sys.console` to pass Console interface impl into DI
+// `Console` to receive `interface Console` implementation
 fun main(System sys) -> void {
     use sys.console
     Console.writeLine("Hello, Shard!")

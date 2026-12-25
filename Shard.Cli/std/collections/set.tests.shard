@@ -1,0 +1,620 @@
+import std/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Built-in test suite for `Set<T>` (`Hash<T>:Set<T>` and `library Set`), co-located in `std/collections` as `set.tests.shard`.
+// Demonstrates Shard's capability-driven testing: overriding `Hash<int>` and `Eq<string>` via `use` before `Set::empty` to test hash-collision chains, tombstones, and construction-time `uses` capture, testing `Set::eq<int>()`, ambient `Display<Set<T>>`, and `ShardOption<T>` for `Set<int?>` and `Set<string?>`.
+
+// # Description
+// Test group verifying `Set::empty<int>()` returns a zero-sized empty set where `contains`/`remove`/`iterator().hasNext()` are false and separate calls return distinct instances.
+// # Shard
+// Verifies read-only `val` and leaf-scoped `mut val` usage plus reference distinctness via `toNotRef` (`!==`).
+test "Set::empty" {
+    test "returns empty set with zero size" {
+        val set = Set::empty<int>()
+
+        expect(set).toBeEmpty()
+        expect(set).toHaveSize(0)
+        expect(set.size()).toBe(0)
+        expect(set.isEmpty()).toBeTrue()
+    }
+
+    test "contains and remove return false on empty set" {
+        mut val set = Set::empty<int>()
+
+        expect(set.contains(1)).toBeFalse()
+        expect(set).toNotContain(1)
+        expect(set.remove(1)).toBeFalse()
+        expect(set).toBeEmpty()
+    }
+
+    test "iterator hasNext is false on empty set" {
+        val set = Set::empty<int>()
+        val it = set.iterator()
+
+        expect(it.hasNext()).toBeFalse()
+    }
+
+    test "returns independent instances" {
+        mut val first = Set::empty<int>()
+        val second = Set::empty<int>()
+
+        first.add(10)
+
+        expect(first).toNotRef(second)
+        expect(first).toHaveSize(1)
+        expect(second).toBeEmpty()
+    }
+}
+
+// # Description
+// Test group verifying `Set::of` constructs empty, single-element, multi-element, and deduplicated `int` and `string` sets from array literals.
+// # Shard
+// Exercises type inference on `Set::of([42])`, explicit type arguments on empty `Set::of<int>([])`, and `CollectionExpectation.toContainExactlyUnordered`.
+test "Set::of" {
+    test "creates empty set from empty literal" {
+        val set = Set::of<int>([])
+
+        expect(set).toBeEmpty()
+        expect(set).toHaveSize(0)
+    }
+
+    test "creates single-element set" {
+        val set = Set::of([42])
+
+        expect(set).toNotBeEmpty()
+        expect(set).toHaveSize(1)
+        expect(set).toContain(42)
+        expect(set).toContainExactlyUnordered([42])
+    }
+
+    test "creates set with multiple distinct elements" {
+        val set = Set::of([1, 2, 3, 4])
+
+        expect(set).toHaveSize(4)
+        expect(set).toContainAll([1, 2, 3, 4])
+        expect(set).toContainExactlyUnordered([4, 2, 1, 3])
+    }
+
+    test "collapses duplicate elements" {
+        val set = Set::of([1, 2, 1, 3, 2, 3, 1])
+
+        expect(set).toHaveSize(3)
+        expect(set).toContainExactlyUnordered([1, 2, 3])
+    }
+
+    test "creates string set and deduplicates" {
+        val set = Set::of(["alpha", "beta", "alpha", "gamma"])
+
+        expect(set).toHaveSize(3)
+        expect(set).toContain("alpha")
+        expect(set).toContain("beta")
+        expect(set).toContain("gamma")
+        expect(set).toNotContain("delta")
+        expect(set).toContainExactlyUnordered(["gamma", "alpha", "beta"])
+    }
+}
+
+// # Description
+// Test group verifying `Set.add(T)` returns `true` for new or previously removed items, returns `false` for duplicates, and updates size accordingly.
+// # Shard
+// Validates `mut fun add(T) -> bool` deduplication semantics on leaf-scoped `mut val` sets.
+test "Set::add" {
+    test "returns true for new elements and increases size" {
+        mut val set = Set::empty<int>()
+
+        expect(set.add(10)).toBeTrue()
+        expect(set.add(20)).toBeTrue()
+        expect(set.add(30)).toBeTrue()
+
+        expect(set).toHaveSize(3)
+        expect(set).toNotBeEmpty()
+        expect(set).toContainAll([10, 20, 30])
+    }
+
+    test "returns false for duplicates and keeps size unchanged" {
+        mut val set = Set::of([1, 2, 3])
+
+        expect(set.add(2)).toBeFalse()
+        expect(set.add(1)).toBeFalse()
+        expect(set.add(3)).toBeFalse()
+
+        expect(set).toHaveSize(3)
+        expect(set).toContainExactlyUnordered([1, 2, 3])
+    }
+
+    test "returns true when re-adding a removed element" {
+        mut val set = Set::of([1, 2, 3])
+
+        expect(set.remove(2)).toBeTrue()
+        expect(set).toNotContain(2)
+        expect(set).toHaveSize(2)
+
+        expect(set.add(2)).toBeTrue()
+        expect(set).toContain(2)
+        expect(set).toHaveSize(3)
+    }
+}
+
+// # Description
+// Test group verifying `Set.remove(T)` removes existing items, returns `false` for absent or already-removed items, and leaves the set empty after removing the last element.
+// # Shard
+// Confirms `mut fun remove(T) -> bool` handles missing elements cleanly without panicking.
+test "Set::remove" {
+    test "removes existing element and decrements size" {
+        mut val set = Set::of([10, 20, 30])
+
+        expect(set.remove(20)).toBeTrue()
+        expect(set).toHaveSize(2)
+        expect(set).toNotContain(20)
+        expect(set).toContainAll([10, 30])
+    }
+
+    test "returns false when removing absent element" {
+        mut val set = Set::of([10, 20])
+
+        expect(set.remove(99)).toBeFalse()
+        expect(set).toHaveSize(2)
+        expect(set).toContainExactlyUnordered([10, 20])
+    }
+
+    test "returns false on double remove" {
+        mut val set = Set::of([5, 6])
+
+        expect(set.remove(5)).toBeTrue()
+        expect(set.remove(5)).toBeFalse()
+        expect(set).toHaveSize(1)
+        expect(set).toContainExactlyUnordered([6])
+    }
+
+    test "removing last element leaves set empty" {
+        mut val set = Set::of([7])
+
+        expect(set.remove(7)).toBeTrue()
+        expect(set).toBeEmpty()
+        expect(set).toHaveSize(0)
+        expect(set).toNotContain(7)
+    }
+}
+
+// # Description
+// Test group verifying `Set.clear()` is a safe no-op on empty sets, removes all items from populated sets, and leaves cleared sets reusable.
+// # Shard
+// Uses an explicit `return` inside the `() -> void` lambda passed to `expect({ ... }).toNotPanic()`.
+test "Set::clear" {
+    test "is safe no-op on empty set" {
+        mut val set = Set::empty<int>()
+
+        expect({
+            set.clear()
+            return
+        }).toNotPanic()
+
+        expect(set).toBeEmpty()
+        expect(set).toHaveSize(0)
+    }
+
+    test "removes all elements from populated set" {
+        mut val set = Set::of([1, 2, 3, 4, 5])
+
+        set.clear()
+
+        expect(set).toBeEmpty()
+        expect(set).toHaveSize(0)
+        expect(set).toNotContain(1)
+        expect(set).toNotContain(3)
+        expect(set).toNotContain(5)
+        expect(set.iterator().hasNext()).toBeFalse()
+    }
+
+    test "set is reusable after clear" {
+        mut val set = Set::of([1, 2, 3])
+        set.clear()
+
+        expect(set.add(1)).toBeTrue()
+        expect(set.add(4)).toBeTrue()
+        expect(set).toHaveSize(2)
+        expect(set).toContainExactlyUnordered([1, 4])
+    }
+}
+
+// # Description
+// Test group verifying `Hash<T>:Set<T>` normalizes negative hashes, preserves probe chains across tombstones, reuses tombstone slots, and honors custom `Eq<string>`/`Hash<string>` captured at construction.
+// # Shard
+// Showcases construction-time capability capture (`Hash<T>:Set<T> uses Hash<T>, Eq<T>`): installing case-insensitive `use Eq<string>` and length-based `use Hash<string>` before `Set::empty<string>()` deterministically governs all subsequent `add`/`contains`/`remove` calls.
+test "Set hash probing and tombstones" {
+    test "normalizes negative hashes" {
+        use Hash<int> {
+            fun hash(int value) -> int = -1000 - value
+        }
+
+        mut val set = Set::empty<int>()
+        expect(set.add(1)).toBeTrue()
+        expect(set.add(2)).toBeTrue()
+        expect(set.add(3)).toBeTrue()
+        expect(set.add(-1)).toBeTrue()
+        expect(set.add(2)).toBeFalse()
+
+        expect(set).toHaveSize(4)
+        expect(set).toContainAll([-1, 1, 2, 3])
+        expect(set.remove(2)).toBeTrue()
+        expect(set).toNotContain(2)
+        expect(set).toContainAll([-1, 1, 3])
+    }
+
+    test "preserves probe chain across tombstones and detects duplicates after tombstones" {
+        use Hash<int> {
+            fun hash(int value) -> int = 1
+        }
+
+        mut val set = Set::empty<int>()
+        expect(set.add(10)).toBeTrue()
+        expect(set.add(20)).toBeTrue()
+        expect(set.add(30)).toBeTrue()
+        expect(set.add(40)).toBeTrue()
+
+        // Remove middle elements to create tombstones in the probe chain
+        expect(set.remove(20)).toBeTrue()
+        expect(set.remove(30)).toBeTrue()
+
+        // Elements after tombstones must still be found
+        expect(set).toContain(10)
+        expect(set).toContain(40)
+        expect(set).toNotContain(20)
+        expect(set).toNotContain(30)
+        expect(set).toHaveSize(2)
+
+        // Adding a duplicate located after tombstones must return false
+        expect(set.add(40)).toBeFalse()
+        expect(set).toHaveSize(2)
+
+        // Inserting a new item reuses tombstone without breaking lookup of later items
+        expect(set.add(50)).toBeTrue()
+        expect(set).toHaveSize(3)
+        expect(set).toContainExactlyUnordered([10, 40, 50])
+
+        // Removing an absent key stops cleanly at an empty slot
+        expect(set.remove(999)).toBeFalse()
+        expect(set).toHaveSize(3)
+    }
+
+    test "respects custom equality captured at construction" {
+        use Eq<string> {
+            fun eq(string a, string b) -> bool = a.toLower() == b.toLower()
+        }
+        use Hash<string> {
+            fun hash(string value) -> int = value.length()
+        }
+
+        mut val set = Set::empty<string>()
+        expect(set.add("Hello")).toBeTrue()
+        expect(set.add("hello")).toBeFalse()
+        expect(set.add("HELLO")).toBeFalse()
+        expect(set).toHaveSize(1)
+        expect(set.contains("hElLo")).toBeTrue()
+        expect(set.remove("HELLO")).toBeTrue()
+        expect(set).toBeEmpty()
+    }
+}
+
+// # Description
+// Test group verifying `Hash<T>:Set<T>` rehashes past initial capacity 8, compacts tombstones across insert/remove churn, and grows safely when all elements hash-collide.
+// # Shard
+// Uses a constant `use Hash<int> { fun hash(int value) -> int = 7 }` override to stress worst-case collision growth without modifying production code.
+test "Set rehashing" {
+    test "grows past initial capacity preserving all elements" {
+        mut val set = Set::empty<int>()
+        mut val expected = List::empty<int>()
+
+        for (var int i = 0; i < 25; i++) {
+            expect(set.add(i)).toBeTrue()
+            expect(set.add(i)).toBeFalse()
+            expected.add(i)
+        }
+
+        expect(set).toHaveSize(25)
+        for (var int i = 0; i < 25; i++) {
+            expect(set.contains(i)).toBeTrue()
+        }
+        expect(set).toContainExactlyUnordered(expected)
+        expect(set).toNotContain(25)
+    }
+
+    test "compacts tombstones across repeated insert and remove cycles" {
+        mut val set = Set::empty<int>()
+        expect(set.add(1000)).toBeTrue()
+        expect(set.add(2000)).toBeTrue()
+
+        for (var int i = 0; i < 40; i++) {
+            expect(set.add(i)).toBeTrue()
+            expect(set.remove(i)).toBeTrue()
+            expect(set.contains(i)).toBeFalse()
+        }
+
+        expect(set).toHaveSize(2)
+        expect(set).toContainExactlyUnordered([1000, 2000])
+
+        // Verify new elements can still be inserted cleanly after tombstone churn
+        for (var int i = 100; i < 110; i++) {
+            expect(set.add(i)).toBeTrue()
+        }
+        expect(set).toHaveSize(12)
+        expect(set).toContainAll([1000, 2000, 100, 105, 109])
+    }
+
+    test "grows correctly when all keys collide" {
+        use Hash<int> {
+            fun hash(int value) -> int = 7
+        }
+
+        mut val set = Set::empty<int>()
+        mut val expected = List::empty<int>()
+
+        for (var int i = 0; i < 20; i++) {
+            expect(set.add(i)).toBeTrue()
+            expected.add(i)
+        }
+
+        expect(set).toHaveSize(20)
+        expect(set).toContainExactlyUnordered(expected)
+        expect(set.add(19)).toBeFalse()
+        expect(set.remove(0)).toBeTrue()
+        expect(set.contains(19)).toBeTrue()
+        expect(set).toHaveSize(19)
+    }
+}
+
+// # Description
+// Test group verifying `Set.iterator()` idempotency of `hasNext()`, skipping tombstones in `while` and `for-in` loops, panicking past end, and independence of concurrent iterators.
+// # Shard
+// Binds iterators as `mut val` for `mut fun next()` and uses `ActionExpectation.toPanicWith("Iterator out of bounds!")`.
+test "Set::iterator" {
+    test "hasNext is idempotent and yields all live elements once" {
+        mut val set = Set::of([1, 2, 3, 4, 5])
+        expect(set.remove(2)).toBeTrue()
+        expect(set.remove(4)).toBeTrue()
+
+        mut val it = set.iterator()
+        expect(it.hasNext()).toBeTrue()
+        expect(it.hasNext()).toBeTrue()
+
+        mut val collected = List::empty<int>()
+        while (it.hasNext()) {
+            collected.add(it.next())
+        }
+
+        expect(it.hasNext()).toBeFalse()
+        expect(collected).toHaveSize(3)
+        expect(collected).toContainExactlyUnordered([1, 3, 5])
+    }
+
+    test "for-in loop visits every element without tombstones" {
+        mut val set = Set::of([10, 20, 30, 40])
+        expect(set.remove(10)).toBeTrue()
+        expect(set.remove(30)).toBeTrue()
+
+        mut val collected = List::empty<int>()
+        for (item in set) {
+            collected.add(item)
+        }
+
+        expect(collected).toHaveSize(2)
+        expect(collected).toContainExactlyUnordered([20, 40])
+    }
+
+    test "next on empty set iterator panics" {
+        val set = Set::empty<int>()
+        mut val it = set.iterator()
+
+        expect({
+            it.next()
+            return
+        }).toPanicWith("Iterator out of bounds!")
+    }
+
+    test "next past end of populated set iterator panics" {
+        val set = Set::of([1])
+        mut val it = set.iterator()
+
+        expect(it.hasNext()).toBeTrue()
+        expect(it.next()).toBe(1)
+        expect(it.hasNext()).toBeFalse()
+
+        expect({
+            it.next()
+            return
+        }).toPanicWith("Iterator out of bounds!")
+    }
+
+    test "multiple iterators over same set are independent" {
+        val set = Set::of([1, 2, 3])
+        mut val it1 = set.iterator()
+        mut val it2 = set.iterator()
+
+        mut val first = List::empty<int>()
+        while (it1.hasNext()) {
+            first.add(it1.next())
+        }
+
+        mut val second = List::empty<int>()
+        while (it2.hasNext()) {
+            second.add(it2.next())
+        }
+
+        expect(first).toContainExactlyUnordered([1, 2, 3])
+        expect(second).toContainExactlyUnordered([1, 2, 3])
+    }
+}
+
+// # Description
+// Test group verifying `Set::eq<int>()` treats sets with identical elements in any insertion order as equal and rejects sets with different sizes or members.
+// # Shard
+// Activates read-only `use Set::eq<int>()` in the parent `test` so nested tests can compare sets via `toBe`/`toNotBe` (`==`/`!=`).
+test "Set::eq" {
+    use Set::eq<int>()
+
+    test "empty sets are equal" {
+        val a = Set::empty<int>()
+        val b = Set::of<int>([])
+
+        expect(a).toBe(b)
+    }
+
+    test "sets with same elements in different insertion order are equal" {
+        val a = Set::of([1, 2, 3])
+        val b = Set::of([3, 1, 2])
+
+        expect(a).toBe(b)
+    }
+
+    test "sets with different sizes are not equal" {
+        val a = Set::of([1, 2])
+        val b = Set::of([1, 2, 3])
+
+        expect(a).toNotBe(b)
+    }
+
+    test "sets with same size and different elements are not equal" {
+        val a = Set::of([1, 2, 3])
+        val b = Set::of([1, 2, 4])
+
+        expect(a).toNotBe(b)
+    }
+}
+
+// # Description
+// Test group verifying compiler-synthesized ambient `Display<Set<T>>` formats empty, single-int, quoted single-string, and multi-element sets inside `{...}`.
+// # Shard
+// Uses escaped `\{` for literal braces in Shard string literals and asserts order-independent containment for multi-element hash-set output.
+test "Set ambient Display" {
+    test "formats empty set" {
+        val set = Set::empty<int>()
+        expect(Display<Set<int>>.display(set)).toBe("\{}")
+    }
+
+    test "formats single int element" {
+        val set = Set::of([42])
+        expect(Display<Set<int>>.display(set)).toBe("\{42}")
+    }
+
+    test "formats single string element with quotes" {
+        val set = Set::of(["a"])
+        expect(Display<Set<string>>.display(set)).toBe("\{\"a\"}")
+    }
+
+    test "formats multiple elements inside braces" {
+        val set = Set::of([1, 2])
+        val rendered = Display<Set<int>>.display(set)
+
+        expect(rendered.startsWith("\{")).toBeTrue()
+        expect(rendered.endsWith("}")).toBeTrue()
+        expect(rendered.contains("1")).toBeTrue()
+        expect(rendered.contains("2")).toBeTrue()
+        expect(rendered.contains(", ")).toBeTrue()
+    }
+}
+
+// # Description
+// Test group verifying `Set<int?>` and `Set<string?>` deduplicate, iterate, query, and remove `null` elements alongside non-null values without panicking.
+// # Shard
+// Verifies automatic `Hash<T?>`/`Eq<T?>` adaptation and `ShardOption<T>` distinction between `None` empty slots and stored `Some(null)` elements.
+test "Set nullable elements" {
+    test "supports null in Set<int?>" {
+        mut val set = Set::empty<int?>()
+
+        expect({
+            val addedFirst = set.add(null)
+            val addedDup = set.add(null)
+            val addedVal = set.add(5)
+
+            expect(addedFirst).toBeTrue()
+            expect(addedDup).toBeFalse()
+            expect(addedVal).toBeTrue()
+            return
+        }).toNotPanic()
+
+        expect(set).toHaveSize(2)
+        expect(set.contains(null)).toBeTrue()
+        expect(set.contains(5)).toBeTrue()
+
+        var int nullCount = 0
+        var int fiveCount = 0
+        for (item in set) {
+            if (item == null) {
+                expect(item).toBeNull()
+                nullCount++
+            } else {
+                expect(item).toBe(5)
+                fiveCount++
+            }
+        }
+        expect(nullCount).toBe(1)
+        expect(fiveCount).toBe(1)
+
+        expect(set.remove(null)).toBeTrue()
+        expect(set.remove(null)).toBeFalse()
+        expect(set.contains(null)).toBeFalse()
+        expect(set).toHaveSize(1)
+
+        mut val remaining = set.iterator()
+        val int? onlyValue = remaining.next()
+        expect(onlyValue).toNotBeNull()
+        expect(onlyValue).toBeSome(5)
+    }
+
+    test "supports null in Set<string?>" {
+        mut val set = Set::empty<string?>()
+
+        expect(set.add(null)).toBeTrue()
+        expect(set.add(null)).toBeFalse()
+        expect(set.add("ok")).toBeTrue()
+        expect(set).toHaveSize(2)
+        expect(set.contains(null)).toBeTrue()
+        expect(set.contains("ok")).toBeTrue()
+
+        var int nullCount = 0
+        var int okCount = 0
+        for (item in set) {
+            if (item == null) {
+                expect(item).toBeNull()
+                nullCount++
+            } else {
+                expect(item).toBe("ok")
+                okCount++
+            }
+        }
+        expect(nullCount).toBe(1)
+        expect(okCount).toBe(1)
+
+        expect(set.remove(null)).toBeTrue()
+        expect(set.contains(null)).toBeFalse()
+        expect(set).toHaveSize(1)
+
+        mut val remaining = set.iterator()
+        val string? onlyValue = remaining.next()
+        expect(onlyValue).toNotBeNull()
+        expect(onlyValue).toBeSome("ok")
+    }
+}
+
+// # Description
+// Test group verifying a full valid lifecycle of `Set::of`, `add`, `remove`, `contains`, `for-in`, and `clear` completes without panicking.
+// # Shard
+// Wraps multi-statement mutation inside a `() -> void` lambda for `expect({ ... }).toNotPanic()` with an explicit trailing `return`.
+test "Set valid operations do not panic" {
+    test "lifecycle operations succeed without panic" {
+        expect({
+            mut val set = Set::of([1, 2, 3])
+            val a = set.add(4)
+            val b = set.remove(2)
+            val c = set.contains(3)
+            for (item in set) {
+                if (item < 0) return
+            }
+            set.clear()
+            if (a && b && c) return
+            return
+        }).toNotPanic()
+    }
+}

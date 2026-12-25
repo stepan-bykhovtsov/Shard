@@ -1,0 +1,114 @@
+# Конфигурация пайплайна сборки датасета Shard ML (Python 3.11+ tomllib).
+# Все пути в [sources] указываются относительно корня репозитория.
+
+[project]
+name = "shard-llm-dataset"
+schema_version = "1.0"
+default_language_version = "v0.2"
+target_model = "Qwen-3.5-Flash-9B"
+seed = 42
+
+[paths]
+output_dir = "ml/data"
+
+[guides]
+roots = [
+    "docs/guides/book",
+    "docs/guides/cheatsheet",
+    "docs/guides/intro",
+    "docs/guides/checkpoint-v0.2.md",
+]
+exclude_globs = [
+    "**/README.md",
+]
+language_version = "v0.2"
+min_section_chars = 80
+max_cpt_chunk_chars = 3500
+# Примерная оценка токенов для смешанного RU/code текста (не точный токенизатор модели)
+approx_chars_per_token = 3.5
+
+[sys_tests]
+root = "sys_tests"
+include_test_files = false
+# Фильтр версий: пустой список включает все найденные версии (например, v0.2 и v0.3).
+# Для строгого среза v0.2 укажите: versions = ["v0.2"]
+versions = []
+
+[examples]
+enabled = true
+root = "examples"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
+[std]
+enabled = true
+root = "Shard.Cli/std"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
+[synthetic_examples]
+enabled = true
+root = "synthetic_examples"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
+[annotations]
+# Правила распознавания тегов соответствуют docs/ml/README.md
+require_at_least_one_tag = true
+strip_annotation_comments_from_code = true
+
+[dedup]
+enabled = true
+shingle_size = 5
+# Почти дубликаты выше drop_threshold отбрасываются в SFT-выборке;
+# пары в диапазоне [report_threshold, drop_threshold) попадают только в отчёт.
+near_dup_report_threshold = 0.70
+near_dup_drop_threshold = 0.95
+
+[split]
+train_ratio = 0.80
+val_ratio = 0.10
+test_ratio = 0.10
+# Минимальное число групп источника для стратификации по train/val/test
+min_groups_for_three_way = 3
+
+[prompts]
+system_ru = "Ты — эксперт по языку программирования Shard (синтаксис, семантика, capabilities, идиомы и диагностика ошибок). Отвечай точно, по делу и строго в соответствии с указанной версией языка."
+system_en = "You are an expert in the Shard programming language (syntax, semantics, capabilities, idioms, and compiler diagnostics). Answer accurately and concisely for the specified language version."
+# Для кода с валидной компиляцией (run / compile_pass без warnings) генерировать
+# обратную задачу description -> code.
+generate_description_to_code = true
+
+[tokenizer]
+# mode: "auto" (реальный токенизатор при наличии, иначе эвристика),
+#       "hf" (требовать реальный токенизатор, падать при ошибке),
+#       "heuristic" (всегда chars / guides.approx_chars_per_token).
+mode = "auto"
+model_id = "Qwen/Qwen3.5-9B"
+# Для полностью офлайн-режима можно указать локальную папку с tokenizer.json
+local_dir = ""
+cache_dir = "ml/data/cache/tokenizer"
+use_chat_template = true
+enable_thinking = false
+max_seq_length = 4096
+
+# Стартовые ориентиры бюджета SFT-примеров для планирования соотношения
+# натуральных и синтетических данных. Значения эвристические — уточняйте их
+# после первого базового дообучения и оценки на val/test.
+[targets]
+guide_explain = 250
+guide_qa = 150
+guide_idiom = 120
+code_to_description = 400
+description_to_code = 400
+shard_explain = 350
+file_shard_explain = 120
+diagnostic_explain = 200
+warning_explain = 100
+cpt_chunks = 250

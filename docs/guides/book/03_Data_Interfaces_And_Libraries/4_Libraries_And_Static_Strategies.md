@@ -65,7 +65,7 @@ library Vip:DiscountRule {
 Если статические функции библиотеки используются в файле на каждом шагу (классический пример — `Expect` в тестах), директиву `use <Library>` (или `use <Lib>:<LibraryInterface>`) можно написать **на верхнем уровне файла** после `import`:
 
 ```shard
-import stl/testing/expectations
+import std/testing/expectations
 
 use Expect
 
@@ -97,7 +97,7 @@ test "example" {
    ```
    `select Vip:DiscountRule` работает как локальный статический алиас для `DiscountRule::...` только внутри блока `{ ... }`, где он написан (и вложенных блоков/локальных функций этого же блока). Если стратегию нужно передавать **динамически вниз по стеку вызовов** (например, задать в `main` или `test`, чтобы глубоко внутри `submitOrder` использовалась выбранная реализация), вместо `library interface` нужен обычный `interface` + `use`!
 2. **Одноимённые `interface` и `library` в одном `namespace`.**
-   Обратите внимание на STL: в `stl/collections/list.shard` одновременно живут `interface List<T>` и `library List`. Конфликта нет:
+   Обратите внимание на STD: в `std/collections/list.shard` одновременно живут `interface List<T>` и `library List`. Конфликта нет:
    - оператор `::` (`List::empty<int>()`) всегда обращается к `library List`;
    - тип `List<int>` и вызов на значении (`xs.size()`) обращаются к `interface List<T>`.
 3. **Упрощение имён `Lib:LibraryInterface`.** Как и в `Impl:Interface`, две библиотеки `Fast:MathOps` и `Fast:StringOps` имеют разные составные имена и не конфликтуют между собой.

@@ -1,0 +1,138 @@
+﻿import std/collections/list
+
+// # File shard analysis
+// Declares the compiler-intrinsic `library String` namespace in `std/string` and documents built-in instance methods on the primitive `string` type.
+// In Shard, `string` is an immutable primitive (so `mut string` is forbidden) and the entire string API operates on `List<T>` (`List<string>`, `List<char>`) rather than `RawArray<T>`, while numeric/boolean parsers return `T?` because parse failure has a single obvious cause.
+
+// # Description
+// Standard library static namespace of compiler-intrinsic string creation, formatting, parsing, joining, and comparison utilities (`= "DONE BY COMPILER"` stubs).
+// # Shard
+// Modeled as a stateless `library` invoked with `String::method(...)` rather than static methods on a class; every member is an immutable pure function backed directly by compiler intrinsics.
+library String {
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) returning an empty `string` (`""`).
+    // # Shard
+    // Stateless `library String` factory called as `String::empty()`, backed directly by compiler codegen.
+    fun empty() -> string = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) creating a `string` by repeating `char c` `times` times.
+    // # Shard
+    // Pure static utility on `library String`; takes immutable primitive `char` and `int` parameters.
+    fun charRepeated(char c, int times) -> string = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) converting a single `char c` into a one-character `string`.
+    // # Shard
+    // Explicit conversion helper since Shard enforces strict typing between `char` and `string`.
+    fun fromChar(char c) -> string = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) assembling a `string` from a read-only `List<char> chars`.
+    // # Shard
+    // Follows Shard's `List`-first string API and "accept read-only" rule (`List<char>`, not `mut List<char>` or `RawArray<char>`).
+    fun fromChars(List<char> chars) -> string = "DONE BY COMPILER"
+
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) formatting an `int value` as its decimal `string` representation.
+    // # Shard
+    // Explicit numeric-to-string helper for non-interpolated contexts; inside strings, Shard idiomatically prefers interpolation (`"{value}"`).
+    fun fromInt(int value) -> string = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) formatting a `double value` as a `string`.
+    // # Shard
+    // Explicit conversion counterpart to string interpolation for strict numeric typing in Shard.
+    fun fromDouble(double value) -> string = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) formatting a `bool value` as a `string`.
+    // # Shard
+    // Pure static formatter in `library String` for explicit `bool -> string` conversion.
+    fun fromBool(bool value) -> string = "DONE BY COMPILER"
+
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) parsing `string s` into a 32-bit `int`, returning `null` if parsing fails.
+    // # Shard
+    // Exemplifies Shard's error triad: because failing to parse an integer has one obvious cause, it returns `int?` (not `int or Error` and never panics), pairing idiomatically with `?: return MyError(...)` or `?: defaultVal`.
+    fun parseInt(string s) -> int? = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) parsing `string s` into a `double`, returning `null` if parsing fails.
+    // # Shard
+    // Returns nullable `double?` per Shard's failure triad so callers handle invalid numeric text safely with `?:` or `is not null`.
+    fun parseDouble(string s) -> double? = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) parsing `string s` into a `bool`, returning `null` if parsing fails.
+    // # Shard
+    // Uses `bool?` rather than throwing exceptions, keeping invalid-input handling explicit via `?:`.
+    fun parseBool(string s) -> bool? = "DONE BY COMPILER"
+
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) joining all elements of `List<string> parts` with `string separator` between them.
+    // # Shard
+    // Accepts read-only `List<string>` (never `mut List<string>` or `RawArray<string>`), matching Shard's `List`-first string API and read-only parameter convention.
+    fun join(string separator, List<string> parts) -> string = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) concatenating all strings in `List<string> parts` with no separator.
+    // # Shard
+    // Accepts read-only `List<string>` so both `val` and `mut val` lists widen seamlessly via `mut T -> T`.
+    fun concat(List<string> parts) -> string = "DONE BY COMPILER"
+
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) returning `true` if nullable `string? s` is `null` or has length `0`.
+    // # Shard
+    // Accepts `string?` explicitly because non-null `string` cannot hold `null` in Shard's null-safe type system.
+    fun isNullOrEmpty(string? s) -> bool = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) returning `true` if nullable `string? s` is `null`, empty, or whitespace-only.
+    // # Shard
+    // Explicitly typed with `string?` to handle nullable inputs cleanly without forced unwrapping (`!`).
+    fun isNullOrBlank(string? s) -> bool = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) lexicographically comparing `a` and `b`, returning negative, zero, or positive `int`.
+    // # Shard
+    // Standard building block for implementing custom `Ord<T>` comparators over `data` models containing string keys (such as order IDs).
+    fun compare(string a, string b) -> int = "DONE BY COMPILER"
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) returning `true` if `a` and `b` are equal ignoring ASCII/case differences.
+    // # Shard
+    // Useful both directly and inside custom lexical `use Eq<string> { fun eq(string a, string b) -> bool = String::equalsIgnoreCase(a, b) }` blocks.
+    fun equalsIgnoreCase(string a, string b) -> bool = "DONE BY COMPILER"
+}
+
+/*
+
+Real string is not an interface, but you can use this as a doc
+
+interface string {
+    fun length() -> int = "DONE BY COMPILER"
+    fun isEmpty() -> bool = "DONE BY COMPILER"
+    fun isBlank() -> bool = "DONE BY COMPILER"
+
+    fun get(int index) -> char = "DONE BY COMPILER"
+    fun charAt(int index) -> char = "DONE BY COMPILER"
+    fun charAtOrNull(int index) -> char? = "DONE BY COMPILER"
+    fun toChars() -> mut List<char> = "DONE BY COMPILER"
+
+    fun contains(string value) -> bool = "DONE BY COMPILER"
+    fun startsWith(string prefix) -> bool = "DONE BY COMPILER"
+    fun endsWith(string suffix) -> bool = "DONE BY COMPILER"
+    fun indexOf(string value) -> int? = "DONE BY COMPILER"
+    fun indexOfFrom(string value, int startIndex) -> int? = "DONE BY COMPILER"
+    fun lastIndexOf(string value) -> int? = "DONE BY COMPILER"
+
+    fun substringFrom(int startIndex) -> string = "DONE BY COMPILER"
+    fun substring(int startIndex, int length) -> string = "DONE BY COMPILER"
+
+    fun toLower() -> string = "DONE BY COMPILER"
+    fun toUpper() -> string = "DONE BY COMPILER"
+    fun trim() -> string = "DONE BY COMPILER"
+    fun trimStart() -> string = "DONE BY COMPILER"
+    fun trimEnd() -> string = "DONE BY COMPILER"
+    fun padLeft(int totalWidth, char paddingChar) -> string = "DONE BY COMPILER"
+    fun padRight(int totalWidth, char paddingChar) -> string = "DONE BY COMPILER"
+    fun replace(string oldValue, string newValue) -> string = "DONE BY COMPILER"
+    fun remove(int startIndex, int count) -> string = "DONE BY COMPILER"
+    fun insert(int startIndex, string value) -> string = "DONE BY COMPILER"
+
+    fun split(string separator) -> mut List<string> = "DONE BY COMPILER"
+    fun splitChar(char separator) -> mut List<string> = "DONE BY COMPILER"
+    fun splitLines() -> mut List<string> = "DONE BY COMPILER"
+}
+
+*/

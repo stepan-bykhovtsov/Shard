@@ -1,0 +1,48 @@
+// # File shard analysis
+// Declares the pure immutable data models for `booking-calendar` in namespace `domain` with zero external imports.
+// Follows Shard's data-modeling rule: all records use `PascalCase` (avoiding C# `CS8981` warnings), default to immutable `val` fields with optional default arguments (`hasVideo = true`, `notes = null`), carry no methods, and automatically gain structural `Eq`, `Hash`, `Display`, `Encode`, and `Decode` (but not `Ord`).
+
+// # Description
+// Immutable half-open time interval `[startMinute, endMinute)` expressed in minutes since midnight.
+// # Shard analysis
+// Pure `data` record with no methods or invariants baked into a constructor; validation and overlap math live in `library SlotMath` so callers can construct unvalidated candidate slots via `TimeSlot::{ startMinute = ..., endMinute = ... }`.
+data TimeSlot {
+    int startMinute
+    int endMinute
+}
+
+// # Description
+// Immutable meeting room definition storing unique `id`, display `name`, seating `capacity`, and optional video-conferencing flag `hasVideo` (defaulting to `true`).
+// # Shard analysis
+// Uses a default field value (`bool hasVideo = true`) so callers can omit `hasVideo` in `Room::{ id = ..., name = ..., capacity = ... }` literals while keeping all fields immutable `val`.
+data Room {
+    string id
+    string name
+    int capacity
+    bool hasVideo = true
+}
+
+// # Description
+// Immutable confirmed room reservation capturing booking `id`, target `roomId`, `organizer` name, reserved `slot`, `attendees` count, creation timestamp `createdAt` (minutes since midnight), and optional `notes` (`string?`, defaulting to `null`).
+// # Shard analysis
+// Uses non-null types everywhere except `string? notes = null`, encoding optional metadata cleanly in Shard's null-safe type system without sentinel empty strings.
+data Reservation {
+    string id
+    string roomId
+    string organizer
+    TimeSlot slot
+    int attendees
+    int createdAt
+    string? notes = null
+}
+
+// # Description
+// Immutable daily utilization snapshot for a room containing `roomId`, `totalBookings` overlapping the requested window, `bookedMinutes`, and `freeMinutes`.
+// # Shard analysis
+// Pure value-object `data` record returned by `BookingService.summarizeRoom` and formatted externally in `reporting/formatter.shard`, keeping presentation decoupled from domain data.
+data BookingSummary {
+    string roomId
+    int totalBookings
+    int bookedMinutes
+    int freeMinutes
+}

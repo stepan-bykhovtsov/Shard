@@ -1,0 +1,46 @@
+// # File shard analysis
+// Defines the core immutable data records and domain error union for the `cache` namespace.
+// Keeps `data` records pure (no methods, default `val` fields, PascalCase names) so Shard automatically synthesizes structural `Eq`, `Hash`, `Display`, `Encode`, and `Decode` implementations, and models expected failure cases with a tagged `error CacheError` union.
+
+// # Description
+// Immutable cache slot wrapper storing a cached `value` of type `V`, its inclusive expiration timestamp `expiresAt`, and its monotonic `accessSeq` used for least-recently-used eviction.
+// # Shard analysis
+// Generic `data` record wrapping `V` in a non-null container so `Map<K, CacheEntry<V>>` separates missing keys from entries whose `V` payload is `null` (for example, `CacheEntry<string?>` holding `value = null`).
+data CacheEntry<V> {
+    V value
+    int expiresAt
+    int accessSeq
+}
+
+// # Description
+// Point-in-time read-only summary of cache state containing configured `capacity`, total stored `size`, currently `liveCount`, not-yet-purged `expiredCount`, and cumulative `evictedCount`.
+// # Shard analysis
+// Pure immutable `data` record with value semantics and auto-synthesized structural `Eq<CacheSnapshot>` and `Display<CacheSnapshot>`, safe to share across read-only observers and nested `test` blocks.
+data CacheSnapshot {
+    int capacity
+    int size
+    int liveCount
+    int expiredCount
+    int evictedCount
+}
+
+// # Description
+// Immutable audit record describing a single evicted cache entry, including the evicted `key` of type `K`, the eviction `reason` (`"expired"` or `"capacity"`), the `evictedAt` timestamp, and the entry's last `accessSeq`.
+// # Shard analysis
+// Generic `data` type preserving the exact key type `K` without forcing `Display<K>` at storage time; formatting layers request `with Display<K>` only when rendering records to text.
+data EvictionRecord<K> {
+    K key
+    string reason
+    int evictedAt
+    int accessSeq
+}
+
+// # Description
+// Tagged error union capturing expected cache domain failures: non-positive `capacity`, non-positive `ttlSeconds`, or a missing `key` lookup requested via `Cache::getOrError`.
+// # Shard analysis
+// Models recoverable domain errors as `error CacheError` rather than panicking or overloading `null`, pairing cleanly with `T? or CacheError` / `T or CacheError` return types and `or` propagation.
+error CacheError {
+    InvalidCapacity(int capacity)
+    InvalidTtl(int ttlSeconds)
+    KeyNotFound(string key)
+}

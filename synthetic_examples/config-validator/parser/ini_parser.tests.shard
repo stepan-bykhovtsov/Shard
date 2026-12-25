@@ -1,0 +1,179 @@
+import std/collections
+import std/testing/expectations
+import domain
+
+use Expect
+
+// # File shard analysis
+// Unit tests for namespace `parser` covering `[section]` parsing, `#`/`;` comments, quoted values and escapes, duplicate key overrides, all four `SyntaxError` variants, and the `Audited:ConfigParser` decorator with `Memory:ParseAudit`.
+// Constructs fresh mutable `Ini:ConfigParser()`, `Memory:ParseAudit()`, and `Audited:ConfigParser(...)` instances inside each leaf test to preserve Shard's `immut` test isolation boundary.
+
+// # Description
+// Test suite validating `IniSupport`, `Ini:ConfigParser`, `Memory:ParseAudit`, and `Audited:ConfigParser`.
+// # Shard analysis
+// Top-level `test` block using `or { ... }` error inspection with `val err = error` to verify each `SyntaxError` variant and payload line number explicitly without panicking.
+test "parser" {
+    test "Ini:ConfigParser.parse: parses root and multi-section entries" {
+        val src = "env = production\n[app]\nname = billing\n[server]\nhost = 0.0.0.0\nport = 8443"
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(entries).toHaveSize(4)
+        expect(entries["env"].rawValue).toBe("production")
+        expect(entries["env"].section).toBe("")
+        expect(entries["app.name"].rawValue).toBe("billing")
+        expect(entries["app.name"].lineNumber).toBe(3)
+        expect(entries["server.host"].rawValue).toBe("0.0.0.0")
+        expect(entries["server.port"].rawValue).toBe("8443")
+    }
+
+    test "Ini:ConfigParser.parse: strips hash and semicolon comments outside quotes" {
+        val src = "# top comment\n; alt comment\n[service]\nname = \"alpha # not comment; still value\" # trailing\ntoken = 'x;y#z' ; trailing semicolon\nplain = value # inline"
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(entries).toHaveSize(3)
+        expect(entries["service.name"].rawValue).toBe("alpha # not comment; still value")
+        expect(entries["service.token"].rawValue).toBe("x;y#z")
+        expect(entries["service.plain"].rawValue).toBe("value")
+    }
+
+    test "Ini:ConfigParser.parse: decodes escapes and preserves equals signs in values" {
+        val src = "[auth]\nheader = \"key=val\\nline2\\t\\\\end\\\"q\\\"\"\ndsn = host=db;port=5432"
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(entries["auth.header"].rawValue).toBe("key=val\nline2\t\\end\"q\"")
+        expect(entries["auth.dsn"].rawValue).toBe("host=db")
+    }
+
+    test "Ini:ConfigParser.parse: preserves equals in quoted semicolon string" {
+        val src = "[auth]\ndsn = \"host=db;port=5432\"\nempty = \"\""
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(entries["auth.dsn"].rawValue).toBe("host=db;port=5432")
+        expect(entries["auth.empty"].rawValue).toBe("")
+    }
+
+    test "Ini:ConfigParser.parse: trims CRLF lines and overrides duplicate keys" {
+        val src = "[server]\r\nport = 8080\r\n\r\nport = 9090\r\n"
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(entries).toHaveSize(1)
+        expect(entries["server.port"].rawValue).toBe("9090")
+        expect(entries["server.port"].lineNumber).toBe(4)
+    }
+
+    test "Ini:ConfigParser.parse: returns MissingEquals with line number" {
+        val src = "[server]\nhost = localhost\nbadline"
+        mut val parser = Ini:ConfigParser()
+        val parsed = parser.parse(src) or {
+            val err = error
+            expect(err is SyntaxError.MissingEquals).toBeTrue()
+            if (err is SyntaxError.MissingEquals) {
+                expect(err.line).toBe(3)
+            }
+            return
+        }
+        expect(parsed).toBeEmpty()
+    }
+
+    test "Ini:ConfigParser.parse: returns EmptyKey with line number" {
+        val src = "[server]\n   = 8080"
+        mut val parser = Ini:ConfigParser()
+        val parsed = parser.parse(src) or {
+            val err = error
+            expect(err is SyntaxError.EmptyKey).toBeTrue()
+            if (err is SyntaxError.EmptyKey) {
+                expect(err.line).toBe(2)
+            }
+            return
+        }
+        expect(parsed).toBeEmpty()
+    }
+
+    test "Ini:ConfigParser.parse: returns UnclosedSection for missing bracket and trailing text" {
+        mut val parser = Ini:ConfigParser()
+        val missingClose = parser.parse("[server\nhost = localhost") or {
+            val err = error
+            expect(err is SyntaxError.UnclosedSection).toBeTrue()
+            if (err is SyntaxError.UnclosedSection) {
+                expect(err.line).toBe(1)
+            }
+            val trailingText = parser.parse("[server] extra") or {
+                val err2 = error
+                expect(err2 is SyntaxError.UnclosedSection).toBeTrue()
+                if (err2 is SyntaxError.UnclosedSection) {
+                    expect(err2.line).toBe(1)
+                }
+                return
+            }
+            expect(trailingText).toBeEmpty()
+            return
+        }
+        expect(missingClose).toBeEmpty()
+    }
+
+    test "Ini:ConfigParser.parse: returns UnclosedQuote for unmatched quote and trailing chars" {
+        mut val parser = Ini:ConfigParser()
+        val unmatched = parser.parse("[app]\nname = \"oops # still open") or {
+            val err = error
+            expect(err is SyntaxError.UnclosedQuote).toBeTrue()
+            if (err is SyntaxError.UnclosedQuote) {
+                expect(err.line).toBe(2)
+            }
+            val trailingChars = parser.parse("[app]\nname = \"ok\" junk") or {
+                val err2 = error
+                expect(err2 is SyntaxError.UnclosedQuote).toBeTrue()
+                if (err2 is SyntaxError.UnclosedQuote) {
+                    expect(err2.line).toBe(2)
+                }
+                return
+            }
+            expect(trailingChars).toBeEmpty()
+            return
+        }
+        expect(unmatched).toBeEmpty()
+    }
+
+    test "Audited:ConfigParser: delegates parserName and tracks successes and failures" {
+        mut val audit = Memory:ParseAudit()
+        use audit
+        mut val base = Ini:ConfigParser()
+        mut val parser = Audited:ConfigParser(base)
+
+        expect(parser.parserName()).toBe("ini")
+        expect(audit.parseCount()).toBe(0)
+        expect(audit.failureCount()).toBe(0)
+        expect(audit.lastFailedLine()).toBeNull()
+
+        val okEntries = parser.parse("[app]\nname = api\nport = 8080") or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(okEntries).toHaveSize(2)
+        expect(audit.parseCount()).toBe(1)
+        expect(audit.totalEntries()).toBe(2)
+        expect(audit.failureCount()).toBe(0)
+
+        val rejected = parser.parse("[bad\nname = api") or {
+            expect(audit.parseCount()).toBe(1)
+            expect(audit.failureCount()).toBe(1)
+            expect(audit.lastFailedLine()).toBeSome(1)
+            return
+        }
+        expect(rejected).toBeEmpty()
+    }
+}

@@ -1,6 +1,6 @@
 # Плагин для IntelliJ IDEA (`Shard.IntelliJ/`)
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · IntelliJ · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STD](cli-and-std.md) · IntelliJ · [Тесты](tests-and-verification.md)
 
 Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, IntelliJ Platform SDK `2026.2.4`, `sinceBuild = "262"`, Kotlin JVM `2.4.0`, `jvmToolchain(25)`). Исходный код расположен в `Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/`.
 
@@ -16,7 +16,7 @@ Gradle-проект (`dev.shard:Shard.IntelliJ`, `id = "dev.shard.lang"`, Intell
 - [`ShardTokenTypes.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/ShardTokenTypes.kt):
   - Все ключевые слова (`KEYWORD_MAP` + `KEYWORDS` `TokenSet`, включая `import`, `revoke`, `select`, `use`, `by`, `uses`, `with`, `library`, `interface`, `data`, `error`, `mut`, `val`, `var`, `for`, `in`, `if`, `else`, `test` и т. д.), примитивные типы (`PRIMITIVE_TYPE`), токен `#` (`HASH`), операторы (`OPERATORS` longest-match-first, включая `===`, `!==`, `::`, `..`, `...`, `?:`, `->`).
 - [`LexerState.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/LexerState.kt):
-  - Стек состояний лексера с сериализацией/восстановлением для инкрементальной перелексификации IDE: обычный код, ожидание/путь `import` (чтобы `import stl/*` не считался блочным комментарием), блочный комментарий (`/* ... */`), строковый литерал и вложенные уровни интерполяции `{ ... }`.
+  - Стек состояний лексера с сериализацией/восстановлением для инкрементальной перелексификации IDE: обычный код, ожидание/путь `import` (чтобы `import std/*` не считался блочным комментарием), блочный комментарий (`/* ... */`), строковый литерал и вложенные уровни интерполяции `{ ... }`.
 - [`ShardLexer.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/ShardLexer.kt) & [`ShardHighlightingLexer.kt`](../../Shard.IntelliJ/src/main/kotlin/dev/shard/intellij/lexer/ShardHighlightingLexer.kt):
   - `ShardLexer` реализует IntelliJ `LexerBase`; `ShardHighlightingLexer` дополнительно выделяет распознанные escape-последовательности внутри строк и контекстно различает примитивы от имён членов после `.` / `::`.
 

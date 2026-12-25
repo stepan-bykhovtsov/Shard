@@ -1,16 +1,44 @@
-﻿import stl/collections
-import stl/reflection
-import stl/string
+﻿import std/collections
+import std/reflection
+import std/string
 
+// # File shard analysis
+// Implements the JSON backend for Shard's compile-time structural codec (`std/reflection/codec.shard`): `CompactOptions`/`PrettyOptions`, `JsonValueEncoder` (`Encoder` + `StructEncoder`/`SeqEncoder`/`MapEncoder`), `JsonValueDecoder` (`Decoder` + `StructDecoder`/`SeqDecoder`/`MapDecoder`), and the `library JsonSerializer` facade.
+// Demonstrates how implementing a single format's `Encoder` and `Decoder` automatically enables serialization and deserialization for any Shard `data` model, `T?`, `List`, `Set`, or `Map` without reflection, while surfacing every schema/type mismatch through `T or DecodeError`.
+
+// # Description
+// Implementation of `SerializationOptions` configuring compact (single-line, non-indented) JSON output (`isPretty() -> false`).
+// # Shard
+// Stateless capability implementation activated lexically via `use CompactOptions:SerializationOptions()` (for example inside `JsonMapEncoder.entry` to guarantee compact keys even when outer JSON output is pretty-printed).
 CompactOptions:SerializationOptions {
+    // # Description
+    // Returns `false` to indicate compact JSON serialization in `CompactOptions:SerializationOptions`.
+    // # Shard
+    // Expression-body read-only `fun` implementing `SerializationOptions.isPretty()`.
     fun isPretty() -> bool = false
 }
 
+// # Description
+// Implementation of `SerializationOptions` configuring pretty-printed (indented, multi-line) JSON output (`isPretty() -> true`).
+// # Shard
+// Stateless capability implementation registered at composition roots via `use PrettyOptions:SerializationOptions()`.
 PrettyOptions:SerializationOptions {
+    // # Description
+    // Returns `true` to indicate pretty-printed JSON serialization in `PrettyOptions:SerializationOptions`.
+    // # Shard
+    // Expression-body read-only `fun` implementing `SerializationOptions.isPretty()`.
     fun isPretty() -> bool = true
 }
 
+// # Description
+// JSON `StructEncoder` implementation writing encoded struct fields into a wrapped `mut JsonObject _obj`.
+// # Shard
+// Takes `mut JsonObject _obj` via constructor parameter so `mut fun field<T>` can populate keys directly while delegating recursive value encoding to `Encode<T>`.
 JsonStructEncoder:StructEncoder(mut JsonObject _obj) {
+    // # Description
+    // Encodes struct field `name` with `value` (`T`) into a fresh `JsonValueEncoder` using `Encode<T>` and inserts the resulting `JsonValue` into `_obj`.
+    // # Shard
+    // Uses `with Encode<T>` to dispatch generically to compiler-synthesized or custom `Encode<T>` capabilities without runtime type switches.
     mut fun field<T>(string name, T value) with Encode<T> -> void {
         mut val child = JsonValueEncoder:Encoder()
         Encode<T>.encode(value, child)
@@ -18,7 +46,15 @@ JsonStructEncoder:StructEncoder(mut JsonObject _obj) {
     }
 }
 
+// # Description
+// JSON `SeqEncoder` implementation appending encoded sequence elements into a wrapped `mut JsonArray _arr`.
+// # Shard
+// Wraps `mut JsonArray _arr` and constructs a fresh child `JsonValueEncoder` per item to preserve clean isolation between elements.
 JsonSeqEncoder:SeqEncoder(mut JsonArray _arr) {
+    // # Description
+    // Encodes sequence element `value` (`T`) via `Encode<T>` into a child `JsonValueEncoder` and appends it to `_arr`.
+    // # Shard
+    // Combines `mut fun` with `with Encode<T>` for recursive structural encoding of any `List`/`Set`/`Iterable`.
     mut fun item<T>(T value) with Encode<T> -> void {
         mut val child = JsonValueEncoder:Encoder()
         Encode<T>.encode(value, child)
@@ -26,7 +62,15 @@ JsonSeqEncoder:SeqEncoder(mut JsonArray _arr) {
     }
 }
 
+// # Description
+// JSON `MapEncoder` implementation writing encoded key-value pairs into a wrapped `mut JsonObject _obj`.
+// # Shard
+// Locally overrides `use CompactOptions:SerializationOptions()` inside `entry` so non-string map keys serialize compactly regardless of the caller's outer `SerializationOptions`—demonstrating block-scoped capability isolation.
 JsonMapEncoder:MapEncoder(mut JsonObject _obj) {
+    // # Description
+    // Encodes `key` (`K`) as a JSON object property name (unwrapping string literals or compactly serializing other key types) and `value` (`V`) as its JSON value in `_obj`.
+    // # Shard
+    // Uses lexical `use CompactOptions:SerializationOptions()`, an `if`-expression to derive immutable `val keyStr`, and dual `with Encode<K>, Encode<V>` capabilities.
     mut fun entry<K, V>(K key, V value) with Encode<K>, Encode<V> -> void {
         use CompactOptions:SerializationOptions()
         mut val keyEncoder = JsonValueEncoder:Encoder()
@@ -44,74 +88,142 @@ JsonMapEncoder:MapEncoder(mut JsonObject _obj) {
     }
 }
 
+// # Description
+// Stateful JSON `Encoder` implementation that builds an in-memory `JsonValue` tree from primitive, struct, sequence, and map encoding callbacks.
+// # Shard
+// Uses `var JsonValue? _result = null` (read-only value reference that can be reassigned) alongside `mut var JsonObject? _activeObj` and `mut var JsonArray? _activeArr` (nullable mutable handles for in-progress containers), exposing the final value via read-only `fun build() -> JsonValue`.
 JsonValueEncoder:Encoder {
     var JsonValue? _result = null
     mut var JsonObject? _activeObj = null
     mut var JsonArray? _activeArr = null
 
+    // # Description
+    // Sets the encoded result of `JsonValueEncoder` to `Json::jsonNull()`.
+    // # Shard
+    // Marked `mut fun` because it reassigns `var JsonValue? _result`.
     mut fun writeNull() -> void {
         _result = Json::jsonNull()
     }
 
+    // # Description
+    // Sets the encoded result of `JsonValueEncoder` to a JSON number literal from `int value`.
+    // # Shard
+    // Calls overloaded `Json::jsonLiteral(int)` inside `library Json`.
     mut fun writeInt(int value) -> void {
         _result = Json::jsonLiteral(value)
     }
 
+    // # Description
+    // Sets the encoded result of `JsonValueEncoder` to a JSON number literal from `double value`.
+    // # Shard
+    // Calls overloaded `Json::jsonLiteral(double)` to preserve floating-point values.
     mut fun writeDouble(double value) -> void {
         _result = Json::jsonLiteral(value)
     }
 
+    // # Description
+    // Sets the encoded result of `JsonValueEncoder` to a JSON boolean literal from `bool value`.
+    // # Shard
+    // Dispatches to `Json::jsonLiteral(bool)` via Shard's `first-match` overload resolution.
     mut fun writeBool(bool value) -> void {
         _result = Json::jsonLiteral(value)
     }
 
+    // # Description
+    // Sets the encoded result of `JsonValueEncoder` to a single-character JSON string literal from `char value`.
+    // # Shard
+    // Converts `char` explicitly via `String::fromChar(value)` because JSON has no distinct character type and Shard enforces strict `char`/`string` separation.
     mut fun writeChar(char value) -> void {
         _result = Json::jsonLiteral(String::fromChar(value))
     }
 
+    // # Description
+    // Sets the encoded result of `JsonValueEncoder` to a JSON string literal from `string value`.
+    // # Shard
+    // Dispatches to `Json::jsonLiteral(string)` on `library Json`.
     mut fun writeString(string value) -> void {
         _result = Json::jsonLiteral(value)
     }
 
+    // # Description
+    // Allocates a fresh `mut JsonObject`, stores it in `_activeObj`, and returns a `mut StructEncoder` wrapping it.
+    // # Shard
+    // Follows Shard's "return `mut`" convention (`-> mut StructEncoder`) for scoped builder handles.
     mut fun beginStruct(string typeName) -> mut StructEncoder {
         mut val obj = Json::jsonObject()
         _activeObj = obj
         return JsonStructEncoder:StructEncoder(obj)
     }
 
+    // # Description
+    // Finalizes struct encoding by committing `_activeObj` into `_result` and clearing `_activeObj`, panicking if no object is active.
+    // # Shard
+    // Uses descriptive `?: panic("No active JSON object in encoder")` instead of silent `!` to guard an internal protocol invariant.
     mut fun endStruct(mut StructEncoder structOut) -> void {
         _result = _activeObj ?: panic("No active JSON object in encoder")
         _activeObj = null
     }
 
+    // # Description
+    // Allocates a fresh `mut JsonArray`, stores it in `_activeArr`, and returns a `mut SeqEncoder` wrapping it.
+    // # Shard
+    // Returns `mut SeqEncoder` so compiler-synthesized collection encoders can append elements via `mut fun item<T>`.
     mut fun beginSeq() -> mut SeqEncoder {
         mut val arr = Json::jsonArray()
         _activeArr = arr
         return JsonSeqEncoder:SeqEncoder(arr)
     }
 
+    // # Description
+    // Finalizes sequence encoding by committing `_activeArr` into `_result` and clearing `_activeArr`, panicking if no array is active.
+    // # Shard
+    // Enforces `beginSeq`/`endSeq` pairing via explicit `?: panic(...)` on an internal invariant violation.
     mut fun endSeq(mut SeqEncoder seqOut) -> void {
         _result = _activeArr ?: panic("No active JSON array in encoder")
         _activeArr = null
     }
 
+    // # Description
+    // Allocates a fresh `mut JsonObject`, stores it in `_activeObj`, and returns a `mut MapEncoder` wrapping it.
+    // # Shard
+    // Reuses `_activeObj` and returns `mut MapEncoder` to encode Shard maps as JSON objects.
     mut fun beginMap() -> mut MapEncoder {
         mut val obj = Json::jsonObject()
         _activeObj = obj
         return JsonMapEncoder:MapEncoder(obj)
     }
 
+    // # Description
+    // Finalizes map encoding by committing `_activeObj` into `_result` and clearing `_activeObj`, panicking if no object is active.
+    // # Shard
+    // Uses `?: panic("No active JSON object in encoder")` to report mismatched `beginMap`/`endMap` calls clearly.
     mut fun endMap(mut MapEncoder mapOut) -> void {
         _result = _activeObj ?: panic("No active JSON object in encoder")
         _activeObj = null
     }
 
+    // # Description
+    // Returns the completed `JsonValue` built by `JsonValueEncoder`, defaulting to `Json::jsonNull()` if nothing was written.
+    // # Shard
+    // Read-only `fun` using Elvis fallback (`_result ?: Json::jsonNull()`) to safely unwrap `JsonValue?` without `!`.
     fun build() -> JsonValue = _result ?: Json::jsonNull()
 }
 
+// # Description
+// JSON `StructDecoder` implementation reading named fields from a read-only `JsonObject _obj`.
+// # Shard
+// Accepts read-only `JsonObject _obj` because decoding only inspects the JSON tree; missing fields return `DecodeError.MissingField(name)` rather than panicking.
 JsonStructDecoder:StructDecoder(JsonObject _obj) {
+    // # Description
+    // Returns `true` if `_obj` contains a key named `name`, or `false` otherwise.
+    // # Shard
+    // Expression-body read-only `fun` enabling compiler-synthesized `Decode<T>` to apply `data` field defaults or `null` for absent optional keys.
     fun hasField(string name) -> bool = _obj.containsKey(name)
 
+    // # Description
+    // Decodes the JSON value at key `name` in `_obj` into type `T` using `Decode<T>`, returning `DecodeError.MissingField(name)` if absent.
+    // # Shard
+    // Checks `_obj.containsKey(name)` before `_obj[name]` (avoiding a map panic) and returns `Decode<T>.decode(child)` directly as `T or DecodeError`.
     mut fun field<T>(string name) with Decode<T> -> T or DecodeError {
         if (!_obj.containsKey(name)) {
             return DecodeError.MissingField(name)
@@ -121,11 +233,23 @@ JsonStructDecoder:StructDecoder(JsonObject _obj) {
     }
 }
 
+// # Description
+// JSON `SeqDecoder` implementation iterating sequentially over a read-only `JsonArray _arr`.
+// # Shard
+// Tracks cursor position in `var int _index = 0` while accepting `_arr` read-only, separating `fun hasNext()` from `mut fun next<T>()`.
 JsonSeqDecoder:SeqDecoder(JsonArray _arr) {
     var int _index = 0
 
+    // # Description
+    // Returns `true` while `_index < _arr.size()`, or `false` when all JSON array elements have been consumed.
+    // # Shard
+    // Idempotent read-only `fun` implementing `SeqDecoder.hasNext()`.
     fun hasNext() -> bool = _index < _arr.size()
 
+    // # Description
+    // Advances `_index`, wraps the next element of `_arr` in a `JsonValueDecoder`, and decodes it as `T` using `Decode<T>`, returning `DecodeError.InvalidValue` if exhausted.
+    // # Shard
+    // Uses subscript `_arr[_index]` safely after bounds check and returns `T or DecodeError` without panicking on exhaustion.
     mut fun next<T>() with Decode<T> -> T or DecodeError {
         if (_index >= _arr.size()) {
             return DecodeError.InvalidValue("Sequence exhausted")
@@ -137,12 +261,24 @@ JsonSeqDecoder:SeqDecoder(JsonArray _arr) {
     }
 }
 
+// # Description
+// JSON `MapDecoder` implementation iterating over a `JsonObject _obj` using a pre-captured `List<string> _keys`.
+// # Shard
+// Stores `var string? _currentKey = null` to enforce strict `nextKey` -> `nextValue` sequencing and unwraps it safely via `?: return DecodeError.InvalidValue(...)`.
 JsonMapDecoder:MapDecoder(JsonObject _obj, List<string> _keys) {
     var int _index = 0
     var string? _currentKey = null
 
+    // # Description
+    // Returns `true` if more key-value pairs remain in `_keys`, or `false` when exhausted.
+    // # Shard
+    // Read-only `fun` implementing `MapDecoder.hasNext()`.
     fun hasNext() -> bool = _index < _keys.size()
 
+    // # Description
+    // Captures the current key string from `_keys[_index]` into `_currentKey` and decodes it as `K` via `Decode<K>`, returning `DecodeError.InvalidValue` if exhausted.
+    // # Shard
+    // Wraps the JSON key string in `Json::jsonLiteral(key)` so any string-decodable key type `K` decodes through the uniform `Decode<K>` capability.
     mut fun nextKey<K>() with Decode<K> -> K or DecodeError {
         if (_index >= _keys.size()) {
             return DecodeError.InvalidValue("Map exhausted")
@@ -153,6 +289,10 @@ JsonMapDecoder:MapDecoder(JsonObject _obj, List<string> _keys) {
         return Decode<K>.decode(keyDecoder)
     }
 
+    // # Description
+    // Decodes the value for `_currentKey` in `_obj` as `V` via `Decode<V>` and advances `_index`, returning `DecodeError.InvalidValue` if `nextKey` was not called first.
+    // # Shard
+    // Uses `val key = _currentKey ?: return DecodeError.InvalidValue(...)` for flow-narrowed early error return without `!`.
     mut fun nextValue<V>() with Decode<V> -> V or DecodeError {
         val key = _currentKey ?: return DecodeError.InvalidValue("nextKey must be called before nextValue")
         _currentKey = null
@@ -162,7 +302,15 @@ JsonMapDecoder:MapDecoder(JsonObject _obj, List<string> _keys) {
     }
 }
 
+// # Description
+// JSON `Decoder` implementation reading primitives, nulls, structs, sequences, and maps from a read-only `JsonValue _value` with typed `DecodeError` diagnostics.
+// # Shard
+// Implements the full `Decoder` protocol from `std/reflection/codec.shard`: every type mismatch produces `DecodeError.UnexpectedType(expected, describeActual())` and every invalid value produces `DecodeError.InvalidValue(...)` instead of panicking.
 JsonValueDecoder:Decoder(JsonValue _value) {
+    // # Description
+    // Returns a human-readable JSON kind name (`"null"`, `"object"`, `"array"`, `"string"`, `"number"`, `"bool"`, or `"unknown"`) describing `_value` for error diagnostics.
+    // # Shard
+    // Private helper method inside `JsonValueDecoder:Decoder` avoiding repeated kind-inspection logic across all `read*` and `begin*` methods.
     fun describeActual() -> string {
         if (_value.isNull()) return "null"
         if (_value.isJsonObject()) return "object"
@@ -176,8 +324,16 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return "unknown"
     }
 
+    // # Description
+    // Returns `true` if `_value` is JSON `null`, or `false` otherwise.
+    // # Shard
+    // Expression-body read-only `fun` consulted by compiler-synthesized `Decode<T?>`.
     fun isNull() -> bool = _value.isNull()
 
+    // # Description
+    // Decodes `_value` as an `int`, returning `DecodeError.UnexpectedType` for non-numbers or `DecodeError.InvalidValue` if the numeric value is not an integer.
+    // # Shard
+    // Combines `String::parseInt(text) -> int?` with `?: return DecodeError.InvalidValue(...)` to upgrade nullable parse failure into a typed `DecodeError`.
     fun readInt() -> int or DecodeError {
         if (!_value.isJsonLiteral() || !_value.asJsonLiteral().isNumber()) {
             return DecodeError.UnexpectedType("number", describeActual())
@@ -186,6 +342,10 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return String::parseInt(text) ?: return DecodeError.InvalidValue("Expected integer number, got '{text}'")
     }
 
+    // # Description
+    // Decodes `_value` as a `double`, returning `DecodeError.UnexpectedType("number", ...)` if `_value` is not a JSON number literal.
+    // # Shard
+    // Read-only `fun` returning `double or DecodeError` for explicit caller-side handling via `or`.
     fun readDouble() -> double or DecodeError {
         if (!_value.isJsonLiteral() || !_value.asJsonLiteral().isNumber()) {
             return DecodeError.UnexpectedType("number", describeActual())
@@ -193,6 +353,10 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return _value.asJsonLiteral().asNumber()
     }
 
+    // # Description
+    // Decodes `_value` as a `bool`, returning `DecodeError.UnexpectedType("bool", ...)` if `_value` is not a JSON boolean literal.
+    // # Shard
+    // Read-only `fun` returning `bool or DecodeError`.
     fun readBool() -> bool or DecodeError {
         if (!_value.isJsonLiteral() || !_value.asJsonLiteral().isBool()) {
             return DecodeError.UnexpectedType("bool", describeActual())
@@ -200,6 +364,10 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return _value.asJsonLiteral().asBool()
     }
 
+    // # Description
+    // Decodes `_value` as a single `char` from a length-1 JSON string literal, returning `UnexpectedType` for non-strings or `InvalidValue` if length is not `1`.
+    // # Shard
+    // Validates `text.length() != 1` before calling `text.charAt(0)` so malformed input returns `DecodeError.InvalidValue` instead of panicking.
     fun readChar() -> char or DecodeError {
         if (!_value.isJsonLiteral() || !_value.asJsonLiteral().isString()) {
             return DecodeError.UnexpectedType("string", describeActual())
@@ -211,6 +379,10 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return text.charAt(0)
     }
 
+    // # Description
+    // Decodes `_value` as a `string`, returning `DecodeError.UnexpectedType("string", ...)` if `_value` is not a JSON string literal.
+    // # Shard
+    // Read-only `fun` returning `string or DecodeError`.
     fun readString() -> string or DecodeError {
         if (!_value.isJsonLiteral() || !_value.asJsonLiteral().isString()) {
             return DecodeError.UnexpectedType("string", describeActual())
@@ -218,6 +390,10 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return _value.asJsonLiteral().asString()
     }
 
+    // # Description
+    // Begins decoding `_value` as a JSON object struct, returning a `mut StructDecoder` or `DecodeError.UnexpectedType("object", ...)`.
+    // # Shard
+    // Returns `mut StructDecoder or DecodeError` matching `Decoder.beginStruct`.
     mut fun beginStruct(string typeName) -> mut StructDecoder or DecodeError {
         if (!_value.isJsonObject()) {
             return DecodeError.UnexpectedType("object", describeActual())
@@ -225,10 +401,18 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return JsonStructDecoder:StructDecoder(_value.asJsonObject())
     }
 
+    // # Description
+    // No-op finalizer for `JsonStructDecoder` returning success (`void or DecodeError`).
+    // # Shard
+    // In Shard, a bare `return` inside a `-> void or E` function returns `Ok`.
     mut fun endStruct(mut StructDecoder structIn) -> void or DecodeError {
         return
     }
 
+    // # Description
+    // Begins decoding `_value` as a JSON array sequence, returning a `mut SeqDecoder` or `DecodeError.UnexpectedType("array", ...)`.
+    // # Shard
+    // Returns `mut SeqDecoder or DecodeError` matching `Decoder.beginSeq`.
     mut fun beginSeq() -> mut SeqDecoder or DecodeError {
         if (!_value.isJsonArray()) {
             return DecodeError.UnexpectedType("array", describeActual())
@@ -236,10 +420,18 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return JsonSeqDecoder:SeqDecoder(_value.asJsonArray())
     }
 
+    // # Description
+    // No-op finalizer for `JsonSeqDecoder` returning success (`void or DecodeError`).
+    // # Shard
+    // Bare `return` completes `-> void or DecodeError` successfully.
     mut fun endSeq(mut SeqDecoder seqIn) -> void or DecodeError {
         return
     }
 
+    // # Description
+    // Begins decoding `_value` as a JSON object map by materializing its keys into a `List<string>` and returning a `mut MapDecoder`, or `DecodeError.UnexpectedType("object", ...)`.
+    // # Shard
+    // Copies `obj.keys()` into a local `mut val keys = List::empty<string>()` and widens it implicitly to read-only `List<string>` when constructing `JsonMapDecoder:MapDecoder(obj, keys)`.
     mut fun beginMap() -> mut MapDecoder or DecodeError {
         if (!_value.isJsonObject()) {
             return DecodeError.UnexpectedType("object", describeActual())
@@ -252,27 +444,51 @@ JsonValueDecoder:Decoder(JsonValue _value) {
         return JsonMapDecoder:MapDecoder(obj, keys)
     }
 
+    // # Description
+    // No-op finalizer for `JsonMapDecoder` returning success (`void or DecodeError`).
+    // # Shard
+    // Completes the `beginMap`/`endMap` decoding lifecycle with `void or DecodeError`.
     mut fun endMap(mut MapDecoder mapIn) -> void or DecodeError {
         return
     }
 }
 
+// # Description
+// High-level stateless facade library for encoding Shard values to `JsonValue`/JSON strings and decoding `JsonValue`/JSON strings into typed Shard values.
+// # Shard
+// Modeled as a stateless `library` whose generic methods accept compiler-synthesized or custom `Encode<T>`, `Decode<T>`, and `SerializationOptions` capabilities via `with`.
 library JsonSerializer {
+    // # Description
+    // Encodes any value of type `T` into a `JsonValue` DOM tree using the active `Encode<T>` capability.
+    // # Shard
+    // Accepts `with Encode<T>` so primitives, `data` models, `T?`, and collections encode automatically with zero manual boilerplate.
     fun toJsonValue<T>(T value) with Encode<T> -> JsonValue {
         mut val encoder = JsonValueEncoder:Encoder()
         Encode<T>.encode(value, encoder)
         return encoder.build()
     }
 
+    // # Description
+    // Serializes any value of type `T` directly to a JSON `string` using `Encode<T>` and `SerializationOptions`.
+    // # Shard
+    // Combines two orthogonal capabilities (`with Encode<T>, SerializationOptions`): structure comes from `Encode<T>`, formatting (compact vs pretty) comes from the caller's active `SerializationOptions`.
     fun serialize<T>(T value) with Encode<T>, SerializationOptions -> string {
         return toJsonValue<T>(value).serialize()
     }
 
+    // # Description
+    // Decodes a `JsonValue` DOM tree into a value of type `T` using `Decode<T>`, returning `T or DecodeError`.
+    // # Shard
+    // Wires `JsonValueDecoder:Decoder` into `Decode<T>.decode`, preserving typed error propagation via `T or DecodeError`.
     fun deserialize<T>(JsonValue jsonValue) with Decode<T> -> T or DecodeError {
         mut val decoder = JsonValueDecoder:Decoder(jsonValue)
         return Decode<T>.decode(decoder)
     }
 
+    // # Description
+    // Parses raw JSON text `raw` into a `JsonValue` via `Json::parseJsonValue(raw)` and decodes it into type `T` via `deserialize<T>`, returning `T or DecodeError`.
+    // # Shard
+    // Entry point invoked in `main.shard` (`JsonSerializer::deserializeJson<User>(rawJson) or { ... }`), relying on ambient compiler-synthesized `Decode<User>`.
     fun deserializeJson<T>(string raw) with Decode<T> -> T or DecodeError {
         val jsonValue = Json::parseJsonValue(raw)
         return deserialize<T>(jsonValue)

@@ -78,23 +78,35 @@ private fun scanInsideString(
     splitEscapes: Boolean,
 ): ScanResult {
     val first = buffer[start]
-    if (first == '"') {
+    if (state.inTripleString) {
+        if (matchesAt(buffer, start, endOffset, "\"\"\"")) {
+            val afterRun = scanWhile(buffer, start, endOffset) { it == '"' }
+            val runLen = afterRun - start
+            return if (runLen > 3) {
+                ScanResult(ShardTokenTypes.STRING_TEXT, afterRun - 3, state)
+            } else {
+                ScanResult(ShardTokenTypes.STRING_END, start + 3, state.exitString())
+            }
+        }
+    } else if (first == '"') {
         return ScanResult(ShardTokenTypes.STRING_END, start + 1, state.exitString())
     }
-    if (first == '{') {
-        return ScanResult(ShardTokenTypes.INTERPOLATION_START, start + 1, state.enterInterpolation())
-    }
-    if (first == '\\') {
-        if (isRecognizedEscape(buffer, start, endOffset)) {
-            if (splitEscapes) {
-                return ScanResult(ShardTokenTypes.VALID_STRING_ESCAPE, start + 2, state)
+    if (!state.inRawString) {
+        if (first == '{') {
+            return ScanResult(ShardTokenTypes.INTERPOLATION_START, start + 1, state.enterInterpolation())
+        }
+        if (first == '\\') {
+            if (isRecognizedEscape(buffer, start, endOffset)) {
+                if (splitEscapes) {
+                    return ScanResult(ShardTokenTypes.VALID_STRING_ESCAPE, start + 2, state)
+                }
+            } else {
+                val badEnd = if (start + 1 < endOffset) start + 2 else start + 1
+                return ScanResult(TokenType.BAD_CHARACTER, badEnd, state)
             }
-        } else {
-            val badEnd = if (start + 1 < endOffset) start + 2 else start + 1
-            return ScanResult(TokenType.BAD_CHARACTER, badEnd, state)
         }
     }
-    val textEnd = findStringTextEnd(buffer, start, endOffset, splitEscapes)
+    val textEnd = findStringTextEnd(buffer, start, endOffset, state, splitEscapes)
     return ScanResult(ShardTokenTypes.STRING_TEXT, textEnd, state)
 }
 
@@ -102,17 +114,25 @@ private fun findStringTextEnd(
     buffer: CharSequence,
     start: Int,
     endOffset: Int,
+    state: LexerState,
     splitEscapes: Boolean,
 ): Int {
     var pos = start
     while (pos < endOffset) {
         val c = buffer[pos]
-        if (c == '"' || c == '{') break
-        if (c == '\\') {
-            val recognized = isRecognizedEscape(buffer, pos, endOffset)
-            if (splitEscapes || !recognized) break
-            pos += 2
-            continue
+        if (state.inTripleString) {
+            if (matchesAt(buffer, pos, endOffset, "\"\"\"")) break
+        } else if (c == '"') {
+            break
+        }
+        if (!state.inRawString) {
+            if (c == '{') break
+            if (c == '\\') {
+                val recognized = isRecognizedEscape(buffer, pos, endOffset)
+                if (splitEscapes || !recognized) break
+                pos += 2
+                continue
+            }
         }
         pos++
     }
@@ -136,7 +156,16 @@ private fun scanOutsideString(
         c == '/' && start + 1 < endOffset && buffer[start + 1] == '/' -> scanLineComment(buffer, start, endOffset, state.resetImportState())
         c == '/' && start + 1 < endOffset && buffer[start + 1] == '*' && !state.inImportPath ->
             scanBlockCommentSegment(buffer, start + 2, endOffset, state.enterBlockComment())
-        c == '"' -> ScanResult(ShardTokenTypes.STRING_START, start + 1, state.resetImportState().enterString())
+        c == 'r' && start + 1 < endOffset && buffer[start + 1] == '"' -> {
+            val isTriple = matchesAt(buffer, start + 1, endOffset, "\"\"\"")
+            val len = if (isTriple) 4 else 2
+            ScanResult(ShardTokenTypes.STRING_START, start + len, state.resetImportState().enterString(isRaw = true, isTriple = isTriple))
+        }
+        c == '"' -> {
+            val isTriple = matchesAt(buffer, start, endOffset, "\"\"\"")
+            val len = if (isTriple) 3 else 1
+            ScanResult(ShardTokenTypes.STRING_START, start + len, state.resetImportState().enterString(isRaw = false, isTriple = isTriple))
+        }
         c == '\'' -> scanCharLiteral(buffer, start, endOffset, state.resetImportState())
         c == '{' -> state.resetImportState().openBrace().let { (type, next) -> ScanResult(type, start + 1, next) }
         c == '}' -> state.resetImportState().closeBrace().let { (type, next) -> ScanResult(type, start + 1, next) }

@@ -21,6 +21,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Shard.Compiler\Shard.Compiler.csproj" />
+    <ProjectReference Include="..\Shard.Backend.C\Shard.Backend.C.csproj" />
+    <ProjectReference Include="..\Shard.Backend.CSharp\Shard.Backend.CSharp.csproj" />
+    <ProjectReference Include="..\Shard.Build\Shard.Build.csproj" />
     <ProjectReference Include="..\Shard.Cli\Shard.Cli.csproj" />
   </ItemGroup>
 

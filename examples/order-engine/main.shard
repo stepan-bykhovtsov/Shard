@@ -1,10 +1,18 @@
-import stl/collections
-import stl/system
-import stl/util
+import std/collections
+import std/system
+import std/util
 import domain
 import services
 import engine
 
+// # File shard analysis
+// Composition root for the `OrderEngine` capstone project, sitting in the root namespace and importing the three layered folder namespaces (`domain`, `services`, `engine`) alongside targeted STD imports (`std/collections`, `std/system`, `std/util`).
+// Demonstrates Shard's compile-time DI assembly: `main(System sys)` activates system capabilities (`sys.console`, `sys.clock`, `Clocked:Random()`), instantiates mutable services as `mut val`, wraps `Sandbox:PaymentGateway` inside `Audited:PaymentGateway`, handles per-order failures inline via `or { ...; continue }`, and activates domain `Ord`/`Display` policies locally via `use`.
+
+// # Description
+// Entry point of the `OrderEngine` sample application: wires system and business capabilities, processes a batch of raw order strings, sorts accepted `OrderReceipt` values by total, and prints receipts and the audit trail.
+// # Shard
+// Idiomatic Shard composition root: keeps `main(System sys)` focused on `use` wiring and batch orchestration rather than domain logic. Notice the dependency order (`use audit` before `use Audited:PaymentGateway(...)`, `use sys.clock` before `use Clocked:Random()`), `mut val` for stateful services/lists whose bindings never reassign, `or { ...; continue }` to skip rejected orders without aborting the loop, and lexical `use receiptOrdByTotal()` / `use receiptDisplay()` for sorting and rendering.
 fun main(System sys) {
     use sys.console
     use sys.clock

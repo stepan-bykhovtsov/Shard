@@ -206,6 +206,14 @@ internal class ShardParserLookahead(private val ctx: ShardParserContext) {
         if (ctx.tokenType == ShardTokenTypes.LESS && !skipBalancedAngles(allowColon = false)) {
             return false
         }
+        if (ctx.tokenType == ShardTokenTypes.COLON) {
+            ctx.advance()
+            if (ctx.tokenType != ShardTokenTypes.IDENTIFIER) return false
+            ctx.advance()
+            if (ctx.tokenType == ShardTokenTypes.LESS && !skipBalancedAngles(allowColon = false)) {
+                return false
+            }
+        }
         if (ctx.tokenType == ShardTokenTypes.QUESTION) {
             ctx.advance()
         }
@@ -213,32 +221,68 @@ internal class ShardParserLookahead(private val ctx: ShardParserContext) {
     }
 
     private fun tryConsumeParenTypeRefForLookahead(): Boolean {
-        if (!looksLikeFunctionTypeAfterParen()) {
+        ctx.advance() // '('
+        if (ctx.tokenType == ShardTokenTypes.RPAREN) {
             ctx.advance()
-            if (!tryConsumeTypeRefForLookahead()) return false
+            if (ctx.tokenType != ShardTokenTypes.ARROW) return false
+            ctx.advance()
+            return tryConsumePrimaryTypeRefForLookahead()
+        }
+        if (!tryConsumeTypeRefForLookahead()) return false
+        if (ctx.tokenType == ShardTokenTypes.COMMA) {
+            while (ctx.tokenType == ShardTokenTypes.COMMA) {
+                ctx.advance()
+                if (!tryConsumeTypeRefForLookahead()) return false
+            }
             if (ctx.tokenType != ShardTokenTypes.RPAREN) return false
             ctx.advance()
-            return true
-        }
-        ctx.advance()
-        while (!ctx.eof() && ctx.tokenType != ShardTokenTypes.RPAREN) {
-            if (!tryConsumeTypeRefForLookahead()) return false
-            if (ctx.tokenType == ShardTokenTypes.COMMA) {
-                ctx.advance()
-            } else if (ctx.tokenType != ShardTokenTypes.RPAREN) {
-                return false
-            }
+            if (ctx.tokenType != ShardTokenTypes.ARROW) return false
+            ctx.advance()
+            return tryConsumePrimaryTypeRefForLookahead()
         }
         if (ctx.tokenType != ShardTokenTypes.RPAREN) return false
         ctx.advance()
-        if (ctx.tokenType != ShardTokenTypes.ARROW) return false
-        ctx.advance()
+        if (ctx.tokenType == ShardTokenTypes.ARROW) {
+            ctx.advance()
+            return tryConsumePrimaryTypeRefForLookahead()
+        }
+        return true
+    }
+
+    private fun tryConsumeTypeArgForLookahead(): Boolean {
+        if (ctx.tokenType == ShardTokenTypes.INT_LITERAL) {
+            ctx.advance()
+            return true
+        }
         return tryConsumeTypeRefForLookahead()
     }
 
     fun skipBalancedAngles(allowColon: Boolean): Boolean {
         if (ctx.tokenType != ShardTokenTypes.LESS) return false
         val mark = ctx.mark()
+        if (!allowColon) {
+            ctx.advance()
+            while (!ctx.eof()) {
+                if (!tryConsumeTypeArgForLookahead()) {
+                    mark.rollbackTo()
+                    return false
+                }
+                when (ctx.tokenType) {
+                    ShardTokenTypes.COMMA -> ctx.advance()
+                    ShardTokenTypes.GREATER -> {
+                        ctx.advance()
+                        mark.drop()
+                        return true
+                    }
+                    else -> {
+                        mark.rollbackTo()
+                        return false
+                    }
+                }
+            }
+            mark.rollbackTo()
+            return false
+        }
         var depth = 0
         while (!ctx.eof()) {
             when (ctx.tokenType) {
@@ -251,10 +295,8 @@ internal class ShardParserLookahead(private val ctx: ShardParserContext) {
                         return true
                     }
                 }
-                ShardTokenTypes.COLON -> if (!allowColon) {
-                    mark.rollbackTo()
-                    return false
-                }
+                ShardTokenTypes.COLON,
+                ShardTokenTypes.INT_LITERAL,
                 ShardTokenTypes.IDENTIFIER,
                 ShardTokenTypes.SLASH,
                 ShardTokenTypes.HASH,
@@ -279,7 +321,7 @@ internal class ShardParserLookahead(private val ctx: ShardParserContext) {
     fun looksLikeTypeArgListForExpr(): Boolean {
         if (ctx.tokenType != ShardTokenTypes.LESS) return false
         val mark = ctx.mark()
-        val closed = skipBalancedAngles(allowColon = true)
+        val closed = skipBalancedAngles(allowColon = false)
         val next = ctx.tokenType
         val ok = closed && (
             next == ShardTokenTypes.COLON ||

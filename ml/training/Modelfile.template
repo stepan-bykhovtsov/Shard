@@ -1,0 +1,23 @@
+FROM ./__GGUF_FILE__
+
+# Профиль для Ollama: ollama create shard-qwen35 -f Modelfile
+TEMPLATE """{{- if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{- range .Messages }}{{- if eq .Role "user" }}<|im_start|>user
+{{ .Content }}<|im_end|>
+{{ else if eq .Role "assistant" }}<|im_start|>assistant
+{{ .Content }}<|im_end|>
+{{ end }}{{- end }}<|im_start|>assistant
+<think>
+
+</think>
+
+"""
+
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+PARAMETER num_ctx 4096
+
+SYSTEM """You are an expert in the Shard programming language (syntax, semantics, capabilities, idioms, and compiler diagnostics). Answer accurately and concisely for Shard v0.2."""

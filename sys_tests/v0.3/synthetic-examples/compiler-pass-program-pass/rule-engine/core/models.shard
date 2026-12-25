@@ -1,0 +1,61 @@
+import std/collections
+
+// # File shard analysis
+// Core domain models and layered error hierarchies for the `rule-engine` project in namespace `core`.
+// Demonstrates Shard's strict separation of pure `data` records (immutable `val` fields, no methods, PascalCase names) from tagged `error` unions, modeling rule-setup failures (`RuleError`) separately from runtime evaluation failures (`EvalError`) with explicit wrapping (`RuleSetupFailed(RuleError cause)`).
+
+// # Description
+// Immutable outcome of evaluating a single weighted rule against a subject, capturing `ruleName`, whether it `matched`, its effective score `weight` (`0` when not matched), and the explanatory `reason`.
+// # Shard analysis
+// Pure `data` record with immutable `val` fields and compiler-synthesized `Eq`, `Hash`, and `Display`; storing effective `weight` maintains the invariant that summing `hits` equals `EvaluationDecision.totalScore`.
+data RuleHit {
+    string ruleName
+    bool matched
+    int weight
+    string reason
+}
+
+// # Description
+// Final decision payload produced by evaluating a subject against a rule suite, recording `subjectId`, policy `verdict`, cumulative `totalScore`, ordered `hits`, and Unix-style `evaluatedAt` timestamp.
+// # Shard analysis
+// Holds an immutable read-only view `List<RuleHit>` rather than `mut List<RuleHit>`, so callers inspecting a returned decision cannot mutate its audit breakdown.
+data EvaluationDecision {
+    string subjectId
+    string verdict
+    int totalScore
+    List<RuleHit> hits
+    int evaluatedAt
+}
+
+// # Description
+// Input fraud-scoring subject describing a financial transaction with `id`, `accountId`, monetary `amount`, ISO-like `country` code, `accountAgeDays`, `velocityLastHour`, and `isVerifiedDevice` flag.
+// # Shard analysis
+// Pure `PascalCase` `data` record avoiding Roslyn warning `CS8981` and keeping validation/scoring logic outside the data structure.
+data Transaction {
+    string id
+    string accountId
+    double amount
+    string country
+    int accountAgeDays
+    int velocityLastHour
+    bool isVerifiedDevice
+}
+
+// # Description
+// Domain error union representing configuration defects detected when validating a rule suite (`EmptyRuleName`, `NegativeWeight`, or `EmptyRuleSet`).
+// # Shard analysis
+// Models recoverable setup errors explicitly via `error` rather than panics or magic return codes, carrying structured context (`ruleName`, `weight`) on `NegativeWeight`.
+error RuleError {
+    EmptyRuleName
+    NegativeWeight(string ruleName, int weight)
+    EmptyRuleSet
+}
+
+// # Description
+// Top-level evaluation error union distinguishing invalid input transactions (`InvalidTransaction`) from wrapped rule-configuration failures (`RuleSetupFailed`).
+// # Shard analysis
+// Demonstrates Shard's layered error pattern: `RuleSetupFailed(RuleError cause)` lets `RiskEngine` translate `RuleError` inline with `or EvalError.RuleSetupFailed(error)` while preserving the exact inner variant.
+error EvalError {
+    InvalidTransaction(string reason)
+    RuleSetupFailed(RuleError cause)
+}

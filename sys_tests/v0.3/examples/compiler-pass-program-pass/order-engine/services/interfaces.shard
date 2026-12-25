@@ -1,0 +1,62 @@
+import std/collections
+import domain
+
+// # File shard analysis
+// Declares the three business-service capability contracts (`Inventory`, `PaymentGateway`, `AuditLog`) in namespace `services`.
+// Exemplifies Shard's compile-time DI architecture: stateful services are modeled as `interface`s (not `library`), cleanly separating read-only queries (`fun`) from state-changing operations (`mut fun`) and returning narrow layer-specific errors (`InventoryError`, `PaymentError`).
+
+// # Description
+// Service capability interface for querying stock levels, restocking SKUs, and reserving inventory quantities.
+// # Shard
+// Splits read-only `fun available` from `mut fun restock` / `mut fun reserve`, so callers inspecting stock only need read-only `Inventory` while reservation requires `mut Inventory`.
+interface Inventory {
+    // # Description
+    // Returns the currently available unit count for `sku` as an `int` (`0` if unknown).
+    // # Shard
+    // Read-only `fun` returning `int`, callable across nested `test` `immut` boundaries on shared read-only fixtures.
+    fun available(string sku) -> int
+    // # Description
+    // Adds `quantity` units of `sku` to inventory stock; returns `void`.
+    // # Shard
+    // Marked `mut fun` because restocking modifies internal inventory balances.
+    mut fun restock(string sku, int quantity) -> void
+    // # Description
+    // Reserves `quantity` units of `sku`, returning `void` on success or an `InventoryError` (`UnknownSku` / `InsufficientStock`) on failure.
+    // # Shard
+    // Combines `mut fun` with `-> void or InventoryError` so reservation failures cannot be silently ignored and require explicit `or` handling at call sites.
+    mut fun reserve(string sku, int quantity) -> void or InventoryError
+}
+
+// # Description
+// Service capability interface representing a payment processor that reports its provider name and charges orders.
+// # Shard
+// Enables zero-framework decorators (`Audited:PaymentGateway`) and test spies (`PaymentGateway { ... }`) without changing any downstream business logic.
+interface PaymentGateway {
+    // # Description
+    // Returns the name of the payment provider as a `string`.
+    // # Shard
+    // Read-only `fun` automatically forwarded by decorators using `by next`.
+    fun providerName() -> string
+    // # Description
+    // Attempts to charge `cents` for `orderId`, returning a transaction ID `string` on success or a `PaymentError` on failure.
+    // # Shard
+    // Combines `mut fun` with `-> string or PaymentError` so payment side effects and declines are both statically visible in signatures.
+    mut fun charge(string orderId, int cents) -> string or PaymentError
+}
+
+// # Description
+// Service capability interface for recording audit trail entries and inspecting recorded entries.
+// # Shard
+// Separates appending (`mut fun record`) from reading (`fun entries() -> List<string>`), returning a read-only `List<string>` so external callers cannot mutate the log outside `record`.
+interface AuditLog {
+    // # Description
+    // Appends a single audit log `entry` string to the log; returns `void`.
+    // # Shard
+    // Declared `mut fun` so audit writers must explicitly declare `with mut AuditLog` or `uses mut AuditLog`.
+    mut fun record(string entry) -> void
+    // # Description
+    // Returns all recorded audit entries as a read-only `List<string>`.
+    // # Shard
+    // Returns read-only `List<string>` (widening internal `mut List<string>` safely) so callers can inspect the audit trail without breaking encapsulation.
+    fun entries() -> List<string>
+}

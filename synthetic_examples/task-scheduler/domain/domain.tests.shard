@@ -1,0 +1,99 @@
+import std/collections
+import std/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Co-located unit tests for `domain/` (`TaskSpec`, `SchedulingPolicy`, `taskOrdByPriorityAndDeadline`, `sortList`, and `TaskFmt`).
+// Demonstrates Shard's lexical `select <Lib>:SchedulingPolicy`, `use` capability scoping for `Ord<TaskSpec>` and `Display<TaskExecution>`, `mut val List<TaskSpec>` explicit typing for `data` literals, and the `immut` test boundary.
+
+// # Description
+// Test group verifying `Fifo:SchedulingPolicy` and `DeadlineFirst:SchedulingPolicy` selection semantics, including static delegation of `comparePriority`.
+// # Shard analysis
+// Creates immutable `TaskSpec` fixtures once in the parent `test` block (safe across nested `test` `immut` boundaries) and activates policies strictly inside each leaf `test` via lexical `select`.
+test "SchedulingPolicy" {
+    val highUrgent = TaskSpec::{ id = "a", priority = 10, deadline = 50, dependsOn = [] }
+    val lowEarly = TaskSpec::{ id = "b", priority = 1, deadline = 10, dependsOn = [] }
+    val tieLate = TaskSpec::{ id = "c", priority = 5, deadline = 90, dependsOn = [] }
+    val tieEarly = TaskSpec::{ id = "d", priority = 5, deadline = 20, dependsOn = [] }
+
+    test "Fifo:SchedulingPolicy: prefers higher priority and preserves order on tie" {
+        uselib Fifo:SchedulingPolicy
+        expect(SchedulingPolicy::policyName()).toBe("fifo")
+        expect(SchedulingPolicy::shouldRunBefore(highUrgent, lowEarly)).toBeTrue()
+        expect(SchedulingPolicy::shouldRunBefore(tieEarly, tieLate)).toBeFalse()
+        expect(SchedulingPolicy::comparePriority(highUrgent, lowEarly)).toBe(-1)
+    }
+
+    test "DeadlineFirst:SchedulingPolicy: breaks priority tie by earlier deadline" {
+        uselib DeadlineFirst:SchedulingPolicy
+        expect(SchedulingPolicy::policyName()).toBe("deadline-first")
+        expect(SchedulingPolicy::shouldRunBefore(highUrgent, lowEarly)).toBeTrue()
+        expect(SchedulingPolicy::shouldRunBefore(tieEarly, tieLate)).toBeTrue()
+        expect(SchedulingPolicy::shouldRunBefore(tieLate, tieEarly)).toBeFalse()
+        expect(SchedulingPolicy::comparePriority(lowEarly, highUrgent)).toBe(1)
+    }
+}
+
+// # Description
+// Test group verifying `taskOrdByPriorityAndDeadline()` and generic `sortList<TaskSpec>` order tasks by priority descending, deadline ascending, then ID ascending.
+// # Shard analysis
+// Explicitly types `mut val List<TaskSpec> tasks = [...]` inside the leaf `test` (because `TaskSpec::{ ... }` produces `mut TaskSpec` and nested `test` blocks enforce `immut` on parent mutables) and activates `use taskOrdByPriorityAndDeadline()`.
+test "Task ordering" {
+    test "sortList<TaskSpec>: orders by priority desc, deadline asc, then id asc" {
+        mut val List<TaskSpec> tasks = [
+            TaskSpec::{ id = "t-low", priority = 1, deadline = 10, dependsOn = [] },
+            TaskSpec::{ id = "t-mid-b", priority = 5, deadline = 30, dependsOn = [] },
+            TaskSpec::{ id = "t-mid-a", priority = 5, deadline = 30, dependsOn = [] },
+            TaskSpec::{ id = "t-mid-early", priority = 5, deadline = 15, dependsOn = [] },
+            TaskSpec::{ id = "t-high", priority = 10, deadline = 100, dependsOn = [] }
+        ]
+
+        use taskOrdByPriorityAndDeadline()
+        sortList<TaskSpec>(tasks)
+
+        expect(tasks[0].id).toBe("t-high")
+        expect(tasks[1].id).toBe("t-mid-early")
+        expect(tasks[2].id).toBe("t-mid-a")
+        expect(tasks[3].id).toBe("t-mid-b")
+        expect(tasks[4].id).toBe("t-low")
+    }
+
+    test "taskOrdByPriorityAndDeadline: orders null before non-null values" {
+        val ord = taskOrdByPriorityAndDeadline()
+        val spec = TaskSpec::{ id = "t1", priority = 1, deadline = 10, dependsOn = [] }
+        expect(ord.compare(null, null)).toBe(0)
+        expect(ord.compare(null, spec)).toBe(-1)
+        expect(ord.compare(spec, null)).toBe(1)
+    }
+}
+
+// # Description
+// Test group verifying `TaskFmt` helpers and `taskExecutionDisplay()` produce expected diagnostic strings for specs, executions, summaries, and layered errors.
+// # Shard analysis
+// Activates custom `use taskExecutionDisplay()` locally to override synthesized `Display<TaskExecution>` and tests nested `ScheduleError` formatting via `TaskFmt::formatScheduleError`.
+test "TaskFmt" {
+    test "TaskFmt.formatSpec: formats defaults and dependencies" {
+        val standalone = TaskSpec::{ id = "fetch", priority = 5, deadline = 100, dependsOn = [] }
+        val chained = TaskSpec::{ id = "build", priority = 8, deadline = 90, dependsOn = ["fetch", "lint"], maxRetries = 2 }
+        expect(TaskFmt::formatSpec(standalone)).toBe("[fetch] prio=5 deadline=100 deps=[none] retries=0")
+        expect(TaskFmt::formatSpec(chained)).toBe("[build] prio=8 deadline=90 deps=[fetch,lint] retries=2")
+    }
+
+    test "TaskFmt.formatExecution and Display<TaskExecution>: render identical text" {
+        val exec = TaskExecution::{ taskId = "build", startedAt = 10, finishedAt = 12, attempts = 1, output = "ok" }
+        use taskExecutionDisplay()
+        expect(Display<TaskExecution>.display(exec)).toBe("[build] t=10..12 attempts=1 output=ok")
+        expect(TaskFmt::formatSummary(ScheduleSummary::{ completedCount = 3, failedCount = 1, skippedCount = 2 }))
+            .toBe("completed=3 failed=1 skipped=2")
+    }
+
+    test "TaskFmt.formatScheduleError: formats wrapped validation and execution causes" {
+        val planErr = ScheduleError.InvalidPlan(ValidationError.MissingDependency("b", "a"))
+        val execErr = ScheduleError.TaskFailed("c", ExecError.DeadlineExceeded("c", 100, 125))
+        expect(TaskFmt::formatScheduleError(planErr))
+            .toBe("INVALID_PLAN -> MISSING_DEPENDENCY: task 'b' depends on unknown 'a'")
+        expect(TaskFmt::formatScheduleError(execErr))
+            .toBe("TASK_FAILED(c) -> DEADLINE_EXCEEDED(c): deadline=100 now=125")
+    }
+}

@@ -1,0 +1,67 @@
+import std/collections
+import domain
+
+// # File shard analysis
+// Declares the three service capability interfaces (`TaskStore`, `TaskExecutor`, `ExecutionLog`) in namespace `services`.
+// Models runtime dependencies as `interface`s (not `library`) for compile-time DI, strictly separating read-only queries (`fun`) from state-changing mutations (`mut fun`) and returning narrow `ExecError` unions on failure.
+
+// # Description
+// Service capability interface for registering task specifications and querying stored tasks by ID or as a complete ordered snapshot.
+// # Shard analysis
+// Splits read-only queries (`hasTask`, `getOrNull`, `all`) from `mut fun register`, allowing read-only consumers like `runSchedule` to request `with TaskStore` instead of `mut TaskStore`.
+interface TaskStore {
+    // # Description
+    // Returns `true` if a task with identifier `taskId` is registered in the store, or `false` otherwise.
+    // # Shard analysis
+    // Read-only `fun` safe to invoke across nested `test` `immut` boundaries on shared store fixtures.
+    fun hasTask(string taskId) -> bool
+    // # Description
+    // Looks up the task specification with identifier `taskId`, returning `TaskSpec?` (`null` when absent).
+    // # Shard analysis
+    // Uses `T?` for unambiguous absence per Shard's failure triad rather than throwing or returning a sentinel record.
+    fun getOrNull(string taskId) -> TaskSpec?
+    // # Description
+    // Registers a `TaskSpec` in the store for later retrieval and scheduling; returns `void`.
+    // # Shard analysis
+    // Declared `mut fun` so callers populating task plans must hold a `mut TaskStore` capability.
+    mut fun register(TaskSpec task) -> void
+    // # Description
+    // Returns all registered task specifications in registration order as a read-only `List<TaskSpec>`.
+    // # Shard analysis
+    // Returns read-only `List<TaskSpec>` so schedulers and validators cannot accidentally mutate the store's internal list.
+    fun all() -> List<TaskSpec>
+}
+
+// # Description
+// Service capability interface for executing a single `TaskSpec` and returning either an output message or a structured `ExecError`.
+// # Shard analysis
+// Enables transparent decorators (`Retrying:TaskExecutor` with `by next`) and zero-framework anonymous test spies (`TaskExecutor { ... }`) without changing `runSchedule`.
+interface TaskExecutor {
+    // # Description
+    // Returns the identifier name of this executor implementation as a `string`.
+    // # Shard analysis
+    // Read-only `fun` automatically forwarded by decorators via `by next`.
+    fun executorName() -> string
+    // # Description
+    // Executes `task`, returning its output string on success or an `ExecError` (`TransientFailure`, `FatalFailure`, or `DeadlineExceeded`) on failure.
+    // # Shard analysis
+    // Combines `mut fun` with `-> string or ExecError` so execution effects and recoverable versus fatal failures are explicit in the signature.
+    mut fun execute(TaskSpec task) -> string or ExecError
+}
+
+// # Description
+// Service capability interface for appending diagnostic execution log entries and reading the accumulated log.
+// # Shard analysis
+// Separates `mut fun record` from read-only `fun entries() -> List<string>` so callers inspecting the log cannot bypass `record` to mutate internal storage.
+interface ExecutionLog {
+    // # Description
+    // Appends a single log `entry` string to the execution log; returns `void`.
+    // # Shard analysis
+    // Declared `mut fun` so decorators and orchestrators explicitly declare `uses mut ExecutionLog` or `with mut ExecutionLog`.
+    mut fun record(string entry) -> void
+    // # Description
+    // Returns all recorded execution log entries in chronological order as a read-only `List<string>`.
+    // # Shard analysis
+    // Widens internal `mut List<string>` safely to read-only `List<string>` on return to preserve encapsulation.
+    fun entries() -> List<string>
+}

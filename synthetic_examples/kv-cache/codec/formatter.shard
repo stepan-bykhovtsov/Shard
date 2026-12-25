@@ -1,0 +1,179 @@
+import std/collections
+import std/string
+import cache
+import metrics
+
+// # File shard analysis
+// Provides stateless output-style strategies (`library interface FormatStyle` with `Compact:FormatStyle` and `Detailed:FormatStyle` for lexical `select`) and pure formatting utilities (`library CacheFmt`) using `StringBuilder` and `Display<T>` in namespace `codec`.
+// Highlights Shard's distinction between `library interface` strategies (selected lexically at the call site without runtime objects) and pure `library` helpers that format generic `V?` (`Some(null)` vs `None`), layered `CacheError` variants, and `EvictionRecord<K>` lists.
+
+// # Description
+// Stateless strategy contract for rendering cache snapshots, telemetry snapshots, and eviction audit records in a chosen output style.
+// # Shard analysis
+// Modeled as a `library interface` so callers pick a pure formatting style lexically via `select Compact:FormatStyle` or `select Detailed:FormatStyle` with zero allocation.
+library interface FormatStyle {
+    // # Description
+    // Returns the identifier name of the currently selected formatting style.
+    // # Shard analysis
+    // Pure static method invoked as `FormatStyle::styleName()` under an active `select`.
+    fun styleName() -> string
+    // # Description
+    // Renders a `CacheSnapshot` into a formatted `string` according to the selected style.
+    // # Shard analysis
+    // Pure static formatter accepting immutable `data CacheSnapshot`.
+    fun formatCacheSnapshot(CacheSnapshot snapshot) -> string
+    // # Description
+    // Renders a `MetricsSnapshot` into a formatted `string` according to the selected style.
+    // # Shard analysis
+    // Pure static formatter accepting immutable `data MetricsSnapshot`.
+    fun formatMetricsSnapshot(MetricsSnapshot snapshot) -> string
+    // # Description
+    // Renders a single `EvictionRecord<K>` into a formatted `string` using the caller's `Display<K>` capability.
+    // # Shard analysis
+    // Combines `library interface` dispatch with a generic method parameter `<K>` and call-site `with Display<K>`.
+    fun formatEviction<K>(EvictionRecord<K> record) with Display<K> -> string
+}
+
+// # Description
+// Single-line compact implementation of `FormatStyle` producing dense key-value output suitable for structured logs.
+// # Shard analysis
+// Pure stateless `library Compact:FormatStyle` using `StringBuilder` for incremental assembly and `Display<K>` for generic eviction keys.
+library Compact:FormatStyle {
+    // # Description
+    // Returns `"compact"` as the identifier name of `Compact:FormatStyle`.
+    // # Shard analysis
+    // Expression-body static member in `library Compact:FormatStyle`.
+    fun styleName() -> string = "compact"
+
+    // # Description
+    // Formats `CacheSnapshot` as a single space-delimited `key=value` line prefixed with `"cache:"`.
+    // # Shard analysis
+    // Uses `mut val sb = StringBuilder::empty()` (following Shard's "return `mut`" factory idiom) and returns `sb.compile()`.
+    fun formatCacheSnapshot(CacheSnapshot snapshot) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("cache:")
+        sb.append(" size={snapshot.size}/{snapshot.capacity}")
+        sb.append(" live={snapshot.liveCount}")
+        sb.append(" expired={snapshot.expiredCount}")
+        sb.append(" evicted={snapshot.evictedCount}")
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats `MetricsSnapshot` as a single space-delimited `key=value` line prefixed with `"metrics:"`.
+    // # Shard analysis
+    // Assembles counters and `hitRatePercent(snapshot)` incrementally using `StringBuilder`.
+    fun formatMetricsSnapshot(MetricsSnapshot snapshot) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("metrics:")
+        sb.append(" hits={snapshot.hits}")
+        sb.append(" misses={snapshot.misses}")
+        sb.append(" puts={snapshot.puts}")
+        sb.append(" overwrites={snapshot.overwrites}")
+        sb.append(" failedPuts={snapshot.failedPuts}")
+        sb.append(" invalidations={snapshot.invalidations}")
+        sb.append(" evictions={snapshot.evictions}")
+        sb.append(" hitRate={hitRatePercent(snapshot)}%")
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats an `EvictionRecord<K>` as `"evict(key=..., reason=..., at=..., seq=...)"` using `Display<K>`.
+    // # Shard analysis
+    // Invokes call-site `Display<K>.display(record.key)` so callers can format custom keys or override display formatting lexically.
+    fun formatEviction<K>(EvictionRecord<K> record) with Display<K> -> string =
+        "evict(key={Display<K>.display(record.key)}, reason={record.reason}, at={record.evictedAt}, seq={record.accessSeq})"
+}
+
+// # Description
+// Multi-line human-readable implementation of `FormatStyle` producing labeled summary sections suitable for CLI reports.
+// # Shard analysis
+// Pure stateless `library Detailed:FormatStyle` using `StringBuilder` with explicit newline escapes and `Display<K>` for generic eviction keys.
+library Detailed:FormatStyle {
+    // # Description
+    // Returns `"detailed"` as the identifier name of `Detailed:FormatStyle`.
+    // # Shard analysis
+    // Expression-body static member in `library Detailed:FormatStyle`.
+    fun styleName() -> string = "detailed"
+
+    // # Description
+    // Formats `CacheSnapshot` as a multi-line indented summary block showing capacity, stored size, live entries, expired entries, and total evictions.
+    // # Shard analysis
+    // Uses `mut val sb = StringBuilder::empty()` to assemble multi-line text cleanly without repeated string reallocations.
+    fun formatCacheSnapshot(CacheSnapshot snapshot) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("Cache Snapshot\n")
+        sb.append("  Capacity: {snapshot.capacity}\n")
+        sb.append("  Stored:   {snapshot.size} (live={snapshot.liveCount}, expired={snapshot.expiredCount})\n")
+        sb.append("  Evicted:  {snapshot.evictedCount}")
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats `MetricsSnapshot` as a multi-line indented summary block showing read statistics, hit rate, write counts, failures, invalidations, and evictions.
+    // # Shard analysis
+    // Calls `hitRatePercent(snapshot)` directly alongside string interpolation inside `StringBuilder.append`.
+    fun formatMetricsSnapshot(MetricsSnapshot snapshot) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append("Cache Metrics\n")
+        sb.append("  Reads:         {snapshot.totalReads} (hits={snapshot.hits}, misses={snapshot.misses}, hitRate={hitRatePercent(snapshot)}%)\n")
+        sb.append("  Writes:        {snapshot.puts} (overwrites={snapshot.overwrites}, failed={snapshot.failedPuts})\n")
+        sb.append("  Invalidations: {snapshot.invalidations}\n")
+        sb.append("  Evictions:     {snapshot.evictions}")
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats an `EvictionRecord<K>` as a descriptive multi-field line highlighting eviction reason, key, timestamp, and access sequence.
+    // # Shard analysis
+    // Requests `with Display<K>` at call time so generic records render without coupling `EvictionRecord<K>` to `Display`.
+    fun formatEviction<K>(EvictionRecord<K> record) with Display<K> -> string =
+        "[{record.reason}] key={Display<K>.display(record.key)} (evictedAt={record.evictedAt}, lastSeq={record.accessSeq})"
+}
+
+// # Description
+// Stateless formatting utility library for `CacheError` diagnostics, nested-option lookup outcomes (`MISS` vs `HIT(...)`), and eviction history lists.
+// # Shard analysis
+// Complements `FormatStyle` with style-independent pure helpers that avoid relying on `select` propagating across function boundaries.
+library CacheFmt {
+    // # Description
+    // Converts any `CacheError` variant into a clear, structured diagnostic message including the offending parameter value or key.
+    // # Shard analysis
+    // Uses `is` variant checks on local parameter `err` so Shard flow-narrows payload fields (`err.capacity`, `err.ttlSeconds`, `err.key`) without casts.
+    fun formatError(CacheError err) -> string {
+        if (err is CacheError.InvalidCapacity) {
+            return "INVALID_CAPACITY: capacity must be positive, got {err.capacity}"
+        }
+        if (err is CacheError.InvalidTtl) {
+            return "INVALID_TTL: ttlSeconds must be positive, got {err.ttlSeconds}"
+        }
+        if (err is CacheError.KeyNotFound) {
+            return "KEY_NOT_FOUND: key {err.key} is absent or expired"
+        }
+        return "CACHE_ERROR: unknown"
+    }
+
+    // # Description
+    // Formats a generic cache lookup result `V?` as `"MISS"` when `None` or `"HIT(<display>)"` when `Some` (including `"HIT(null)"` when `V` is nullable and holds `null`).
+    // # Shard analysis
+    // Unwraps exactly one `ShardOption<V>` layer via `if (result is null) return "MISS"` and `val value = result ?: return "MISS"` before passing `value` to `Display<V>.display`, preserving `Some(null)` vs `None`.
+    fun formatLookup<V>(V? result) with Display<V> -> string {
+        val value = result ?: return "MISS"
+        return "HIT({Display<V>.display(value)})"
+    }
+
+    // # Description
+    // Formats a read-only `List<EvictionRecord<K>>` into a numbered multi-line audit listing, or `"(no evictions)"` when empty.
+    // # Shard analysis
+    // Accepts read-only `List<EvictionRecord<K>>` and formats each key with call-site `Display<K>` via `StringBuilder`.
+    fun formatEvictionList<K>(List<EvictionRecord<K>> records) with Display<K> -> string {
+        if (records.isEmpty()) return "(no evictions)"
+        mut val sb = StringBuilder::empty()
+        for (var int i = 0; i < records.size(); i++) {
+            if (i > 0) sb.append("\n")
+            val record = records[i]
+            sb.append("{i + 1}. {record.reason}: key={Display<K>.display(record.key)} at={record.evictedAt} seq={record.accessSeq}")
+        }
+        return sb.compile()
+    }
+}

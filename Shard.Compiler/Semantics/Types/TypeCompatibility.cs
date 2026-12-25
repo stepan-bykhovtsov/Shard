@@ -27,8 +27,9 @@ internal static class TypeCompatibility
         (source, target) switch
         {
             (ShardType.NamedType s, ShardType.NamedType t) => IsNamedAssignable(s, t, symbols),
+            (ShardType.UnionVariantType s, ShardType.NamedType t) => IsNamedAssignable(new ShardType.NamedType(s.UnionName, IsMutable: s.IsMutable, TypeArgs: s.TypeArgs), t, symbols),
             (ShardType.ImplType s, ShardType.NamedType t) => IsImplToNamedAssignable(s, t, symbols),
-            (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && (!s.IsNullable || t.IsNullable) && (s.IsMutable || !t.IsMutable),
+            (ShardType.ImplType s, ShardType.ImplType t) => s.ImplName == t.ImplName && s.InterfaceName == t.InterfaceName && s.Depth <= t.Depth && (s.IsMutable || !t.IsMutable),
             (ShardType.ErrorVariantType s, ShardType.ErrorFamilyType t) => s.ErrorName == t.Name,
             (ShardType.ErrorUnionType s, ShardType.ErrorUnionType t) => s.ErrorTypeName == t.ErrorTypeName && IsAssignable(s.ValueType, t.ValueType, symbols),
             (ShardType.FunctionType s, ShardType.FunctionType t) => IsFunctionAssignable(s, t, symbols),
@@ -51,8 +52,11 @@ internal static class TypeCompatibility
         if (typeRef is null)
             return;
 
-        if (typeRef.IsMutable && typeRef.Name is "int" or "double" or "bool" or "string" or "char" or "void")
+        if (typeRef.IsMutable && typeRef.Namespace is null && NumericTypes.IsPrimitive(typeRef.Name))
             diagnostics.Error($"Primitive type '{typeRef.Name}' cannot be 'mut'; use 'var {typeRef.Name}' for a mutable variable.");
+
+        if (typeRef.IsMutable && symbols.Enums.ContainsKey(symbols.ResolveTypeRefName(typeRef)))
+            diagnostics.Error($"Enum type '{typeRef.Name}' is immutable and cannot be 'mut'; use 'var {typeRef.Name}'.");
 
         if (typeRef.IsNullable && typeRef.Name == "void")
             diagnostics.Error("Type 'void' cannot be nullable.");
@@ -65,7 +69,7 @@ internal static class TypeCompatibility
         }
         else if (scope?.UnitScope is { } unitScope)
         {
-            if (typeRef.Namespace is not null || (typeRef.Name is not ("int" or "double" or "string" or "bool" or "char" or "void" or "RawArray") && scope.LookupTypeParam(typeRef.Name) is null))
+            if (typeRef.Namespace is not null || (!NumericTypes.IsPrimitive(typeRef.Name) && typeRef.Name is not ("RawArray" or "StringCursor") && scope.LookupTypeParam(typeRef.Name) is null))
             {
                 var resolved = unitScope.ResolveTypeRefName(typeRef, scope, null, diagnostics);
                 if (resolved is not null)
@@ -146,12 +150,18 @@ internal static class TypeCompatibility
             return true;
         }
 
+        if (a is ShardType.UnionVariantType uv1 && b is ShardType.UnionVariantType uv2 && uv1.UnionName == uv2.UnionName)
+        {
+            unified = ShardType.Named(uv1.UnionName, isMutable: uv1.IsMutable && uv2.IsMutable, typeArgs: uv1.TypeArgs ?? uv2.TypeArgs);
+            return true;
+        }
+
         if (IsAssignable(a, b, symbols) && IsAssignable(b, a, symbols))
         {
             bool bothMut = a.IsMutableType && b.IsMutableType;
-            bool eitherNull = a.IsNullableType || b.IsNullableType;
+            int maxDepth = Math.Max(a.NullableDepth, b.NullableDepth);
             var result = bothMut ? a : a.AsReadOnly();
-            unified = eitherNull ? result.AsNullable() : result;
+            unified = maxDepth > 0 ? result.WithNullableDepth(maxDepth) : result;
             return true;
         }
 
@@ -161,8 +171,8 @@ internal static class TypeCompatibility
         if (a is ShardType.ImplType implA && b is ShardType.ImplType implB && implA.InterfaceName == implB.InterfaceName)
         {
             bool bothMut = implA.IsMutable && implB.IsMutable;
-            bool eitherNull = implA.IsNullable || implB.IsNullable;
-            unified = ShardType.Named(implA.InterfaceName, isNullable: eitherNull, isMutable: bothMut);
+            int maxDepth = Math.Max(implA.Depth, implB.Depth);
+            unified = ShardType.Named(implA.InterfaceName, isNullable: maxDepth > 0, isMutable: bothMut).WithNullableDepth(maxDepth);
             return true;
         }
 
@@ -186,7 +196,7 @@ internal static class TypeCompatibility
             return ShardType.Unknown;
 
         if (rightType is ShardType.NeverType)
-            return leftType.AsNonNullable();
+            return leftType.UnwrapOptional();
 
         if (rightType is ShardType.NullType)
             return leftType.AsNullable();
@@ -194,14 +204,14 @@ internal static class TypeCompatibility
         if (leftType is ShardType.NullType)
             return rightType;
 
-        var baseLeft = leftType.AsNonNullable();
+        var baseLeft = leftType.UnwrapOptional();
         if (IsAssignable(rightType, baseLeft, symbols))
             return baseLeft;
 
-        if (IsAssignable(rightType.AsNonNullable(), baseLeft, symbols))
-            return baseLeft.AsNullable();
+        if (IsAssignable(rightType.UnwrapOptional(), baseLeft, symbols))
+            return baseLeft.WrapOptional();
 
-        if (IsAssignable(baseLeft, rightType.AsNonNullable(), symbols))
+        if (IsAssignable(baseLeft, rightType.UnwrapOptional(), symbols))
             return rightType;
 
         diagnostics.Error($"Incompatible types in '?:' operator: '{leftType.DisplayName}' and '{rightType.DisplayName}'.");
@@ -213,7 +223,7 @@ internal static class TypeCompatibility
         if (!source.IsMutable && target.IsMutable)
             return false;
 
-        if (source.IsNullable && !target.IsNullable)
+        if (source.Depth > target.Depth)
             return false;
 
         if (!(source.Name == target.Name || symbols.CanCastUp(source.Name, target.Name)))
@@ -249,7 +259,7 @@ internal static class TypeCompatibility
 
     private static bool IsFunctionAssignable(ShardType.FunctionType source, ShardType.FunctionType target, ISymbolTable symbols)
     {
-        if (source.IsNullable && !target.IsNullable)
+        if (source.Depth > target.Depth)
             return false;
         if (source.ParamTypes.Count != target.ParamTypes.Count)
             return false;
@@ -266,7 +276,7 @@ internal static class TypeCompatibility
         if (!source.IsMutable && target.IsMutable)
             return false;
 
-        if (source.IsNullable && !target.IsNullable)
+        if (source.Depth > target.Depth)
             return false;
 
         if (!symbols.CanCastUp(SymbolTable.ImplKey(source.ImplName, source.InterfaceName), target.Name))

@@ -380,30 +380,8 @@ internal static class OverloadResolver
         IReadOnlyList<ShardType> typeArgs,
         IReadOnlyDictionary<string, ShardType> typeMap,
         ISymbolTable symbols,
-        SemanticScope scope)
-    {
-        int count = Math.Min(typeParams.Count, typeArgs.Count);
-        for (int i = 0; i < count; i++)
-        {
-            if (typeParams[i].Constraint is not { } constraintRef)
-                continue;
-
-            var constraintType = ShardType.FromTypeRef(constraintRef, symbols);
-            if (typeMap.Count > 0)
-                constraintType = GenericTypeSubstitution.Substitute(constraintType, typeMap);
-
-            var actualArg = typeArgs[i];
-            if (actualArg is ShardType.NamedType argNamed
-                && scope.LookupTypeParam(argNamed.Name) is { Constraint: { } argConstraintRef })
-            {
-                actualArg = ShardType.FromTypeRef(argConstraintRef, symbols);
-            }
-
-            if (!TypeCompatibility.IsAssignable(actualArg, constraintType, symbols))
-                return false;
-        }
-        return true;
-    }
+        SemanticScope scope) =>
+        GenericTypeSubstitution.CheckConstraints(typeParams, typeArgs, symbols, diagnostics: null, ownerDisplay: "", scope: scope, baseTypeMap: typeMap);
 
     private static Dictionary<string, int> BuildPositionalTypeParamMap(IReadOnlyList<TypeParameter>? typeParams)
     {

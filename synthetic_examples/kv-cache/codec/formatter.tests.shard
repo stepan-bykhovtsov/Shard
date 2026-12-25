@@ -1,0 +1,118 @@
+import std/collections
+import std/system
+import std/testing/expectations
+import cache
+import metrics
+
+use Expect
+
+// # File shard analysis
+// Unit test suite for namespace `codec`, verifying lexical `select Compact:FormatStyle` vs `select Detailed:FormatStyle` dispatch and `library CacheFmt` helpers for errors, nested-option lookups, and eviction lists.
+// Each `select` is placed directly in the leaf `test` block because Shard scopes `select` strictly lexically without propagating down the call stack.
+
+// # Description
+// Test group verifying both `Compact:FormatStyle` and `Detailed:FormatStyle` render cache snapshots, metrics snapshots, and eviction records distinctly under lexical `select`.
+// # Shard analysis
+// Demonstrates lexical `select` switching between two `Lib:FormatStyle` implementations inside sibling `test` blocks while reusing identical immutable `CacheSnapshot`, `MetricsSnapshot`, and `EvictionRecord<string>` fixtures.
+test "FormatStyle" {
+    val snap = CacheSnapshot::{
+        capacity = 4,
+        size = 3,
+        liveCount = 2,
+        expiredCount = 1,
+        evictedCount = 2
+    }
+    val metricSnap = MetricsSnapshot::{
+        hits = 3,
+        misses = 1,
+        puts = 4,
+        overwrites = 1,
+        failedPuts = 1,
+        invalidations = 1,
+        evictions = 2,
+        totalReads = 4
+    }
+    val eviction = EvictionRecord<string>::{
+        key = "user:3",
+        reason = "capacity",
+        evictedAt = 120,
+        accessSeq = 2
+    }
+
+    test "Compact:FormatStyle formats single-line key=value summaries" {
+        uselib Compact:FormatStyle
+
+        expect(FormatStyle::styleName()).toBe("compact")
+        expect(FormatStyle::formatCacheSnapshot(snap)).toBe(
+            "cache: size=3/4 live=2 expired=1 evicted=2")
+        expect(FormatStyle::formatMetricsSnapshot(metricSnap)).toBe(
+            "metrics: hits=3 misses=1 puts=4 overwrites=1 failedPuts=1 invalidations=1 evictions=2 hitRate=75%")
+        expect(FormatStyle::formatEviction(eviction)).toBe(
+            "evict(key=user:3, reason=capacity, at=120, seq=2)")
+    }
+
+    test "Detailed:FormatStyle formats multi-line labeled summaries" {
+        uselib Detailed:FormatStyle
+
+        val cacheText = FormatStyle::formatCacheSnapshot(snap)
+        val metricsText = FormatStyle::formatMetricsSnapshot(metricSnap)
+        val evictText = FormatStyle::formatEviction(eviction)
+
+        expect(FormatStyle::styleName()).toBe("detailed")
+        expect(cacheText.contains("Cache Snapshot\n")).toBeTrue()
+        expect(cacheText.contains("Capacity: 4")).toBeTrue()
+        expect(cacheText.contains("Stored:   3 (live=2, expired=1)")).toBeTrue()
+        expect(metricsText.contains("Cache Metrics\n")).toBeTrue()
+        expect(metricsText.contains("Reads:         4 (hits=3, misses=1, hitRate=75%)")).toBeTrue()
+        expect(metricsText.contains("Writes:        4 (overwrites=1, failed=1)")).toBeTrue()
+        expect(evictText).toBe("[capacity] key=user:3 (evictedAt=120, lastSeq=2)")
+    }
+}
+
+// # Description
+// Test group verifying `CacheFmt::formatError`, `CacheFmt::formatLookup` (including nested `string?` values), and `CacheFmt::formatEvictionList` produce expected diagnostics.
+// # Shard analysis
+// Verifies `LR-002` formatting behavior through generic `CacheFmt::formatLookup<V>`: distinguishes `None` (`"MISS"`) from `Some(null)` (`"HIT(null)"`) and `Some("alice")` (`"HIT(\"alice\")"`).
+test "CacheFmt" {
+    test "formatError renders every CacheError variant" {
+        expect(CacheFmt::formatError(CacheError.InvalidCapacity(0))).toBe(
+            "INVALID_CAPACITY: capacity must be positive, got 0")
+        expect(CacheFmt::formatError(CacheError.InvalidTtl(-3))).toBe(
+            "INVALID_TTL: ttlSeconds must be positive, got -3")
+        expect(CacheFmt::formatError(CacheError.KeyNotFound("\"k\""))).toBe(
+            "KEY_NOT_FOUND: key \"k\" is absent or expired")
+    }
+
+    test "formatLookup distinguishes MISS, HIT(null), and HIT(value)" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val intCache = Ttl<string, int>:Cache<string, int>(2)
+        val pCount = intCache.put("count", 42, 30) or panic("put failed")
+        expect(pCount).toBeNull()
+
+        expect(CacheFmt::formatLookup(intCache.peek("count"))).toBe("HIT(42)")
+        expect(CacheFmt::formatLookup(intCache.peek("missing"))).toBe("MISS")
+
+        mut val nullableCache = Ttl<string, string?>:Cache<string, string?>(2)
+        val pNull = nullableCache.put("null-entry", null, 30) or panic("put failed")
+        val pText = nullableCache.put("text-entry", "alice", 30) or panic("put failed")
+        expect(pNull).toBeNull()
+        expect(pText).toBeNull()
+
+        expect(CacheFmt::formatLookup(nullableCache.peek("missing"))).toBe("MISS")
+        expect(CacheFmt::formatLookup(nullableCache.peek("null-entry"))).toBe("HIT(null)")
+        expect(CacheFmt::formatLookup(nullableCache.peek("text-entry"))).toBe("HIT(alice)")
+    }
+
+    test "formatEvictionList renders empty and populated lists" {
+        val List<EvictionRecord<string>> empty = List::empty<EvictionRecord<string>>()
+        expect(CacheFmt::formatEvictionList(empty)).toBe("(no evictions)")
+
+        val List<EvictionRecord<string>> records = [
+            EvictionRecord<string>::{ key = "a", reason = "capacity", evictedAt = 10, accessSeq = 1 },
+            EvictionRecord<string>::{ key = "b", reason = "expired", evictedAt = 20, accessSeq = 2 }
+        ]
+        expect(CacheFmt::formatEvictionList(records)).toBe(
+            "1. capacity: key=a at=10 seq=1\n2. expired: key=b at=20 seq=2")
+    }
+}

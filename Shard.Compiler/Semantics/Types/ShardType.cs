@@ -17,35 +17,42 @@ public abstract record ShardType
         string Name,
         bool IsNullable = false,
         bool IsMutable = false,
-        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType
+        IReadOnlyList<ShardType>? TypeArgs = null,
+        int? ExplicitNullableDepth = null) : ShardType
     {
+        public int Depth => ExplicitNullableDepth ?? (IsNullable ? 1 : 0);
+
         public bool Equals(NamedType? other) =>
             other is not null
             && Name == other.Name
-            && IsNullable == other.IsNullable
+            && Depth == other.Depth
             && IsMutable == other.IsMutable
             && TypeArgsEqual(TypeArgs, other.TypeArgs);
 
-        public override int GetHashCode()
-        {
-            var hash = new HashCode();
-            hash.Add(Name);
-            hash.Add(IsNullable);
-            hash.Add(IsMutable);
-            if (TypeArgs is not null)
-            {
-                foreach (var arg in TypeArgs)
-                    hash.Add(arg);
-            }
-            return hash.ToHashCode();
-        }
+        public override int GetHashCode() => ComputeTypeHash(Name, Depth, IsMutable, TypeArgs);
+    }
 
-        private static bool TypeArgsEqual(IReadOnlyList<ShardType>? a, IReadOnlyList<ShardType>? b)
+    private static bool TypeArgsEqual(IReadOnlyList<ShardType>? a, IReadOnlyList<ShardType>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return (a?.Count ?? 0) == 0 && (b?.Count ?? 0) == 0;
+        return a.SequenceEqual(b);
+    }
+
+    private static int ComputeTypeHash(string primary, int depth, bool isMutable, IReadOnlyList<ShardType>? typeArgs, string? secondary = null)
+    {
+        var hash = new HashCode();
+        hash.Add(primary);
+        if (secondary is not null)
+            hash.Add(secondary);
+        hash.Add(depth);
+        hash.Add(isMutable);
+        if (typeArgs is not null)
         {
-            if (ReferenceEquals(a, b)) return true;
-            if (a is null || b is null) return (a?.Count ?? 0) == 0 && (b?.Count ?? 0) == 0;
-            return a.SequenceEqual(b);
+            foreach (var arg in typeArgs)
+                hash.Add(arg);
         }
+        return hash.ToHashCode();
     }
 
     public sealed record ImplType(
@@ -53,25 +60,47 @@ public abstract record ShardType
         string InterfaceName,
         bool IsNullable = false,
         bool IsMutable = false,
-        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType;
+        IReadOnlyList<ShardType>? TypeArgs = null,
+        int? ExplicitNullableDepth = null) : ShardType
+    {
+        public int Depth => ExplicitNullableDepth ?? (IsNullable ? 1 : 0);
+
+        public bool Equals(ImplType? other) =>
+            other is not null
+            && ImplName == other.ImplName
+            && InterfaceName == other.InterfaceName
+            && Depth == other.Depth
+            && IsMutable == other.IsMutable
+            && TypeArgsEqual(TypeArgs, other.TypeArgs);
+
+        public override int GetHashCode() => ComputeTypeHash(ImplName, Depth, IsMutable, TypeArgs, InterfaceName);
+    }
     public sealed record ErrorUnionType(ShardType ValueType, string ErrorTypeName) : ShardType;
     public sealed record ErrorFamilyType(string Name) : ShardType;
     public sealed record ErrorVariantType(string ErrorName, string VariantName) : ShardType;
+    public sealed record UnionVariantType(
+        string UnionName,
+        string VariantName,
+        bool IsMutable = false,
+        IReadOnlyList<ShardType>? TypeArgs = null) : ShardType;
     public sealed record FunctionType(
         IReadOnlyList<ShardType> ParamTypes,
         ShardType ReturnType,
-        bool IsNullable = false) : ShardType
+        bool IsNullable = false,
+        int? ExplicitNullableDepth = null) : ShardType
     {
+        public int Depth => ExplicitNullableDepth ?? (IsNullable ? 1 : 0);
+
         public bool Equals(FunctionType? other) =>
             other is not null
-            && IsNullable == other.IsNullable
+            && Depth == other.Depth
             && ReturnType.Equals(other.ReturnType)
             && ParamTypes.SequenceEqual(other.ParamTypes);
 
         public override int GetHashCode()
         {
             var hash = new HashCode();
-            hash.Add(IsNullable);
+            hash.Add(Depth);
             hash.Add(ReturnType);
             foreach (var p in ParamTypes)
                 hash.Add(p);
@@ -108,42 +137,55 @@ public abstract record ShardType
     public static ShardType ErrorVariant(string errorName, string variantName) =>
         new ErrorVariantType(errorName, variantName);
 
-    public bool IsNullableType => this switch
+    public static ShardType UnionVariant(string unionName, string variantName, bool isMutable = false, IReadOnlyList<ShardType>? typeArgs = null) =>
+        new UnionVariantType(unionName, variantName, isMutable, typeArgs);
+
+    public int NullableDepth => this switch
     {
-        NullType => true,
-        NamedType n => n.IsNullable,
-        ImplType i => i.IsNullable,
-        FunctionType f => f.IsNullable,
-        _ => false
+        NullType => 1,
+        NamedType n => n.Depth,
+        ImplType i => i.Depth,
+        FunctionType f => f.Depth,
+        _ => 0
     };
+
+    public bool IsNullableType => NullableDepth > 0;
 
     public bool IsMutableType => this switch
     {
         NamedType n => n.IsMutable,
         ImplType i => i.IsMutable,
+        UnionVariantType u => u.IsMutable,
         _ => false
     };
 
-    public ShardType AsNullable() => this switch
-    {
-        NamedType n => n with { IsNullable = true },
-        ImplType i => i with { IsNullable = true },
-        FunctionType f => f with { IsNullable = true },
-        _ => this
-    };
+    public ShardType AsNullable() => WithNullableDepth(Math.Max(1, NullableDepth));
 
-    public ShardType AsNonNullable() => this switch
+    public ShardType WrapOptional() => WithNullableDepth(NullableDepth + 1);
+
+    public ShardType UnwrapOptional() => WithNullableDepth(Math.Max(0, NullableDepth - 1));
+
+    public ShardType AsNonNullable() => WithNullableDepth(0);
+
+    public ShardType WithNullableDepth(int depth)
     {
-        NamedType n => n with { IsNullable = false },
-        ImplType i => i with { IsNullable = false },
-        FunctionType f => f with { IsNullable = false },
-        _ => this
-    };
+        int clamped = Math.Max(0, depth);
+        bool isNullable = clamped > 0;
+        int? explicitDepth = clamped > 1 ? clamped : null;
+        return this switch
+        {
+            NamedType n => n with { IsNullable = isNullable, ExplicitNullableDepth = explicitDepth },
+            ImplType i => i with { IsNullable = isNullable, ExplicitNullableDepth = explicitDepth },
+            FunctionType f => f with { IsNullable = isNullable, ExplicitNullableDepth = explicitDepth },
+            _ => this
+        };
+    }
 
     public ShardType AsMutable(bool isMutable = true) => this switch
     {
         NamedType n => n with { IsMutable = isMutable },
         ImplType i => i with { IsMutable = isMutable },
+        UnionVariantType u => u with { IsMutable = isMutable },
         _ => this
     };
 
@@ -153,20 +195,21 @@ public abstract record ShardType
         FromTypeRef(typeRef, null);
 
     public static ShardType FromTypeRef(TypeRef? typeRef, ISymbolTable? symbols) =>
-        FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: false);
+        FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: false, activeAliases: null);
 
     private static ShardType FromTypeRefCore(
         TypeRef? typeRef,
         ISymbolTable? symbols,
         bool ignoreErrorType,
-        bool stripOuterModifiers)
+        bool stripOuterModifiers,
+        HashSet<string>? activeAliases = null)
     {
         if (typeRef is null)
             return Void;
 
         if (!ignoreErrorType && typeRef.ErrorType is { } errRef)
         {
-            var valueType = FromTypeRefCore(typeRef, symbols, ignoreErrorType: true, stripOuterModifiers: false);
+            var valueType = FromTypeRefCore(typeRef, symbols, ignoreErrorType: true, stripOuterModifiers: false, activeAliases);
             string errName = symbols?.ResolveTypeRefName(errRef) ?? errRef.Name;
             return ErrorUnion(valueType, errName);
         }
@@ -176,12 +219,39 @@ public abstract record ShardType
 
         if (typeRef.IsFunctionType)
         {
-            var paramTypes = typeRef.FunctionParamTypes!.Select(p => FromTypeRef(p, symbols)).ToList();
-            var retType = FromTypeRef(typeRef.FunctionReturnType, symbols);
+            var paramTypes = typeRef.FunctionParamTypes!.Select(p => FromTypeRefCore(p, symbols, false, false, activeAliases)).ToList();
+            var retType = FromTypeRefCore(typeRef.FunctionReturnType, symbols, false, false, activeAliases);
             return new FunctionType(paramTypes, retType, isNullable);
         }
 
-        string resolvedName = symbols?.ResolveTypeRefName(typeRef) ?? typeRef.Name;
+        string resolvedName = symbols?.ResolveTypeRefName(typeRef)
+            ?? (typeRef.Namespace is null ? NumericTypes.Canonicalize(typeRef.Name) : typeRef.Name);
+        if (typeRef.Namespace is null)
+            resolvedName = NumericTypes.Canonicalize(resolvedName);
+
+        if (symbols is not null && symbols.TypeAliases.TryGetValue(resolvedName, out var aliasDecl))
+        {
+            activeAliases ??= new HashSet<string>(StringComparer.Ordinal);
+            if (!activeAliases.Add(resolvedName))
+                return Unknown;
+            try
+            {
+                var expanded = FromTypeRefCore(aliasDecl.TargetType, symbols, false, false, activeAliases);
+                var aliasArgs = typeRef.TypeArgs.OfType<TypeRefArg>()
+                    .Select(a => FromTypeRefCore(a.Type, symbols, false, false, activeAliases)).ToList();
+                if (aliasDecl.TypeParams is { Count: > 0 } tps && aliasArgs.Count > 0)
+                    expanded = GenericTypeSubstitution.Substitute(expanded, GenericTypeSubstitution.BuildTypeMap(tps, aliasArgs));
+                if (isMutable)
+                    expanded = expanded.AsMutable(true);
+                if (isNullable)
+                    expanded = expanded.WithNullableDepth(Math.Max(1, expanded.NullableDepth));
+                return expanded;
+            }
+            finally
+            {
+                activeAliases.Remove(resolvedName);
+            }
+        }
 
         if (SymbolTable.TryParseImplKey(resolvedName, out var key))
             return Impl(key.ImplName, key.IfaceName, isNullable, isMutable);
@@ -189,37 +259,47 @@ public abstract record ShardType
         if (symbols is not null && !isNullable && symbols.Errors.ContainsKey(resolvedName))
             return ErrorType(resolvedName);
 
-        var typeArgs = typeRef.TypeArgs.OfType<TypeRefArg>().Select(a => FromTypeRef(a.Type, symbols)).ToList();
+        var typeArgs = typeRef.TypeArgs.OfType<TypeRefArg>().Select(a => FromTypeRefCore(a.Type, symbols, false, false, activeAliases)).ToList();
         return Named(resolvedName, isNullable, isMutable, typeArgs.Count > 0 ? typeArgs : null);
     }
 
     public static ShardType FromExternalName(string? name)
     {
-        if (name is null or "" or "unknown") return Unknown;
-        if (name == "null") return Null;
-        if (name == "void") return Void;
-        if (name == "never") return Never;
+        if (TryParseBuiltinExternalName(name) is { } builtin)
+            return builtin;
 
-        int orIdx = name.IndexOf(" or ", StringComparison.Ordinal);
+        int orIdx = name!.IndexOf(" or ", StringComparison.Ordinal);
         if (orIdx > 0)
-        {
-            var valuePart = name[..orIdx];
-            var errorPart = name[(orIdx + 4)..];
-            return ErrorUnion(FromExternalName(valuePart), errorPart);
-        }
+            return ErrorUnion(FromExternalName(name[..orIdx]), name[(orIdx + 4)..]);
 
-        bool isMutable = false;
-        if (name.StartsWith("mut ", StringComparison.Ordinal))
-        {
-            isMutable = true;
-            name = name[4..];
-        }
+        bool isMutable = name.StartsWith("mut ", StringComparison.Ordinal);
+        string stripped = isMutable ? name[4..] : name;
+        (string baseName, int nullDepth) = StripNullableSuffix(stripped);
+        baseName = NumericTypes.Canonicalize(baseName);
+        var baseType = SymbolTable.TryParseImplKey(baseName, out var key)
+            ? Impl(key.ImplName, key.IfaceName, nullDepth > 0, isMutable)
+            : Named(baseName, nullDepth > 0, isMutable);
+        return nullDepth > 1 ? baseType.WithNullableDepth(nullDepth) : baseType;
+    }
 
-        bool isNullable = name.EndsWith('?');
-        string core = isNullable ? name[..^1] : name;
-        return SymbolTable.TryParseImplKey(core, out var key)
-            ? Impl(key.ImplName, key.IfaceName, isNullable, isMutable)
-            : Named(core, isNullable, isMutable);
+    private static ShardType? TryParseBuiltinExternalName(string? name) => name switch
+    {
+        null or "" or "unknown" => Unknown,
+        "null" => Null,
+        "void" => Void,
+        "never" => Never,
+        _ => null
+    };
+
+    private static (string Name, int NullDepth) StripNullableSuffix(string name)
+    {
+        int depth = 0;
+        while (name.EndsWith('?'))
+        {
+            depth++;
+            name = name[..^1];
+        }
+        return (name, depth);
     }
 
     public string DisplayName => this switch
@@ -229,10 +309,11 @@ public abstract record ShardType
         VoidType => "void",
         NeverType => "never",
         NamedType n => FormatNamedDisplay(n),
-        ImplType i => $"{(i.IsMutable ? "mut " : "")}{FormatImplKey(i.ImplName, i.InterfaceName, i.IsNullable)}",
+        ImplType i => $"{(i.IsMutable ? "mut " : "")}{FormatImplKey(i.ImplName, i.InterfaceName, i.Depth)}",
         ErrorUnionType u => $"{u.ValueType.DisplayName} or {u.ErrorTypeName}",
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        UnionVariantType u => $"{(u.IsMutable ? "mut " : "")}{u.UnionName}.{u.VariantName}",
         FunctionType f => FormatFunctionDisplay(f),
         _ => "<unknown>"
     };
@@ -240,7 +321,7 @@ public abstract record ShardType
     private static string FormatFunctionDisplay(FunctionType f)
     {
         string core = $"({string.Join(", ", f.ParamTypes.Select(p => p.DisplayName))}) -> {f.ReturnType.DisplayName}";
-        return f.IsNullable ? $"({core})?" : core;
+        return f.Depth > 0 ? $"({core}){new string('?', f.Depth)}" : core;
     }
 
     private static string FormatNamedDisplay(NamedType n)
@@ -249,7 +330,7 @@ public abstract record ShardType
         string args = n.TypeArgs is { Count: > 0 }
             ? $"<{string.Join(", ", n.TypeArgs.Select(t => t.DisplayName))}>"
             : "";
-        string nullable = n.IsNullable ? "?" : "";
+        string nullable = n.Depth > 0 ? new string('?', n.Depth) : "";
         return $"{mut}{n.Name}{args}{nullable}";
     }
 
@@ -257,10 +338,11 @@ public abstract record ShardType
     {
         VoidType => "void",
         NeverType => "never",
-        NamedType n => n.IsNullable ? $"{n.Name}?" : n.Name,
-        ImplType i => FormatImplKey(i.ImplName, i.InterfaceName, i.IsNullable),
+        NamedType n => n.Depth > 0 ? $"{n.Name}{new string('?', n.Depth)}" : n.Name,
+        ImplType i => FormatImplKey(i.ImplName, i.InterfaceName, i.Depth),
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        UnionVariantType u => $"{u.UnionName}.{u.VariantName}",
         ErrorUnionType u => u.ValueType.ToSymbolName() is { } vName ? $"{vName} or {u.ErrorTypeName}" : null,
         _ => null
     };
@@ -280,6 +362,7 @@ public abstract record ShardType
             : SymbolTable.ImplKey(i.ImplName, i.InterfaceName),
         ErrorFamilyType e => e.Name,
         ErrorVariantType v => $"{v.ErrorName}.{v.VariantName}",
+        UnionVariantType u => u.UnionName,
         ErrorUnionType u => $"{u.ValueType.ToCapabilityKey(includeOuterModifiers: true)} or {u.ErrorTypeName}",
         FunctionType f => FormatFunctionCapabilityKey(f, includeOuterModifiers),
         _ => "<unknown>"
@@ -290,22 +373,22 @@ public abstract record ShardType
         string args = n.TypeArgs is { Count: > 0 }
             ? $"<{string.Join(", ", n.TypeArgs.Select(a => a.ToCapabilityKey(includeOuterModifiers: true)))}>"
             : "";
-        string nullable = includeOuterModifiers && n.IsNullable ? "?" : "";
+        string nullable = includeOuterModifiers && n.Depth > 0 ? new string('?', n.Depth) : "";
         return $"{n.Name}{args}{nullable}";
     }
 
     private static string FormatFunctionCapabilityKey(FunctionType f, bool includeOuterModifiers)
     {
         string core = $"({string.Join(", ", f.ParamTypes.Select(p => p.ToCapabilityKey(includeOuterModifiers: true)))}) -> {f.ReturnType.ToCapabilityKey(includeOuterModifiers: true)}";
-        return includeOuterModifiers && f.IsNullable ? $"({core})?" : core;
+        return includeOuterModifiers && f.Depth > 0 ? $"({core}){new string('?', f.Depth)}" : core;
     }
 
     public static string CapabilityKey(TypeRef typeRef, ISymbolTable? symbols = null) =>
         FromTypeRefCore(typeRef, symbols, ignoreErrorType: false, stripOuterModifiers: true).ToCapabilityKey();
 
-    private static string FormatImplKey(string implName, string interfaceName, bool isNullable)
+    private static string FormatImplKey(string implName, string interfaceName, int nullDepth)
     {
         string key = SymbolTable.ImplKey(implName, interfaceName);
-        return isNullable ? $"{key}?" : key;
+        return nullDepth > 0 ? $"{key}{new string('?', nullDepth)}" : key;
     }
 }

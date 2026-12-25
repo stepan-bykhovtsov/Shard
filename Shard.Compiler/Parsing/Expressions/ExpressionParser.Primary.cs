@@ -16,6 +16,9 @@ public sealed partial class ExpressionParser
         {
             TokenKind.KwReturn => ParseReturnExpr(tokens, statements),
             TokenKind.KwIf => ParseIfExpr(tokens, statements),
+            TokenKind.KwMatch => ParseMatchExpr(tokens, statements),
+            TokenKind.KwSelect => ParseSelectExpr(tokens, statements),
+            TokenKind.Dot => ParseContextualVariantExpr(tokens, statements),
             TokenKind.KwError => ConsumeErrorVar(tokens),
             TokenKind.KwThis => ConsumeThisExpr(tokens),
             TokenKind.Identifier => ParseIdentifierOrQualifiedPrimary(tokens),
@@ -29,7 +32,7 @@ public sealed partial class ExpressionParser
     private Expr? TryParseLiteralPrimary(ITokenStream tokens, IStatementParser statements) =>
         tokens.Peek().Kind switch
         {
-            TokenKind.IntLiteral => new IntLiteralExpr(ParsingHelpers.ParseIntLiteral(tokens.Advance(), "Integer literal")),
+            TokenKind.IntLiteral => ParsingHelpers.ParseIntLiteralExpr(tokens.Advance()),
             TokenKind.DoubleLiteral => ParseDoubleLiteral(tokens.Advance()),
             TokenKind.CharLiteral => new CharLiteralExpr(tokens.Advance().Lexeme[0]),
             TokenKind.KwTrue => ConsumeBoolLiteral(tokens, true),

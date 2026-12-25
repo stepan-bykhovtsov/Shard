@@ -1,9 +1,0 @@
-﻿interface ConsoleInput {
-    fun readLine() -> string
-}
-
-interface ConsoleOutput {
-    fun writeLine(string str) -> void
-}
-
-interface Console : ConsoleInput, ConsoleOutput

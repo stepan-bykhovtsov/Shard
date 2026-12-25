@@ -12,7 +12,7 @@
 Входная точка `main(System sys)` получает системные ресурсы через объект `sys`:
 
 ```shard
-import stl/system
+import std/system
 
 fun greet(string name) with ConsoleOutput, Clock {
     val ts = Clock.now()
@@ -33,15 +33,15 @@ fun main(System sys) {
 ### Стандартные системные capabilities
 Системные эффекты описаны в [`standard-capabilities.md`](../../../language/standard-capabilities.md) и не возникают автоматически — их нужно явно получить и зарегистрировать через `use`:
 
-| Capability | Файл STL | Назначение |
+| Capability | Файл STD | Назначение |
 |---|---|---|
-| `System` | [`system.shard`](../../../../Shard.Cli/stl/system/system.shard) | Корень системных ресурсов (`Console console`, `Clock clock`) |
-| `ConsoleInput` | [`console.shard`](../../../../Shard.Cli/stl/system/console.shard) | Чтение ввода (`fun readLine() -> string`) |
-| `ConsoleOutput` | [`console.shard`](../../../../Shard.Cli/stl/system/console.shard) | Запись вывода (`fun writeLine(string str) -> void`) |
-| `Console` | [`console.shard`](../../../../Shard.Cli/stl/system/console.shard) | Композитный интерфейс: `ConsoleInput, ConsoleOutput` |
-| `Clock` | [`clock.shard`](../../../../Shard.Cli/stl/system/clock.shard) | Источник времени (`fun now() -> int`) |
-| `Random` | [`random.shard`](../../../../Shard.Cli/stl/util/random.shard) | ГПСЧ (`mut fun nextIntBetween(int from, int to) -> int`) |
-| `TestRunner` | [`test_runner.shard`](../../../../Shard.Cli/stl/testing/test_runner.shard) | Исполнитель проверок (предоставляется как `mut TestRunner` внутри `test`) |
+| `System` | [`system.shard`](../../../../Shard.Cli/std/system/system.shard) | Корень системных ресурсов (`Console console`, `Clock clock`) |
+| `ConsoleInput` | [`console.shard`](../../../../Shard.Cli/std/system/console.shard) | Чтение ввода (`fun readLine() -> string`) |
+| `ConsoleOutput` | [`console.shard`](../../../../Shard.Cli/std/system/console.shard) | Запись вывода (`fun writeLine(string str) -> void`) |
+| `Console` | [`console.shard`](../../../../Shard.Cli/std/system/console.shard) | Композитный интерфейс: `ConsoleInput, ConsoleOutput` |
+| `Clock` | [`clock.shard`](../../../../Shard.Cli/std/system/clock.shard) | Источник времени (`fun now() -> int`) |
+| `Random` | [`random.shard`](../../../../Shard.Cli/std/util/random.shard) | ГПСЧ (`mut fun nextIntBetween(int from, int to) -> int`) |
+| `TestRunner` | [`test_runner.shard`](../../../../Shard.Cli/std/testing/test_runner.shard) | Исполнитель проверок (предоставляется как `mut TestRunner` внутри `test`) |
 
 ### Четыре ключевых слова: `with`, `uses`, `use`, `revoke`
 

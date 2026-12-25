@@ -67,10 +67,16 @@ internal sealed class OperatorAndCastAnalyzer(
         if (sourceType is ShardType.ErrorUnionType)
             diagnostics.Error($"Cannot use 'is' directly on error union '{sourceType.DisplayName}'; handle the error with 'or' first.");
 
-        if (isExpr.TypeOrNull is NullLiteralExpr)
+        if (isExpr.TypeOrNull is NullLiteralExpr && isExpr.MatchPattern is null)
             return ShardType.Named("bool");
 
+        if (isExpr.MatchPattern is not null)
+            return expressions.MatchAndPatterns.AnalyzePatternIsExpr(isExpr, sourceType, scope, diagnostics);
+
         if (TryValidateErrorIsTarget(isExpr.TypeOrNull, sourceType, scope, diagnostics))
+            return ShardType.Named("bool");
+
+        if (TryValidateUnionOrEnumIsTarget(isExpr.TypeOrNull, sourceType, scope, diagnostics))
             return ShardType.Named("bool");
 
         string? ifaceTarget = isExpr.TypeOrNull switch
@@ -120,6 +126,45 @@ internal sealed class OperatorAndCastAnalyzer(
         return false;
     }
 
+    private bool TryValidateUnionOrEnumIsTarget(Expr typeOrNull, ShardType sourceType, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (typeOrNull is not MemberAccessExpr ma)
+            return false;
+
+        string? key = ma.Target switch
+        {
+            QualifiedRefExpr qr => scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Type)
+                ?? ModulePathHelper.CanonicalName(qr.Namespace, qr.Name),
+            IdentifierExpr id => scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Type)
+                ?? id.Name,
+            _ => null
+        };
+        if (key is null)
+            return false;
+
+        if (symbols.Unions.TryGetValue(key, out var uDecl))
+        {
+            (symbols as SymbolTable)?.RecordResolvedExprSymbol(ma.Target, key);
+            if (uDecl.Variants.All(v => v.Name != ma.MemberName))
+                diagnostics.Error($"Union '{uDecl.Name}' does not contain variant '{ma.MemberName}'.");
+            else if (sourceType is not ShardType.UnknownType && (sourceType.AsNonNullable() is not ShardType.NamedType sn || sn.Name != key))
+                diagnostics.Error($"Cannot check '{sourceType.DisplayName} is {uDecl.Name}.{ma.MemberName}'.");
+            return true;
+        }
+
+        if (symbols.Enums.TryGetValue(key, out var eDecl))
+        {
+            (symbols as SymbolTable)?.RecordResolvedExprSymbol(ma.Target, key);
+            if (eDecl.Variants.All(v => v.Name != ma.MemberName))
+                diagnostics.Error($"Enum '{eDecl.Name}' does not contain variant '{ma.MemberName}'.");
+            else if (sourceType is not ShardType.UnknownType && (sourceType.AsNonNullable() is not ShardType.NamedType sn || sn.Name != key))
+                diagnostics.Error($"Cannot check '{sourceType.DisplayName} is {eDecl.Name}.{ma.MemberName}'.");
+            return true;
+        }
+
+        return false;
+    }
+
     private static void ValidateErrorSourceCompatibility(
         ShardType sourceType,
         string expectedErrorName,
@@ -142,6 +187,11 @@ internal sealed class OperatorAndCastAnalyzer(
     {
         var opType = expressions.AnalyzeExpr(un.Operand, scope, diagnostics);
         ExpressionTypeAnalyzer.RejectErrorUnionOrNullable(opType, $"unary '{un.Operator}'", diagnostics);
+        if (un.Operator == "-" && opType is ShardType.NamedType negNamed && NumericTypes.IsUnsignedInteger(negNamed.Name))
+        {
+            diagnostics.Error($"Cannot apply unary '-' to unsigned type '{opType.DisplayName}'.");
+            return opType;
+        }
         return un.Operator == "!" ? ShardType.Named("bool") : opType;
     }
 
@@ -174,7 +224,7 @@ internal sealed class OperatorAndCastAnalyzer(
         }
         if (opType is not ShardType.UnknownType && !opType.IsNullableType)
             diagnostics.Error($"Operator '!' requires a nullable value, got '{opType.DisplayName}'.");
-        return opType.AsNonNullable();
+        return opType.UnwrapOptional();
     }
 
     private ShardType ValidatePostfixIndexMutation(
@@ -232,8 +282,8 @@ internal sealed class OperatorAndCastAnalyzer(
     {
         if (elemType is ShardType.UnknownType)
             return;
-        if (elemType.IsNullableType || elemType is not ShardType.NamedType { Name: "int" or "double" })
-            diagnostics.Error($"Operator '{op}' requires a non-nullable numeric element ('int' or 'double'), got '{elemType.DisplayName}'.");
+        if (elemType.IsNullableType || elemType is not ShardType.NamedType named || !NumericTypes.IsNumeric(named.Name))
+            diagnostics.Error($"Operator '{op}' requires a non-nullable numeric element, got '{elemType.DisplayName}'.");
     }
 
     public ShardType AnalyzeBinary(BinaryExpr bin, SemanticScope scope, IDiagnosticSink diagnostics)
@@ -242,11 +292,20 @@ internal sealed class OperatorAndCastAnalyzer(
         if (bin.Operator == "||") return AnalyzeLogical(bin, isAnd: false, scope, diagnostics);
 
         var leftType = expressions.AnalyzeExpr(bin.Left, scope, diagnostics);
-        var rightType = expressions.AnalyzeExpr(bin.Right, scope, diagnostics);
+        ShardType? rightExpected = bin.Operator == "?:" && leftType is not ShardType.UnknownType and not ShardType.NullType
+            ? leftType.AsNonNullable()
+            : IsIntLiteralLike(bin.Right) && IsIntegerType(leftType)
+                ? leftType
+                : null;
+        var rightType = rightExpected is not null
+            ? expressions.AnalyzeExprWithExpected(bin.Right, rightExpected, scope, diagnostics)
+            : expressions.AnalyzeExpr(bin.Right, scope, diagnostics);
+        if (IsIntLiteralLike(bin.Left) && IsIntegerType(rightType))
+            leftType = expressions.AnalyzeExprWithExpected(bin.Left, rightType, scope, diagnostics);
 
         if (bin.Operator == "..")
         {
-            diagnostics.Error("Range operator '..' can only be used inside 'for (i = start..end)' loops.");
+            diagnostics.Error("Range operator '..' can only be used inside 'for (i = start..end)' loops and 'match' patterns.");
             return ShardType.Unknown;
         }
 
@@ -284,13 +343,18 @@ internal sealed class OperatorAndCastAnalyzer(
 
         ValidateEqualityOperandCompatibility(op, leftType, rightType, diagnostics);
 
-        var operandType = leftType is not ShardType.UnknownType ? leftType : rightType;
-        var baseOperand = LiftErrorVariantToFamily(operandType.AsNonNullable().AsReadOnly());
+        var operandType = leftType is ShardType.UnknownType
+            ? rightType
+            : rightType is ShardType.UnknownType
+                ? leftType
+                : (leftType.NullableDepth >= rightType.NullableDepth ? leftType : rightType);
+        var baseOperand = LiftErrorVariantToFamily(operandType.UnwrapOptional().AsReadOnly());
         if (baseOperand is ShardType.UnknownType || symbols.FindBuiltinInterfaceKey("Eq") is not { } eqIfaceKey)
             return ShardType.Named("bool");
 
-        string eqKey = $"{eqIfaceKey}<{baseOperand.ToCapabilityKey()}>";
-        var provider = capabilities.FindOrSeedCapability(eqKey, scope);
+        string eqKey = $"{eqIfaceKey}<{baseOperand.ToCapabilityKeyWithNullability()}>";
+        var eqShard = ShardType.Named(eqIfaceKey, typeArgs: [baseOperand]);
+        var provider = capabilities.FindOrSeedCapabilityForShardType(eqShard, eqKey, scope);
         if (provider is not null)
         {
             capabilities.MarkRead(provider);
@@ -335,14 +399,54 @@ internal sealed class OperatorAndCastAnalyzer(
         ExpressionTypeAnalyzer.RejectErrorUnionOrNullable(leftType, $"operator '{op}'", diagnostics);
         ExpressionTypeAnalyzer.RejectErrorUnionOrNullable(rightType, $"operator '{op}'", diagnostics);
 
+        bool leftIsNum = IsNumericType(leftType);
+        bool rightIsNum = IsNumericType(rightType);
+
         if (OrderingOperators.Contains(op))
+        {
+            if (leftIsNum && rightIsNum && !AreBinaryNumericTypesCompatible(leftType, rightType))
+                diagnostics.Error($"Cannot compare '{leftType.DisplayName}' and '{rightType.DisplayName}' with '{op}'; convert explicitly.");
             return ShardType.Named("bool");
+        }
+
+        if (leftIsNum && rightIsNum)
+        {
+            if (!AreBinaryNumericTypesCompatible(leftType, rightType))
+            {
+                diagnostics.Error($"Cannot apply operator '{op}' to '{leftType.DisplayName}' and '{rightType.DisplayName}'; convert explicitly.");
+                return ShardType.Unknown;
+            }
+            if (IsNamedType(leftType, "double") || IsNamedType(rightType, "double"))
+                return ShardType.Named("double");
+            return leftType;
+        }
 
         if (IsNamedType(leftType, "double") || IsNamedType(rightType, "double"))
             return ShardType.Named("double");
 
         return leftType is not ShardType.UnknownType ? leftType : rightType;
     }
+
+    private static bool AreBinaryNumericTypesCompatible(ShardType left, ShardType right)
+    {
+        if (left is not ShardType.NamedType l || right is not ShardType.NamedType r)
+            return true;
+        string lName = NumericTypes.Canonicalize(l.Name);
+        string rName = NumericTypes.Canonicalize(r.Name);
+        if (lName == rName)
+            return true;
+        // Preserve existing (integer, double) -> double promotion; forbid implicit int8..64 / signed<->unsigned mixing.
+        return lName == "double" || rName == "double";
+    }
+
+    private static bool IsNumericType(ShardType type) =>
+        type is ShardType.NamedType named && NumericTypes.IsNumeric(named.Name);
+
+    private static bool IsIntegerType(ShardType type) =>
+        type is ShardType.NamedType { TypeArgs: null or { Count: 0 } } named && NumericTypes.IsInteger(named.Name);
+
+    private static bool IsIntLiteralLike(Expr expr) =>
+        expr is IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr };
 
     private ShardType AnalyzeLogical(BinaryExpr bin, bool isAnd, SemanticScope scope, IDiagnosticSink diagnostics)
     {
@@ -369,7 +473,7 @@ internal sealed class OperatorAndCastAnalyzer(
         type is ShardType.ErrorVariantType variant ? ShardType.ErrorType(variant.ErrorName) : type;
 
     private static bool IsValuePrimitive(ShardType type) =>
-        type.AsNonNullable() is ShardType.NamedType { Name: "int" or "double" or "bool" or "char" };
+        type.AsNonNullable() is ShardType.NamedType named && NumericTypes.IsValuePrimitive(named.Name);
 
     private static bool IsNamedType(ShardType type, string name) =>
         type is ShardType.NamedType named && named.Name == name;

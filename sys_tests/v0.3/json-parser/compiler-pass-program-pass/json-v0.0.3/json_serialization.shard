@@ -1,6 +1,6 @@
-﻿import stl/collections
-import stl/reflection
-import stl/string
+﻿import std/collections
+import std/reflection
+import std/string
 
 CompactOptions:SerializationOptions {
     fun isPretty() -> bool = false

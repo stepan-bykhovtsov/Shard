@@ -1,0 +1,155 @@
+import std/collections
+import std/testing/expectations
+import ast
+import parser
+
+use Expect
+
+// # File shard analysis
+// Unit and integration tests for `InMemory:VariableStore`, `VariableStore`, `approxDoubleEq`, `evaluateExpression`, `evaluateWithReport`, and `CalcFmt` in namespace `eval`, co-located in `eval/eval.tests.shard`.
+// Demonstrates fresh `mut val` store instantiation inside each leaf `test` (respecting Shard's `immut` test boundary), lexical rollback of `use approxDoubleEq(0.001)`, exact-zero division safety under epsilon `Eq<double>`, and end-to-end `CalcError` formatting checks.
+
+// # Description
+// Test group verifying `InMemory:VariableStore` lookup (`get`/`getOrNull`), existence (`has`), `size`, overwriting via `define`, `remove`, and `VariableStore::fromEntries`.
+// # Shard analysis
+// Constructs a fresh `mut val env = VariableStore::empty()` inside every leaf `test` so no mutable state leaks across sibling tests.
+test "VariableStore" {
+    test "InMemory:VariableStore: defines, updates, queries, and removes variables" {
+        mut val env = VariableStore::empty()
+        expect(env.size()).toBe(0)
+        expect(env.has("x")).toBeFalse()
+        expect(env.get("x")).toBeNull()
+
+        env.define("x", 10.0)
+        expect(env.size()).toBe(1)
+        expect(env.has("x")).toBeTrue()
+        expect(env.get("x")).toBeSome(10.0)
+
+        env.define("x", 25.5)
+        expect(env.size()).toBe(1)
+        expect(env.get("x")).toBeSome(25.5)
+
+        expect(env.remove("x")).toBeSome(25.5)
+        expect(env.remove("x")).toBeNull()
+        expect(env.size()).toBe(0)
+    }
+
+    test "VariableStore.fromEntries: populates bindings from list of MapEntry" {
+        mut val List<MapEntry<string, double>> entries = [
+            MapEntry<string, double>::{ key = "a", value = 1.5 },
+            MapEntry<string, double>::{ key = "b", value = 2.5 }
+        ]
+        val env = VariableStore::fromEntries(entries)
+        expect(env.size()).toBe(2)
+        expect(env.get("a")).toBeSome(1.5)
+        expect(env.get("b")).toBeSome(2.5)
+    }
+}
+
+// # Description
+// Test group verifying `evaluateExpression`, `evaluateWithReport`, `approxDoubleEq` block scoping and rollback, exact-zero division guard under epsilon `Eq<double>`, and `CalcFmt::formatError` / `formatCalcError` diagnostics across all three wrapped error layers.
+// # Shard analysis
+// Showcases Shard's third `with Eq<...>` rule end-to-end: `{ use approxDoubleEq(0.001); ... }` changes `==` and `!=` inside `evaluateExpression` strictly within its lexical block and rolls back cleanly upon exit.
+test "Evaluator" {
+    test "evaluateExpression: evaluates arithmetic, unary ops, comparisons, and variables" {
+        mut val env = VariableStore::empty()
+        env.define("x", 10.0)
+        env.define("y", 3.0)
+        use env
+
+        val r1 = evaluateExpression("(x - y) * 2 + -5") or panic("unexpected calc error")
+        expect(r1).toBe(9.0)
+
+        val r2 = evaluateExpression("x / 4 >= 2.5") or panic("unexpected calc error")
+        expect(r2).toBe(1.0)
+
+        val r3 = evaluateExpression("x < y") or panic("unexpected calc error")
+        expect(r3).toBe(0.0)
+    }
+
+    test "evaluateExpression: respects scoped approxDoubleEq and rolls back after block" {
+        mut val env = VariableStore::empty()
+        env.define("a", 0.1)
+        env.define("b", 0.2)
+        env.define("pi", 3.14159)
+        use env
+
+        val exactCmp = evaluateExpression("a + b == 0.3") or panic("unexpected calc error")
+        expect(exactCmp).toBe(0.0)
+
+        {
+            use approxDoubleEq(0.001)
+            val approxEq = evaluateExpression("a + b == 0.3") or panic("unexpected calc error")
+            val approxNeq = evaluateExpression("a + b != 0.3") or panic("unexpected calc error")
+            val approxPi = evaluateExpression("pi == 3.141") or panic("unexpected calc error")
+            val farPi = evaluateExpression("pi == 3.15") or panic("unexpected calc error")
+            expect(approxEq).toBe(1.0)
+            expect(approxNeq).toBe(0.0)
+            expect(approxPi).toBe(1.0)
+            expect(farPi).toBe(0.0)
+        }
+
+        val afterBlock = evaluateExpression("pi == 3.141") or panic("unexpected calc error")
+        expect(afterBlock).toBe(0.0)
+    }
+
+    test "evaluateExpression: keeps exact-zero division guard under approxDoubleEq" {
+        use VariableStore::empty()
+        use approxDoubleEq(0.001)
+
+        val smallDiv = evaluateExpression("1.0 / 0.0005") or panic("unexpected division by zero")
+        expect(smallDiv).toBe(2000.0)
+
+        evaluateExpression("1.0 / 0.0") or {
+            expect(error is CalcError.Eval).toBeTrue()
+            expect(formatCalcError(error)).toBe("EVAL_ERROR: division by zero ('/')")
+            return
+        }
+        panic("expected division by zero for 0.0")
+    }
+
+    test "evaluateWithReport: builds EvalReport and CalcFmt formats it" {
+        use VariableStore::empty()
+        use approxDoubleEq(0.01)
+
+        val report = evaluateWithReport("2 + 3 * 4", true) or panic("unexpected calc error")
+        expect(report.source).toBe("2 + 3 * 4")
+        expect(report.value).toBe(14.0)
+        expect(report.formattedAst).toBe("(2 + (3 * 4))")
+        expect(report.usedApproxEq).toBeTrue()
+        expect(CalcFmt::formatReport(report)).toBe("[approx] 2 + 3 * 4 = 14   (ast: (2 + (3 * 4)))")
+    }
+
+    test "CalcFmt.formatError: formats LexError, ParseError, and EvalError causes" {
+        use VariableStore::empty()
+
+        evaluateExpression("1 + @") or {
+            expect(error is CalcError.Lex).toBeTrue()
+            expect(CalcFmt::formatError(error)).toBe("LEX_ERROR: unexpected char '@' at 4")
+            return
+        }
+        panic("expected CalcError.Lex")
+    }
+
+    test "CalcFmt.formatError: formats ParseError.MissingClosingParen" {
+        use VariableStore::empty()
+
+        evaluateExpression("(1 + 2") or {
+            expect(error is CalcError.Parse).toBeTrue()
+            expect(formatCalcError(error)).toBe("PARSE_ERROR: missing ')' at 6")
+            return
+        }
+        panic("expected CalcError.Parse")
+    }
+
+    test "CalcFmt.formatError: formats EvalError.UndefinedVariable" {
+        use VariableStore::empty()
+
+        evaluateExpression("missing + 1") or {
+            expect(error is CalcError.Eval).toBeTrue()
+            expect(formatCalcError(error)).toBe("EVAL_ERROR: undefined variable 'missing'")
+            return
+        }
+        panic("expected CalcError.Eval")
+    }
+}

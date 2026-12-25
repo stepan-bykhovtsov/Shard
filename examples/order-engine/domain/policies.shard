@@ -1,7 +1,19 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 
+// # File shard analysis
+// Houses pure domain formatting, stateless pricing strategies, value policies, and generic sorting for `OrderEngine` in namespace `domain` (seeing `Money` and `OrderReceipt` from sibling `models.shard` without `import`).
+// Showcases Shard's four-tier architecture decision in one file: pure utilities (`library MoneyFmt`), stateless call-site strategies (`library interface DiscountRule` + `by Standard:DiscountRule`), anonymous policy factories (`Ord<OrderReceipt>`, `Eq<Money>`), and an external generic algorithm (`sortList<T>(mut List<T>) with Ord<T>`).
+
+// # Description
+// Stateless utility library for formatting monetary amounts in cents into `"<whole>.<paddedCents> <currency>"` strings.
+// # Shard
+// Uses a plain `library` (not an `interface`) because money formatting is pure, stateless, and requires no runtime swapping; sibling `Money` is accepted read-only.
 library MoneyFmt {
+    // # Description
+    // Formats an integer `cents` amount and `currency` code as `"<dollars>.<two-digit-cents> <currency>"` (e.g., `1205, "USD"` -> `"12.05 USD"`).
+    // # Shard
+    // Uses Shard's `if`-expression (`val pad = if (rem < 10) "0" else ""`) with immutable `val` bindings and string interpolation instead of mutable `var` accumulation.
     fun formatCents(int cents, string currency) -> string {
         val whole = cents / 100
         val rem = cents % 100
@@ -9,24 +21,64 @@ library MoneyFmt {
         return "{whole}.{pad}{rem} {currency}"
     }
 
+    // # Description
+    // Formats a `Money` data record into a string by delegating to `formatCents(m.cents, m.currency)`.
+    // # Shard
+    // Expression-body function accepting read-only `Money` inside `library MoneyFmt`, keeping `data Money` free of methods.
     fun format(Money m) -> string = formatCents(m.cents, m.currency)
 }
 
+// # Description
+// Static library interface defining stateless discount pricing strategies with a `ruleName()` and an `apply(int subtotalCents) -> int` calculation.
+// # Shard
+// Modeled as a `library interface` (rather than an instance `interface`) because discount rules are pure stateless algorithms selected lexically at the calculation point via `select Standard:DiscountRule` or `select Vip:DiscountRule`.
 library interface DiscountRule {
+    // # Description
+    // Returns the identifier name of the selected discount rule as a `string`.
+    // # Shard
+    // Pure immutable static member of `library interface DiscountRule` invoked via `DiscountRule::ruleName()`.
     fun ruleName() -> string
+    // # Description
+    // Computes the discounted total in cents from `subtotalCents`.
+    // # Shard
+    // Pure static strategy method dispatched lexically according to the active `select <Lib>:DiscountRule` in the enclosing block.
     fun apply(int subtotalCents) -> int
 }
 
+// # Description
+// Standard (no-discount) static implementation of `DiscountRule` returning the original `subtotalCents` unchanged.
+// # Shard
+// Named with the composite `Lib:LibraryInterface` syntax (`library Standard:DiscountRule`); all members are pure and immutable.
 library Standard:DiscountRule {
+    // # Description
+    // Returns `"standard"` as the name of `Standard:DiscountRule`.
+    // # Shard
+    // Expression-body static method in `library Standard:DiscountRule`.
     fun ruleName() -> string = "standard"
+    // # Description
+    // Returns `subtotalCents` unmodified for standard orders.
+    // # Shard
+    // Stateless expression-body implementation of `DiscountRule.apply`.
     fun apply(int subtotalCents) -> int = subtotalCents
 }
 
+// # Description
+// VIP static implementation of `DiscountRule` applying a 10% discount while delegating `ruleName()` to `Standard:DiscountRule`.
+// # Shard
+// Demonstrates static library delegation (`by Standard:DiscountRule`): `Vip:DiscountRule` overrides only `apply` and automatically inherits `ruleName()` from `Standard:DiscountRule`.
 library Vip:DiscountRule {
     by Standard:DiscountRule
+    // # Description
+    // Computes a 10% VIP discount by returning `subtotalCents - (subtotalCents / 10)`.
+    // # Shard
+    // Explicitly overrides `apply` while `by Standard:DiscountRule` supplies the remaining `DiscountRule` member (`ruleName`).
     fun apply(int subtotalCents) -> int = subtotalCents - (subtotalCents / 10)
 }
 
+// # Description
+// Factory function returning an `Ord<OrderReceipt>` comparator that orders receipts by ascending `totalCents` and breaks ties lexicographically by `orderId` (with `null` sorting first).
+// # Shard
+// Because Shard intentionally does not auto-synthesize `Ord` for `data` types, ordering is supplied via an anonymous `Ord<OrderReceipt> { ... }` capability; consecutive `if (a is null)` / `if (b is null)` early returns flow-narrow both nullable `OrderReceipt?` parameters to non-null `OrderReceipt`.
 fun receiptOrdByTotal() -> Ord<OrderReceipt> = Ord<OrderReceipt> {
     fun compare(OrderReceipt? a, OrderReceipt? b) -> int {
         if (a is null && b is null) return 0
@@ -38,6 +90,10 @@ fun receiptOrdByTotal() -> Ord<OrderReceipt> = Ord<OrderReceipt> {
     }
 }
 
+// # Description
+// Factory function returning a custom `Eq<Money>` policy that treats two `Money` values as equal when they share the same `currency` and differ by at most `maxDiffCents`.
+// # Shard
+// Returns an anonymous `Eq<Money> { ... }` capturing `maxDiffCents` lexically; callers activate it inside a scoped block via `{ use moneyToleranceEq(5); ... }` to override `==` on `Money` without affecting outer scopes.
 fun moneyToleranceEq(int maxDiffCents) -> Eq<Money> = Eq<Money> {
     fun eq(Money a, Money b) -> bool {
         if (a.currency != b.currency) return false
@@ -47,6 +103,10 @@ fun moneyToleranceEq(int maxDiffCents) -> Eq<Money> = Eq<Money> {
     }
 }
 
+// # Description
+// Sorts a mutable `List<T>` in place in ascending order according to the active `Ord<T>` capability using a simple nested-loop swap sort.
+// # Shard
+// Idiomatic Shard alternative to `List.sort()`: takes `mut List<T>` (explicitly signaling in-place mutation) and `with Ord<T>` (allowing callers to choose any ordering via `use`), and uses `items[i]` for both read (`get`) and write (`mut fun set`) through Shard's indexing protocol.
 fun sortList<T>(mut List<T> items) with Ord<T> {
     val n = items.size()
     for (var int i = 0; i < n; i++) {

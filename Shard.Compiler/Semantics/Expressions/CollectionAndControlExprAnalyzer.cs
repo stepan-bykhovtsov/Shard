@@ -39,15 +39,21 @@ internal sealed class CollectionAndControlExprAnalyzer(
         LambdaExpr lambda,
         ShardType? expectedType,
         SemanticScope scope,
-        IDiagnosticSink diagnostics)
+        IDiagnosticSink diagnostics,
+        ImmutBoundaryKind boundary = ImmutBoundaryKind.None)
     {
         var expectedFn = expectedType?.AsNonNullable() as ShardType.FunctionType;
         if (expectedFn is not null && lambda.Parameters.Count != expectedFn.ParamTypes.Count)
             diagnostics.Error($"Lambda expects {expectedFn.ParamTypes.Count} parameter(s), got {lambda.Parameters.Count}.");
 
-        var lambdaScope = scope.CreateChild();
+        var lambdaScope = boundary != ImmutBoundaryKind.None
+            ? scope.CreateSpawnBoundaryChild(boundary)
+            : scope.CreateChild();
         lambdaScope.IsInsideLoop = false;
-        lambdaScope.IsInsideTest = false;
+        if (boundary == ImmutBoundaryKind.None)
+            lambdaScope.IsInsideTest = false;
+        else if (boundary == ImmutBoundaryKind.ThreadSpawn)
+            lambdaScope.IsInsideTest = false;
         var paramTypes = BindLambdaParameters(lambda, expectedFn, lambdaScope, diagnostics);
 
         var expectedReturn = expectedFn?.ReturnType;
@@ -282,24 +288,16 @@ internal sealed class CollectionAndControlExprAnalyzer(
             return directElem;
         }
 
-        var listMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, listKey, symbols);
-        if (listMatches.Count == 1 && listMatches[0].TypeArgs is [var listElem])
-            return listElem;
+        return TryExtractInterfaceElement(expectedType, listKey)
+            ?? TryExtractInterfaceElement(expectedType, collectionKey)
+            ?? TryExtractInterfaceElement(expectedType, iterableKey);
+    }
 
-        if (collectionKey is not null)
-        {
-            var collMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, collectionKey, symbols);
-            if (collMatches.Count == 1 && collMatches[0].TypeArgs is [var collElem])
-                return collElem;
-        }
-
-        if (iterableKey is not null)
-        {
-            var iterMatches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, iterableKey, symbols);
-            if (iterMatches.Count == 1 && iterMatches[0].TypeArgs is [var iterElem])
-                return iterElem;
-        }
-
-        return null;
+    private ShardType? TryExtractInterfaceElement(ShardType expectedType, string? ifaceKey)
+    {
+        if (ifaceKey is null)
+            return null;
+        var matches = GenericTypeSubstitution.FindInterfaceInstantiations(expectedType, ifaceKey, symbols);
+        return matches.Count == 1 && matches[0].TypeArgs is [var elem] ? elem : null;
     }
 }

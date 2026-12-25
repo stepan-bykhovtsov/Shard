@@ -1,3 +1,5 @@
+using Shard.Backend.C;
+using Shard.Backend.CSharp;
 using Shard.Cli.AstPrinting;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
@@ -12,7 +14,7 @@ public enum CliMode
     Test
 }
 
-public sealed record CliOptions(CliMode Mode, string TargetArg);
+public sealed record CliOptions(CliMode Mode, string TargetArg, CompileBackend Backend = CompileBackend.C, bool Release = false);
 
 /// <summary>
 /// Entry point and mode dispatcher for the Shard CLI runner.
@@ -27,20 +29,25 @@ public static class ShardCliRunner
         if (StandardCliDispatcher.CanHandle(args))
             return StandardCliDispatcher.Dispatch(args, stdin, stdout, stderr, workingDir);
 
-        var options = ParseOptions(args);
+        if (!TryParseOptions(args, out var options, out string? usageError))
+        {
+            stderr.WriteLine(DiagnosticFormatter.FormatError(DiagnosticFormatter.UsageErrorCode, null, usageError!));
+            return StandardCliDispatcher.ExitUsage;
+        }
+
         string baseDir = ShardSourceCollector.ResolveBaseDir(workingDir);
-        var sources = ShardSourceCollector.Collect(baseDir, options.TargetArg, includeTests: options.Mode == CliMode.Test, stderr);
+        var sources = ShardSourceCollector.Collect(baseDir, options!.TargetArg, includeTests: options.Mode == CliMode.Test, stderr);
         if (sources is null)
             return 1;
 
-        IShardCompiler compiler = new ShardCompiler();
+        IShardCompiler compiler = CreateCompiler();
         try
         {
             return options.Mode switch
             {
                 CliMode.Ast => RunAstMode(sources, compiler, stdout),
-                CliMode.Test => RunTestMode(sources, compiler, stdout, stderr),
-                _ => RunCompileAndExecute(sources, compiler, stdout, stderr)
+                CliMode.Test => RunTestMode(sources, compiler, options.Backend, options.Release, stdout, stderr),
+                _ => RunCompileAndExecute(sources, compiler, options.Backend, options.Release, stdout, stderr)
             };
         }
         catch (ParseException ex)
@@ -55,16 +62,58 @@ public static class ShardCliRunner
         }
     }
 
-    private static CliOptions ParseOptions(string[] args)
+    internal static IShardCompiler CreateCompiler()
     {
-        CliMode mode = args.Contains("--test")
-            ? CliMode.Test
-            : args.Contains("--ast")
-                ? CliMode.Ast
-                : CliMode.Run;
+#pragma warning disable CS0618
+        return new ShardCompiler(new ShardCEmitter(), new ShardCSharpEmitter());
+#pragma warning restore CS0618
+    }
+
+    private static bool TryParseOptions(string[] args, out CliOptions? options, out string? error)
+    {
+        CliMode mode = CliMode.Run;
+        CompileBackend backend = CompileBackend.C;
+        bool release = false;
+        string? targetArg = null;
+        error = null;
+        options = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (arg == "--test")
+            {
+                mode = CliMode.Test;
+                continue;
+            }
+
+            if (arg == "--ast")
+            {
+                if (mode != CliMode.Test)
+                    mode = CliMode.Ast;
+                continue;
+            }
+
+            if (arg == "--release")
+            {
+                release = true;
+                continue;
+            }
+
+            if (StandardCliDispatcher.IsBackendOption(arg))
+            {
+                if (!StandardCliDispatcher.TryParseBackendOption(args, ref i, out backend, out error))
+                    return false;
+                continue;
+            }
+
+            if (targetArg is null && !arg.StartsWith("--", StringComparison.Ordinal))
+                targetArg = arg;
+        }
+
         string defaultTarget = mode == CliMode.Test ? "." : "main.shard";
-        string targetArg = args.FirstOrDefault(a => !a.StartsWith("--")) ?? defaultTarget;
-        return new CliOptions(mode, targetArg);
+        options = new CliOptions(mode, targetArg ?? defaultTarget, backend, release);
+        return true;
     }
 
     private static int RunAstMode(IReadOnlyList<SourceFile> sources, IShardCompiler compiler, TextWriter stdout)
@@ -78,33 +127,41 @@ public static class ShardCliRunner
     private static int RunCompileAndExecute(
         IReadOnlyList<SourceFile> sources,
         IShardCompiler compiler,
+        CompileBackend backend,
+        bool release,
         TextWriter stdout,
         TextWriter stderr)
     {
-        var result = compiler.Compile(sources);
+        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Run, backend, release));
         ReportDiagnostics(result.Diagnostics, stdout, stderr);
         if (result.HasErrors || result.EmittedCode is null)
             return 1;
 
-        stdout.WriteLine("--- Сгенерированный C# ---");
+        stdout.WriteLine(backend == CompileBackend.CSharp ? "--- Сгенерированный C# ---" : "--- Сгенерированный C ---");
         stdout.WriteLine(result.EmittedCode);
         stdout.WriteLine("--- Запуск программы ---");
 
-        return TempProjectRunner.Execute(result.EmittedCode, stdout, stderr);
+        return backend == CompileBackend.CSharp
+            ? TempProjectRunner.Execute(result.EmittedCode, stdout, stderr, release)
+            : TempProjectRunner.ExecuteC(result.EmittedCode, stdout, stderr, release);
     }
 
     private static int RunTestMode(
         IReadOnlyList<SourceFile> sources,
         IShardCompiler compiler,
+        CompileBackend backend,
+        bool release,
         TextWriter stdout,
         TextWriter stderr)
     {
-        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Test));
+        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Test, backend, release));
         ReportDiagnostics(result.Diagnostics, stdout, stderr);
         if (result.HasErrors || result.EmittedCode is null)
             return 1;
 
-        return TempProjectRunner.Execute(result.EmittedCode, stdout, stderr);
+        return backend == CompileBackend.CSharp
+            ? TempProjectRunner.Execute(result.EmittedCode, stdout, stderr, release)
+            : TempProjectRunner.ExecuteC(result.EmittedCode, stdout, stderr, release);
     }
 
     private static void ReportDiagnostics(

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RootNamespace>Shard.Backend.CSharp</RootNamespace>
+        <Description>Deprecated and frozen C# backend for Shard (parity reference only). Do not extend for new features; use Shard.Backend.C.</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Shard.Compiler\Shard.Compiler.csproj" />
+    </ItemGroup>
+
+</Project>

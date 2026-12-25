@@ -90,16 +90,16 @@ use Expect
 
 ```shard
 // В начале файла, до всех объявлений:
-import stl                                      // только папка stl (нерекурсивно)
-import stl/*                                    // stl и все вложенные папки
+import std                                      // только папка std (нерекурсивно)
+import std/*                                    // std и все вложенные папки
 import domain                                   // все файлы в папке domain
 import services {interfaces, decorators}        // выбранные файлы
-import stl/collections/list as lst              // алиас модуля
+import std/collections/list as lst              // алиас модуля
 
 // Разрешение конфликта имён через #
 val list = lst#List::empty<int>()
 val m = domain#Money::{ cents = 500 }
-fun build(domain#OrderDraft d) -> stl/collections#List<int> = []
+fun build(domain#OrderDraft d) -> std/collections#List<int> = []
 ```
 - Файлы в одной папке имеют один `namespace` и видят друг друга без `import`.
 

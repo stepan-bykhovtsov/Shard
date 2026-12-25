@@ -1,0 +1,103 @@
+import std/collections
+import std/system
+import std/util
+import std/testing/expectations
+import domain
+import services
+
+use Expect
+
+// # File shard analysis
+// Integration and unit test suite for `engine/` (`parseOrder`, `submitOrder`, `formatOrderError`), co-located in `engine/engine.tests.shard`.
+// Showcases Shard's test isolation model: stateless `use Clock { fun now() -> int = 1700000100 }` lives in the parent `test "OrderProcessor"` across the `immut` boundary, whereas stateful `mut` capabilities (`Seeded:Random(7)`, `Memory:AuditLog`, `InMemory:Inventory`, and an anonymous `PaymentGateway` spy with `inner var int calls = 0`) are instantiated fresh inside each leaf `test`.
+
+// # Description
+// Test group verifying `parseOrder` parses a valid multi-item VIP order into an `OrderDraft` and returns `ParseError.InvalidQuantity` on non-numeric quantities.
+// # Shard
+// Contrasts Shard's two test error idioms on `T or E`: `or panic("unexpected parse failure")` for the happy path and `or { expect(error is ParseError.InvalidQuantity).toBeTrue(); return }; panic("expected ...")` for expected errors (where `return` exits only the leaf `test`).
+test "OrderParser" {
+    test "OrderParser.parseOrder: parses valid VIP order" {
+        val draft = parseOrder("ORD-10|VIP|SKU-BOOK:2:1500,SKU-PEN:3:200") or panic("unexpected parse failure")
+        expect(draft.orderId).toBe("ORD-10")
+        expect(draft.isVip).toBeTrue()
+        expect(draft.items).toHaveSize(2)
+        expect(draft.items[0].sku).toBe("SKU-BOOK")
+        expect(draft.items[1].quantity).toBe(3)
+    }
+
+    test "OrderParser.parseOrder: returns InvalidQuantity on non-numeric qty" {
+        parseOrder("ORD-11|STD|SKU-BOOK:abc:1500") or {
+            expect(error is ParseError.InvalidQuantity).toBeTrue()
+            return
+        }
+        panic("expected ParseError.InvalidQuantity")
+    }
+}
+
+// # Description
+// Test group verifying `submitOrder` end-to-end: VIP 10% discount calculation and stock/audit updates, `PaymentError` wrapping into `OrderError.PaymentFailed`, and zero-framework `PaymentGateway` spy substitution.
+// # Shard
+// Places read-only `use Clock { fun now() -> int = 1700000100 }` in the parent `test` while keeping `use Seeded:Random(7)`, `Memory:AuditLog()`, `InMemory:Inventory()`, and the `inner var int calls = 0` spy inside leaf `test` blocks so the compiler's `immut` test boundary prevents cross-test state leakage.
+test "OrderProcessor" {
+    use Clock {
+        fun now() -> int = 1700000100
+    }
+
+    test "OrderProcessor.submitOrder: processes VIP order with 10 percent discount" {
+        use Seeded:Random(7)
+        mut val audit = Memory:AuditLog()
+        mut val inv = InMemory:Inventory()
+        inv.restock("SKU-BOOK", 10)
+        inv.restock("SKU-PEN", 10)
+
+        use audit
+        use inv
+        use Audited:PaymentGateway(Sandbox:PaymentGateway(50000))
+
+        val receipt = submitOrder("ORD-101|VIP|SKU-BOOK:2:1500,SKU-PEN:3:200") or panic("unexpected order failure")
+        expect(receipt.orderId).toBe("ORD-101")
+        expect(receipt.createdAt).toBe(1700000100)
+        expect(receipt.totalCents).toBe(3240)
+        expect(inv.available("SKU-BOOK")).toBe(8)
+        expect(inv.available("SKU-PEN")).toBe(7)
+        expect(audit.entries()).toHaveSize(2)
+    }
+
+    test "OrderProcessor.submitOrder: wraps PaymentError into OrderError.PaymentFailed" {
+        use Seeded:Random(7)
+        mut val audit = Memory:AuditLog()
+        mut val inv = InMemory:Inventory()
+        inv.restock("SKU-BOOK", 5)
+
+        use audit
+        use inv
+        use Audited:PaymentGateway(Sandbox:PaymentGateway(1000))
+
+        submitOrder("ORD-102|STD|SKU-BOOK:2:1500") or {
+            expect(error is OrderError.PaymentFailed).toBeTrue()
+            expect(formatOrderError(error)).toBe("PAYMENT_FAILED: exceeds limit 1000")
+            return
+        }
+        panic("expected OrderError.PaymentFailed")
+    }
+
+    test "OrderProcessor.submitOrder: spy gateway counts calls without modifying service code" {
+        mut val audit = Memory:AuditLog()
+        mut val inv = InMemory:Inventory()
+        inv.restock("SKU-PEN", 4)
+
+        use audit
+        use inv
+        use PaymentGateway {
+            inner var int calls = 0
+            fun providerName() -> string = "spy"
+            mut fun charge(string orderId, int cents) -> string or PaymentError {
+                calls++
+                return "mock-{orderId}-{calls}"
+            }
+        }
+
+        val receipt = submitOrder("ORD-103|STD|SKU-PEN:2:500") or panic("unexpected order failure")
+        expect(receipt.transactionId).toBe("mock-ORD-103-1")
+    }
+}

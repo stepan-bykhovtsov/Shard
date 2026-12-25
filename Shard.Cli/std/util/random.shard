@@ -1,0 +1,59 @@
+﻿import std/system/clock
+
+// # File shard analysis
+// Defines the stateful `Random` capability and two named implementations (`Seeded:Random` and `Clocked:Random`) in `std/util`.
+// Showcases two-dimensional mutability (`mut fun nextIntBetween`), constructor-time capability capture (`Clocked:Random uses Clock`), and zero-boilerplate implementation delegation (`by Seeded:Random(Clock.now())`).
+
+// # Description
+// Capability interface for generating pseudo-random integers within an inclusive range.
+// # Shard
+// Because advancing a PRNG mutates internal state, `nextIntBetween` is declared `mut fun`; callers must require `with mut Random` (or `uses mut Random`) and tests must create `Seeded:Random` inside leaf `test` blocks rather than above the `immut` boundary.
+interface Random {
+    // # Description
+    // Generates and returns a pseudo-random `int` in the inclusive range `[from, to]`, advancing the generator state.
+    // # Shard
+    // Marked `mut fun` so read-only `Random` references cannot silently mutate generator state.
+    mut fun nextIntBetween(int from, int to) -> int
+}
+
+// # Description
+// Deterministic Park-Miller LCG implementation of `Random` initialized with an explicit integer `seed`.
+// # Shard
+// Uses the short composite name `Seeded:Random` (not `SeededRandom:Random`) and stores mutable primitive state in `var int state` (without `mut`, which is forbidden on primitives). Ideal for deterministic tests via `use Seeded:Random(42)`.
+Seeded:Random(int seed) {
+    var int state = seed
+    
+    // # Description
+    // Advances the internal Lehmer/Park-Miller LCG state (`48271 * lo - 3399 * hi` mod `2147483647`) and returns the next positive raw `int`.
+    // # Shard
+    // Helper method inside `Seeded:Random` marked `mut fun` because it reassigns `var int state`; intermediate values `hi` and `lo` default to immutable `val`.
+    mut fun nextRaw() -> int {
+        if (state <= 0 || state >= 2147483647) {
+            state = state % 2147483647
+            if (state <= 0) state += 2147483646
+        }
+        val hi = state / 44488
+        val lo = state % 44488
+        state = 48271 * lo - 3399 * hi
+        if (state <= 0) state += 2147483647
+        return state
+    }
+
+    // # Description
+    // Returns a pseudo-random `int` in the inclusive range `[from, to]`, returning `from` if `to < from`.
+    // # Shard
+    // Implements `Random.nextIntBetween` as `mut fun` so it can call `nextRaw()`; `val span` keeps the computed range length immutable.
+    mut fun nextIntBetween(int from, int to) -> int {
+        val span = to - from + 1
+        if (span <= 0) return from
+        return from + (nextRaw() % span)
+    }
+}
+
+// # Description
+// Implementation of `Random` that seeds itself automatically from the active `Clock` capability at construction time.
+// # Shard
+// Combines `uses Clock` (capturing `Clock` from the caller's capability container at construction time) with full implementation delegation `by Seeded:Random(Clock.now())`, avoiding any manual proxy methods.
+Clocked:Random uses Clock {
+    by Seeded:Random(Clock.now())
+}

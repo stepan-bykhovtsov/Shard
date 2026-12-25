@@ -30,6 +30,11 @@ public sealed record FunctionMangleInfo(int OverloadIndex, string? Disambiguatin
 public interface ISymbolTable
 {
     private static readonly IReadOnlyDictionary<string, ErrorDecl> EmptyErrors = new Dictionary<string, ErrorDecl>();
+    private static readonly IReadOnlyDictionary<string, EnumDecl> EmptyEnums = new Dictionary<string, EnumDecl>();
+    private static readonly IReadOnlyDictionary<string, UnionDecl> EmptyUnions = new Dictionary<string, UnionDecl>();
+    private static readonly IReadOnlyDictionary<string, TypeAliasDecl> EmptyTypeAliases = new Dictionary<string, TypeAliasDecl>();
+    private static readonly IReadOnlyDictionary<Pattern, ShardType> EmptyPatternTypes = new Dictionary<Pattern, ShardType>();
+    private static readonly IReadOnlyDictionary<IsExpr, IReadOnlyList<(string Name, ShardType Type)>> EmptyIsPatternBindings = new Dictionary<IsExpr, IReadOnlyList<(string Name, ShardType Type)>>();
     private static readonly IReadOnlyDictionary<Expr, ShardType> EmptyExprTypes = new Dictionary<Expr, ShardType>();
     private static readonly IReadOnlyDictionary<OrElseExpr, OrElseResolution> EmptyOrElseResolutions = new Dictionary<OrElseExpr, OrElseResolution>();
     private static readonly IReadOnlyDictionary<IdentifierExpr, ShardType> EmptyNarrowedIdentifiers = new Dictionary<IdentifierExpr, ShardType>();
@@ -50,6 +55,11 @@ public interface ISymbolTable
     IReadOnlyDictionary<string, IReadOnlyList<FunctionDecl>> FunctionOverloads => EmptyFunctionOverloads;
     IReadOnlyDictionary<string, ImplementationDecl> Implementations { get; }
     IReadOnlyDictionary<string, ErrorDecl> Errors => EmptyErrors;
+    IReadOnlyDictionary<string, EnumDecl> Enums => EmptyEnums;
+    IReadOnlyDictionary<string, UnionDecl> Unions => EmptyUnions;
+    IReadOnlyDictionary<string, TypeAliasDecl> TypeAliases => EmptyTypeAliases;
+    IReadOnlyDictionary<Pattern, ShardType> PatternTypes => EmptyPatternTypes;
+    IReadOnlyDictionary<IsExpr, IReadOnlyList<(string Name, ShardType Type)>> IsPatternBindings => EmptyIsPatternBindings;
     IReadOnlyDictionary<Expr, ShardType> ExprTypes => EmptyExprTypes;
     IReadOnlyDictionary<OrElseExpr, OrElseResolution> OrElseResolutions => EmptyOrElseResolutions;
     IReadOnlyDictionary<IdentifierExpr, ShardType> NarrowedIdentifiers => EmptyNarrowedIdentifiers;
@@ -200,6 +210,9 @@ public interface ISymbolTable
         InterfaceDecl i => i.Name,
         LibraryDecl l => SymbolTable.LibraryKey(l),
         DataDecl d => d.Name,
+        EnumDecl en => en.Name,
+        UnionDecl u => u.Name,
+        TypeAliasDecl ta => ta.Name,
         ErrorDecl e => e.Name,
         FunctionDecl f => f.Name,
         ImplementationDecl impl => SymbolTable.ImplKey(impl.Name, impl.InterfaceType.Name),
@@ -207,23 +220,26 @@ public interface ISymbolTable
     };
     string? GetResolvedExprSymbol(Expr expr) => null;
     string? GetResolvedUsedLibraryKey(Expr expr) => null;
-    bool IsRawArrayName(string name) => name is "RawArray" or "stl/collections#RawArray";
-    bool IsRawArraysName(string name) => name is "RawArrays" or "stl/collections#RawArrays";
-    bool IsStringLibraryName(string name) => name is "String" or "stl/string#String";
+    bool IsRawArrayName(string name) => name is "RawArray" or "std/collections#RawArray";
+    bool IsRawArraysName(string name) => name is "RawArrays" or "std/collections#RawArrays";
+    bool IsStringLibraryName(string name) => name is "String" or "std/string#String";
     string? FindBuiltinInterfaceKey(string shortName)
     {
-        string collKey = $"stl/collections#{shortName}";
+        string collKey = $"std/collections#{shortName}";
         if (Interfaces.ContainsKey(collKey))
             return collKey;
-        string sysKey = $"stl/system#{shortName}";
+        string sysKey = $"std/system#{shortName}";
         if (Interfaces.ContainsKey(sysKey))
             return sysKey;
-        string reflectionKey = $"stl/reflection#{shortName}";
+        string reflectionKey = $"std/reflection#{shortName}";
         if (Interfaces.ContainsKey(reflectionKey))
             return reflectionKey;
-        string testKey = $"stl/testing#{shortName}";
+        string testKey = $"std/testing#{shortName}";
         if (Interfaces.ContainsKey(testKey))
             return testKey;
+        string concKey = $"std/concurrency#{shortName}";
+        if (Interfaces.ContainsKey(concKey))
+            return concKey;
         return Interfaces.ContainsKey(shortName) ? shortName : null;
     }
 
@@ -246,6 +262,8 @@ public interface ISymbolTable
     string? ResolveMemberType(string typeName, string memberName);
 
     ShardType? GetExprType(Expr expr) => ExprTypes.GetValueOrDefault(expr);
+    ShardType? GetPatternType(Pattern pat) => PatternTypes.GetValueOrDefault(pat);
+    IReadOnlyList<(string Name, ShardType Type)> GetIsPatternBindings(IsExpr isExpr) => IsPatternBindings.TryGetValue(isExpr, out var b) ? b : [];
     OrElseResolution? GetOrElseResolution(OrElseExpr expr) => OrElseResolutions.GetValueOrDefault(expr);
     ShardType? GetNarrowedType(IdentifierExpr id) => NarrowedIdentifiers.GetValueOrDefault(id);
     IReadOnlyList<ShardType>? GetStaticCallTypeArgs(StaticAccessExpr sa) => StaticCallTypeArgs.GetValueOrDefault(sa);

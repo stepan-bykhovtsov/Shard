@@ -11,8 +11,8 @@
 
 1. **Именованный блок** (поддерживает строковую интерполяцию и неограниченную вложенность в дерево):
    ```shard
-   import stl/collections
-   import stl/testing/expectations
+   import std/collections
+   import std/testing/expectations
 
    use Expect
 
@@ -47,7 +47,7 @@
 - в тестовом режиме (`dotnet run --project Shard.Cli -- --test ..\examples\order-engine`) подключаются все `*.tests.shard`, и встроенный раннер запускает дерево всех `test` верхнего уровня, возвращая код выхода `0` (все прошли) или `1` (есть провал или необработанная паника).
 
 ### Стандарт именования тестов с префиксом
-Чтобы отчёт `--test` читался как структурированная спецификация даже при линейном просмотре упавших веток, в `OrderEngine` и STL используется стандарт **иерархии с префиксом**:
+Чтобы отчёт `--test` читался как структурированная спецификация даже при линейном просмотре упавших веток, в `OrderEngine` и STD используется стандарт **иерархии с префиксом**:
 - корневой узел называет модуль, тип или политику: `"OrderProcessor"`, `"OrderParser"`, `"Audited:PaymentGateway"`;
 - листовой узел повторяет имя целевого символа и описывает проверяемый сценарий: `"OrderProcessor.submitOrder: processes VIP order with 10 percent discount"`, `"InMemory:Inventory.reserve: returns InsufficientStock when short"`.
 
@@ -89,7 +89,7 @@ test "OrderProcessor" {
 - а для мутирующих тестов (`reserve`) создаётся отдельный `test "InMemory:Inventory mutations"`, где каждый листовой тест сам заводит локальный `mut val inv = InMemory:Inventory()`.
 
 ### Под капотом и тонкие углы
-1. **Изоляция сбоев и `mut TestRunner`.** В корневой области каждого `test` компилятор автоматически предоставляет `mut TestRunner` (интерфейс из [`test_runner.shard`](../../../../Shard.Cli/stl/testing/test_runner.shard)) и все ambient defaults (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`). Если в одном узле `test` падает проверка или происходит `panic(...)`, раннер фиксирует ошибку в этом узле и продолжает выполнять соседние тесты.
+1. **Изоляция сбоев и `mut TestRunner`.** В корневой области каждого `test` компилятор автоматически предоставляет `mut TestRunner` (интерфейс из [`test_runner.shard`](../../../../Shard.Cli/std/testing/test_runner.shard)) и все ambient defaults (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`). Если в одном узле `test` падает проверка или происходит `panic(...)`, раннер фиксирует ошибку в этом узле и продолжает выполнять соседние тесты.
 2. **Область действия `use` / `revoke` / `select` в `test`.** Как и в обычном блоке `{ ... }`, любые `use`, `revoke` и `select` внутри `test` отменяются при выходе из него.
 3. **`return`, `break`, `continue` в `test`.** Тело `test` — это `void`-контекст: `return` без значения досрочно завершает **только текущий** узел `test` (это удобно внутри ветки `or { ...; return }` при проверке ожидаемой ошибки!), а `return value`, `break` и `continue` через границу `test` запрещены.
 4. **Нет `System` внутри `test`.** У `test` верхнего уровня нет параметра `System sys` — любые системные эффекты (`Clock`, `Console`, `Random`) в тестах подменяются детерминированными реализациями через `use`.

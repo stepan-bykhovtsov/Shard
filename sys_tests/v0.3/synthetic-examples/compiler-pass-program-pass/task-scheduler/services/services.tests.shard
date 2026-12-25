@@ -1,0 +1,180 @@
+import std/collections
+import std/system
+import std/testing/expectations
+import domain
+
+use Expect
+
+// # File shard analysis
+// Co-located unit tests for `services/` (`InMemory:TaskStore`, `Simulated:TaskExecutor`, `Memory:ExecutionLog`, and `Retrying:TaskExecutor`).
+// Demonstrates Shard's testing discipline: keeping read-only fixtures in parent `test` blocks across the `immut` boundary, instantiating `mut` services fresh inside leaf `test` blocks, stubbing `Clock` deterministically via `use Clock { ... }`, inspecting error variants via `val err = error`, and using an anonymous spy with `inner var int calls`.
+
+// # Description
+// Test group verifying read-only `TaskStore` lookup (`hasTask`, `getOrNull`, `all`) on a pre-populated `InMemory:TaskStore`.
+// # Shard analysis
+// Populates `mut val store` in the parent `test` block and safely reads it across the nested `test` `immut` boundary via read-only methods.
+test "TaskStore" {
+    mut val store = InMemory:TaskStore()
+    val spec = TaskSpec::{ id = "ingest", priority = 5, deadline = 200, dependsOn = [], maxRetries = 1 }
+    store.register(spec)
+
+    test "InMemory:TaskStore: exposes registered tasks and returns null when missing" {
+        expect(store.hasTask("ingest")).toBeTrue()
+        expect(store.hasTask("unknown")).toBeFalse()
+        expect(store.getOrNull("unknown")).toBeNull()
+        val found = store.getOrNull("ingest")
+        expect(found).toNotBeNull()
+        expect(store.all()).toHaveSize(1)
+    }
+}
+
+// # Description
+// Test group verifying `Simulated:TaskExecutor` returns expected outputs, `DeadlineExceeded`, `TransientFailure`, and `FatalFailure` under a deterministic `Clock`.
+// # Shard analysis
+// Activates a local inline `use Clock { fun now() -> int = 100 }` capability and binds fresh `mut val executor` inside each leaf `test`, avoiding global clock state and checking errors via `or { val err = error; ...; return }; panic(...)`.
+test "Simulated:TaskExecutor" {
+    test "Simulated:TaskExecutor.execute: returns DeadlineExceeded when now exceeds deadline" {
+        use Clock {
+            fun now() -> int = 100
+        }
+        mut val executor = Simulated:TaskExecutor(Map::empty<string, int>(), Set::empty<string>())
+        val lateTask = TaskSpec::{ id = "late", priority = 1, deadline = 99, dependsOn = [] }
+        executor.execute(lateTask) or {
+            val err = error
+            if (err is ExecError.DeadlineExceeded) {
+                expect(err.deadline).toBe(99)
+                expect(err.now).toBe(100)
+                return
+            }
+            panic("expected DeadlineExceeded")
+        }
+        panic("expected DeadlineExceeded")
+    }
+
+    test "Simulated:TaskExecutor.execute: fails transiently then succeeds" {
+        use Clock {
+            fun now() -> int = 50
+        }
+        mut val transient = Map::empty<string, int>()
+        transient.put("flaky", 1)
+        mut val executor = Simulated:TaskExecutor(transient, Set::empty<string>())
+        val task = TaskSpec::{ id = "flaky", priority = 3, deadline = 100, dependsOn = [], maxRetries = 2 }
+
+        executor.execute(task) or {
+            val err = error
+            expect(err is ExecError.TransientFailure).toBeTrue()
+            val second = executor.execute(task) or panic("expected success on second attempt")
+            expect(second).toBe("executed:flaky:attempt=2:t=50")
+            return
+        }
+        panic("expected initial TransientFailure")
+    }
+
+    test "Simulated:TaskExecutor.execute: returns FatalFailure for configured fatal task" {
+        use Clock {
+            fun now() -> int = 50
+        }
+        mut val fatal = Set::empty<string>()
+        fatal.add("boom")
+        mut val executor = Simulated:TaskExecutor(Map::empty<string, int>(), fatal)
+        val task = TaskSpec::{ id = "boom", priority = 3, deadline = 100, dependsOn = [], maxRetries = 3 }
+
+        executor.execute(task) or {
+            val err = error
+            expect(err is ExecError.FatalFailure).toBeTrue()
+            return
+        }
+        panic("expected FatalFailure")
+    }
+}
+
+// # Description
+// Test group verifying `Retrying:TaskExecutor` delegates `executorName()`, retries `TransientFailure` up to `maxRetries`, stops when retries are exhausted, and immediately propagates `FatalFailure` and `DeadlineExceeded`.
+// # Shard analysis
+// Pairs `Retrying:TaskExecutor` with `Memory:ExecutionLog` and anonymous `TaskExecutor { inner var int calls = 0 ... }` leaf spies (minimal `inner` blast radius) to verify exact retry counts without mocking frameworks.
+test "Retrying:TaskExecutor" {
+    test "Retrying:TaskExecutor.execute: recovers from transient failures within maxRetries" {
+        mut val log = Memory:ExecutionLog()
+        use log
+        use Clock {
+            fun now() -> int = 10
+        }
+        mut val transient = Map::empty<string, int>()
+        transient.put("flaky", 2)
+        mut val base = Simulated:TaskExecutor(transient, Set::empty<string>())
+        mut val retrying = Retrying:TaskExecutor(base)
+
+        val task = TaskSpec::{ id = "flaky", priority = 5, deadline = 50, dependsOn = [], maxRetries = 2 }
+        expect(retrying.executorName()).toBe("simulated")
+        val output = retrying.execute(task) or panic("expected retry recovery")
+        expect(output).toBe("executed:flaky:attempt=3:t=10")
+        expect(log.entries()).toHaveSize(3)
+        expect(log.entries()[2]).toBe("exec-ok:flaky:attempt=3")
+    }
+
+    test "Retrying:TaskExecutor.execute: propagates exhausted TransientFailure" {
+        mut val log = Memory:ExecutionLog()
+        use log
+        use Clock {
+            fun now() -> int = 10
+        }
+        mut val transient = Map::empty<string, int>()
+        transient.put("flaky", 3)
+        mut val base = Simulated:TaskExecutor(transient, Set::empty<string>())
+        mut val retrying = Retrying:TaskExecutor(base)
+
+        val task = TaskSpec::{ id = "flaky", priority = 5, deadline = 50, dependsOn = [], maxRetries = 1 }
+        retrying.execute(task) or {
+            val err = error
+            expect(err is ExecError.TransientFailure).toBeTrue()
+            expect(log.entries()).toHaveSize(2)
+            return
+        }
+        panic("expected exhausted TransientFailure")
+    }
+
+    test "Retrying:TaskExecutor.execute: does not retry FatalFailure on anonymous spy" {
+        mut val log = Memory:ExecutionLog()
+        use log
+        mut val spy = TaskExecutor {
+            inner var int calls = 0
+            fun executorName() -> string = "spy"
+            mut fun execute(TaskSpec task) -> string or ExecError {
+                calls++
+                return ExecError.FatalFailure(task.id, "call={calls}")
+            }
+        }
+        mut val retrying = Retrying:TaskExecutor(spy)
+        val task = TaskSpec::{ id = "bad", priority = 1, deadline = 50, dependsOn = [], maxRetries = 4 }
+
+        retrying.execute(task) or {
+            val err = error
+            if (err is ExecError.FatalFailure) {
+                expect(err.reason).toBe("call=1")
+                expect(log.entries()).toHaveSize(1)
+                return
+            }
+            panic("expected FatalFailure")
+        }
+        panic("expected FatalFailure")
+    }
+
+    test "Retrying:TaskExecutor.execute: does not retry DeadlineExceeded" {
+        mut val log = Memory:ExecutionLog()
+        use log
+        use Clock {
+            fun now() -> int = 200
+        }
+        mut val base = Simulated:TaskExecutor(Map::empty<string, int>(), Set::empty<string>())
+        mut val retrying = Retrying:TaskExecutor(base)
+        val task = TaskSpec::{ id = "expired", priority = 1, deadline = 100, dependsOn = [], maxRetries = 5 }
+
+        retrying.execute(task) or {
+            val err = error
+            expect(err is ExecError.DeadlineExceeded).toBeTrue()
+            expect(log.entries()).toHaveSize(1)
+            return
+        }
+        panic("expected DeadlineExceeded")
+    }
+}

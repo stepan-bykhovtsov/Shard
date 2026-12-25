@@ -1,0 +1,264 @@
+// # File shard analysis
+// Defines Shard's compile-time structural serialization and deserialization protocol (`Encode<T>`, `Decode<T>`, `Encoder`, `Decoder`, and `DecodeError`) in `std/reflection`.
+// Rather than using runtime reflection, the compiler auto-synthesizes ambient `Encode<T>` and `Decode<T>` capabilities for primitives, `data` types (including nested, recursive, and generic models), `T?`, and STD collections (`List`, `Set`, `Map`, `Iterable`).
+// Format backends (such as JSON) only implement `Encoder`/`Decoder` and their scoped child interfaces (`Struct*`, `Seq*`, `Map*`), while every decoding failure flows explicitly through `T or DecodeError`.
+
+// # Description
+// Closed error family representing failures encountered while decoding structured data into a Shard value.
+// # Shard
+// Uses Shard's `error` union with named variant payloads (`MissingField`, `UnexpectedType`, `InvalidValue`) so format decoders return `T or DecodeError` instead of throwing exceptions, allowing callers to wrap or inspect failures via `or` and `is`.
+error DecodeError {
+    MissingField(string field)
+    UnexpectedType(string expected, string actual)
+    InvalidValue(string message)
+}
+
+// # Description
+// Scoped encoder interface for writing named fields of a structured `data` record during serialization.
+// # Shard
+// Each `field<T>` call takes `with Encode<T>` at call time so generic and nested field types resolve through the capability container (picking up compiler-synthesized structural `Encode<T>` or a user override via `use`).
+interface StructEncoder {
+    // # Description
+    // Encodes a single named field `name` with value `value` of type `T` using the active `Encode<T>` capability.
+    // # Shard
+    // Requires `mut` receiver (`mut fun`) because writing mutates encoder output state, and requests `with Encode<T>` per call so heterogeneous field types can each use their own `Encode<T>` policy.
+    mut fun field<T>(string name, T value) with Encode<T> -> void
+}
+
+// # Description
+// Scoped encoder interface for writing sequential items (such as `List<T>`, `Set<T>`, or `Iterable<T>`) during serialization.
+// # Shard
+// Decouples collection traversal in `Encode<T>` from format-specific syntax (brackets, commas) via a stateful `mut` interface.
+interface SeqEncoder {
+    // # Description
+    // Encodes the next sequence element `value` of type `T` using the active `Encode<T>` capability.
+    // # Shard
+    // Marked `mut fun` to mutate the sequence encoder's cursor/buffer and uses `with Encode<T>` to recursively encode element types without runtime type inspection.
+    mut fun item<T>(T value) with Encode<T> -> void
+}
+
+// # Description
+// Scoped encoder interface for writing key-value entries (such as `Map<K, V>`) during serialization.
+// # Shard
+// Parameterizes `entry<K, V>` with two independent `Encode<K>, Encode<V>` capabilities so maps of arbitrary encodable keys and values serialize cleanly.
+interface MapEncoder {
+    // # Description
+    // Encodes a single map entry consisting of `key` (`K`) and `value` (`V`) using the active `Encode<K>` and `Encode<V>` capabilities.
+    // # Shard
+    // Combines `mut fun` with dual capability constraints `with Encode<K>, Encode<V>`, following Shard's rule that generic policies are declared explicitly with `with`.
+    mut fun entry<K, V>(K key, V value) with Encode<K>, Encode<V> -> void
+}
+
+// # Description
+// Format-agnostic streaming encoder interface implemented by serialization backends (e.g., JSON) to emit primitives, nulls, structs, sequences, and maps.
+// # Shard
+// Every method is `mut fun` because encoding mutates the output sink; `beginStruct`/`beginSeq`/`beginMap` follow the "return `mut`" idiom so callers can invoke `mut fun` on the returned scoped encoder before passing it to `end*`.
+interface Encoder {
+    // # Description
+    // Writes a null value to the encoder output.
+    // # Shard
+    // Uses `mut fun` because emitting output mutates encoder state; invoked by compiler-synthesized `Encode<T?>` when a nullable value is `null`.
+    mut fun writeNull() -> void
+    // # Description
+    // Writes a 32-bit integer `value` to the encoder output.
+    // # Shard
+    // Primitive values are passed read-only (`int` cannot be `mut`), while the encoder itself is mutated via `mut fun`.
+    mut fun writeInt(int value) -> void
+    // # Description
+    // Writes a floating-point `double` `value` to the encoder output.
+    // # Shard
+    // Part of the primitive write contract invoked by the ambient `Encode<double>` capability.
+    mut fun writeDouble(double value) -> void
+    // # Description
+    // Writes a boolean `value` to the encoder output.
+    // # Shard
+    // Invoked by the compiler-synthesized ambient `Encode<bool>` capability.
+    mut fun writeBool(bool value) -> void
+    // # Description
+    // Writes a single `char` `value` to the encoder output.
+    // # Shard
+    // Invoked by the compiler-synthesized ambient `Encode<char>` capability.
+    mut fun writeChar(char value) -> void
+    // # Description
+    // Writes an immutable `string` `value` to the encoder output.
+    // # Shard
+    // Invoked by the compiler-synthesized ambient `Encode<string>` capability.
+    mut fun writeString(string value) -> void
+    // # Description
+    // Begins encoding a structured record named `typeName` and returns a mutable `StructEncoder` for writing its fields.
+    // # Shard
+    // Follows Shard's "return `mut`" factory idiom (`-> mut StructEncoder`) so callers can call `mut fun field(...)` on the scoped encoder.
+    mut fun beginStruct(string typeName) -> mut StructEncoder
+    // # Description
+    // Finalizes encoding of a structured record opened by `beginStruct`, taking the `mut StructEncoder` handle.
+    // # Shard
+    // Pairs with `beginStruct` to delimit structured output cleanly without requiring RAII destructors or exceptions.
+    mut fun endStruct(mut StructEncoder structOut) -> void
+    // # Description
+    // Begins encoding a sequence and returns a mutable `SeqEncoder` for emitting its items.
+    // # Shard
+    // Returns `mut SeqEncoder` so compiler-synthesized `Encode<List<T>>` / `Encode<Set<T>>` / `Encode<Iterable<T>>` can append items via `mut fun item<T>`.
+    mut fun beginSeq() -> mut SeqEncoder
+    // # Description
+    // Finalizes encoding of a sequence opened by `beginSeq`, taking the `mut SeqEncoder` handle.
+    // # Shard
+    // Completes the structured `beginSeq` / `endSeq` lifecycle on the mutable encoder.
+    mut fun endSeq(mut SeqEncoder seqOut) -> void
+    // # Description
+    // Begins encoding a key-value map and returns a mutable `MapEncoder` for emitting its entries.
+    // # Shard
+    // Returns `mut MapEncoder` so compiler-synthesized `Encode<Map<K, V>>` can emit entries through `mut fun entry<K, V>`.
+    mut fun beginMap() -> mut MapEncoder
+    // # Description
+    // Finalizes encoding of a map opened by `beginMap`, taking the `mut MapEncoder` handle.
+    // # Shard
+    // Completes the `beginMap` / `endMap` lifecycle on the mutable encoder.
+    mut fun endMap(mut MapEncoder mapOut) -> void
+}
+
+// # Description
+// Ambient policy capability interface for encoding values of type `T` into any `mut Encoder` backend.
+// # Shard
+// Modeled as an external capability interface (like `Eq<T>` and `Display<T>`) rather than a method on `data` types; the compiler synthesizes structural `Encode<T>` automatically, and callers can override it locally with `use Encode<MyType> { ... }`.
+interface Encode<T> {
+    // # Description
+    // Encodes `value` of type `T` into the mutable `target` encoder.
+    // # Shard
+    // Takes `T value` read-only and `mut Encoder target` mutably, keeping `Encode<T>` itself a stateless read-only capability (`fun`, not `mut fun`).
+    fun encode(T value, mut Encoder target) -> void
+}
+
+// # Description
+// Scoped decoder interface for reading named fields of a structured `data` record during deserialization.
+// # Shard
+// Separates presence checks (`fun hasField`, read-only) from stateful field decoding (`mut fun field<T> with Decode<T> -> T or DecodeError`), allowing `data` fields with default values to fall back cleanly when absent.
+interface StructDecoder {
+    // # Description
+    // Checks whether the underlying encoded struct contains a field named `name`.
+    // # Shard
+    // Declared read-only `fun` because inspecting key presence does not mutate decoder state; used by compiler-synthesized `Decode<T>` to apply `data` field defaults when a field is omitted.
+    fun hasField(string name) -> bool
+    // # Description
+    // Decodes the field named `name` into type `T` using the active `Decode<T>` capability, or returns a `DecodeError`.
+    // # Shard
+    // Combines `mut fun`, `with Decode<T>`, and `-> T or DecodeError` so nested field decoding is statically typed and errors propagate explicitly via `or`.
+    mut fun field<T>(string name) with Decode<T> -> T or DecodeError
+}
+
+// # Description
+// Scoped decoder interface for iterating and decoding elements of a sequence during deserialization.
+// # Shard
+// Mirrors Shard's `Iterator<T>` split (`fun hasNext() -> bool` read-only, `mut fun next<T>() ...` mutating), while adding explicit `T or DecodeError` failure handling.
+interface SeqDecoder {
+    // # Description
+    // Returns `true` if more elements remain in the encoded sequence, or `false` if exhausted.
+    // # Shard
+    // Read-only `fun` allowing idempotent lookahead before consuming the next element with `mut fun next<T>`.
+    fun hasNext() -> bool
+    // # Description
+    // Consumes and decodes the next element of the sequence as type `T` using `Decode<T>`, or returns a `DecodeError`.
+    // # Shard
+    // Uses `mut fun` to advance the cursor, `with Decode<T>` to delegate element decoding, and `-> T or DecodeError` for explicit error handling.
+    mut fun next<T>() with Decode<T> -> T or DecodeError
+}
+
+// # Description
+// Scoped decoder interface for iterating and decoding key-value pairs of a map during deserialization.
+// # Shard
+// Splits reading into `hasNext`, `nextKey<K> with Decode<K>`, and `nextValue<V> with Decode<V>` so compiler-synthesized `Decode<Map<K, V>>` can decode keys and values with independent capabilities.
+interface MapDecoder {
+    // # Description
+    // Returns `true` if another key-value entry remains in the encoded map, or `false` otherwise.
+    // # Shard
+    // Read-only `fun` for safe lookahead before advancing the map decoder cursor.
+    fun hasNext() -> bool
+    // # Description
+    // Decodes the key of the current map entry as type `K` using `Decode<K>`, or returns a `DecodeError`.
+    // # Shard
+    // Uses `mut fun`, `with Decode<K>`, and `-> K or DecodeError` to decode map keys without runtime reflection.
+    mut fun nextKey<K>() with Decode<K> -> K or DecodeError
+    // # Description
+    // Decodes the value of the current map entry as type `V` using `Decode<V>` and advances to the next entry, or returns a `DecodeError`.
+    // # Shard
+    // Uses `mut fun`, `with Decode<V>`, and `-> V or DecodeError` to pair with `nextKey<K>` during map reconstruction.
+    mut fun nextValue<V>() with Decode<V> -> V or DecodeError
+}
+
+// # Description
+// Format-agnostic decoder interface implemented by deserialization backends (e.g., JSON) to read primitives, nulls, structs, sequences, and maps.
+// # Shard
+// Primitive readers are read-only `fun` returning `T or DecodeError`, whereas structured `begin*`/`end*` methods are `mut fun` returning `mut *Decoder or DecodeError`—combining explicit error unions with two-dimensional mutability.
+interface Decoder {
+    // # Description
+    // Returns `true` if the current encoded value represents `null`, or `false` otherwise.
+    // # Shard
+    // Read-only `fun` consulted by compiler-synthesized `Decode<T?>` before delegating to `Decode<T>`.
+    fun isNull() -> bool
+    // # Description
+    // Reads the current encoded value as an `int`, or returns a `DecodeError` if the type or value is invalid.
+    // # Shard
+    // Uses `int or DecodeError` rather than `int?` so the caller can distinguish `UnexpectedType` from `InvalidValue`.
+    fun readInt() -> int or DecodeError
+    // # Description
+    // Reads the current encoded value as a `double`, or returns a `DecodeError` on type mismatch or invalid value.
+    // # Shard
+    // Returns `double or DecodeError` following Shard's error triad for expected, distinguishable input failures.
+    fun readDouble() -> double or DecodeError
+    // # Description
+    // Reads the current encoded value as a `bool`, or returns a `DecodeError` on type mismatch.
+    // # Shard
+    // Returns `bool or DecodeError` for explicit caller-side handling via `or`.
+    fun readBool() -> bool or DecodeError
+    // # Description
+    // Reads the current encoded value as a single `char`, or returns a `DecodeError` if the value is not a valid single character.
+    // # Shard
+    // Returns `char or DecodeError`, allowing backends to report both `UnexpectedType` and `InvalidValue` (e.g., multi-character string).
+    fun readChar() -> char or DecodeError
+    // # Description
+    // Reads the current encoded value as a `string`, or returns a `DecodeError` on type mismatch.
+    // # Shard
+    // Returns `string or DecodeError` for explicit propagation through `or`.
+    fun readString() -> string or DecodeError
+    // # Description
+    // Begins decoding a structured record expected to match `typeName`, returning a mutable `StructDecoder` or a `DecodeError`.
+    // # Shard
+    // Combines the "return `mut`" pattern with an error union (`-> mut StructDecoder or DecodeError`) so callers unwrap via `or error` and immediately read fields.
+    mut fun beginStruct(string typeName) -> mut StructDecoder or DecodeError
+    // # Description
+    // Finalizes decoding of a structured record opened by `beginStruct`, returning `void or DecodeError`.
+    // # Shard
+    // Uses `void or DecodeError` to report structural closing errors without carrying a dummy return value.
+    mut fun endStruct(mut StructDecoder structIn) -> void or DecodeError
+    // # Description
+    // Begins decoding a sequence, returning a mutable `SeqDecoder` or a `DecodeError`.
+    // # Shard
+    // Returns `mut SeqDecoder or DecodeError` so compiler-synthesized collection decoders can consume elements and propagate format mismatches cleanly.
+    mut fun beginSeq() -> mut SeqDecoder or DecodeError
+    // # Description
+    // Finalizes decoding of a sequence opened by `beginSeq`, returning `void or DecodeError`.
+    // # Shard
+    // Uses `void or DecodeError` for explicit error propagation at sequence boundaries.
+    mut fun endSeq(mut SeqDecoder seqIn) -> void or DecodeError
+    // # Description
+    // Begins decoding a map, returning a mutable `MapDecoder` or a `DecodeError`.
+    // # Shard
+    // Returns `mut MapDecoder or DecodeError` for structured key-value decoding.
+    mut fun beginMap() -> mut MapDecoder or DecodeError
+    // # Description
+    // Finalizes decoding of a map opened by `beginMap`, returning `void or DecodeError`.
+    // # Shard
+    // Uses `void or DecodeError` so any trailing validation error is handled explicitly via `or`.
+    mut fun endMap(mut MapDecoder mapIn) -> void or DecodeError
+}
+
+// # Description
+// Ambient policy capability interface for decoding values of type `T` from any `mut Decoder` backend, returning `T or DecodeError`.
+// # Shard
+// Compiler-synthesized ambient capability for primitives, `data` models, `T?`, `List<T>`, `Set<T>`, and `Map<K, V>`; custom decoding policies can be swapped in lexically via `use Decode<MyType> { ... }`.
+interface Decode<T> {
+    // # Description
+    // Decodes a value of type `T` from the mutable `source` decoder, returning either the decoded `T` or a `DecodeError`.
+    // # Shard
+    // `Decode<T>` itself is stateless (`fun`, not `mut fun`) while accepting `mut Decoder source` and surfacing all format/schema failures via `T or DecodeError`.
+    fun decode(mut Decoder source) -> T or DecodeError
+}
