@@ -142,6 +142,37 @@ static size_t shard_str_impl_byte_to_cp(const ShardString* s, size_t target_byte
     return cp_pos;
 }
 
+static void shard_str_impl_drop(ShardRcHeader* obj, bool release_children) {
+    (void)obj;
+    (void)release_children;
+    atomic_fetch_sub_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
+}
+
+static const ShardTypeInfo shard_str_type_info = {
+    "string",
+    0u,
+    NULL,
+    shard_str_impl_drop
+};
+
+static ShardString* shard_str_impl_alloc_obj(
+    size_t extra_bytes,
+    size_t byte_len,
+    size_t char_len,
+    uint8_t is_ascii,
+    const char* bytes) {
+    if (extra_bytes > ((size_t)-1) - sizeof(ShardString)) {
+        shard_str_impl_oom();
+    }
+    ShardString* s = (ShardString*)shard_alloc_atomic(sizeof(ShardString) + extra_bytes, &shard_str_type_info);
+    s->byte_len = byte_len;
+    s->char_len = char_len;
+    s->is_ascii = is_ascii;
+    s->bytes = bytes;
+    atomic_fetch_add_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
+    return s;
+}
+
 static ShardString* shard_str_impl_alloc_copy(const char* bytes, size_t byte_len) {
     if (byte_len == 0u) {
         return shard_str_empty();
@@ -149,10 +180,7 @@ static ShardString* shard_str_impl_alloc_copy(const char* bytes, size_t byte_len
     if (byte_len > ((size_t)-1) - sizeof(ShardString) - 1u) {
         shard_str_impl_oom();
     }
-    ShardString* s = (ShardString*)malloc(sizeof(ShardString) + byte_len + 1u);
-    if (!s) {
-        shard_str_impl_oom();
-    }
+    ShardString* s = shard_str_impl_alloc_obj(byte_len + 1u, byte_len, 0u, 1u, NULL);
     char* dst = (char*)(s + 1);
     memcpy(dst, bytes, byte_len);
     dst[byte_len] = '\0';
@@ -161,14 +189,56 @@ static ShardString* shard_str_impl_alloc_copy(const char* bytes, size_t byte_len
     uint8_t is_ascii = 1u;
     shard_str_impl_measure(dst, byte_len, &char_len, &is_ascii);
 
-    atomic_init(&s->ref_count, (int64_t)1);
-    s->byte_len = byte_len;
     s->char_len = char_len;
     s->is_ascii = is_ascii;
-    s->is_immortal = 0u;
     s->bytes = dst;
-    atomic_fetch_add_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
     return s;
+}
+
+static bool shard_str_impl_is_utf8_boundary(const char* bytes, size_t len, size_t pos) {
+    if (pos == 0u || pos == len) {
+        return true;
+    }
+    if (pos > len) {
+        return false;
+    }
+    unsigned char b = (unsigned char)bytes[pos];
+    if ((b & 0xC0u) != 0x80u) {
+        return true;
+    }
+    size_t back = pos - 1u;
+    size_t limit = pos > 3u ? pos - 3u : 0u;
+    while (back > limit && (((unsigned char)bytes[back]) & 0xC0u) == 0x80u) {
+        back--;
+    }
+    shard_char cp = 0u;
+    size_t adv = shard_str_impl_decode_one(bytes, len, back, &cp);
+    return back + adv <= pos;
+}
+
+static size_t shard_str_impl_decode_prev(
+    const char* bytes,
+    size_t min_start,
+    size_t end,
+    shard_char* out_cp) {
+    size_t prev = end - 1u;
+    size_t limit = end > 4u ? end - 4u : 0u;
+    if (limit < min_start) {
+        limit = min_start;
+    }
+    while (prev > limit && (((unsigned char)bytes[prev]) & 0xC0u) == 0x80u) {
+        prev--;
+    }
+    shard_char cp = 0u;
+    size_t adv = shard_str_impl_decode_one(bytes, end, prev, &cp);
+    if (prev + adv != end) {
+        prev = end - 1u;
+        cp = 0xFFFDu;
+    }
+    if (out_cp) {
+        *out_cp = cp;
+    }
+    return prev;
 }
 
 ShardString* shard_str_empty(void) {
@@ -193,49 +263,184 @@ ShardString* shard_str_from_literal(const char* s, size_t byte_len) {
     if (!s || byte_len == 0u) {
         return shard_str_empty();
     }
-    ShardString* obj = (ShardString*)malloc(sizeof(ShardString));
-    if (!obj) {
-        shard_str_impl_oom();
-    }
     size_t char_len = 0u;
     uint8_t is_ascii = 1u;
     shard_str_impl_measure(s, byte_len, &char_len, &is_ascii);
-
-    atomic_init(&obj->ref_count, (int64_t)1);
-    obj->byte_len = byte_len;
-    obj->char_len = char_len;
-    obj->is_ascii = is_ascii;
-    obj->is_immortal = 0u;
-    obj->bytes = s;
-    atomic_fetch_add_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
-    return obj;
+    return shard_str_impl_alloc_obj(0u, byte_len, char_len, is_ascii, s);
 }
 
 ShardString* shard_str_retain(ShardString* s) {
-    if (!s || s->is_immortal != 0u) {
-        return s;
-    }
-    atomic_fetch_add_explicit(&s->ref_count, (int64_t)1, memory_order_relaxed);
+    shard_retain((ShardRcHeader*)s);
     return s;
 }
 
 void shard_str_release(ShardString* s) {
-    if (!s || s->is_immortal != 0u) {
-        return;
-    }
-    int64_t prev = atomic_fetch_sub_explicit(&s->ref_count, (int64_t)1, memory_order_acq_rel);
-    if (prev <= 0) {
-        shard_panic_cstr("internal error: string release with ref_count <= 0");
-        return;
-    }
-    if (prev == 1) {
-        atomic_fetch_sub_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
-        free(s);
-    }
+    shard_release((ShardRcHeader*)s);
 }
 
 size_t shard_str_live_count(void) {
     return atomic_load_explicit(&shard_str_impl_live_count, memory_order_relaxed);
+}
+
+size_t shard_str_byte_len(const ShardString* s) {
+    return s ? s->byte_len : 0u;
+}
+
+const char* shard_str_bytes(const ShardString* s) {
+    return (s && s->bytes) ? s->bytes : "";
+}
+
+bool shard_str_is_ascii(const ShardString* s) {
+    return !s || s->is_ascii != 0u;
+}
+
+uint8_t shard_str_byte_at(const ShardString* s, int64_t byte_index) {
+    uint8_t b = 0u;
+    if (!shard_str_byte_at_or_null(s, byte_index, &b)) {
+        shard_panic_cstr("string byte index out of bounds");
+        return 0u;
+    }
+    return b;
+}
+
+bool shard_str_byte_at_or_null(const ShardString* s, int64_t byte_index, uint8_t* out) {
+    if (!s || byte_index < 0 || (size_t)byte_index >= s->byte_len) {
+        return false;
+    }
+    if (out) {
+        *out = (uint8_t)(unsigned char)s->bytes[byte_index];
+    }
+    return true;
+}
+
+ShardString* shard_str_slice_bytes(const ShardString* s, int64_t start_byte, int64_t end_byte) {
+    if (!s || start_byte < 0 || end_byte < start_byte || (size_t)end_byte > s->byte_len) {
+        shard_panic_cstr("string byte slice range out of bounds");
+        return shard_str_empty();
+    }
+    size_t start = (size_t)start_byte;
+    size_t end = (size_t)end_byte;
+    if (s->is_ascii == 0u &&
+        (!shard_str_impl_is_utf8_boundary(s->bytes, s->byte_len, start) ||
+         !shard_str_impl_is_utf8_boundary(s->bytes, s->byte_len, end))) {
+        shard_panic_cstr("string byte slice is not on a UTF-8 character boundary");
+        return shard_str_empty();
+    }
+    if (start == end) {
+        return shard_str_empty();
+    }
+    return shard_str_impl_alloc_copy(s->bytes + start, end - start);
+}
+
+size_t shard_utf8_decode_one(const char* bytes, size_t byte_len, size_t pos, shard_char* out_cp) {
+    if (!bytes || pos >= byte_len) {
+        if (out_cp) {
+            *out_cp = 0u;
+        }
+        return 0u;
+    }
+    shard_char cp = 0u;
+    size_t adv = shard_str_impl_decode_one(bytes, byte_len, pos, &cp);
+    if (out_cp) {
+        *out_cp = cp;
+    }
+    return adv;
+}
+
+ShardStrCursor shard_str_cursor_new(const ShardString* s) {
+    ShardStrCursor cur = { s, 0u, 0u };
+    return cur;
+}
+
+ShardStrCursor shard_str_cursor_at_byte(const ShardString* s, size_t byte_pos) {
+    if (!s) {
+        if (byte_pos != 0u) {
+            shard_panic_cstr("string cursor byte index out of bounds");
+        }
+        ShardStrCursor empty = { NULL, 0u, 0u };
+        return empty;
+    }
+    if (byte_pos > s->byte_len) {
+        shard_panic_cstr("string cursor byte index out of bounds");
+        ShardStrCursor end_cur = { s, s->byte_len, s->char_len };
+        return end_cur;
+    }
+    if (s->is_ascii == 0u && !shard_str_impl_is_utf8_boundary(s->bytes, s->byte_len, byte_pos)) {
+        shard_panic_cstr("string cursor byte index is not on a UTF-8 character boundary");
+        ShardStrCursor zero_cur = { s, 0u, 0u };
+        return zero_cur;
+    }
+    ShardStrCursor cur = { s, byte_pos, shard_str_impl_byte_to_cp(s, byte_pos) };
+    return cur;
+}
+
+bool shard_str_cursor_has_next(const ShardStrCursor* cur) {
+    return cur != NULL && cur->str != NULL && cur->byte_pos < cur->str->byte_len;
+}
+
+bool shard_str_cursor_peek(const ShardStrCursor* cur, shard_char* out_cp) {
+    if (!shard_str_cursor_has_next(cur)) {
+        return false;
+    }
+    const ShardString* s = cur->str;
+    shard_char cp = 0u;
+    if (s->is_ascii != 0u) {
+        cp = (shard_char)(unsigned char)s->bytes[cur->byte_pos];
+    } else {
+        (void)shard_str_impl_decode_one(s->bytes, s->byte_len, cur->byte_pos, &cp);
+    }
+    if (out_cp) {
+        *out_cp = cp;
+    }
+    return true;
+}
+
+bool shard_str_cursor_next(ShardStrCursor* cur, shard_char* out_cp) {
+    if (!shard_str_cursor_has_next(cur)) {
+        return false;
+    }
+    const ShardString* s = cur->str;
+    shard_char cp = 0u;
+    if (s->is_ascii != 0u) {
+        cp = (shard_char)(unsigned char)s->bytes[cur->byte_pos++];
+    } else {
+        size_t adv = shard_str_impl_decode_one(s->bytes, s->byte_len, cur->byte_pos, &cp);
+        cur->byte_pos += adv;
+    }
+    cur->char_pos++;
+    if (out_cp) {
+        *out_cp = cp;
+    }
+    return true;
+}
+
+bool shard_str_cursor_prev(ShardStrCursor* cur, shard_char* out_cp) {
+    if (!cur || !cur->str || cur->byte_pos == 0u) {
+        return false;
+    }
+    const ShardString* s = cur->str;
+    shard_char cp = 0u;
+    if (s->is_ascii != 0u) {
+        cur->byte_pos--;
+        cp = (shard_char)(unsigned char)s->bytes[cur->byte_pos];
+    } else {
+        cur->byte_pos = shard_str_impl_decode_prev(s->bytes, 0u, cur->byte_pos, &cp);
+    }
+    if (cur->char_pos > 0u) {
+        cur->char_pos--;
+    }
+    if (out_cp) {
+        *out_cp = cp;
+    }
+    return true;
+}
+
+size_t shard_str_cursor_byte_pos(const ShardStrCursor* cur) {
+    return cur ? cur->byte_pos : 0u;
+}
+
+size_t shard_str_cursor_char_pos(const ShardStrCursor* cur) {
+    return cur ? cur->char_pos : 0u;
 }
 
 static size_t shard_str_impl_format_double_buf(double v, char* out, size_t out_cap);
@@ -288,13 +493,9 @@ static bool shard_str_impl_parse_double_span(const char* bytes, size_t len, doub
         start += adv;
     }
     while (end > start) {
-        size_t prev = end - 1u;
-        while (prev > start && (((unsigned char)bytes[prev]) & 0xC0u) == 0x80u) {
-            prev--;
-        }
         shard_char cp = 0u;
-        size_t adv = shard_str_impl_decode_one(bytes, end, prev, &cp);
-        if (prev + adv != end || !shard_unicode_is_whitespace(cp)) {
+        size_t prev = shard_str_impl_decode_prev(bytes, start, end, &cp);
+        if (!shard_unicode_is_whitespace(cp)) {
             break;
         }
         end = prev;
@@ -475,10 +676,7 @@ ShardString* shard_str_char_repeated(shard_char cp, int64_t times) {
     if (total > ((size_t)-1) - sizeof(ShardString) - 1u) {
         shard_str_impl_oom();
     }
-    ShardString* s = (ShardString*)malloc(sizeof(ShardString) + total + 1u);
-    if (!s) {
-        shard_str_impl_oom();
-    }
+    ShardString* s = shard_str_impl_alloc_obj(total + 1u, total, count, (enc_len == 1u) ? 1u : 0u, NULL);
     char* dst = (char*)(s + 1);
     if (enc_len == 1u) {
         memset(dst, (unsigned char)enc[0], count);
@@ -488,13 +686,7 @@ ShardString* shard_str_char_repeated(shard_char cp, int64_t times) {
         }
     }
     dst[total] = '\0';
-    atomic_init(&s->ref_count, (int64_t)1);
-    s->byte_len = total;
-    s->char_len = count;
-    s->is_ascii = (enc_len == 1u) ? 1u : 0u;
-    s->is_immortal = 0u;
     s->bytes = dst;
-    atomic_fetch_add_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
     return s;
 }
 
@@ -534,13 +726,9 @@ static void shard_str_impl_trim_span(
     }
     if (trim_right) {
         while (end > start) {
-            size_t prev = end - 1u;
-            while (prev > start && (((unsigned char)s->bytes[prev]) & 0xC0u) == 0x80u) {
-                prev--;
-            }
             shard_char cp = 0u;
-            size_t adv = shard_str_impl_decode_one(s->bytes, end, prev, &cp);
-            if (prev + adv != end || !shard_unicode_is_whitespace(cp)) {
+            size_t prev = shard_str_impl_decode_prev(s->bytes, start, end, &cp);
+            if (!shard_unicode_is_whitespace(cp)) {
                 break;
             }
             end = prev;
@@ -726,21 +914,17 @@ ShardString* shard_str_concat2(const ShardString* a, const ShardString* b) {
         shard_str_impl_oom();
     }
     size_t total = alen + blen;
-    ShardString* s = (ShardString*)malloc(sizeof(ShardString) + total + 1u);
-    if (!s) {
-        shard_str_impl_oom();
-    }
+    ShardString* s = shard_str_impl_alloc_obj(
+        total + 1u,
+        total,
+        a->char_len + b->char_len,
+        (uint8_t)((a->is_ascii != 0u && b->is_ascii != 0u) ? 1u : 0u),
+        NULL);
     char* dst = (char*)(s + 1);
     memcpy(dst, a->bytes, alen);
     memcpy(dst + alen, b->bytes, blen);
     dst[total] = '\0';
-    atomic_init(&s->ref_count, (int64_t)1);
-    s->byte_len = total;
-    s->char_len = a->char_len + b->char_len;
-    s->is_ascii = (uint8_t)((a->is_ascii != 0u && b->is_ascii != 0u) ? 1u : 0u);
-    s->is_immortal = 0u;
     s->bytes = dst;
-    atomic_fetch_add_explicit(&shard_str_impl_live_count, 1u, memory_order_relaxed);
     return s;
 }
 

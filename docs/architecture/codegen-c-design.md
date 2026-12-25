@@ -38,14 +38,20 @@
 ### 2.2. Заголовок объекта и метаданные типа
 
 В `ShardRcHeader` хранятся:
-- `strong_rc` — число сильных ссылок;
-- `weak_rc` — число слабых ссылок (схема inline-счётчиков в духе Swift);
-- упакованные служебные биты (2 бита `color` + 1 бит `buffered` + 1 бит `is_cyclic`):
+- **`strong_rc`** (`_Atomic int64_t`) — число сильных ссылок;
+- **`weak_rc`** (`_Atomic int64_t`) — число слабых ссылок (схема inline-счётчиков с начальным `weak_rc = 1` для коллективного владения сильными ссылками, чтобы `shard_release` и `shard_weak_release` не давали UAF при одновременном `drop_fn`);
+- упакованные служебные биты (2 бита `color` + `buffered` + `is_cyclic` + `immortal` + `is_atomic`):
   - `BLACK` — обычное живое состояние;
   - `PURPLE` — возможный корень мусорного цикла (в `roots`);
   - `GRAY` — временно «пробно декрементирован»;
   - `WHITE` — подтверждённый мусор в недостижимом цикле;
+  - `SHARD_RC_IMMORTAL` — бессмертный объект (литералы, синглтоны);
+  - `SHARD_RC_IS_ATOMIC` (`0x20`) — атомарный RC без участия в `roots`/перекраске и с пропуском в `MarkGray`/`Scan`/`ScanBlack` (унифицирует `ShardString` и будущие вложенные объекты внутри `Shared<T>`; хелперы `shard_alloc_atomic`, `shard_rc_is_atomic`, `shard_rc_mark_atomic`);
 - указатель на `ShardTypeInfo` (`type_name`, `is_cyclic`, `trace_fn` только для сильных ссылок, `drop_fn`).
+
+Для неатомарных объектов (`is_atomic == 0`) обращение к `strong_rc`/`weak_rc` выполняется через `memory_order_relaxed` load/store (без `lock`-префиксов и барьеров); для атомарных (`is_atomic == 1`) — через `atomic_fetch_add_explicit(..., relaxed)`, `atomic_fetch_sub_explicit(..., acq_rel)` и CAS в `shard_weak_upgrade`.
+
+**Защита от переполнения стека в `release()`/`drop()`:** `shard_release()` отслеживает глубину рекурсии `drop_depth` в thread-local `ShardCcState`. При достижении порога `SHARD_RC_DROP_DEPTH_LIMIT` (по умолчанию `64`) объекты с `strong_rc == 0` откладываются в явный heap-стек `deferred_drops` и доочищаются итеративно на корневом `shard_release()`.
 
 ### 2.3. Операции `retain` / `release` и `collect_cycles()`
 
@@ -177,9 +183,10 @@ stateDiagram-v2
 
 **Решение:** единая кодировка во всём рантайме, STD и I/O — **UTF-8**.
 
-- **`ShardString`:** иммутабельный RC-буфер UTF-8 + завершающий `\0` (`byte_len`, опционально `char_len` / флаг `is_ascii` для `O(1)` на ASCII-строках).
-  - Литералы размещаются в `.rodata` с `rc = IMMORTAL`.
-  - Динамические строки используют атомарный RC для безопасного шаринга между потоками без копирования.
+- **`ShardString`:** унифицирован с общим заголовком `ShardRcHeader` (первым полем структуры с битом `SHARD_RC_IS_ATOMIC` и `type_info` для учёта живых строк) + `byte_len`, `char_len`, `is_ascii`, `bytes` (UTF-8 с завершающим `\0`).
+  - Литералы размещаются в `.rodata` с `SHARD_RC_HEADER_IMMORTAL` (`SHARD_RC_IMMORTAL | SHARD_RC_IS_ATOMIC`).
+  - Динамические строки выделяются через `shard_alloc_atomic`, а `shard_str_retain` / `shard_str_release` делегируют напрямую в `shard_retain` / `shard_release`.
+- **Byte/cursor API в `libshard_rt`:** для парсеров и последовательного обхода без $O(n^2)$ на не-ASCII `s[i]` предоставлены байтовые примитивы (`shard_str_byte_len`, `shard_str_bytes`, `shard_str_is_ascii`, `shard_str_byte_at`, `shard_str_byte_at_or_null`, `shard_str_slice_bytes` с проверкой границ UTF-8, `shard_utf8_decode_one`) и курсор `ShardStrCursor` (`shard_str_cursor_new`, `at_byte`, `has_next`, `peek`, `next`, `prev` с ограниченным $O(1)$-откатом, `byte_pos`, `char_pos`). Цикл `for (ch in s)` в `CStatementEmitter` использует `ShardStrCursor` без промежуточного `malloc`/`free`.
 - **`char`:** **Unicode code point (`uint32_t`)**, а не один байт UTF-8 (чтобы кириллица и другие символы корректно представлялись в `char`).
 - **Индексация и длина:** `s.length()`, `s[i]`, `s.charAt(i)`, `for (ch in s)` оперируют **символами (code points)**, а не байтами (с быстрым путём по `is_ascii`).
 - **Unicode-операции STD** ([string.shard](../../Shard.Cli/std/string/string.shard)): `toLower`, `toUpper`, `isBlank`, `trim`, `equalsIgnoreCase` реализуются поверх вшитого **`utf8proc`** (компактный `.c`/`.h` без внешних зависимостей).

@@ -833,23 +833,19 @@ internal sealed class CStatementEmitter(
         }
         else if (col.Type is IrStringType)
         {
-            string nVar = fnState.NextTemp("cn");
-            string arrVar = fnState.NextTemp("ca");
-            string idxVar = fnState.NextTemp("idx");
-            CEmissionState.AppendLine(sb, indent + 1, $"int64_t {nVar} = INT64_C(0);");
-            CEmissionState.AppendLine(sb, indent + 1, $"shard_char* {arrVar} = shard_str_to_chars({colTmp}, &{nVar});");
-            CEmissionState.AppendLine(sb, indent + 1, $"for (int64_t {idxVar} = INT64_C(0); {idxVar} < {nVar}; {idxVar}++) {{");
+            string curVar = fnState.NextTemp("scur");
+            string elemVar = EnsureUniqueLocalCName(forIn.VarName, scope, fnState);
+            CEmissionState.AppendLine(sb, indent + 1, $"ShardStrCursor {curVar} = shard_str_cursor_new({colTmp});");
+            CEmissionState.AppendLine(sb, indent + 1, $"shard_char {elemVar} = 0u;");
+            CEmissionState.AppendLine(sb, indent + 1, $"while (shard_str_cursor_next(&{curVar}, &{elemVar})) {{");
             int iterDepth = fnState.Cleanups.Count;
             fnState.LoopBreakDepth = iterDepth;
             fnState.LoopContinueDepth = iterDepth;
-            string elemVar = EnsureUniqueLocalCName(forIn.VarName, scope, fnState);
-            CEmissionState.AppendLine(sb, indent + 2, $"uint32_t {elemVar} = {arrVar}[{idxVar}];");
             var bodyScope = new CEmitterScope(scope, iterDepth);
             bodyScope.Locals[forIn.VarName] = new CLocalVar(forIn.VarName, elemVar, IrType.Char, false, false, false);
             EmitStmtOrBlockStatements(sb, forIn.Body, bodyScope, fnState, indent + 2);
             types.PopAndEmitCleanupReleases(sb, fnState, iterDepth, indent + 2);
             CEmissionState.AppendLine(sb, indent + 1, "}");
-            CEmissionState.AppendLine(sb, indent + 1, $"free({arrVar});");
         }
         else if (col.Type is IrInterfaceType ifaceType)
         {

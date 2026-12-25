@@ -25,6 +25,11 @@ extern "C" {
 #define SHARD_RC_BUFFERED    ((uint8_t)0x04u)
 #define SHARD_RC_IS_CYCLIC   ((uint8_t)0x08u)
 #define SHARD_RC_IMMORTAL    ((uint8_t)0x10u)
+#define SHARD_RC_IS_ATOMIC   ((uint8_t)0x20u)
+
+#ifndef SHARD_RC_DROP_DEPTH_LIMIT
+#define SHARD_RC_DROP_DEPTH_LIMIT ((size_t)64u)
+#endif
 
 typedef struct ShardRcHeader ShardRcHeader;
 typedef struct ShardObjStack ShardObjStack;
@@ -42,18 +47,25 @@ struct ShardTypeInfo {
 };
 
 struct ShardRcHeader {
-    int64_t strong_rc;
-    int64_t weak_rc;
+    _Atomic int64_t strong_rc;
+    _Atomic int64_t weak_rc;
     uint8_t flags;
     const ShardTypeInfo* type_info;
 };
 
+#define SHARD_RC_HEADER_IMMORTAL \
+    { INT64_C(1), INT64_C(1), (uint8_t)(SHARD_RC_IMMORTAL | SHARD_RC_IS_ATOMIC), NULL }
+
 #define SHARD_ALLOC(T, info) ((T*)shard_alloc(sizeof(T), (info)))
+#define SHARD_ALLOC_ATOMIC(T, info) ((T*)shard_alloc_atomic(sizeof(T), (info)))
 #define SHARD_RC_OF(ptr) ((ShardRcHeader*)(ptr))
 #define SHARD_RETAIN(ptr) shard_retain(SHARD_RC_OF(ptr))
 #define SHARD_RELEASE(ptr) shard_release(SHARD_RC_OF(ptr))
 
 ShardRcHeader* shard_alloc(size_t size, const ShardTypeInfo* info);
+ShardRcHeader* shard_alloc_atomic(size_t size, const ShardTypeInfo* info);
+bool shard_rc_is_atomic(const ShardRcHeader* obj);
+void shard_rc_mark_atomic(ShardRcHeader* obj);
 void shard_retain(ShardRcHeader* obj);
 void shard_release(ShardRcHeader* obj);
 
@@ -85,20 +97,25 @@ uint32_t shard_unicode_to_upper(uint32_t cp);
 bool shard_unicode_is_whitespace(uint32_t cp);
 
 /* ============================================================================
- * 3. Strings (UTF-8, atomic RC for dynamic strings, immortal literals)
+ * 3. Strings (UTF-8, unified ShardRcHeader with IS_ATOMIC, immortal literals)
  * ============================================================================ */
 
 typedef struct ShardString {
-    _Atomic int64_t ref_count;
+    ShardRcHeader header;
     size_t byte_len;
     size_t char_len;
     uint8_t is_ascii;
-    uint8_t is_immortal;
     const char* bytes;
 } ShardString;
 
 #define SHARD_STR_LIT(lit) \
-    { (int64_t)1, (sizeof(lit) - 1u), (sizeof(lit) - 1u), 1u, 1u, (lit) }
+    { SHARD_RC_HEADER_IMMORTAL, (sizeof(lit) - 1u), (sizeof(lit) - 1u), 1u, (lit) }
+
+typedef struct ShardStrCursor {
+    const ShardString* str;
+    size_t byte_pos;
+    size_t char_pos;
+} ShardStrCursor;
 
 ShardString* shard_str_empty(void);
 ShardString* shard_str_from_utf8(const char* bytes, size_t byte_len);
@@ -107,6 +124,23 @@ ShardString* shard_str_from_literal(const char* s, size_t byte_len);
 ShardString* shard_str_retain(ShardString* s);
 void shard_str_release(ShardString* s);
 size_t shard_str_live_count(void);
+
+size_t shard_str_byte_len(const ShardString* s);
+const char* shard_str_bytes(const ShardString* s);
+bool shard_str_is_ascii(const ShardString* s);
+uint8_t shard_str_byte_at(const ShardString* s, int64_t byte_index);
+bool shard_str_byte_at_or_null(const ShardString* s, int64_t byte_index, uint8_t* out);
+ShardString* shard_str_slice_bytes(const ShardString* s, int64_t start_byte, int64_t end_byte);
+size_t shard_utf8_decode_one(const char* bytes, size_t byte_len, size_t pos, shard_char* out_cp);
+
+ShardStrCursor shard_str_cursor_new(const ShardString* s);
+ShardStrCursor shard_str_cursor_at_byte(const ShardString* s, size_t byte_pos);
+bool shard_str_cursor_has_next(const ShardStrCursor* cur);
+bool shard_str_cursor_next(ShardStrCursor* cur, shard_char* out_cp);
+bool shard_str_cursor_peek(const ShardStrCursor* cur, shard_char* out_cp);
+bool shard_str_cursor_prev(ShardStrCursor* cur, shard_char* out_cp);
+size_t shard_str_cursor_byte_pos(const ShardStrCursor* cur);
+size_t shard_str_cursor_char_pos(const ShardStrCursor* cur);
 
 ShardString* shard_str_from_int(int64_t v);
 ShardString* shard_str_from_double(double v);

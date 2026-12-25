@@ -162,7 +162,7 @@ internal static class ShardTestHarness
         return panicMessage is null ? null : new ShardPanicException(panicMessage);
     }
 
-    public static string CompileC11ToExecutable(string cSource, string outputDir)
+    public static string CompileC11ToExecutable(string cSource, string outputDir, IReadOnlyList<string>? extraCompilerArgs = null)
     {
         Directory.CreateDirectory(outputDir);
         string cPath = Path.Combine(outputDir, "program.c");
@@ -172,8 +172,10 @@ internal static class ShardTestHarness
         string exePath = Path.Combine(outputDir, exeName);
 
         var (compilerExe, prefixArgs) = ResolveCCompiler();
-        var args = new List<string>(prefixArgs.Count + 9);
+        var args = new List<string>(prefixArgs.Count + (extraCompilerArgs?.Count ?? 0) + 9);
         args.AddRange(prefixArgs);
+        if (extraCompilerArgs is not null)
+            args.AddRange(extraCompilerArgs);
         args.AddRange(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exePath, cPath, "-lm"]);
 
         var (exitCode, stdout, stderr) = RunNativeProcess(compilerExe, args, standardInput: null);

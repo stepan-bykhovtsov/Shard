@@ -120,7 +120,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine("/* === Interned UTF-8 string literals === */");
         foreach (var lit in state.StringLiterals)
         {
-            sb.AppendLine($"ShardString {lit.CName} = {{ (int64_t)1, {lit.ByteLen}u, {lit.CharLen}u, {(lit.IsAscii ? "1u" : "0u")}, 1u, \"{lit.EscapedC}\" }};");
+            sb.AppendLine($"ShardString {lit.CName} = {{ SHARD_RC_HEADER_IMMORTAL, {lit.ByteLen}u, {lit.CharLen}u, {(lit.IsAscii ? "1u" : "0u")}, \"{lit.EscapedC}\" }};");
         }
         sb.AppendLine();
     }
@@ -207,7 +207,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         }
         if (con is not null)
         {
-            sb.AppendLine("ShardRcHeader sh_rt_console_obj = { INT64_C(1), INT64_C(0), SHARD_RC_IMMORTAL, NULL };");
+            sb.AppendLine("ShardRcHeader sh_rt_console_obj = SHARD_RC_HEADER_IMMORTAL;");
             var mMap = new Dictionary<string, string>();
             if (conIn is null)
                 sb.AppendLine("ShardString* sh_rt_con_readLine(void* self) { (void)self; return shard_console_read_line(); }");
@@ -223,14 +223,14 @@ public sealed class ShardCEmitter : IBackendEmitter
         }
         if (clk is not null)
         {
-            sb.AppendLine("ShardRcHeader sh_rt_clock_obj = { INT64_C(1), INT64_C(0), SHARD_RC_IMMORTAL, NULL };");
+            sb.AppendLine("ShardRcHeader sh_rt_clock_obj = SHARD_RC_HEADER_IMMORTAL;");
             sb.AppendLine("int64_t sh_rt_clk_now(void* self) { (void)self; return shard_clock_now(); }");
             EmitSimpleVTable(sb, clk, types, "sh_rt_clock_vt", new Dictionary<string, string> { ["now"] = "sh_rt_clk_now" }, new());
             sb.AppendLine($"{clk.MangledName} sh_rt_clock = {{ (void*)&sh_rt_clock_obj, &sh_rt_clock_vt }};");
         }
         if (sys is not null)
         {
-            sb.AppendLine("ShardRcHeader sh_rt_system_obj = { INT64_C(1), INT64_C(0), SHARD_RC_IMMORTAL, NULL };");
+            sb.AppendLine("ShardRcHeader sh_rt_system_obj = SHARD_RC_HEADER_IMMORTAL;");
             var fMap = new Dictionary<string, string>();
             foreach (var f in sys.Fields)
             {
@@ -249,7 +249,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         }
         if (tr is not null)
         {
-            sb.AppendLine("ShardRcHeader sh_rt_test_runner_obj = { INT64_C(1), INT64_C(0), SHARD_RC_IMMORTAL, NULL };");
+            sb.AppendLine("ShardRcHeader sh_rt_test_runner_obj = SHARD_RC_HEADER_IMMORTAL;");
             sb.AppendLine("void sh_rt_tr_assert(void* self, ShardString* stmt, ShardString* msg, bool pass) { (void)self; shard_test_runner_assert(stmt, msg, pass); }");
             sb.AppendLine("void sh_rt_tr_fail(void* self, ShardString* msg) { (void)self; shard_test_runner_fail(msg); }");
             var catchMethod = tr.Methods.FirstOrDefault(m => m.MethodName == "runCatchingPanic");

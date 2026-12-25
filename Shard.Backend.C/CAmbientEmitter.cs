@@ -59,7 +59,7 @@ internal sealed class CAmbientEmitter(CEmissionState state, CTypeEmitter types)
             if (ifaceDecl is null)
                 continue;
 
-            sb.AppendLine($"ShardRcHeader {amb.MangledName}_obj = {{ INT64_C(1), INT64_C(0), SHARD_RC_IMMORTAL, NULL }};");
+            sb.AppendLine($"ShardRcHeader {amb.MangledName}_obj = SHARD_RC_HEADER_IMMORTAL;");
 
             var vtInits = new List<string>();
             foreach (var b in ifaceDecl.BaseInterfaces)

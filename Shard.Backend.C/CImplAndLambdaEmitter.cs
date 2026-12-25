@@ -534,7 +534,8 @@ internal sealed class CImplAndLambdaEmitter(
     {
         string varName = fnState.NextTemp("simp");
         CEmissionState.AppendLine(sb, indent, $"{im.MangledName} {varName} = {{ 0 }};");
-        CEmissionState.AppendLine(sb, indent, $"{varName}.header.strong_rc = INT64_C(1);");
+        CEmissionState.AppendLine(sb, indent, $"atomic_init(&{varName}.header.strong_rc, INT64_C(1));");
+        CEmissionState.AppendLine(sb, indent, $"atomic_init(&{varName}.header.weak_rc, INT64_C(1));");
         CEmissionState.AppendLine(sb, indent, $"{varName}.header.flags = SHARD_RC_IMMORTAL;");
 
         foreach (var cv in im.CapturedVars)

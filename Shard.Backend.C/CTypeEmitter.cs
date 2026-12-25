@@ -242,7 +242,8 @@ internal sealed class CTypeEmitter(CEmissionState state)
         switch (type)
         {
             case IrStringType:
-                // CRITICAL: ShardString* uses atomic RC, NEVER pass to visit()!
+                // ShardString* starts with ShardRcHeader (SHARD_RC_IS_ATOMIC, non-cyclic) and is always
+                // released in drop_fn(false), so skipping visit() avoids unnecessary green_to_release entries.
                 return;
             case IrDataType or IrImplType or IrRawArrayType:
             case IrFunctionType { IsScoped: false }:
