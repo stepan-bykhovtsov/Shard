@@ -12,7 +12,7 @@ using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Backend.CSharp;
 
-[Obsolete("The C# backend is deprecated. Use Shard.Backend.C (CompileBackend.C) instead.")]
+[Obsolete("The C# backend is deprecated and frozen (do not extend for new features). Use Shard.Backend.C (CompileBackend.C) instead.")]
 public sealed class ShardCSharpEmitter : ICodeEmitter, IBackendEmitter
 {
     public CompileBackend Backend => CompileBackend.CSharp;

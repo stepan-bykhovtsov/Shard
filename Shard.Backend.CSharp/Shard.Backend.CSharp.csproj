@@ -5,6 +5,7 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <RootNamespace>Shard.Backend.CSharp</RootNamespace>
+        <Description>Deprecated and frozen C# backend for Shard (parity reference only). Do not extend for new features; use Shard.Backend.C.</Description>
     </PropertyGroup>
 
     <ItemGroup>
