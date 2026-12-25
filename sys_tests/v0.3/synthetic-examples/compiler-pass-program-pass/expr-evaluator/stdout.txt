@@ -1,0 +1,23 @@
+=== Exact Eq<double> ===
+[exact] 2 + 3 * 4 = 14   (ast: (2 + (3 * 4)))
+[exact] (x - y) * 2 + -5 = 9   (ast: (((x - y) * 2) + (-5)))
+[exact] x / 4 >= 2.5 = 1   (ast: ((x / 4) >= 2.5))
+[exact] a + b == 0.3 = 0   (ast: ((a + b) == 0.3))
+[exact] pi == 3.141 = 0   (ast: (pi == 3.141))
+=== Approx Eq<double> (eps = 0.001) ===
+[approx] a + b == 0.3 = 1   (ast: ((a + b) == 0.3))
+[approx] a + b != 0.3 = 0   (ast: ((a + b) != 0.3))
+[approx] pi == 3.141 = 1   (ast: (pi == 3.141))
+[approx] pi == 3.15 = 0   (ast: (pi == 3.15))
+[approx] 1.0 / 0.0005 = 2000   (ast: (1 / 0.0005))
+=== After exiting approx block ===
+pi == 3.141 -> 0
+=== Invalid Expressions ===
+REJECTED [2 + @ 3] -> LEX_ERROR: unexpected char '@' at 4
+REJECTED [1.2.3 + 4] -> LEX_ERROR: invalid number '1.2.3' at 0
+REJECTED [3. + 1] -> LEX_ERROR: invalid number '3.' at 0
+REJECTED [(1 + 2] -> PARSE_ERROR: missing ')' at 6
+REJECTED [1 + * 2] -> PARSE_ERROR: unexpected token STAR ('*') at 4
+REJECTED [] -> PARSE_ERROR: unexpected end of input at 0
+REJECTED [unknownVar * 2] -> EVAL_ERROR: undefined variable 'unknownVar'
+REJECTED [10 / (x - 10)] -> EVAL_ERROR: division by zero ('/')

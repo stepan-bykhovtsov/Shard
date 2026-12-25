@@ -1,0 +1,5 @@
+{
+  "expect": "run",
+  "stdoutMode": "regex",
+  "description": "Synthetic example project: rule-engine (regex matches dynamic Clock.now() timestamps)"
+}

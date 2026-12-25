@@ -207,11 +207,11 @@ public sealed class ShardLexerTests
     }
 
     [Fact]
-    public void SingleAmpersandAndPipe_ProduceErrorTokens()
+    public void SingleAmpersandProducesError_AndSinglePipeProducesPipeToken()
     {
         var tokens = CreateLexer("& |").Tokenize();
 
-        Assert.Equal([TokenKind.Error, TokenKind.Error, TokenKind.EndOfFile], tokens.Select(t => t.Kind).ToArray());
+        Assert.Equal([TokenKind.Error, TokenKind.Pipe, TokenKind.EndOfFile], tokens.Select(t => t.Kind).ToArray());
     }
 
     [Fact]
@@ -279,10 +279,10 @@ public sealed class ShardLexerTests
     public void ImportWildcardAndHash_AreTokenizedWithoutSwallowingCodeAsBlockComment()
     {
         const string source = """
-            import stl/*
-            import stl/collections/* // recursive
+            import std/*
+            import std/collections/* // recursive
             import /* comment */ app/*
-            val x = stl/collections/list#Lists
+            val x = std/collections/list#Lists
             """;
 
         var tokens = CreateLexer(source).Tokenize();

@@ -1,0 +1,208 @@
+import std/collections
+import std/string
+import std/system
+import core
+
+// # File shard analysis
+// Decision policies (`library interface DecisionPolicy`, `Strict:DecisionPolicy`, `Balanced:DecisionPolicy`), the `RiskEngine` interface, its `Scoring:RiskEngine` implementation, and the companion `library RiskEngine` builder/evaluator in namespace `fraud`.
+// Showcases lexical `select` policy separation (passing `DecisionPolicy::decide` from the `select` scope into `RiskEngine.evaluate`), `uses Clock` timestamping, and layered error translation (`or EvalError.RuleSetupFailed(error)`).
+
+// # Description
+// Maps an integer risk `score` to `"BLOCK"`, `"REVIEW"`, or `"APPROVE"` using inclusive `blockAt` and `reviewAt` cutoffs.
+// # Shard analysis
+// Shared pure helper avoiding duplicated conditional logic across `Strict:DecisionPolicy` and `Balanced:DecisionPolicy`, written with nested `if`-expressions.
+fun thresholdVerdict(int score, int reviewAt, int blockAt) -> string =
+    if (score >= blockAt) "BLOCK"
+    else if (score >= reviewAt) "REVIEW"
+    else "APPROVE"
+
+// # Description
+// Static library interface specifying stateless verdict thresholds and score-to-verdict classification.
+// # Shard analysis
+// Modeled as `library interface` so callers pick `select Strict:DecisionPolicy` or `select Balanced:DecisionPolicy` lexically without allocating policy objects; because `select` does not propagate down the call stack, callers pass `{ int s -> DecisionPolicy::decide(s) }` into `RiskEngine.evaluate`.
+library interface DecisionPolicy {
+    // # Description
+    // Returns the identifier name of the selected decision policy (`"strict"` or `"balanced"`).
+    // # Shard analysis
+    // Pure static member invoked via `DecisionPolicy::policyName()`.
+    fun policyName() -> string
+    // # Description
+    // Returns the inclusive minimum score that triggers `"REVIEW"` under this policy.
+    // # Shard analysis
+    // Immutable static threshold query on `library interface DecisionPolicy`.
+    fun reviewThreshold() -> int
+    // # Description
+    // Returns the inclusive minimum score that triggers `"BLOCK"` under this policy.
+    // # Shard analysis
+    // Immutable static threshold query on `library interface DecisionPolicy`.
+    fun blockThreshold() -> int
+    // # Description
+    // Classifies `score` as `"APPROVE"`, `"REVIEW"`, or `"BLOCK"` according to this policy's thresholds.
+    // # Shard analysis
+    // Pure stateless classification method dispatched lexically according to the active `select`.
+    fun decide(int score) -> string
+}
+
+// # Description
+// Conservative fraud-decision policy (`reviewThreshold = 30`, `blockThreshold = 60`).
+// # Shard analysis
+// Composite static implementation `library Strict:DecisionPolicy` containing only pure immutable functions.
+library Strict:DecisionPolicy {
+    // # Description
+    // Returns `"strict"` as the identifier for `Strict:DecisionPolicy`.
+    // # Shard analysis
+    // Expression-body static implementation of `DecisionPolicy.policyName()`.
+    fun policyName() -> string = "strict"
+    // # Description
+    // Returns `30` as the inclusive `"REVIEW"` threshold for `Strict:DecisionPolicy`.
+    // # Shard analysis
+    // Pure constant-returning static method.
+    fun reviewThreshold() -> int = 30
+    // # Description
+    // Returns `60` as the inclusive `"BLOCK"` threshold for `Strict:DecisionPolicy`.
+    // # Shard analysis
+    // Pure constant-returning static method.
+    fun blockThreshold() -> int = 60
+    // # Description
+    // Classifies `score` under strict thresholds (`>= 30` review, `>= 60` block).
+    // # Shard analysis
+    // Delegates threshold comparison to the shared pure `thresholdVerdict` helper.
+    fun decide(int score) -> string = thresholdVerdict(score, 30, 60)
+}
+
+// # Description
+// Moderate fraud-decision policy (`reviewThreshold = 45`, `blockThreshold = 80`).
+// # Shard analysis
+// Composite static implementation `library Balanced:DecisionPolicy` selectable independently from `Strict:DecisionPolicy` via `select`.
+library Balanced:DecisionPolicy {
+    // # Description
+    // Returns `"balanced"` as the identifier for `Balanced:DecisionPolicy`.
+    // # Shard analysis
+    // Expression-body static implementation of `DecisionPolicy.policyName()`.
+    fun policyName() -> string = "balanced"
+    // # Description
+    // Returns `45` as the inclusive `"REVIEW"` threshold for `Balanced:DecisionPolicy`.
+    // # Shard analysis
+    // Pure constant-returning static method.
+    fun reviewThreshold() -> int = 45
+    // # Description
+    // Returns `80` as the inclusive `"BLOCK"` threshold for `Balanced:DecisionPolicy`.
+    // # Shard analysis
+    // Pure constant-returning static method.
+    fun blockThreshold() -> int = 80
+    // # Description
+    // Classifies `score` under balanced thresholds (`>= 45` review, `>= 80` block).
+    // # Shard analysis
+    // Delegates threshold comparison to the shared pure `thresholdVerdict` helper.
+    fun decide(int score) -> string = thresholdVerdict(score, 45, 80)
+}
+
+// # Description
+// Service contract for evaluating a `Transaction` against a configured rule suite and turning the total risk score into an `EvaluationDecision` using a caller-supplied verdict function.
+// # Shard analysis
+// Accepts `(int) -> string decide` explicitly so callers can capture the lexically active `select <Lib>:DecisionPolicy` right at the call site without relying on dynamic stack propagation of `select`.
+interface RiskEngine {
+    // # Description
+    // Validates `tx`, evaluates all configured rules, classifies the total score via `decide`, timestamps the result, and returns `EvaluationDecision` or `EvalError`.
+    // # Shard analysis
+    // Declared non-`mut` because scoring does not modify the engine's validated rule suite; tracing is handled transparently by `Traced<Transaction>` decorators.
+    fun evaluate(Transaction tx, (int) -> string decide) -> EvaluationDecision or EvalError
+}
+
+// # Description
+// Default `RiskEngine` implementation that scores a `Transaction` across `rules` and stamps each `EvaluationDecision` using its captured `Clock`.
+// # Shard analysis
+// Uses `uses Clock` so timestamp acquisition is bound deterministically at engine creation time (`use Clock { fun now() -> int = ... }` in tests, `use sys.clock` in `main.shard`).
+Scoring:RiskEngine(List<WeightedRule> rules) uses Clock {
+    // # Description
+    // Validates `tx`, evaluates every `WeightedRule` in order, accumulates effective hit weights into `totalScore`, classifies via `decide`, and returns the timestamped `EvaluationDecision`.
+    // # Shard analysis
+    // Propagates validation failures cleanly with `RiskEngine::validateTransaction(tx) or error` and explicitly types `mut val List<RuleHit> hits = List::empty<RuleHit>()` so `RuleHit::{ ... }` widens to immutable `RuleHit`.
+    fun evaluate(Transaction tx, (int) -> string decide) -> EvaluationDecision or EvalError {
+        RiskEngine::validateTransaction(tx) or error
+
+        mut val List<RuleHit> hits = List::empty<RuleHit>()
+        var int totalScore = 0
+        for (wr in rules) {
+            val matched = wr.rule.evaluate(tx)
+            val appliedWeight = if (matched) wr.weight else 0
+            if (matched) {
+                totalScore += wr.weight
+            }
+            hits.add(RuleHit::{
+                ruleName = wr.rule.name(),
+                matched = matched,
+                weight = appliedWeight,
+                reason = wr.reason
+            })
+        }
+
+        val verdict = decide(totalScore)
+        val evaluatedAt = Clock.now()
+        return EvaluationDecision::{
+            subjectId = tx.id,
+            verdict = verdict,
+            totalScore = totalScore,
+            hits = hits,
+            evaluatedAt = evaluatedAt
+        }
+    }
+}
+
+// # Description
+// Companion factory and validation library paired with `interface RiskEngine` for validating transactions, building validated engines, and running one-shot suite evaluations.
+// # Shard analysis
+// Follows Shard's `interface` + same-named `library` convention (`RiskEngine::build(...)` vs `RiskEngine`), translating `RuleError` into `EvalError.RuleSetupFailed` inline via `or EvalError.RuleSetupFailed(error)`.
+library RiskEngine {
+    // # Description
+    // Checks that `tx` has non-blank `id`, `accountId`, and `country`, strictly positive `amount`, and non-negative `accountAgeDays` and `velocityLastHour`, returning `void` or `EvalError.InvalidTransaction`.
+    // # Shard analysis
+    // Uses `-> void or EvalError` where reaching the end of the function signals success without needing a dummy return value.
+    fun validateTransaction(Transaction tx) -> void or EvalError {
+        if (String::isNullOrBlank(tx.id)) {
+            return EvalError.InvalidTransaction("transaction id must not be blank")
+        }
+        if (String::isNullOrBlank(tx.accountId)) {
+            return EvalError.InvalidTransaction("account id must not be blank")
+        }
+        if (tx.amount <= 0.0) {
+            return EvalError.InvalidTransaction("transaction amount must be positive")
+        }
+        if (String::isNullOrBlank(tx.country)) {
+            return EvalError.InvalidTransaction("country code must not be blank")
+        }
+        if (tx.accountAgeDays < 0) {
+            return EvalError.InvalidTransaction("account age days cannot be negative")
+        }
+        if (tx.velocityLastHour < 0) {
+            return EvalError.InvalidTransaction("hourly velocity cannot be negative")
+        }
+    }
+
+    // # Description
+    // Validates `rules` via `FraudRuleSet::validate` and constructs a `Scoring:RiskEngine` bound to the active `Clock`, wrapping any `RuleError` in `EvalError.RuleSetupFailed`.
+    // # Shard analysis
+    // Uses `with Clock` (not `uses Clock`, since `library` methods cannot declare `uses`) to pass the caller's clock into `Scoring:RiskEngine(validated)`.
+    fun build(List<WeightedRule> rules) with Clock -> RiskEngine or EvalError {
+        val validated = FraudRuleSet::validate(rules) or EvalError.RuleSetupFailed(error)
+        return Scoring:RiskEngine(validated)
+    }
+
+    // # Description
+    // Builds and validates a `Scoring:RiskEngine` using `FraudRuleSet::defaultRules()` and the active `Clock`, wrapping setup errors in `EvalError.RuleSetupFailed`.
+    // # Shard analysis
+    // Composes `FraudRuleSet::defaultRules()` with inline `or EvalError.RuleSetupFailed(error)` boundary wrapping.
+    fun buildDefault() with Clock -> RiskEngine or EvalError {
+        val rules = FraudRuleSet::defaultRules() or EvalError.RuleSetupFailed(error)
+        return Scoring:RiskEngine(rules)
+    }
+
+    // # Description
+    // Validates `rules`, constructs a temporary `RiskEngine`, and evaluates `tx` using `decide` and the active `Clock`.
+    // # Shard analysis
+    // Convenience entry point chaining `build(rules) or error` directly into `engine.evaluate(tx, decide) or error`.
+    fun evaluateSuite(List<WeightedRule> rules, Transaction tx, (int) -> string decide) with Clock -> EvaluationDecision or EvalError {
+        val engine = build(rules) or error
+        return engine.evaluate(tx, decide) or error
+    }
+}

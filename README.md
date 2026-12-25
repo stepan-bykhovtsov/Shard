@@ -11,7 +11,7 @@
 | [Сквозной проект `OrderEngine`](examples/order-engine/main.shard) | Многомодульное приложение и набор тестов `*.tests.shard` по канонам `shard-v0.2` |
 | [Справочник языка Shard](docs/language/reference.md) | Полная спецификация синтаксиса, типов, capabilities, ошибок, модулей и `test` |
 | [Стандартные capabilities](docs/language/standard-capabilities.md) | Системные эффекты (`System`, `Console`, `Clock`, `Random`, `TestRunner`) и ambient-политики (`Eq`, `Hash`, `Ord`, `Display`, `Compiler`) |
-| [Архитектура кодовой базы](CODE_DOCS.md) | Карта модулей компилятора, CLI, STL, тестов и IntelliJ-плагина (`docs/architecture/`) |
+| [Архитектура кодовой базы](CODE_DOCS.md) | Карта модулей компилятора, CLI, STD, тестов и IntelliJ-плагина (`docs/architecture/`) |
 | [Руководство контрибьютора](AGENTS.md) | Правила сборки, тестирования и сопровождения репозитория |
 
 ## Структура решения
@@ -25,7 +25,7 @@ Shard/
 │   ├── Semantics/             # Таблица символов, контейнер capabilities, модель mut/inner, null-safety и error-handling
 │   ├── CodeGen/               # Генерация C# кода (ITypeMapper, ICaptureAnalyzer, ICodeEmitter, ShardCSharpEmitter)
 │   └── Pipeline/              # Фасад пайплайна компиляции (IShardCompiler, ShardCompiler)
-├── Shard.Cli/                 # Консольный раннер, AstPrinter и стандартная библиотека (stl/**/*.shard)
+├── Shard.Cli/                 # Консольный раннер, AstPrinter и стандартная библиотека (std/**/*.shard)
 ├── Shard.Tests/               # Unit- и интеграционные тесты (xUnit + Roslyn in-memory compilation)
 ├── Shard.IntelliJ/            # Плагин для IntelliJ IDEA (лексер, PSI-парсер, аннотатор, форматер)
 ├── tools/quality/             # Анализ качества кода: CRAP (crap_report.py, check-quality.ps1) + DRY (jscpd)
@@ -58,7 +58,7 @@ dotnet run --project Shard.Cli -- --ast main.shard
 dotnet run --project Shard.Cli -- <path-to-file.shard>
 
 # Запуск встроенных test-блоков (включая *.tests.shard)
-dotnet run --project Shard.Cli -- --test Shard.Cli\stl\collections
+dotnet run --project Shard.Cli -- --test Shard.Cli\std\collections
 
 # Тесты IntelliJ-плагина (автоматически формируют JaCoCo-отчёт)
 Push-Location Shard.IntelliJ; .\gradlew.bat test --console=plain; $code = $LASTEXITCODE; Pop-Location; exit $code

@@ -103,11 +103,13 @@ public sealed class ShardLexer : ILexer
         ['*'] = TokenKind.Star,
         ['/'] = TokenKind.Slash,
         ['%'] = TokenKind.Percent,
+        ['|'] = TokenKind.Pipe,
     };
 
     private readonly LexerCursor _cursor;
-    private readonly Stack<int> _interpolationBraceDepths = new();
+    private readonly Stack<(int Depth, bool IsTriple)> _interpolationStack = new();
     private bool _inStringText;
+    private bool _activeStringTriple;
     private bool _expectingImportPath;
     private bool _inImportPath;
 
@@ -139,7 +141,7 @@ public sealed class ShardLexer : ILexer
         if (TryConsumeTrivia(c, tokens))
             return;
 
-        if (TryConsumeStringOrBrace(c, tokens))
+        if (TryConsumeRawString(tokens) || TryConsumeStringOrBrace(c, tokens))
         {
             _expectingImportPath = false;
             _inImportPath = false;
@@ -326,12 +328,69 @@ public sealed class ShardLexer : ILexer
         return true;
     }
 
+    private bool TryConsumeRawString(List<Token> tokens)
+    {
+        if (_cursor.Peek() != 'r' || _cursor.Peek(1) != '"')
+            return false;
+
+        bool isTriple = _cursor.Matches("r\"\"\"");
+        int openLen = isTriple ? 4 : 2;
+        var openSpan = _cursor.CurrentSpan(openLen);
+        _cursor.Advance(openLen);
+        tokens.Add(new Token(TokenKind.StringStart, isTriple ? "r\"\"\"" : "r\"", openSpan));
+
+        var (startLine, startCol, startPos) = _cursor.CapturePosition();
+        var sb = new StringBuilder();
+        while (!_cursor.IsAtEnd())
+        {
+            if (isTriple)
+            {
+                if (_cursor.Matches("\"\"\""))
+                {
+                    if (_cursor.Peek(3) == '"')
+                    {
+                        sb.Append(_cursor.Advance());
+                        continue;
+                    }
+                    FlushStringText(tokens, sb, startLine, startCol, startPos, _cursor.Position);
+                    var closeSpan = _cursor.CurrentSpan(3);
+                    _cursor.Advance(3);
+                    tokens.Add(new Token(TokenKind.StringEnd, "\"\"\"", closeSpan));
+                    return true;
+                }
+                char ch = _cursor.Advance();
+                if (ch == '\r' && _cursor.Peek() == '\n')
+                    continue;
+                sb.Append(ch);
+            }
+            else
+            {
+                if (_cursor.Peek() == '"')
+                {
+                    FlushStringText(tokens, sb, startLine, startCol, startPos, _cursor.Position);
+                    var closeSpan = _cursor.CurrentSpan(1);
+                    _cursor.Advance();
+                    tokens.Add(new Token(TokenKind.StringEnd, "\"", closeSpan));
+                    return true;
+                }
+                sb.Append(_cursor.Advance());
+            }
+        }
+
+        FlushStringText(tokens, sb, startLine, startCol, startPos, _cursor.Position);
+        tokens.Add(new Token(TokenKind.Error, "Unterminated raw string", _cursor.CurrentSpan(0)));
+        return true;
+    }
+
     private bool ConsumeStringStart(List<Token> tokens)
     {
-        var span = _cursor.CurrentSpan(1);
-        _cursor.Advance();
-        tokens.Add(new Token(TokenKind.StringStart, "\"", span));
+        bool isTriple = _cursor.Matches("\"\"\"");
+        int len = isTriple ? 3 : 1;
+        var span = _cursor.CurrentSpan(len);
+        _cursor.Advance(len);
+        tokens.Add(new Token(TokenKind.StringStart, isTriple ? "\"\"\"" : "\"", span));
         _inStringText = true;
+        _activeStringTriple = isTriple;
         return true;
     }
 
@@ -339,8 +398,11 @@ public sealed class ShardLexer : ILexer
     {
         var span = _cursor.CurrentSpan(1);
         _cursor.Advance();
-        if (_interpolationBraceDepths.Count > 0)
-            _interpolationBraceDepths.Push(_interpolationBraceDepths.Pop() + 1);
+        if (_interpolationStack.Count > 0)
+        {
+            var top = _interpolationStack.Pop();
+            _interpolationStack.Push((top.Depth + 1, top.IsTriple));
+        }
         tokens.Add(new Token(TokenKind.LBrace, "{", span));
         return true;
     }
@@ -349,16 +411,17 @@ public sealed class ShardLexer : ILexer
     {
         var span = _cursor.CurrentSpan(1);
         _cursor.Advance();
-        if (_interpolationBraceDepths.Count > 0)
+        if (_interpolationStack.Count > 0)
         {
-            int depth = _interpolationBraceDepths.Pop();
-            if (depth == 0)
+            var top = _interpolationStack.Pop();
+            if (top.Depth == 0)
             {
                 tokens.Add(new Token(TokenKind.InterpolationEnd, "}", span));
                 _inStringText = true;
+                _activeStringTriple = top.IsTriple;
                 return true;
             }
-            _interpolationBraceDepths.Push(depth - 1);
+            _interpolationStack.Push((top.Depth - 1, top.IsTriple));
         }
         tokens.Add(new Token(TokenKind.RBrace, "}", span));
         return true;
@@ -371,12 +434,16 @@ public sealed class ShardLexer : ILexer
         _inStringText = false;
     }
 
+    private bool IsAtStringClose() => _activeStringTriple
+        ? _cursor.Matches("\"\"\"") && _cursor.Peek(3) != '"'
+        : _cursor.Peek() == '"';
+
     private void ReadStringTextSegment(List<Token> tokens)
     {
         var (startLine, startCol, startPos) = _cursor.CapturePosition();
         var sb = new StringBuilder();
 
-        while (!_cursor.IsAtEnd() && _cursor.Peek() is not ('"' or '{'))
+        while (!_cursor.IsAtEnd() && _cursor.Peek() != '{' && !IsAtStringClose())
         {
             if (_cursor.Peek() == '\\')
             {
@@ -403,7 +470,10 @@ public sealed class ShardLexer : ILexer
                 continue;
             }
 
-            sb.Append(_cursor.Advance());
+            char ch = _cursor.Advance();
+            if (_activeStringTriple && ch == '\r' && _cursor.Peek() == '\n')
+                continue;
+            sb.Append(ch);
         }
 
         FlushStringText(tokens, sb, startLine, startCol, startPos, _cursor.Position);
@@ -426,17 +496,20 @@ public sealed class ShardLexer : ILexer
             return;
         }
 
-        var termSpan = _cursor.CurrentSpan(1);
-        char term = _cursor.Advance();
-        if (term == '{')
+        if (_cursor.Peek() == '{')
         {
+            var termSpan = _cursor.CurrentSpan(1);
+            _cursor.Advance();
             tokens.Add(new Token(TokenKind.InterpolationStart, "{", termSpan));
-            _interpolationBraceDepths.Push(0);
+            _interpolationStack.Push((0, _activeStringTriple));
+            return;
         }
-        else
-        {
-            tokens.Add(new Token(TokenKind.StringEnd, "\"", termSpan));
-        }
+
+        int len = _activeStringTriple ? 3 : 1;
+        var endSpan = _cursor.CurrentSpan(len);
+        _cursor.Advance(len);
+        tokens.Add(new Token(TokenKind.StringEnd, _activeStringTriple ? "\"\"\"" : "\"", endSpan));
+        _activeStringTriple = false;
     }
 
     private Token ReadNumber()

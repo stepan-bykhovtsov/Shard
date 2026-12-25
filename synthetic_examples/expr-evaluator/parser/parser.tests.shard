@@ -1,0 +1,180 @@
+import std/collections
+import std/testing/expectations
+import ast
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `library Lexer` and `library Parser` in namespace `parser`, co-located in `parser/parser.tests.shard` so sibling `Lexer` and `Parser` are visible without `import`.
+// Demonstrates error-union verification using local `val err = error` binding before `is` flow-narrowing and parenthesized `Expr.format()` structural assertions on operator precedence and associativity.
+
+// # Description
+// Test group verifying `Lexer::tokenize` handles integers, decimals, identifiers, all arithmetic/comparison operators, parentheses, and returns `LexError` variants without panicking on bad input.
+// # Shard analysis
+// Verifies typed payloads on `LexError.UnexpectedChar` and `LexError.InvalidNumber` using `val err = error` prior to `if (err is ...)` checks.
+test "Lexer" {
+    test "Lexer.tokenize: scans numbers, identifiers, operators, and parens" {
+        val tokens = Lexer::tokenize("(x + 12.5) >= y_1 != 0 == 1 <= 2 < 3 > 4 - 5 * 6 / 7") or panic("unexpected lex error")
+        expect(tokens).toHaveSize(24)
+        expect(tokens[0].kind).toBe(TokenKind::LPAREN)
+        expect(tokens[1].kind).toBe(TokenKind::IDENT)
+        expect(tokens[1].lexeme).toBe("x")
+        expect(tokens[3].kind).toBe(TokenKind::NUMBER)
+        expect(tokens[3].lexeme).toBe("12.5")
+        expect(tokens[5].kind).toBe(TokenKind::GTE)
+        expect(tokens[6].lexeme).toBe("y_1")
+        expect(tokens[7].kind).toBe(TokenKind::NEQ)
+        expect(tokens[9].kind).toBe(TokenKind::EQ)
+        expect(tokens[11].kind).toBe(TokenKind::LTE)
+        expect(tokens[13].kind).toBe(TokenKind::LT)
+        expect(tokens[15].kind).toBe(TokenKind::GT)
+        expect(tokens[17].kind).toBe(TokenKind::MINUS)
+        expect(tokens[19].kind).toBe(TokenKind::STAR)
+        expect(tokens[21].kind).toBe(TokenKind::SLASH)
+        expect(tokens[23].kind).toBe(TokenKind::EOF)
+    }
+
+    test "Lexer.tokenize: rejects unexpected character and lone equals or bang" {
+        Lexer::tokenize("1 + @") or {
+            val err = error
+            if (err is LexError.UnexpectedChar) {
+                expect(err.ch).toBe('@')
+                expect(err.position).toBe(4)
+                return
+            }
+            panic("expected LexError.UnexpectedChar")
+        }
+        panic("expected lex failure")
+    }
+
+    test "Lexer.tokenize: rejects lone equals sign" {
+        Lexer::tokenize("a = 1") or {
+            val err = error
+            if (err is LexError.UnexpectedChar) {
+                expect(err.ch).toBe('=')
+                expect(err.position).toBe(2)
+                return
+            }
+            panic("expected LexError.UnexpectedChar")
+        }
+        panic("expected lex failure")
+    }
+
+    test "Lexer.tokenize: rejects lone exclamation mark" {
+        Lexer::tokenize("!x") or {
+            val err = error
+            if (err is LexError.UnexpectedChar) {
+                expect(err.ch).toBe('!')
+                expect(err.position).toBe(0)
+                return
+            }
+            panic("expected LexError.UnexpectedChar")
+        }
+        panic("expected lex failure")
+    }
+
+    test "Lexer.tokenize: rejects multiple decimal points and trailing dot" {
+        Lexer::tokenize("1.2.3") or {
+            val err = error
+            if (err is LexError.InvalidNumber) {
+                expect(err.raw).toBe("1.2.3")
+                expect(err.position).toBe(0)
+                return
+            }
+            panic("expected LexError.InvalidNumber")
+        }
+        panic("expected lex failure for 1.2.3")
+    }
+
+    test "Lexer.tokenize: rejects trailing decimal dot" {
+        Lexer::tokenize("3. + 1") or {
+            val err = error
+            if (err is LexError.InvalidNumber) {
+                expect(err.raw).toBe("3.")
+                expect(err.position).toBe(0)
+                return
+            }
+            panic("expected LexError.InvalidNumber")
+        }
+        panic("expected lex failure for trailing dot")
+    }
+}
+
+// # Description
+// Test group verifying `Parser::parse` enforces arithmetic and comparison operator precedence, left-associativity, unary operators, grouping parentheses, and reports `ParseError` variants without panicking.
+// # Shard analysis
+// Uses `Expr.format()` to assert exact parse tree structure without requiring interface downcasts, and tests empty token lists alongside unclosed parentheses and trailing tokens.
+test "Parser" {
+    test "Parser.parse: respects operator precedence and parentheses" {
+        val tokens = Lexer::tokenize("1 + 2 * 3 == (4 - 5) / -2") or panic("unexpected lex error")
+        val expr = Parser::parse(tokens) or panic("unexpected parse error")
+        expect(expr.format()).toBe("((1 + (2 * 3)) == ((4 - 5) / (-2)))")
+    }
+
+    test "Parser.parse: preserves left associativity for subtraction and division" {
+        val tokens = Lexer::tokenize("10 - 3 - 2 + 8 / 4 / 2") or panic("unexpected lex error")
+        val expr = Parser::parse(tokens) or panic("unexpected parse error")
+        expect(expr.format()).toBe("(((10 - 3) - 2) + ((8 / 4) / 2))")
+    }
+
+    test "Parser.parse: binds comparison tighter than equality" {
+        val tokens = Lexer::tokenize("a < b == c >= d") or panic("unexpected lex error")
+        val expr = Parser::parse(tokens) or panic("unexpected parse error")
+        expect(expr.format()).toBe("((a < b) == (c >= d))")
+    }
+
+    test "Parser.parse: returns MissingClosingParen for unclosed group" {
+        val tokens = Lexer::tokenize("(1 + 2") or panic("unexpected lex error")
+        Parser::parse(tokens) or {
+            expect(error is ParseError.MissingClosingParen).toBeTrue()
+            return
+        }
+        panic("expected ParseError.MissingClosingParen")
+    }
+
+    test "Parser.parse: returns UnexpectedEnd for empty input and empty token list" {
+        val tokens = Lexer::tokenize("   ") or panic("unexpected lex error")
+        Parser::parse(tokens) or {
+            expect(error is ParseError.UnexpectedEnd).toBeTrue()
+            return
+        }
+        panic("expected ParseError.UnexpectedEnd")
+    }
+
+    test "Parser.parse: handles empty token list without EOF safely" {
+        val emptyTokens = List::empty<Token>()
+        Parser::parse(emptyTokens) or {
+            expect(error is ParseError.UnexpectedEnd).toBeTrue()
+            return
+        }
+        panic("expected ParseError.UnexpectedEnd on empty list")
+    }
+
+    test "Parser.parse: returns UnexpectedToken for bad operand or trailing token" {
+        val tokens = Lexer::tokenize("1 + * 2") or panic("unexpected lex error")
+        Parser::parse(tokens) or {
+            val err = error
+            if (err is ParseError.UnexpectedToken) {
+                expect(err.kind).toBe(TokenKind::STAR)
+                expect(err.lexeme).toBe("*")
+                return
+            }
+            panic("expected ParseError.UnexpectedToken")
+        }
+        panic("expected parse failure")
+    }
+
+    test "Parser.parse: rejects trailing tokens after valid expression" {
+        val tokens = Lexer::tokenize("1 + 2 3") or panic("unexpected lex error")
+        Parser::parse(tokens) or {
+            val err = error
+            if (err is ParseError.UnexpectedToken) {
+                expect(err.kind).toBe(TokenKind::NUMBER)
+                expect(err.lexeme).toBe("3")
+                return
+            }
+            panic("expected ParseError.UnexpectedToken")
+        }
+        panic("expected trailing-token failure")
+    }
+}

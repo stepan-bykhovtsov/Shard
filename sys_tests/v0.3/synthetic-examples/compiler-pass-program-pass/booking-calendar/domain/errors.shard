@@ -1,0 +1,35 @@
+// # File shard analysis
+// Defines the layered domain error hierarchy for `booking-calendar` in namespace `domain` with zero external imports.
+// Demonstrates Shard's error-union design: narrow lower-layer unions (`SlotError`, `RoomError`) stay decoupled from orchestration, while `BookingError` explicitly wraps them via `InvalidSlot(SlotError cause)` and `RoomIssue(RoomError cause)` so boundaries translate errors cleanly with `or BookingError.Variant(error)`.
+
+// # Description
+// Closed error family describing invalid `TimeSlot` intervals: `NegativeTime(minute)`, `EmptyOrReversed(start, end)`, and `OutsideBusinessHours(start, end)`.
+// # Shard analysis
+// Uses a payload-carrying `error` union returned by `SlotMath::validate(TimeSlot) -> void or SlotError`, distinguishing every validation failure without exceptions or magic return codes.
+error SlotError {
+    NegativeTime(int minute)
+    EmptyOrReversed(int start, int end)
+    OutsideBusinessHours(int start, int end)
+}
+
+// # Description
+// Closed error family describing room catalog and capacity failures: `DuplicateRoom(id)`, `UnknownRoom(id)`, and `CapacityExceeded(roomId, requested, capacity)`.
+// # Shard analysis
+// Narrow service-layer error union kept independent of `SlotError` and `BookingError`, enabling `RoomCatalog.register` to return `void or RoomError` directly.
+error RoomError {
+    DuplicateRoom(string id)
+    UnknownRoom(string id)
+    CapacityExceeded(string roomId, int requested, int capacity)
+}
+
+// # Description
+// Top-level booking-engine error union wrapping lower-layer failures (`InvalidSlot(SlotError cause)`, `RoomIssue(RoomError cause)`) alongside booking-specific rejections (`TimeConflict(roomId, existingId)`, `BookingNotFound(id)`, `InPast(slotStart, currentMinute)`).
+// # Shard analysis
+// Exemplifies Shard's layered error composition: callers propagate wrapped errors inline via `or BookingError.InvalidSlot(error)`, and formatters inspect nested payloads by binding `val cause = err.cause` before `if (cause is ...)`.
+error BookingError {
+    InvalidSlot(SlotError cause)
+    RoomIssue(RoomError cause)
+    TimeConflict(string roomId, string existingId)
+    BookingNotFound(string id)
+    InPast(int slotStart, int currentMinute)
+}

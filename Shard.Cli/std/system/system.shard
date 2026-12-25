@@ -1,0 +1,21 @@
+﻿import std/concurrency
+import std/env
+import std/net
+
+// # File shard analysis
+// Defines the root `System` capability object passed to `fun main(System sys)` in `std/system`.
+// Shard has no ambient globals for I/O or time; `main` receives `System` and explicitly activates needed sub-capabilities via `use sys.console`, `use sys.clock`, `use sys.async`, `use sys.threads`, `use sys.cancellation`, `use sys.env`, and `use sys.net` instead of threading `System` through business logic.
+
+// # Description
+// Root system capability interface exposing host `Console`, `Clock`, `Async`, `Threads`, root `Cancellation`, `Env`, and `Net` instances as read-only fields.
+// # Shard
+// Interface fields in Shard require explicit types and have no defaults; all fields are immutable `val` fields by default and are unwrapped in `main(System sys)` via `use sys.<field>`.
+interface System {
+    Console console
+    Clock clock
+    Async async
+    Threads threads
+    Cancellation cancellation
+    Env env
+    Net net
+}

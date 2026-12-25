@@ -1,0 +1,128 @@
+import std/collections
+import std/system
+import graph
+import algorithms
+import reporting
+
+// # File shard analysis
+// Composition root for `graph-pathfinder`, importing the three layered namespaces (`graph`, `algorithms`, `reporting`) alongside `std/collections` and `std/system`.
+// Demonstrates Shard's capability wiring (`use sys.console`, `use metrics`, `use Distance:EdgeCost()`, `use TrafficAdjusted:EdgeCost()`), lexical strategy selection (`select Compact:RouteStyle` vs `select Detailed:RouteStyle`), the `Instrumented:WeightedGraph` decorator, and typed error handling via `or { ... }` with `GraphFmt::formatError`.
+
+// # Description
+// Entry point demonstrating weighted city routing under two `EdgeCost` policies, BFS shortest hops, reachability, DAG topological sort, `CycleDetected` handling, telemetry metrics, and both `RouteStyle` output formats.
+// # Shard analysis
+// Keeps orchestration clean in `main(System sys)` while separating runtime policies (`use Distance:EdgeCost()` / `use TrafficAdjusted:EdgeCost()`, flowing down into `Pathfinder::dijkstra`) from lexical output styles (`select Compact:RouteStyle` / `select Detailed:RouteStyle`, scoped strictly to their respective blocks).
+fun main(System sys) {
+    use sys.console
+
+    mut val metrics = Memory:GraphMetrics()
+    use metrics
+
+    mut val rawCity = Graph::empty()
+    mut val city = Instrumented:WeightedGraph(rawCity)
+
+    val List<Edge> cityEdges = [
+        Edge::{ from = "central", to = "expressway", distance = 4.0, trafficFactor = 3.5 },
+        Edge::{ from = "expressway", to = "airport", distance = 6.0, trafficFactor = 2.0 },
+        Edge::{ from = "central", to = "midtown", distance = 4.0, trafficFactor = 1.1 },
+        Edge::{ from = "midtown", to = "harbor", distance = 5.0, trafficFactor = 1.0 },
+        Edge::{ from = "harbor", to = "airport", distance = 3.0, trafficFactor = 1.0 },
+        Edge::{ from = "central", to = "airport", distance = 25.0, trafficFactor = 1.0 },
+        Edge::{ from = "midtown", to = "campus", distance = 3.0, trafficFactor = 1.0 }
+    ]
+
+    for (edge in cityEdges) {
+        city.addEdge(edge.from, edge.to, edge.distance, edge.trafficFactor) or {
+            Console.writeLine("SETUP_ERROR: {GraphFmt::formatError(error)}")
+            return
+        }
+    }
+
+    val cityStats = Pathfinder::stats(city)
+    Console.writeLine("=== City Transit Network ===")
+    Console.writeLine("Stats   : {GraphFmt::formatStats(cityStats)}")
+
+    fun routeByDistance() -> PathResult or GraphError {
+        use Distance:EdgeCost()
+        return Pathfinder::dijkstra(city, "central", "airport")
+    }
+
+    fun routeByTraffic() -> PathResult or GraphError {
+        use TrafficAdjusted:EdgeCost()
+        return Pathfinder::dijkstra(city, "central", "airport")
+    }
+
+    val byDistance = routeByDistance() or {
+        Console.writeLine("ROUTE_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+
+    val byTraffic = routeByTraffic() or {
+        Console.writeLine("ROUTE_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+
+    val byHops = Pathfinder::bfsShortestHops(city, "central", "airport") or {
+        Console.writeLine("BFS_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+
+    val reachable = Pathfinder::reachableFrom(city, "midtown") or {
+        Console.writeLine("REACH_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+
+    {
+        uselib Compact:RouteStyle
+        Console.writeLine("Dijkstra (distance) [{RouteStyle::styleName()}]: {RouteStyle::formatPath(byDistance)}")
+        Console.writeLine("Dijkstra (traffic)  [{RouteStyle::styleName()}]: {RouteStyle::formatPath(byTraffic)}")
+        Console.writeLine("BFS (min hops)      [{RouteStyle::styleName()}]: {RouteStyle::formatPath(byHops)}")
+    }
+
+    {
+        uselib Detailed:RouteStyle
+        Console.writeLine(RouteStyle::formatPath(byTraffic))
+    }
+
+    Console.writeLine("Reachable from midtown: {GraphFmt::formatReachable(reachable)}")
+    Console.writeLine("Metrics : {GraphFmt::formatMetrics(metrics)}")
+
+    val List<Edge> serviceDagEdges = [
+        Edge::{ from = "database", to = "cache", distance = 1.0 },
+        Edge::{ from = "database", to = "auth", distance = 1.0 },
+        Edge::{ from = "cache", to = "catalog", distance = 1.0 },
+        Edge::{ from = "auth", to = "gateway", distance = 1.0 },
+        Edge::{ from = "catalog", to = "gateway", distance = 1.0 }
+    ]
+    val serviceDag = Graph::fromEdges(serviceDagEdges) or {
+        Console.writeLine("DAG_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+
+    Console.writeLine("=== Service Dependency DAG ===")
+    val topoOrder = Pathfinder::topologicalSort(serviceDag) or {
+        Console.writeLine("TOPO_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+    Console.writeLine("Startup order: {GraphFmt::formatTopoOrder(topoOrder)}")
+
+    val List<Edge> cyclicEdges = [
+        Edge::{ from = "config", to = "auth", distance = 1.0 },
+        Edge::{ from = "auth", to = "billing", distance = 1.0 },
+        Edge::{ from = "billing", to = "audit", distance = 1.0 },
+        Edge::{ from = "audit", to = "auth", distance = 1.0 }
+    ]
+    val cyclicGraph = Graph::fromEdges(cyclicEdges) or {
+        Console.writeLine("CYCLIC_SETUP_ERROR: {GraphFmt::formatError(error)}")
+        return
+    }
+
+    Console.writeLine("=== Cyclic Dependency Check ===")
+    val cyclicStats = Pathfinder::stats(cyclicGraph)
+    Console.writeLine("Stats   : {GraphFmt::formatStats(cyclicStats)}")
+    val _ = Pathfinder::topologicalSort(cyclicGraph) or {
+        val err = error
+        Console.writeLine("Handled : {GraphFmt::formatError(err)}")
+        return
+    }
+}

@@ -5,7 +5,7 @@ namespace Shard.Tests.Integration;
 
 public sealed class StructuralCodecTests
 {
-    private static string LoadStlFile(string relativePath) =>
+    private static string LoadStdFile(string relativePath) =>
         File.ReadAllText(Path.Combine(ShardTestHarness.StlDirectory, relativePath));
 
     private static string LoadExampleFile(string relativePath)
@@ -19,14 +19,12 @@ public sealed class StructuralCodecTests
     {
         var files = new[]
         {
-            new SourceFile("util.shard", LoadExampleFile("util.shard")),
-            new SourceFile("json.shard", LoadExampleFile("json.shard")),
-            new SourceFile("json_serialization.shard", LoadExampleFile("json_serialization.shard")),
             new SourceFile("main.shard", """
-                import stl/system
-                import stl/collections
-                import stl/reflection
-                import stl/string
+                import std/system
+                import std/collections
+                import std/reflection
+                import std/string
+                import std/json
 
                 data Address {
                     string city
@@ -98,14 +96,12 @@ public sealed class StructuralCodecTests
     {
         var files = new[]
         {
-            new SourceFile("util.shard", LoadExampleFile("util.shard")),
-            new SourceFile("json.shard", LoadExampleFile("json.shard")),
-            new SourceFile("json_serialization.shard", LoadExampleFile("json_serialization.shard")),
             new SourceFile("main.shard", """
-                import stl/system
-                import stl/collections
-                import stl/reflection
-                import stl/string
+                import std/system
+                import std/collections
+                import std/reflection
+                import std/string
+                import std/json
 
                 data Empty {
                 }
@@ -197,9 +193,9 @@ public sealed class StructuralCodecTests
     public void StructuralCodec_SupportsNullableSetAndMapKeys()
     {
         const string source = """
-            import stl/system
-            import stl/collections
-            import stl/reflection
+            import std/system
+            import std/collections
+            import std/reflection
 
             interface Dummy { fun noop() -> void }
 
@@ -286,12 +282,10 @@ public sealed class StructuralCodecTests
     {
         var files = new[]
         {
-            new SourceFile("util.shard", LoadExampleFile("util.shard")),
-            new SourceFile("json.shard", LoadExampleFile("json.shard")),
-            new SourceFile("json_serialization.shard", LoadExampleFile("json_serialization.shard")),
             new SourceFile("main.shard", """
-                import stl/system
-                import stl/reflection
+                import std/system
+                import std/reflection
+                import std/json
 
                 data Tag {
                     string name
@@ -322,8 +316,8 @@ public sealed class StructuralCodecTests
         Assert.Equal("{\"name\":\"shard\"}|\"custom:shard\"|{\"name\":\"shard\"}\n", output);
 
         var revoked = ShardTestHarness.CompileSingle("""
-            import stl/collections
-            import stl/reflection
+            import std/collections
+            import std/reflection
 
             data Item { int id }
 
@@ -345,8 +339,8 @@ public sealed class StructuralCodecTests
     public void StructuralCodec_RejectsUnsupportedTypes_And_EmitsZeroSystemReflection()
     {
         var unsupported = ShardTestHarness.CompileSingle("""
-            import stl/collections
-            import stl/reflection
+            import std/collections
+            import std/reflection
 
             interface Service { fun ping() -> void }
             data Holder { Service svc }
@@ -371,15 +365,15 @@ public sealed class StructuralCodecTests
 
         var filesWithoutCompiler = new[]
         {
-            new SourceFile("stl/collections/array.shard", LoadStlFile("collections/array.shard")),
-            new SourceFile("stl/collections/collections.shard", LoadStlFile("collections/collections.shard")),
-            new SourceFile("stl/collections/list.shard", LoadStlFile("collections/list.shard")),
-            new SourceFile("stl/collections/map.shard", LoadStlFile("collections/map.shard")),
-            new SourceFile("stl/collections/set.shard", LoadStlFile("collections/set.shard")),
-            new SourceFile("stl/reflection/codec.shard", LoadStlFile("reflection/codec.shard")),
+            new SourceFile("std/collections/array.shard", LoadStdFile("collections/array.shard")),
+            new SourceFile("std/collections/collections.shard", LoadStdFile("collections/collections.shard")),
+            new SourceFile("std/collections/list.shard", LoadStdFile("collections/list.shard")),
+            new SourceFile("std/collections/map.shard", LoadStdFile("collections/map.shard")),
+            new SourceFile("std/collections/set.shard", LoadStdFile("collections/set.shard")),
+            new SourceFile("std/reflection/codec.shard", LoadStdFile("reflection/codec.shard")),
             new SourceFile("main.shard", """
-                import stl/collections
-                import stl/reflection
+                import std/collections
+                import std/reflection
 
                 data Person {
                     string name
@@ -420,9 +414,9 @@ public sealed class StructuralCodecTests
 
         var result = ShardTestHarness.CompileProject(filesWithoutCompiler, includeStl: false);
         Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        Assert.NotNull(result.EmittedCSharp);
-        Assert.DoesNotContain("System.Reflection", result.EmittedCSharp);
-        Assert.DoesNotContain("Activator.CreateInstance", result.EmittedCSharp);
-        Assert.DoesNotContain("MakeGenericMethod", result.EmittedCSharp);
+        Assert.NotNull(result.EmittedCode);
+        Assert.DoesNotContain("System.Reflection", result.EmittedCode);
+        Assert.DoesNotContain("Activator.CreateInstance", result.EmittedCode);
+        Assert.DoesNotContain("MakeGenericMethod", result.EmittedCode);
     }
 }

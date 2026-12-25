@@ -16,7 +16,7 @@ Shard убирает сразу три привычных источника с�
 В C# или Java любой метод в глубине стека может вызвать `Console.WriteLine` или `DateTime.UtcNow`. В Shard глобальных синглтонов нет: внешние эффекты приходят в `main(System sys)` и спускаются вниз явно:
 
 ```shard
-import stl/system
+import std/system
 
 fun greet(string name) with ConsoleOutput {
     ConsoleOutput.writeLine("Hello, {name}!")
@@ -44,10 +44,10 @@ fun main(System sys) {
 - `import` нужен только для подключения **других** папок или файлов, и пишется строго в начале файла:
 
 ```shard
-import stl/collections             // всё из папки stl/collections (нерекурсивно)
-import stl/*                       // stl и все вложенные подпапки рекурсивно
-import stl/collections {list, set} // только list.shard и set.shard
-import stl/collections/list as lst // алиас для разрешения конфликтов
+import std/collections             // всё из папки std/collections (нерекурсивно)
+import std/*                       // std и все вложенные подпапки рекурсивно
+import std/collections {list, set} // только list.shard и set.shard
+import std/collections/list as lst // алиас для разрешения конфликтов
 ```
 
 При коллизии имён используйте квалификатор `#`: `lst#List::empty<int>()` или `domain#Money::{ cents = 100 }`.

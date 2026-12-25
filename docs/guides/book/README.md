@@ -43,7 +43,7 @@
 
 ### Часть 5. Дженерики, коллекции, строки и модули (`05_Generics_Collections_And_Modules/`)
 17. [Глава 5.1. Дженерики, ограничения и `ShardOption<T>` для `T?`](05_Generics_Collections_And_Modules/1_Generics_Constraints_And_Option_Nuances.md)
-18. [Глава 5.2. Коллекции STL, протокол индексации `[]` и собственные итераторы](05_Generics_Collections_And_Modules/2_Collections_Indexing_And_Iterators.md)
+18. [Глава 5.2. Коллекции STD, протокол индексации `[]` и собственные итераторы](05_Generics_Collections_And_Modules/2_Collections_Indexing_And_Iterators.md)
 19. [Глава 5.3. Лямбды, строки (`List`-подход) и рефлексия вызовов `Compiler`](05_Generics_Collections_And_Modules/3_Lambdas_Strings_And_Call_Reflection.md)
 20. [Глава 5.4. Пространства имён, `import` и `#`-квалификация](05_Generics_Collections_And_Modules/4_Namespaces_Modules_And_Imports.md)
 

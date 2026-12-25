@@ -1,6 +1,7 @@
-using Shard.Compiler.CodeGen;
-using Shard.Compiler.CodeGen.Expressions;
-using Shard.Compiler.CodeGen.Types;
+using Shard.Backend.C;
+using Shard.Backend.CSharp;
+using Shard.Backend.CSharp.Expressions;
+using Shard.Backend.CSharp.Types;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Pipeline;
@@ -29,7 +30,9 @@ public sealed class CSharpCodeGenAndPipelineTests
         var symbols = new SymbolTable();
         symbols.Register(unit);
 
+#pragma warning disable CS0618
         ICodeEmitter emitter = new ShardCSharpEmitter();
+#pragma warning restore CS0618
         string first = emitter.Emit(symbols);
         string second = emitter.Emit(symbols);
 
@@ -41,7 +44,9 @@ public sealed class CSharpCodeGenAndPipelineTests
     [Fact]
     public void ShardCompiler_HandlesParseCompileAndSkipCodeGen()
     {
-        IShardCompiler compiler = new ShardCompiler();
+#pragma warning disable CS0618
+        IShardCompiler compiler = new ShardCompiler(new ShardCEmitter(), new ShardCSharpEmitter());
+#pragma warning restore CS0618
 
         var parsed = compiler.Parse([new SourceFile("ok.shard", "fun id(int x) -> int = x")]);
         Assert.Single(parsed);
@@ -54,10 +59,18 @@ public sealed class CSharpCodeGenAndPipelineTests
         Assert.True(bad.HasErrors);
         Assert.Null(bad.EmittedCode);
 
-        var good = compiler.Compile([new SourceFile("ok.shard", "fun id(int x) -> int = x")]);
-        Assert.False(good.HasErrors);
-        Assert.NotNull(good.EmittedCode);
-        Assert.Contains("public static int id(int x)", good.EmittedCode);
+        var goodC = compiler.Compile([new SourceFile("ok.shard", "fun id(int x) -> int = x")]);
+        Assert.False(goodC.HasErrors);
+        Assert.NotNull(goodC.EmittedCode);
+        Assert.Contains("#include", goodC.EmittedCode);
+        Assert.DoesNotContain("public static int id(int x)", goodC.EmittedCode);
+
+        var goodCs = compiler.Compile(
+            [new SourceFile("ok.shard", "fun id(int x) -> int = x")],
+            options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
+        Assert.False(goodCs.HasErrors);
+        Assert.NotNull(goodCs.EmittedCode);
+        Assert.Contains("public static int id(int x)", goodCs.EmittedCode);
     }
 
     [Fact]
@@ -102,24 +115,28 @@ public sealed class CSharpCodeGenAndPipelineTests
         var symbols = new SymbolTable();
         symbols.Register(unit);
 
+#pragma warning disable CS0618
         string emitted = new ShardCSharpEmitter().Emit(symbols);
+#pragma warning restore CS0618
         Assert.Contains("main();", emitted);
         Assert.DoesNotContain("__RuntimeSystem", emitted);
     }
 
     [Fact]
-    public void EndToEnd_SystemAndUtilStl_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly()
+    public void EndToEnd_SystemAndUtilStd_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly()
     {
-        string stlRoot = Directory.GetParent(Shard.Tests.Integration.ShardTestHarness.StlDirectory)!.FullName;
-        var stlFiles = Directory.GetFiles(Shard.Tests.Integration.ShardTestHarness.StlDirectory, "*.shard", SearchOption.AllDirectories)
+        string stdRoot = Directory.GetParent(Shard.Tests.Integration.ShardTestHarness.StlDirectory)!.FullName;
+        var stdFiles = Directory.GetFiles(Shard.Tests.Integration.ShardTestHarness.StlDirectory, "*.shard", SearchOption.AllDirectories)
             .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase)
-                && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase))
+                && !p.EndsWith(Path.Combine("string", "string.shard"), StringComparison.OrdinalIgnoreCase)
+                && !p.EndsWith(Path.Combine("string", "string_cursor.shard"), StringComparison.OrdinalIgnoreCase)
+                && !p.Contains($"{Path.DirectorySeparatorChar}json{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .Select(p => new SourceFile(Path.GetRelativePath(stlRoot, p), File.ReadAllText(p)))
+            .Select(p => new SourceFile(Path.GetRelativePath(stdRoot, p), File.ReadAllText(p)))
             .ToList();
 
         const string program = """
-            import stl/*
+            import std/*
 
             interface Logger {
                 fun log(string msg) with ConsoleOutput -> void
@@ -157,9 +174,19 @@ public sealed class CSharpCodeGenAndPipelineTests
             }
             """;
 
-        var sources = stlFiles.Append(new SourceFile("program.shard", program)).ToList();
-        var output = new ShardCompiler().Compile(sources);
-        Assert.False(output.HasErrors);
+        var sources = stdFiles
+            .Append(new SourceFile("std/string/string_stub.shard", """
+                library String {
+                    fun parseInt(string s) -> int? = null
+                    fun parseBool(string s) -> bool? = null
+                }
+                """))
+            .Append(new SourceFile("program.shard", program))
+            .ToList();
+#pragma warning disable CS0618
+        var output = new ShardCompiler(new ShardCSharpEmitter()).Compile(sources, options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
+#pragma warning restore CS0618
+        Assert.False(output.HasErrors, string.Join("; ", output.Diagnostics.Select(d => d.Message)));
         Assert.NotNull(output.EmittedCode);
 
         var asmBytes = Shard.Tests.Integration.ShardTestHarness.CompileCSharpToAssembly(output.EmittedCode!);

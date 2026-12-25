@@ -1,0 +1,137 @@
+import std/collections
+import std/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for the `graph` namespace covering `Adjacency:WeightedGraph` construction, duplicate-node idempotency, validation errors, adjacency queries, `Graph::fromEdges`, and the `Instrumented:WeightedGraph` decorator.
+// Respects nested `test` `immut` isolation by creating fresh `mut` graph and metrics instances inside each mutating leaf `test` while sharing read-only fixtures in parent blocks.
+
+// # Description
+// Test suite verifying `Adjacency:WeightedGraph` node/edge insertion, duplicate handling, blank ID rejection, negative weight rejection, and `Graph::fromEdges`.
+// # Shard analysis
+// Copies keyword `error` into a local variable (`val err = error`) inside `or { ... }` blocks because Shard flow-narrowing applies to local identifiers, not `error` directly.
+test "Adjacency:WeightedGraph" {
+    test "Adjacency:WeightedGraph.addNode: ignores duplicate nodes and keeps insertion order" {
+        mut val g = Graph::empty()
+        g.addNode("A") or panic("unexpected addNode error")
+        g.addNode("B") or panic("unexpected addNode error")
+        g.addNode("A") or panic("unexpected duplicate addNode error")
+
+        expect(g).toHaveSize(2)
+        expect(g.isEmpty()).toBeFalse()
+        expect(g.containsNode("A")).toBeTrue()
+        expect(g.containsNode("C")).toBeFalse()
+        expect(g.nodes()).toEqual(["A", "B"])
+    }
+
+    test "Adjacency:WeightedGraph.addNode: rejects empty and whitespace node ids" {
+        mut val g = Graph::empty()
+        var bool sawEmpty = false
+        g.addNode("   ") or {
+            val err = error
+            if (err is GraphError.EmptyNodeId) {
+                sawEmpty = true
+            }
+            expect(sawEmpty).toBeTrue()
+            return
+        }
+        panic("expected GraphError.EmptyNodeId")
+    }
+
+    test "Adjacency:WeightedGraph.addEdge: rejects negative distance" {
+        mut val g = Graph::empty()
+        var double recordedWeight = 0.0
+        var string recordedFrom = ""
+        g.addEdge("A", "B", -2.5, 1.0) or {
+            val err = error
+            if (err is GraphError.NegativeWeight) {
+                recordedFrom = err.from
+                recordedWeight = err.weight
+            }
+            expect(recordedFrom).toBe("A")
+            expect(recordedWeight).toBe(-2.5)
+            return
+        }
+        panic("expected GraphError.NegativeWeight for distance")
+    }
+
+    test "Adjacency:WeightedGraph.addEdge: rejects negative traffic factor" {
+        mut val g = Graph::empty()
+        var bool sawNegTraffic = false
+        g.addEdge("A", "B", 3.0, -0.5) or {
+            val err = error
+            if (err is GraphError.NegativeWeight) {
+                sawNegTraffic = err.weight == -0.5
+            }
+            expect(sawNegTraffic).toBeTrue()
+            return
+        }
+        panic("expected GraphError.NegativeWeight for traffic factor")
+    }
+
+    test "Adjacency:WeightedGraph.outgoing: returns snapshot edges and empty list for unknown node" {
+        mut val g = Graph::empty()
+        g.addEdge("A", "B", 4.0, 1.5) or panic("unexpected addEdge error")
+        g.addEdge("A", "C", 2.0, 1.0) or panic("unexpected addEdge error")
+
+        expect(g.edgeCount()).toBe(2)
+        expect(g.outgoing("A")).toHaveSize(2)
+        expect(g.outgoing("A")[0].to).toBe("B")
+        expect(g.outgoing("A")[0].trafficFactor).toBe(1.5)
+        expect(g.outgoing("MISSING")).toBeEmpty()
+    }
+
+    test "Graph.fromEdges: builds valid graph and propagates negative edge error" {
+        val List<Edge> validEdges = [
+            Edge::{ from = "hub", to = "api", distance = 1.0 },
+            Edge::{ from = "api", to = "db", distance = 2.5, trafficFactor = 2.0 }
+        ]
+        val built = Graph::fromEdges(validEdges) or panic("expected valid graph")
+        expect(built).toHaveSize(3)
+        expect(built.edgeCount()).toBe(2)
+
+        val List<Edge> badEdges = [
+            Edge::{ from = "hub", to = "api", distance = 1.0 },
+            Edge::{ from = "api", to = "db", distance = -1.0 }
+        ]
+        var bool failed = false
+        val _ = Graph::fromEdges(badEdges) or {
+            val err = error
+            if (err is GraphError.NegativeWeight) {
+                failed = true
+            }
+            expect(failed).toBeTrue()
+            return
+        }
+        panic("expected GraphError.NegativeWeight from Graph::fromEdges")
+    }
+}
+
+// # Description
+// Test suite verifying `Instrumented:WeightedGraph` tracks unique node insertions, edge insertions, and read-only queries via `GraphMetrics`.
+// # Shard analysis
+// Wires `use metrics` lexically before instantiating `Instrumented:WeightedGraph(innerGraph)` so `inner uses mut GraphMetrics` captures the leaf telemetry sink cleanly.
+test "Instrumented:WeightedGraph" {
+    test "Instrumented:WeightedGraph: records unique nodes, edges, and read queries" {
+        mut val metrics = Memory:GraphMetrics()
+        use metrics
+        mut val backing = Graph::empty()
+        mut val g = Instrumented:WeightedGraph(backing)
+
+        g.addNode("A") or panic("addNode A failed")
+        g.addNode("A") or panic("duplicate addNode A failed")
+        g.addEdge("A", "B", 3.0, 1.0) or panic("addEdge A->B failed")
+
+        expect(g.size()).toBe(2)
+        expect(g.isEmpty()).toBeFalse()
+        expect(g.containsNode("B")).toBeTrue()
+        expect(g.outgoing("A")).toHaveSize(1)
+        expect(g.nodes()).toEqual(["A", "B"])
+        expect(g.edgeCount()).toBe(1)
+
+        expect(metrics.nodesAdded()).toBe(2)
+        expect(metrics.edgesAdded()).toBe(1)
+        expect(metrics.queries()).toBe(4)
+    }
+}

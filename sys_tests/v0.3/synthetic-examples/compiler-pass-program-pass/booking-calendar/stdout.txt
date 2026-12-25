@@ -1,0 +1,39 @@
+=== Booking Operations ===
+CONFIRMED B-101: R-101 09:00-10:00 host=Ada
+CONFIRMED B-102: R-101 10:00-11:00 host=Leo
+CONFIRMED B-103: R-101 13:00-14:30 host=Mia
+REJECTED B-104 -> TIME_CONFLICT: room 'R-101' overlaps existing booking 'B-102'
+REJECTED B-105 -> ROOM_ISSUE: room 'R-102' capacity exceeded (requested 6, capacity 4)
+CONFIRMED B-106: R-102 10:00-11:00 host=Eli
+CONFIRMED B-107: R-103 09:30-11:30 host=Nia
+REJECTED B-108 -> IN_PAST: slot starts at 480, current minute is 510
+=== Cancellation ===
+CANCELLED B-102: freed 10:00-11:00 in R-101
+=== Compact Schedules (BookingFmt) ===
+[compact] R-101 (Atlas, cap=8, video)
+09:00-10:00 B-101 Ada (6)
+13:00-14:30 B-103 Mia (7)
+  free[09:00-17:00]: 10:00-13:00, 14:30-17:00
+  summary: R-101: bookings=2, booked=150m, free=330m
+[compact] R-102 (Orion, cap=4, no-video)
+10:00-11:00 B-106 Eli (4)
+  free[09:00-17:00]: 09:00-10:00, 11:00-17:00
+  summary: R-102: bookings=1, booked=60m, free=420m
+[compact] R-103 (Beacon, cap=12, video)
+09:30-11:30 B-107 Nia (10)
+  free[09:00-17:00]: 09:00-09:30, 11:30-17:00
+  summary: R-103: bookings=1, booked=120m, free=360m
+=== Agenda Sample (select Agenda:ScheduleStyle) ===
+[agenda] Room Atlas [R-101] | Capacity: 8 | Video: yes
+  - 09:00-10:00 (60 min) B-101: Ada (6 attendees) | Notes: Architecture review
+  - 13:00-14:30 (90 min) B-103: Mia (7 attendees) | Notes: Customer demo
+=== Notification Log (9 events) ===
+  [08:30] BOOKED B-101 room=R-101 09:00-10:00 host=Ada attendees=6
+  [08:30] BOOKED B-102 room=R-101 10:00-11:00 host=Leo attendees=4
+  [08:30] BOOKED B-103 room=R-101 13:00-14:30 host=Mia attendees=7
+  [08:30] BOOK_FAILED B-104 room=R-101 raw=630..690 reason=time-conflict:B-102
+  [08:30] BOOK_FAILED B-105 room=R-102 raw=600..660 reason=capacity-exceeded
+  [08:30] BOOKED B-106 room=R-102 10:00-11:00 host=Eli attendees=4
+  [08:30] BOOKED B-107 room=R-103 09:30-11:30 host=Nia attendees=10
+  [08:30] BOOK_FAILED B-108 room=R-103 raw=480..540 reason=in-past
+  [08:30] CANCELLED B-102 room=R-101 10:00-11:00

@@ -38,7 +38,8 @@ def assign_grouped_splits(
         rng.shuffle(groups)
         n = len(groups)
 
-        if n < split_cfg.min_groups_for_three_way:
+        # Synthetic examples stay strictly in train so val/test evaluate only natural data.
+        if kind == "synthetic" or n < split_cfg.min_groups_for_three_way:
             for g in groups:
                 group_split[g] = "train"
             continue

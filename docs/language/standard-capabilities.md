@@ -12,7 +12,7 @@
    - [Набор интерфейсов](#набор-интерфейсов)
    - [Рефлексия вызовов (`Compiler`)](#рефлексия-вызовов-compiler)
    - [Операторы `==` / `!=` и `===` / `!==`](#операторы---и---)
-   - [Правило применения в коллекциях (STL)](#правило-применения-в-коллекциях-stl)
+   - [Правило применения в коллекциях (STD)](#правило-применения-в-коллекциях-std)
 
 ---
 
@@ -20,15 +20,15 @@
 
 Эти capabilities управляют внешними ресурсами и не существуют в контейнере автоматически — они приходят в `main(System sys)` (или явно создаются пользователем) и контролируются через `use`, `revoke`, `with`, `uses`.
 
-| Capability | Файл STL | Назначение и члены |
+| Capability | Файл STD | Назначение и члены |
 |---|---|---|
-| `System` | [`system.shard`](../../Shard.Cli/stl/system/system.shard) | Точка доступа к системным ресурсам (`Console console`, `Clock clock`) |
-| `ConsoleInput` | [`console.shard`](../../Shard.Cli/stl/system/console.shard) | Чтение ввода (`fun readLine() -> string`) |
-| `ConsoleOutput` | [`console.shard`](../../Shard.Cli/stl/system/console.shard) | Вывод (`fun writeLine(string str) -> void`) |
-| `Console` | [`console.shard`](../../Shard.Cli/stl/system/console.shard) | Композит `ConsoleInput, ConsoleOutput` |
-| `Clock` | [`clock.shard`](../../Shard.Cli/stl/system/clock.shard) | Источник времени (`fun now() -> int`) |
-| `Random` | [`random.shard`](../../Shard.Cli/stl/util/random.shard) | ГПСЧ (`mut fun nextIntBetween(int from, int to) -> int`); реализации `Seeded:Random(int)`, `Clocked:Random uses Clock` |
-| `TestRunner` | [`test_runner.shard`](../../Shard.Cli/stl/testing/test_runner.shard) | Исполнитель проверок в тестах (`mut fun assert(string statement, string message, bool pass)`); автоматически предоставляется как `mut TestRunner` внутри блоков `test` |
+| `System` | [`system.shard`](../../Shard.Cli/std/system/system.shard) | Точка доступа к системным ресурсам (`Console console`, `Clock clock`) |
+| `ConsoleInput` | [`console.shard`](../../Shard.Cli/std/system/console.shard) | Чтение ввода (`fun readLine() -> string`) |
+| `ConsoleOutput` | [`console.shard`](../../Shard.Cli/std/system/console.shard) | Вывод (`fun writeLine(string str) -> void`) |
+| `Console` | [`console.shard`](../../Shard.Cli/std/system/console.shard) | Композит `ConsoleInput, ConsoleOutput` |
+| `Clock` | [`clock.shard`](../../Shard.Cli/std/system/clock.shard) | Источник времени (`fun now() -> int`) |
+| `Random` | [`random.shard`](../../Shard.Cli/std/util/random.shard) | ГПСЧ (`mut fun nextIntBetween(int from, int to) -> int`); реализации `Seeded:Random(int)`, `Clocked:Random uses Clock` |
+| `TestRunner` | [`test_runner.shard`](../../Shard.Cli/std/testing/test_runner.shard) | Исполнитель проверок в тестах (`mut fun assert(string statement, string message, bool pass)`); автоматически предоставляется как `mut TestRunner` внутри блоков `test` |
 
 ---
 
@@ -38,7 +38,7 @@
 
 ### Принцип работы
 
-1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), структурный `Eq<T>` / `Hash<T>` / `Display<T>` для `data` и `error`, структурные `Encode<T>` / `Decode<T>` ([`codec.shard`](../../Shard.Cli/stl/reflection/codec.shard)) для примитивов, `data` (включая вложенные, рекурсивные и generic-типы), `T?` и коллекций (`List<T>`, `Set<T>`, `Map<K, V>`, а для `Encode` также `Iterable<T>`), а также `Compiler` ([`compiler.shard`](../../Shard.Cli/stl/reflection/compiler.shard)).
+1. **Локальные значения по умолчанию (Ambient defaults):** в корневой области каждой функции и реализации компилятор автоматически предоставляет стандартные реализации `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>` для базовых типов (`int`, `double`, `string`, `bool`, `char`), структурный `Eq<T>` / `Hash<T>` / `Display<T>` для `data` и `error`, структурные `Encode<T>` / `Decode<T>` ([`codec.shard`](../../Shard.Cli/std/reflection/codec.shard)) для примитивов, `data` (включая вложенные, рекурсивные и generic-типы), `T?` и коллекций (`List<T>`, `Set<T>`, `Map<K, V>`, а для `Encode` также `Iterable<T>`), а также `Compiler` ([`compiler.shard`](../../Shard.Cli/std/reflection/compiler.shard)).
    - **Ambient `Display<T>` для коллекций** синтезируется компилятором рекурсивно (с учётом приоритета, `null` отображается как `"null"`, а значения типа `string` внутри коллекций заключаются в двойные кавычки `"..."`):
      1. `List<T>` → `[a, b, c]` (например `["a", "b"]`)
      2. `Map<K, V>` → `{(k: v), (k: v)}` (например `{(1: "a"), (2: "b")}`)
@@ -92,7 +92,7 @@ interface Compiler {
   - Сравнивает ссылки объектов (`interface`, `Impl`, `data`, коллекции) без участия `Eq<T>`.
   - `Console === otherConsole` разрешён без `Eq`.
 
-### Правило применения в коллекциях (STL)
+### Правило применения в коллекциях (STD)
 
 - **Операции чтения/поиска/сортировки (`with` на методе):**
   - `Collection<T>.contains(T item) with Eq<T> -> bool`

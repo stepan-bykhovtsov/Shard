@@ -1,0 +1,55 @@
+﻿// # File shard analysis
+// Defines the low-level `RawArray<T>` fixed-size backing array handle and its compiler-intrinsic `library RawArray` utilities in `std/collections`.
+// Idiomatic Shard application code should NOT use `RawArray<T>` directly—use `List<T>` instead; `RawArray<T>` exists solely as a zero-overhead low-level building block for collection implementors (`Array<T>:List<T>`, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`).
+
+// # Description
+// Low-level fixed-size indexed array interface storing elements of type `T`.
+// # Shard
+// Participates in Shard's `[]` indexing protocol via `fun get(int)` and `mut fun set(int, T)`, and separates read-only inspection (`length`, `get`) from in-place mutation (`mut fun set`). Intended for data-structure authors rather than application code.
+interface RawArray<T> {
+    // # Description
+    // Returns the fixed capacity (number of slots) of this `RawArray<T>` as an `int`.
+    // # Shard
+    // Read-only `fun` returning the fixed allocated slot count; unlike `List<T>.size()`, `RawArray<T>` does not track logical occupancy separately.
+    fun length() -> int
+    // # Description
+    // Returns the element of type `T` at the 0-based `index`, panicking if out of bounds.
+    // # Shard
+    // Enables read subscript syntax `arr[index]` through Shard's indexing protocol without requiring `mut`.
+    fun get(int index) -> T
+    // # Description
+    // Overwrites the slot at 0-based `index` with `value` of type `T`, panicking if out of bounds.
+    // # Shard
+    // Marked `mut fun` so element writes require a `mut RawArray<T>` handle and enable subscript assignment `arr[index] = value`.
+    mut fun set(int index, T value) -> void
+}
+
+// # Description
+// Static companion library providing compiler-intrinsic allocation and bulk copy operations for `RawArray<T>` (`= "DONE BY COMPILER"` stubs).
+// # Shard
+// Coexists with `interface RawArray<T>` in `std/collections`; because `library` cannot take type parameters (`library RawArray<T>` is forbidden), each factory method is parameterized individually (`alloc<T>`, `filled<T>`, `copy<T>`).
+library RawArray {
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) allocating a new mutable `RawArray<T?>` of length `size` with all slots initialized to `null`/`None`.
+    // # Shard
+    // Returns `mut RawArray<T?>` where generic `T?` maps to `ShardOption<T>`, allowing backing storage inside `List<T>`/`Set<T>`/`Map<K, V>` to distinguish uninitialized `None` slots from stored `Some(null)` values when `T` itself is nullable.
+    fun alloc<T>(int size) -> mut RawArray<T?> = "DONE BY COMPILER"
+
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) allocating a new mutable `RawArray<T>` of length `size` with every slot initialized to `value`.
+    // # Shard
+    // Follows the "return `mut`" factory idiom (`-> mut RawArray<T>`) and avoids nullable slots when a concrete default value exists (e.g., `RawArray::filled<int>(8, 0)` for hash-table slot states).
+    fun filled<T>(int size, T value) -> mut RawArray<T> = "DONE BY COMPILER"
+
+    // # Description
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) copying `count` elements from `src` starting at `srcIndex` into mutable `dst` starting at `dstIndex`.
+    // # Shard
+    // Expresses two-dimensional mutability cleanly in one signature: `src` is read-only `RawArray<T>` while `dst` is `mut RawArray<T>`.
+    fun copy<T>(
+        RawArray<T> src,
+        int srcIndex,
+        mut RawArray<T> dst,
+        int dstIndex,
+        int count
+    ) -> void = "DONE BY COMPILER"
+}

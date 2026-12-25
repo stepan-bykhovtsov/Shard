@@ -1,4 +1,4 @@
-using Shard.Compiler.CodeGen;
+using Shard.Backend.CSharp;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Pipeline;
@@ -10,7 +10,11 @@ public sealed class ErrorHandlingAndNullSafetyCodeGenTests
 {
     private static string CompileToCSharp(string source)
     {
-        var output = new ShardCompiler().Compile([new SourceFile("test.shard", source)]);
+#pragma warning disable CS0618
+        var output = new ShardCompiler(new ShardCSharpEmitter()).Compile(
+            [new SourceFile("test.shard", source)],
+            options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
+#pragma warning restore CS0618
         Assert.False(output.HasErrors, string.Join(Environment.NewLine, output.Diagnostics.Select(d => d.Message)));
         Assert.NotNull(output.EmittedCode);
         return output.EmittedCode!;

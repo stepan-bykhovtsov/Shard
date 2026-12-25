@@ -20,6 +20,7 @@
 mono_crash.*
 
 # Build results
+.shard/
 [Dd]ebug/
 [Dd]ebugPublic/
 [Rr]elease/
@@ -506,3 +507,11 @@ ml/data/sft/
 ml/data/cpt/
 ml/data/splits/
 ml/data/reports/
+
+# ML training outputs, checkpoints, logs, and upload bundles
+ml/outputs/
+ml/runs/
+ml/training/*.zip
+ml/wandb/
+
+ml/models_trained/

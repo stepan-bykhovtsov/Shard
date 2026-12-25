@@ -1,0 +1,28 @@
+// # File shard analysis
+// Documents the compiler-intrinsic `StringCursor` stack value type and the UTF-8 byte/cursor methods on `string` (`cursor()`, `byteLength()`, `sliceBytes(int, int)`).
+// Backed directly by `ShardStrCursor` in `libshard_rt` (`shard_rt_str.c`) for O(n) zero-allocation UTF-8 decoding without quadratic `charAt(i)` indexing.
+
+/*
+
+StringCursor is a compiler-intrinsic stack value type (zero heap allocation, zero RC):
+
+    mut val cur = text.cursor()
+    while (cur.hasNext()) {
+        val ch = cur.next() ?: break
+        ...
+    }
+
+Methods:
+    fun hasNext() -> bool = "DONE BY COMPILER"
+    fun peek() -> char? = "DONE BY COMPILER"
+    mut fun next() -> char? = "DONE BY COMPILER"
+    mut fun prev() -> char? = "DONE BY COMPILER"
+    fun bytePos() -> int = "DONE BY COMPILER"
+    fun charPos() -> int = "DONE BY COMPILER"
+
+Additional O(1)/O(n) UTF-8 methods on `string`:
+    fun byteLength() -> int = "DONE BY COMPILER"
+    fun sliceBytes(int startByte, int endByte) -> string = "DONE BY COMPILER"
+    fun cursor() -> mut StringCursor = "DONE BY COMPILER"
+
+*/

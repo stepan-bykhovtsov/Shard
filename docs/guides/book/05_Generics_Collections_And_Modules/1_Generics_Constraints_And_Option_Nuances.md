@@ -1,6 +1,6 @@
 # Глава 5.1. Дженерики, ограничения и `ShardOption<T>` для `T?`
 
-> [← Глава 4.4. Внутренняя мутабельность `inner` и закон малого радиуса зависимости](../04_Capabilities_And_CompileTime_DI/4_Inner_Mutability_And_Blast_Radius.md) · [Оглавление книги](../README.md) · [Следующая глава: Коллекции STL, протокол индексации `[]` и собственные итераторы →](2_Collections_Indexing_And_Iterators.md)
+> [← Глава 4.4. Внутренняя мутабельность `inner` и закон малого радиуса зависимости](../04_Capabilities_And_CompileTime_DI/4_Inner_Mutability_And_Blast_Radius.md) · [Оглавление книги](../README.md) · [Следующая глава: Коллекции STD, протокол индексации `[]` и собственные итераторы →](2_Collections_Indexing_And_Iterators.md)
 
 ---
 
@@ -77,7 +77,7 @@ fun toList<V, T : Iterable<V>>(T items) -> mut List<V> {
 В Shard эта проблема решена системно: для **обобщённого параметра `T?`** компилятор отображает `T?` на обёртку `ShardOption<T>` (`None` против `Some(value)`), поэтому `Some(null)` и `None` **не равны друг другу**.
 
 ```shard
-import stl/collections
+import std/collections
 
 fun demoNullableMap() -> void {
     mut val notes = Map::empty<string, string?>()
@@ -97,13 +97,13 @@ fun demoNullableMap() -> void {
 > [!IMPORTANT]
 > В языках с «плоским» `null` (Java, C# без обёртки) выражение типа `T?` при подстановке `T = string?` схлопывается в `string?`: различить `None` («элемент отсутствует») и `Some(null)` («элемент найден и его значение — `null`») становится невозможно. В `Shard` обобщённый `T?` транслируется в `ShardOption<T>` (`HasValue`, `Value`, `None`, `Some(value)`), поэтому контейнеры вроде `Map<string, string?>` и `List<string?>` сохраняют честную семантику обоих уровней.
 
-Посмотрите, как это работает в [`Shard.Cli/stl/collections/map.shard`](../../../../Shard.Cli/stl/collections/map.shard) и проверяется в [`map.tests.shard`](../../../../Shard.Cli/stl/collections/map.tests.shard#L568-L614):
+Посмотрите, как это работает в [`Shard.Cli/std/collections/map.shard`](../../../../Shard.Cli/std/collections/map.shard) и проверяется в [`map.tests.shard`](../../../../Shard.Cli/std/collections/map.tests.shard#L568-L614):
 - В интерфейсе `Map<K, V>` сигнатура `put(K key, V value) -> V?` и `remove(K key) -> V?` использует `V?`.
 - Когда пользователь создаёт `Map::empty<string, int?>()` или `Map::empty<string, string?>()`, тип `V` подставляется как `int?` / `string?`, а возвращаемый тип `V?` становится `ShardOption<int?>` / `ShardOption<string?>`.
 - Поэтому `m.put("a", null)` возвращает `None` (внешний `null`), `m.containsKey("a")` становится `true`, `m.get("a")` возвращает `null` (значение типа `string?`), а `m.remove("a")` удаляет запись и возвращает `Some(null)`.
 - При этом внутри кода Shard пользователь не пишет руками `ShardOption<T>` — синтаксисом остаётся привычный `T?`, `null`, `?:`, `is null` и `expect(...).toBeNull()` / `expect(...).toBeSome(...)`.
 
-Аналогично устроена и [`Expect` в `expectations.shard`](../../../../Shard.Cli/stl/testing/expectations.shard#L31-L37):
+Аналогично устроена и [`Expect` в `expectations.shard`](../../../../Shard.Cli/std/testing/expectations.shard#L31-L37):
 ```shard
 interface NullableExpectation<T> {
     fun toBeNull() with mut TestRunner, Display<T>
@@ -116,7 +116,7 @@ interface NullableExpectation<T> {
 
 ### Под капотом и тонкие углы
 1. **Мост для конкретных реализаций (`OptionBridge`).** Если интерфейс объявляет метод с параметром или возвращаемым значением `T?` (например, `Indexed<T, K>.getOrNull(K) -> T?`), а реализация фиксирует `T` конкретным типом (`string`), компилятор автоматически генерирует адаптер-мост между плоским `string?` реализации и `ShardOption<string>` контракта интерфейса.
-2. **Адаптеры `Eq<T?>` и `Hash<T?>`.** Когда вы создаёте `List<string?>` или `Set<int?>` (или пишете `a == b` для `T?` в дженерике), компилятор использует `with Eq<T>` и автоматически строит адаптер равенства/хеширования для `T?` (если вы не подменили `use Eq<T?>` явно). По этой причине в обобщённых тестах достаточно требовать `with Eq<T>, Display<T>`, а не `Eq<T?>` — как это сделано в [`list.tests.shard`](../../../../Shard.Cli/stl/collections/list.tests.shard#L467-L486).
+2. **Адаптеры `Eq<T?>` и `Hash<T?>`.** Когда вы создаёте `List<string?>` или `Set<int?>` (или пишете `a == b` для `T?` в дженерике), компилятор использует `with Eq<T>` и автоматически строит адаптер равенства/хеширования для `T?` (если вы не подменили `use Eq<T?>` явно). По этой причине в обобщённых тестах достаточно требовать `with Eq<T>, Display<T>`, а не `Eq<T?>` — как это сделано в [`list.tests.shard`](../../../../Shard.Cli/std/collections/list.tests.shard#L467-L486).
 3. **Не смешивайте `T?` и `library<T>`.** В Shard нет обобщённых библиотек — вместо `library List<T>` используется пара: интерфейс `interface List<T>` и обычная библиотека `library List` с обобщённым методом `fun empty<T>() -> mut List<T>`.
 4. **Двунаправленный вывод типа для отложенных аргументов.** Пустой литерал `[]` и лямбда `{ x -> x + 1 }` в аргументах обобщённого вызова анализируются во второй проход — после того, как параметры типа `T`, `R` выведены из ожидаемого типа возврата или из остальных аргументов вызова.
 5. **Осторожно с выводом ограничений в `first-match` перегрузках.** В перегруженной функции (например, `Expect::expect`) компилятор проверяет кандидатов сверху вниз: сначала `expect<V>(List<V>)`, затем `expect<V, T : Collection<V>>(T)`, затем `expect<V, T : Iterable<V>>(T)`, затем `expect<T : Sized>(T)`, и лишь в самом конце `expect<T?>(T?)` и `expect<T>(T)`. Если нарушить порядок, более общая ветка перехватит вызов.
@@ -158,7 +158,7 @@ fun sortList<T>(mut List<T> items) with Ord<T> {
    val b = cache.put("user", "alice")
    val c = cache.getOrNull("missing")
    ```
-3. **Почему не `List<T>`?** Почему в [`expectations.shard`](../../../../Shard.Cli/stl/testing/expectations.shard#L694-L712) перегрузка `expect<V>(List<V> actual)` объявлена **выше**, чем `expect<V, T : Collection<V>>(T actual)`?
+3. **Почему не `List<T>`?** Почему в [`expectations.shard`](../../../../Shard.Cli/std/testing/expectations.shard#L694-L712) перегрузка `expect<V>(List<V> actual)` объявлена **выше**, чем `expect<V, T : Collection<V>>(T actual)`?
 
 <details>
 <summary>Показать решение и разбор</summary>
@@ -180,4 +180,4 @@ fun sortList<T>(mut List<T> items) with Ord<T> {
 
 </details>
 
-> [← Глава 4.4. Внутренняя мутабельность `inner` и закон малого радиуса зависимости](../04_Capabilities_And_CompileTime_DI/4_Inner_Mutability_And_Blast_Radius.md) · [Оглавление книги](../README.md) · [Следующая глава: Коллекции STL, протокол индексации `[]` и собственные итераторы →](2_Collections_Indexing_And_Iterators.md)
+> [← Глава 4.4. Внутренняя мутабельность `inner` и закон малого радиуса зависимости](../04_Capabilities_And_CompileTime_DI/4_Inner_Mutability_And_Blast_Radius.md) · [Оглавление книги](../README.md) · [Следующая глава: Коллекции STD, протокол индексации `[]` и собственные итераторы →](2_Collections_Indexing_And_Iterators.md)

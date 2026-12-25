@@ -1,0 +1,56 @@
+import std/collections
+import std/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for the `domain` namespace covering `GitHub:SlugStyle`, `AsciiCompact:SlugStyle`, and `SlugDeduplicator::nextUnique`.
+// Demonstrates co-located `*.tests.shard` files with no `import domain` needed, lexical `select` isolation inside leaf `test` blocks, and fresh `mut Map<string, int>` allocation per leaf test to satisfy Shard's `immut` test boundary.
+
+// # Description
+// Test group exercising `GitHub:SlugStyle` and `AsciiCompact:SlugStyle` normalization rules via lexical `select`, including punctuation stripping, whitespace collapsing, underscores, and empty/symbol-only fallbacks.
+// # Shard analysis
+// Each leaf `test` selects its own `SlugStyle` implementation lexically so static strategy bindings never leak across sibling test cases.
+test "SlugStyle" {
+    test "GitHub:SlugStyle.normalize: lowercases collapses whitespace and strips punctuation" {
+        uselib GitHub:SlugStyle
+        expect(SlugStyle::normalize("  Hello,   World!  ")).toBe("hello-world")
+        expect(SlugStyle::normalize("Step 1: Setup / Config")).toBe("step-1-setup-config")
+        expect(SlugStyle::normalize("my_func -- v2")).toBe("my_func-v2")
+    }
+
+    test "GitHub:SlugStyle.normalize: falls back to section for empty or punctuation-only titles" {
+        uselib GitHub:SlugStyle
+        expect(SlugStyle::normalize("")).toBe("section")
+        expect(SlugStyle::normalize("  --- !!!  ")).toBe("section")
+    }
+
+    test "AsciiCompact:SlugStyle.normalize: keeps only lowercase ASCII letters and digits" {
+        uselib AsciiCompact:SlugStyle
+        expect(SlugStyle::normalize("  Hello,   World!  ")).toBe("helloworld")
+        expect(SlugStyle::normalize("API_v2 -- Reference (Beta)")).toBe("apiv2referencebeta")
+        expect(SlugStyle::normalize("  --- !!!  ")).toBe("section")
+    }
+}
+
+// # Description
+// Test group verifying `SlugDeduplicator::nextUnique` produces sequential suffixes (`intro`, `intro-1`, `intro-2`), isolates distinct base slugs, and skips pre-existing literal suffixed anchors.
+// # Shard analysis
+// Instantiates `mut val Map<string, int> counts = Map::empty<string, int>()` inside each leaf `test` so mutable state obeys Shard's read-only parent `test` boundary.
+test "SlugDeduplicator" {
+    test "SlugDeduplicator.nextUnique: appends sequential numeric suffixes for duplicates" {
+        mut val Map<string, int> counts = Map::empty<string, int>()
+        expect(SlugDeduplicator::nextUnique("intro", counts)).toBe("intro")
+        expect(SlugDeduplicator::nextUnique("intro", counts)).toBe("intro-1")
+        expect(SlugDeduplicator::nextUnique("intro", counts)).toBe("intro-2")
+        expect(SlugDeduplicator::nextUnique("setup", counts)).toBe("setup")
+    }
+
+    test "SlugDeduplicator.nextUnique: skips candidate already taken by an explicit suffixed slug" {
+        mut val Map<string, int> counts = Map::empty<string, int>()
+        expect(SlugDeduplicator::nextUnique("intro", counts)).toBe("intro")
+        expect(SlugDeduplicator::nextUnique("intro-1", counts)).toBe("intro-1")
+        expect(SlugDeduplicator::nextUnique("intro", counts)).toBe("intro-2")
+        expect(SlugDeduplicator::nextUnique("intro", counts)).toBe("intro-3")
+    }
+}

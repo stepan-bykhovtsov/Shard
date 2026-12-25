@@ -1,0 +1,26 @@
+﻿// # File shard analysis
+// Declares the `TestRunner` capability interface in `std/testing`, which the compiler automatically injects as `mut TestRunner` at the root scope of every `test` block.
+// Any test helper or expectation matcher that records assertions declares `with mut TestRunner`, ensuring production functions cannot accidentally emit test assertions.
+
+// # Description
+// Capability interface representing the built-in Shard test runner, used to record assertions, trigger explicit failures, and catch expected panics.
+// # Shard
+// Automatically provided as `mut TestRunner` inside `test` blocks (and unavailable in normal `main` unless mocked), making test assertion effects explicit in signatures via `with mut TestRunner`.
+interface TestRunner {
+    // Statement that was asserted, result message, pass (or fail)
+    // # Description
+    // Records an assertion outcome with its source `statement`, failure diagnostic `message`, and boolean `pass` flag.
+    // # Shard
+    // Declared `mut fun` because recording assertion results mutates test runner state; typically invoked by `Expect` matchers with `statement` captured via `Compiler.getMyArgumentExpression(...)`.
+    mut fun assert(string statement, string message, bool pass)
+    // # Description
+    // Unconditionally records a test failure with the given diagnostic `message`.
+    // # Shard
+    // Declared `mut fun` on `TestRunner` so failures are isolated per `test` node without aborting sibling tests in the test tree.
+    mut fun fail(string message)
+    // # Description
+    // Executes the zero-argument lambda `action`, returning the panic message as `string?` if it panicked or `null` if it completed normally.
+    // # Shard
+    // Uses a `() -> void` function parameter and returns `string?` (null = no panic, non-null = captured panic message), enabling `Expect`'s `toPanic()`, `toPanicWith(...)`, and `toNotPanic()` without general `try/catch` in the language.
+    mut fun runCatchingPanic(() -> void action) -> string?
+}

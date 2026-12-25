@@ -1,0 +1,35 @@
+// # File shard analysis
+// Declares the layered `error` union hierarchy for `config-validator` in namespace `domain` with zero external imports.
+// Separates syntactic parser errors (`SyntaxError`), typed schema validation errors (`SchemaError`), and the composite boundary error (`ConfigError`) so callers handle expected input failures via `T or E` and `or` instead of exceptions or panics.
+
+// # Description
+// Closed error union for `.ini`/`.env` lexical and structural failures reported during parsing: `MissingEquals(int line)`, `EmptyKey(int line)`, `UnclosedSection(int line)`, and `UnclosedQuote(int line)`.
+// # Shard analysis
+// Payload-carrying `error` union returned via `Map<string, RawEntry> or SyntaxError`, carrying the exact 1-based source line number for user-facing diagnostics without panicking on malformed text.
+error SyntaxError {
+    MissingEquals(int line)
+    EmptyKey(int line)
+    UnclosedSection(int line)
+    UnclosedQuote(int line)
+}
+
+// # Description
+// Closed error union for typed schema extraction and constraint failures: `MissingRequired(string path)`, `InvalidInt(string path, string raw)`, `InvalidDouble(string path, string raw)`, `InvalidBool(string path, string raw)`, and `OutOfRange(string path, string detail)`.
+// # Shard analysis
+// Distinct variants let callers tell missing keys, malformed scalar text, and range violations apart using flow-narrowing `is` checks rather than parsing error message strings.
+error SchemaError {
+    MissingRequired(string path)
+    InvalidInt(string path, string raw)
+    InvalidDouble(string path, string raw)
+    InvalidBool(string path, string raw)
+    OutOfRange(string path, string detail)
+}
+
+// # Description
+// Composite boundary error union wrapping lower-layer configuration failures for end-to-end pipelines: `SyntaxFailed(SyntaxError cause)` and `SchemaFailed(SchemaError cause)`.
+// # Shard analysis
+// Supports one-line boundary wrapping (`or ConfigError.SyntaxFailed(error)`, `or ConfigError.SchemaFailed(error)`); consumers bind `val cause = err.cause` before `is` checks so flow-narrowing reveals inner variant fields.
+error ConfigError {
+    SyntaxFailed(SyntaxError cause)
+    SchemaFailed(SchemaError cause)
+}

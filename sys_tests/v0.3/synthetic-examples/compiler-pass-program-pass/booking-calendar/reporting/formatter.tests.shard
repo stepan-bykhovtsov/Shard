@@ -1,0 +1,111 @@
+import std/collections
+import std/testing/expectations
+import domain
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `reporting/` (`Compact:ScheduleStyle`, `Agenda:ScheduleStyle`, and `BookingFmt` schedule, free-slot, summary, and layered error formatters), co-located in `reporting/formatter.tests.shard`.
+// Exercises lexical `select` independently inside sibling leaf `test` blocks alongside exhaustive checks across every `SlotError`, `RoomError`, and `BookingError` variant.
+
+// # Description
+// Test group verifying direct lexical `select` dispatch for `Compact:ScheduleStyle` and `Agenda:ScheduleStyle` as well as `BookingFmt::formatRoomSchedule` output for populated and empty rooms.
+// # Shard analysis
+// Shares read-only `Room` and `List<Reservation>` fixtures from the parent `test` block safely across the `immut` boundary while scoping `select Compact:ScheduleStyle` and `select Agenda:ScheduleStyle` inside separate leaf tests.
+test "ScheduleStyle" {
+    val room = Room::{ id = "R-101", name = "Atlas", capacity = 8, hasVideo = true }
+    val r1 = Reservation::{
+        id = "B-1",
+        roomId = "R-101",
+        organizer = "Ada",
+        slot = TimeSlot::{ startMinute = 540, endMinute = 600 },
+        attendees = 5,
+        createdAt = 510,
+        notes = "Roadmap"
+    }
+    val r2 = Reservation::{
+        id = "B-2",
+        roomId = "R-101",
+        organizer = "Leo",
+        slot = TimeSlot::{ startMinute = 600, endMinute = 630 },
+        attendees = 3,
+        createdAt = 510
+    }
+    mut val List<Reservation> bookings = [ r1, r2 ]
+
+    test "Compact:ScheduleStyle: renders concise header and entry via select" {
+        uselib Compact:ScheduleStyle
+        expect(ScheduleStyle::styleName()).toBe("compact")
+        expect(ScheduleStyle::formatHeader(room)).toBe("R-101 (Atlas, cap=8, video)")
+        expect(ScheduleStyle::formatEntry(r1)).toBe("09:00-10:00 B-1 Ada (5)")
+
+        val rendered = BookingFmt::formatRoomSchedule(room, bookings, false)
+        expect(rendered.contains("[compact]")).toBeTrue()
+        expect(rendered.contains("09:00-10:00 B-1 Ada (5)")).toBeTrue()
+        expect(rendered.contains("10:00-10:30 B-2 Leo (3)")).toBeTrue()
+    }
+
+    test "Agenda:ScheduleStyle: renders detailed header duration and optional notes via select" {
+        uselib Agenda:ScheduleStyle
+        expect(ScheduleStyle::styleName()).toBe("agenda")
+        expect(ScheduleStyle::formatHeader(room)).toBe("Room Atlas [R-101] | Capacity: 8 | Video: yes")
+        expect(ScheduleStyle::formatEntry(r1)).toBe("  - 09:00-10:00 (60 min) B-1: Ada (5 attendees) | Notes: Roadmap")
+        expect(ScheduleStyle::formatEntry(r2)).toBe("  - 10:00-10:30 (30 min) B-2: Leo (3 attendees)")
+
+        val rendered = BookingFmt::formatRoomSchedule(room, bookings, true)
+        expect(rendered.contains("[agenda]")).toBeTrue()
+        expect(rendered.contains("Notes: Roadmap")).toBeTrue()
+    }
+
+    test "BookingFmt.formatRoomSchedule: renders placeholder for empty reservation list" {
+        mut val List<Reservation> empty = List::empty<Reservation>()
+        val rendered = BookingFmt::formatRoomSchedule(room, empty, false)
+        expect(rendered.contains("(no reservations)")).toBeTrue()
+    }
+}
+
+// # Description
+// Test group verifying `BookingFmt::formatFreeSlots`, `BookingFmt::formatSummary`, and every layered variant of `SlotError`, `RoomError`, and `BookingError`.
+// # Shard analysis
+// Constructs typed `List<TimeSlot>` literals explicitly and validates every closed `error` union branch deterministically without throwing exceptions.
+test "BookingFmt helpers and errors" {
+    test "BookingFmt.formatFreeSlots and formatSummary: render lists empty state and metrics" {
+        mut val List<TimeSlot> empty = List::empty<TimeSlot>()
+        expect(BookingFmt::formatFreeSlots(empty)).toBe("none")
+
+        mut val List<TimeSlot> slots = [
+            TimeSlot::{ startMinute = 480, endMinute = 540 },
+            TimeSlot::{ startMinute = 660, endMinute = 720 }
+        ]
+        expect(BookingFmt::formatFreeSlots(slots)).toBe("08:00-09:00, 11:00-12:00")
+
+        val summary = BookingSummary::{ roomId = "R-101", totalBookings = 3, bookedMinutes = 150, freeMinutes = 210 }
+        expect(BookingFmt::formatSummary(summary)).toBe("R-101: bookings=3, booked=150m, free=210m")
+    }
+
+    test "BookingFmt.formatBookingError: formats all SlotError and RoomError variants" {
+        val neg = BookingFmt::formatBookingError(BookingError.InvalidSlot(SlotError.NegativeTime(-10)))
+        val rev = BookingFmt::formatBookingError(BookingError.InvalidSlot(SlotError.EmptyOrReversed(600, 540)))
+        val hrs = BookingFmt::formatBookingError(BookingError.InvalidSlot(SlotError.OutsideBusinessHours(420, 540)))
+        val dup = BookingFmt::formatBookingError(BookingError.RoomIssue(RoomError.DuplicateRoom("R-101")))
+        val unk = BookingFmt::formatBookingError(BookingError.RoomIssue(RoomError.UnknownRoom("R-999")))
+        val cap = BookingFmt::formatBookingError(BookingError.RoomIssue(RoomError.CapacityExceeded("R-102", 6, 4)))
+
+        expect(neg).toBe("INVALID_SLOT: negative minute (-10)")
+        expect(rev).toBe("INVALID_SLOT: empty or reversed interval (600..540)")
+        expect(hrs).toBe("INVALID_SLOT: outside business hours (420..540, allowed 480..1200)")
+        expect(dup).toBe("ROOM_ISSUE: duplicate room 'R-101'")
+        expect(unk).toBe("ROOM_ISSUE: unknown room 'R-999'")
+        expect(cap).toBe("ROOM_ISSUE: room 'R-102' capacity exceeded (requested 6, capacity 4)")
+    }
+
+    test "BookingFmt.formatBookingError: formats TimeConflict BookingNotFound and InPast" {
+        val conflict = BookingFmt::formatBookingError(BookingError.TimeConflict("R-101", "B-1"))
+        val missing = BookingFmt::formatBookingError(BookingError.BookingNotFound("B-404"))
+        val past = BookingFmt::formatBookingError(BookingError.InPast(480, 510))
+
+        expect(conflict).toBe("TIME_CONFLICT: room 'R-101' overlaps existing booking 'B-1'")
+        expect(missing).toBe("BOOKING_NOT_FOUND: 'B-404'")
+        expect(past).toBe("IN_PAST: slot starts at 480, current minute is 510")
+    }
+}

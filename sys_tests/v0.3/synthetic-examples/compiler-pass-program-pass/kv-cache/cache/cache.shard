@@ -1,0 +1,323 @@
+import std/collections
+import std/system
+
+// # File shard analysis
+// Declares the generic `Cache<K, V>` contract, its TTL + LRU implementation `Ttl<K, V>:Cache<K, V>`, and the companion factory/helper `library Cache` in namespace `cache`.
+// Showcases construction-time capability capture (`uses Hash<K>, Eq<K>, Clock`), nested generic optionality `(T?)?` (`ShardOption<T?>`) distinguishing `Some(null)` from `None` in `get`/`peek`/`put`/`invalidate`, the Shard failure triad (`V?`, `V? or CacheError`, `panic` for constructor invariant violation), and defensive read-only copies of eviction history.
+
+// # Description
+// Generic time-to-live cache contract extending `Sized` with bounded capacity, read/write operations preserving nested optionality for nullable `V`, explicit invalidation, expiration sweeping, snapshot inspection, and eviction history access.
+// # Shard analysis
+// Separates read-only queries (`capacity`, `peek`, `snapshot`, `evictionHistory`) from state-mutating operations (`get`, `put`, `invalidate`, `purgeExpired`, `clear`), and uses generic `V?` (`ShardOption<V>`) so `Cache<string, string?>` distinguishes cached `null` (`Some(null)`) from misses (`None`).
+interface Cache<K, V> : Sized {
+    // # Description
+    // Returns the maximum number of entries the cache can hold before evicting the least recently accessed entry.
+    // # Shard analysis
+    // Read-only `fun` accessible on immutable `Cache<K, V>` references without needing `mut`.
+    fun capacity() -> int
+    // # Description
+    // Retrieves the live value stored under `key` and refreshes its access sequence; removes and records the entry as `"expired"` if its TTL has elapsed, returning `null` (`None`) on miss or expiration.
+    // # Shard analysis
+    // Marked `mut fun` because cache hits update `accessSeq` and expired reads purge entries; returns generic `V?` (`ShardOption<V>`) so `Some(null)` represents a live cached `null`.
+    mut fun get(K key) -> V?
+    // # Description
+    // Returns the live value stored under `key` without modifying access recency or removing expired entries, returning `null` (`None`) if absent or expired.
+    // # Shard analysis
+    // Read-only `fun` returning `V?` (`ShardOption<V>`) so callers can inspect `Cache<string, string?>` entries safely without triggering LRU updates or losing `Some(null)` vs `None`.
+    fun peek(K key) -> V?
+    // # Description
+    // Stores `value` under `key` for `ttlSeconds` seconds, returning `CacheError.InvalidTtl` if `ttlSeconds <= 0`; otherwise returns the previous live value as `V?` (`None` if absent or previously expired) and evicts expired or least-recently-used entries when at capacity.
+    // # Shard analysis
+    // Combines nested optionality and tagged errors in `-> V? or CacheError`: callers handle invalid TTL via `or` and distinguish overwriting a live `null` (`Some(null)`) from inserting a fresh key (`None`).
+    mut fun put(K key, V value, int ttlSeconds) -> V? or CacheError
+    // # Description
+    // Deletes `key` from the cache if present, recording `"expired"` if its TTL had already elapsed, and returns its previous live value as `V?` or `null` (`None`) if absent or expired.
+    // # Shard analysis
+    // Marked `mut fun` and returns `ShardOption<V>` (`V?`) to distinguish removing a live cached `null` (`Some(null)`) from invalidating a missing or expired key (`None`).
+    mut fun invalidate(K key) -> V?
+    // # Description
+    // Removes every entry whose expiration timestamp is less than or equal to the current clock reading, records an `"expired"` eviction for each, and returns the count purged.
+    // # Shard analysis
+    // Marked `mut fun` returning a plain `int` count; separates active sweeping from read-only `snapshot()` inspection.
+    mut fun purgeExpired() -> int
+    // # Description
+    // Removes all cached entries from the backing map without resetting the configured capacity or erasing past eviction history.
+    // # Shard analysis
+    // Declared `mut fun` because clearing mutates the cache's internal map in place.
+    mut fun clear() -> void
+    // # Description
+    // Computes a read-only `CacheSnapshot` against the current `Clock.now()` reading without mutating stored entries or access sequences.
+    // # Shard analysis
+    // Pure read-only observer returning an immutable `data CacheSnapshot` value, safe to call on frozen references and across `Metered<K, V>` delegation.
+    fun snapshot() -> CacheSnapshot
+    // # Description
+    // Returns a read-only `List<EvictionRecord<K>>` containing a copy of all `"expired"` and `"capacity"` evictions recorded by the cache in chronological order.
+    // # Shard analysis
+    // Returns a defensive copy widened to read-only `List<EvictionRecord<K>>` so callers cannot mutate the cache's internal audit trail.
+    fun evictionHistory() -> List<EvictionRecord<K>>
+}
+
+// # Description
+// Validates that `maxCapacity` is strictly positive and returns it unchanged, panicking with a diagnostic message otherwise.
+// # Shard analysis
+// Enforces the constructor invariant for direct `Ttl<K, V>:Cache<K, V>(maxCapacity)` instantiation while `Cache::create` offers a recoverable `CacheError.InvalidCapacity` boundary for untrusted inputs.
+fun requirePositiveCapacity(int maxCapacity) -> int {
+    if (maxCapacity <= 0) panic("Cache capacity must be positive, got {maxCapacity}")
+    return maxCapacity
+}
+
+// # Description
+// In-memory bounded TTL cache implementation of `Cache<K, V>` backed by a `Map<K, CacheEntry<V>>`, using a monotonic access counter for least-recently-used eviction and `Clock` for expiration checks.
+// # Shard analysis
+// Captures `uses Hash<K>, Eq<K>, Clock` at construction time so key hashing, equality, and time semantics stay consistent across the cache's lifetime; explicitly annotates generic factory fields (`_entries`, `_evictions`) and uses `var int` (never `mut var int`) for scalar counters.
+Ttl<K, V>:Cache<K, V>(int maxCapacity) uses Hash<K>, Eq<K>, Clock {
+    val int _capacity = requirePositiveCapacity(maxCapacity)
+    mut val Map<K, CacheEntry<V>> _entries = Map::empty<K, CacheEntry<V>>()
+    mut val List<EvictionRecord<K>> _evictions = List::empty<EvictionRecord<K>>()
+    var int _accessSeq = 0
+
+    // # Description
+    // Advances and returns the next monotonic access sequence number for recency tracking in `Ttl<K, V>:Cache<K, V>`.
+    // # Shard analysis
+    // Internal `mut fun` mutating scalar `var int _accessSeq` with prefix increment.
+    mut fun nextSeq() -> int {
+        _accessSeq++
+        return _accessSeq
+    }
+
+    // # Description
+    // Appends a new `EvictionRecord<K>` capturing `key`, `reason`, `evictedAt`, and `accessSeq` to `Ttl<K, V>:Cache<K, V>`'s eviction log.
+    // # Shard analysis
+    // Constructs an immutable `EvictionRecord<K>::{ ... }` record and appends it to `mut val List<EvictionRecord<K>> _evictions`.
+    mut fun recordEviction(K key, string reason, int evictedAt, int accessSeq) {
+        _evictions.add(EvictionRecord<K>::{
+            key = key,
+            reason = reason,
+            evictedAt = evictedAt,
+            accessSeq = accessSeq
+        })
+    }
+
+    // # Description
+    // Sweeps all entries expired as of `now` from `_entries`, appending `"expired"` eviction records and returning the number of entries removed.
+    // # Shard analysis
+    // Collects expired keys into a temporary `List<MapEntry<K, int>>` before mutating `_entries`, avoiding concurrent modification during map iteration.
+    mut fun purgeExpiredAt(int now) -> int {
+        mut val List<MapEntry<K, int>> expired = List::empty<MapEntry<K, int>>()
+        for (entry in _entries) {
+            val slot = entry.value
+            if (slot.expiresAt <= now) {
+                expired.add(MapEntry<K, int>::{ key = entry.key, value = slot.accessSeq })
+            }
+        }
+        for (item in expired) {
+            _entries.remove(item.key)
+            recordEviction(item.key, "expired", now, item.value)
+        }
+        return expired.size()
+    }
+
+    // # Description
+    // Finds and removes the single entry in `_entries` with the lowest `accessSeq`, recording a `"capacity"` eviction at timestamp `now`.
+    // # Shard analysis
+    // Tracks the victim key as generic `K?` (`ShardOption<K>`) so nullable keys (`K = string?`) remain distinguishable from an uninitialized cursor, and guards the empty-cache bug case with `panic`.
+    mut fun evictOldest(int now) {
+        var K? oldestKey = null
+        var int oldestSeq = 0
+        var bool found = false
+        for (entry in _entries) {
+            val slot = entry.value
+            if (!found || slot.accessSeq < oldestSeq) {
+                oldestKey = entry.key
+                oldestSeq = slot.accessSeq
+                found = true
+            }
+        }
+        if (!found) panic("Cannot evict from an empty cache")
+        val victim = oldestKey ?: panic("Oldest cache key missing during eviction")
+        _entries.remove(victim)
+        recordEviction(victim, "capacity", now, oldestSeq)
+    }
+
+    // # Description
+    // Returns the number of raw entries currently stored in `Ttl<K, V>:Cache<K, V>` (including any expired entries not yet swept).
+    // # Shard analysis
+    // Expression-body read-only `fun` implementing `Sized.size()` by delegating to `_entries.size()`.
+    fun size() -> int = _entries.size()
+
+    // # Description
+    // Returns `true` if `Ttl<K, V>:Cache<K, V>` currently stores zero entries, or `false` otherwise.
+    // # Shard analysis
+    // Expression-body read-only `fun` implementing `Sized.isEmpty()` without exposing internal equality capabilities.
+    fun isEmpty() -> bool = _entries.isEmpty()
+
+    // # Description
+    // Returns the validated maximum capacity configured for `Ttl<K, V>:Cache<K, V>`.
+    // # Shard analysis
+    // Expression-body read-only accessor returning immutable `val int _capacity`.
+    fun capacity() -> int = _capacity
+
+    // # Description
+    // Looks up `key` against `Clock.now()`, purging and recording expiration if stale or bumping `accessSeq` on hit, and returns the live value as `V?` or `null` (`None`).
+    // # Shard analysis
+    // Uses `entry is null` flow-narrowing on local `CacheEntry<V>?`, then returns `entry.value` of type `V` which lifts into `V?` (`ShardOption<V>`) so `Some(null)` is preserved for nullable `V`.
+    mut fun get(K key) -> V? {
+        val now = Clock.now()
+        val entry = _entries.getOrNull(key)
+        if (entry is null) return null
+        if (entry.expiresAt <= now) {
+            _entries.remove(key)
+            recordEviction(key, "expired", now, entry.accessSeq)
+            return null
+        }
+        _entries.set(key, CacheEntry<V>::{
+            value = entry.value,
+            expiresAt = entry.expiresAt,
+            accessSeq = nextSeq()
+        })
+        return entry.value
+    }
+
+    // # Description
+    // Reads the live value for `key` against `Clock.now()` without updating `accessSeq` or removing expired entries, returning `V?` or `null` (`None`).
+    // # Shard analysis
+    // Read-only `fun` preserving nested `ShardOption<V>` optionality when `V` itself is nullable (e.g., `Some(null)` vs `None`).
+    fun peek(K key) -> V? {
+        val now = Clock.now()
+        val entry = _entries.getOrNull(key)
+        if (entry is null) return null
+        if (entry.expiresAt <= now) return null
+        return entry.value
+    }
+
+    // # Description
+    // Inserts or updates `key` with `value` expiring at `Clock.now() + ttlSeconds`, rejecting non-positive TTLs with `CacheError.InvalidTtl`, purging expired entries or evicting the least recently used entry when full, and returning the previous live value as `V?`.
+    // # Shard analysis
+    // Combines error-union validation (`return CacheError.InvalidTtl(...)`) with `ShardOption<V>` return wrapping so overwriting a live cached `null` returns `Some(null)` while inserting a new or expired key returns `None`.
+    mut fun put(K key, V value, int ttlSeconds) -> V? or CacheError {
+        if (ttlSeconds <= 0) return CacheError.InvalidTtl(ttlSeconds)
+        val now = Clock.now()
+        val existing = _entries.getOrNull(key)
+        if (existing is not null) {
+            val wasExpired = existing.expiresAt <= now
+            if (wasExpired) {
+                recordEviction(key, "expired", now, existing.accessSeq)
+            }
+            _entries.set(key, CacheEntry<V>::{
+                value = value,
+                expiresAt = now + ttlSeconds,
+                accessSeq = nextSeq()
+            })
+            if (wasExpired) return null
+            return existing.value
+        }
+        if (_entries.size() >= _capacity) {
+            purgeExpiredAt(now)
+        }
+        if (_entries.size() >= _capacity) {
+            evictOldest(now)
+        }
+        _entries.set(key, CacheEntry<V>::{
+            value = value,
+            expiresAt = now + ttlSeconds,
+            accessSeq = nextSeq()
+        })
+        return null
+    }
+
+    // # Description
+    // Removes `key` from `Ttl<K, V>:Cache<K, V>`, recording an `"expired"` eviction if its TTL had elapsed before removal, and returns its previous live value as `V?` or `null` (`None`).
+    // # Shard analysis
+    // Returns `entry.value` lifted into `V?` (`ShardOption<V>`) so callers distinguish invalidating a live `null` entry (`Some(null)`) from invalidating an absent or expired key (`None`).
+    mut fun invalidate(K key) -> V? {
+        val now = Clock.now()
+        val entry = _entries.remove(key)
+        if (entry is null) return null
+        if (entry.expiresAt <= now) {
+            recordEviction(key, "expired", now, entry.accessSeq)
+            return null
+        }
+        return entry.value
+    }
+
+    // # Description
+    // Purges all entries expired as of `Clock.now()` from `Ttl<K, V>:Cache<K, V>` and returns the number removed.
+    // # Shard analysis
+    // Delegates to internal `purgeExpiredAt(Clock.now())` so both explicit sweeps and capacity-triggered sweeps share one path.
+    mut fun purgeExpired() -> int = purgeExpiredAt(Clock.now())
+
+    // # Description
+    // Clears all entries currently stored in `Ttl<K, V>:Cache<K, V>`.
+    // # Shard analysis
+    // Expression-body `mut fun` delegating directly to `_entries.clear()`.
+    mut fun clear() {
+        _entries.clear()
+    }
+
+    // # Description
+    // Computes a read-only `CacheSnapshot` classifying stored entries as live or expired relative to `Clock.now()` without mutating cache state.
+    // # Shard analysis
+    // Uses local `var int` counters and constructs an immutable `CacheSnapshot::{ ... }` record.
+    fun snapshot() -> CacheSnapshot {
+        val now = Clock.now()
+        var int live = 0
+        var int expired = 0
+        for (entry in _entries) {
+            val slot = entry.value
+            if (slot.expiresAt <= now) {
+                expired++
+            } else {
+                live++
+            }
+        }
+        return CacheSnapshot::{
+            capacity = _capacity,
+            size = _entries.size(),
+            liveCount = live,
+            expiredCount = expired,
+            evictedCount = _evictions.size()
+        }
+    }
+
+    // # Description
+    // Returns a defensive read-only copy of all `EvictionRecord<K>` entries accumulated by `Ttl<K, V>:Cache<K, V>`.
+    // # Shard analysis
+    // Copies `_evictions` into a fresh `List<EvictionRecord<K>>` and widens the return type from `mut List` to read-only `List` to protect internal state.
+    fun evictionHistory() -> List<EvictionRecord<K>> {
+        mut val List<EvictionRecord<K>> copy = List::empty<EvictionRecord<K>>()
+        for (record in _evictions) {
+            copy.add(record)
+        }
+        return copy
+    }
+}
+
+// # Description
+// Companion factory and helper library for `Cache<K, V>`, offering validated creation, default-capacity construction, and error-returning required lookups.
+// # Shard analysis
+// Coexists with `interface Cache<K, V>` in namespace `cache`; factories follow Shard's "return `mut`" rule and propagate `Hash<K>`, `Eq<K>`, and `Clock` via `with`.
+library Cache {
+    // # Description
+    // Creates a new mutable `Ttl<K, V>` cache with the given `capacity`, returning `CacheError.InvalidCapacity` if `capacity <= 0`.
+    // # Shard analysis
+    // Preferred recoverable factory over calling `Ttl<K, V>:Cache<K, V>(capacity)` directly when `capacity` comes from configuration or user input.
+    fun create<K, V>(int capacity) with Hash<K>, Eq<K>, Clock -> mut Cache<K, V> or CacheError {
+        if (capacity <= 0) return CacheError.InvalidCapacity(capacity)
+        return Ttl<K, V>:Cache<K, V>(capacity)
+    }
+
+    // # Description
+    // Creates a new mutable `Ttl<K, V>` cache initialized with the default capacity of `16`.
+    // # Shard analysis
+    // Expression-body factory propagating active `Hash<K>`, `Eq<K>`, and `Clock` capabilities and returning `mut Cache<K, V>`.
+    fun withDefaultCapacity<K, V>() with Hash<K>, Eq<K>, Clock -> mut Cache<K, V> = Ttl<K, V>:Cache<K, V>(16)
+
+    // # Description
+    // Reads `key` from `cache` via `get(key)`, returning the live value `V` or `CacheError.KeyNotFound` formatted with `Display<K>` if absent or expired.
+    // # Shard analysis
+    // Unwraps exactly one optional layer from `cache.get(key)` using `?: return CacheError.KeyNotFound(...)`, so `Cache<string, string?>` returns `null` as a valid `V` success on `Some(null)` and returns `KeyNotFound` only on `None`.
+    fun getOrError<K, V>(mut Cache<K, V> cache, K key) with Display<K> -> V or CacheError {
+        val value = cache.get(key) ?: return CacheError.KeyNotFound(Display<K>.display(key))
+        return value
+    }
+}

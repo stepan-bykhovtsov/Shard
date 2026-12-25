@@ -1,0 +1,162 @@
+import std/collections
+import std/system
+import std/testing/expectations
+import cache
+
+use Expect
+
+// # File shard analysis
+// Unit test suite for namespace `metrics`, verifying `Memory:CacheMetrics`, `hitRatePercent`, and the generic decorator `Metered<K, V>:Cache<K, V>(mut Cache<K, V> next)`.
+// Tests both generic `by next` delegation (`LR-001`) and nested `ShardOption<string?>` fidelity (`LR-002`) so `Some(null)` counts as a hit, overwrite, or invalidation rather than a miss.
+
+// # Description
+// Test group verifying `Metered<K, V>:Cache<K, V>` records hits, misses, inserts, overwrites, failed puts, invalidations, and eviction deltas while delegating `capacity`, `size`, `isEmpty`, `peek`, `purgeExpired`, `clear`, `snapshot`, and `evictionHistory` via `by next`.
+// # Shard analysis
+// Wires `mut val stats = Memory:CacheMetrics()` via `use stats` and `mut val clock = Manual:ManualClock(...)` via `use clock` inside each leaf `test`, honoring `uses mut CacheMetrics`, `uses Clock`, and nested-test isolation.
+test "Metered:Cache metrics and delegation" {
+    test "tracks hits, misses, puts, overwrites, failed puts, invalidations, and evictions" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val inner = Ttl<string, int>:Cache<string, int>(2)
+        mut val stats = Memory:CacheMetrics()
+        use stats
+        mut val cache = Metered<string, int>:Cache<string, int>(inner)
+
+        expect(cache.capacity()).toBe(2)
+        expect(cache).toBeEmpty()
+
+        val p1 = cache.put("a", 1, 10) or panic("put failed")
+        val p2 = cache.put("a", 11, 20) or panic("overwrite failed")
+        val pBad = cache.put("bad", 9, 0) or {
+            val err = error
+            expect(err is CacheError.InvalidTtl).toBeTrue()
+            null
+        }
+        val p3 = cache.put("b", 2, 100) or panic("put failed")
+        expect(p1).toBeNull()
+        expect(p2).toBeSome(1)
+        expect(pBad).toBeNull()
+        expect(p3).toBeNull()
+
+        expect(cache.peek("a")).toBeSome(11)
+        expect(cache.get("a")).toBeSome(11)
+        expect(cache.get("missing")).toBeNull()
+
+        val p4 = cache.put("c", 3, 100) or panic("put should evict b")
+        expect(p4).toBeNull()
+        expect(cache.evictionHistory()).toHaveSize(1)
+        expect(cache.evictionHistory()[0].key).toBe("b")
+
+        expect(cache.invalidate("a")).toBeSome(11)
+        expect(cache.invalidate("a")).toBeNull()
+
+        val snap = stats.snapshot()
+        expect(snap.puts).toBe(4)
+        expect(snap.overwrites).toBe(1)
+        expect(snap.failedPuts).toBe(1)
+        expect(snap.hits).toBe(1)
+        expect(snap.misses).toBe(1)
+        expect(snap.totalReads).toBe(2)
+        expect(snap.invalidations).toBe(1)
+        expect(snap.evictions).toBe(1)
+        expect(hitRatePercent(snap)).toBe(50.0)
+    }
+
+    test "delegates purgeExpired, snapshot, and clear through by next" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val inner = Ttl<string, int>:Cache<string, int>(3)
+        mut val stats = Memory:CacheMetrics()
+        use stats
+        mut val cache = Metered<string, int>:Cache<string, int>(inner)
+
+        val pShort = cache.put("short", 1, 5) or panic("put failed")
+        val pLong = cache.put("long", 2, 50) or panic("put failed")
+        expect(pShort).toBeNull()
+        expect(pLong).toBeNull()
+
+        clock.setTime(10)
+        expect(cache.snapshot().expiredCount).toBe(1)
+        expect(cache.purgeExpired()).toBe(1)
+        expect(cache.size()).toBe(1)
+        expect(cache.get("short")).toBeNull()
+        expect(stats.snapshot().misses).toBe(1)
+
+        cache.clear()
+        expect(cache.isEmpty()).toBeTrue()
+        expect(cache).toHaveSize(0)
+
+        stats.reset()
+        val resetSnap = stats.snapshot()
+        expect(resetSnap.totalReads).toBe(0)
+        expect(resetSnap.puts).toBe(0)
+        expect(hitRatePercent(resetSnap)).toBe(0.0)
+    }
+
+    test "counts expiration triggered on get as both eviction and miss" {
+        mut val clock = Manual:ManualClock(0)
+        use clock
+        mut val inner = Ttl<string, int>:Cache<string, int>(2)
+        mut val stats = Memory:CacheMetrics()
+        use stats
+        mut val cache = Metered<string, int>:Cache<string, int>(inner)
+
+        val pk = cache.put("k", 7, 5) or panic("put failed")
+        expect(pk).toBeNull()
+        clock.setTime(5)
+        expect(cache.get("k")).toBeNull()
+
+        val snap = stats.snapshot()
+        expect(snap.hits).toBe(0)
+        expect(snap.misses).toBe(1)
+        expect(snap.evictions).toBe(1)
+    }
+}
+
+// # Description
+// Test group verifying `Metered<string, string?>:Cache<string, string?>` handles `Some(null)` accurately across hits, overwrites, invalidations, and delegated `peek`.
+// # Shard analysis
+// Combines `LR-001` (generic `by next` delegation) and `LR-002` (nested `ShardOption<string?>`): verifies that caching `null` never produces false misses or missed overwrites/invalidations.
+test "Metered:Cache nullable values" {
+    test "Some(null) counts as hit, overwrite, and invalidation while peek stays silent" {
+        mut val clock = Manual:ManualClock(50)
+        use clock
+        mut val inner = Ttl<string, string?>:Cache<string, string?>(3)
+        mut val stats = Memory:CacheMetrics()
+        use stats
+        mut val cache = Metered<string, string?>:Cache<string, string?>(inner)
+
+        val firstInsert = cache.put("n", null, 30) or panic("put failed")
+        expect(firstInsert).toBeNull()
+
+        val peeked = cache.peek("n")
+        expect(peeked).toNotBeNull()
+        expect(peeked).toBeSome(null)
+
+        val hit = cache.get("n")
+        expect(hit).toNotBeNull()
+        expect(hit).toBeSome(null)
+
+        val replaced = cache.put("n", "filled", 30) or panic("put failed")
+        expect(replaced).toNotBeNull()
+        expect(replaced).toBeSome(null)
+
+        val backToNull = cache.put("n", null, 30) or panic("put failed")
+        expect(backToNull).toBeSome("filled")
+
+        val removed = cache.invalidate("n")
+        expect(removed).toNotBeNull()
+        expect(removed).toBeSome(null)
+
+        val miss = cache.get("n")
+        expect(miss).toBeNull()
+
+        val snap = stats.snapshot()
+        expect(snap.puts).toBe(3)
+        expect(snap.overwrites).toBe(2)
+        expect(snap.hits).toBe(1)
+        expect(snap.misses).toBe(1)
+        expect(snap.invalidations).toBe(1)
+        expect(hitRatePercent(snap)).toBe(50.0)
+    }
+}

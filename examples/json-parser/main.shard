@@ -1,6 +1,11 @@
-﻿import stl/system
-import stl/collections
-import stl/reflection
+﻿import std/system
+import std/collections
+import std/reflection
+import std/json
+
+// # File shard analysis
+// Entry-point demo for `examples/json-parser`, now powered by `std/json` (`union JsonValue`,
+// `error JsonParseError`, exhaustive `match`, and O(n) UTF-8 `StringCursor`) plus raw multiline strings.
 
 data Address {
     string city
@@ -15,18 +20,17 @@ data User {
     List<int> friendIds
 }
 
-fun formatDecodeError(DecodeError err) -> string {
-    if (err is DecodeError.MissingField) return "missing field '{err.field}'"
-    if (err is DecodeError.UnexpectedType) return "expected {err.expected}, got {err.actual}"
-    if (err is DecodeError.InvalidValue) return "invalid value: {err.message}"
-    return "decode error"
+fun formatDecodeError(DecodeError err) -> string = match (err) {
+    DecodeError.MissingField(field) -> "missing field '{field}'"
+    DecodeError.UnexpectedType(expected, actual) -> "expected {expected}, got {actual}"
+    DecodeError.InvalidValue(message) -> "invalid value: {message}"
 }
 
 fun main(System sys) {
     use sys.console
     use PrettyOptions:SerializationOptions()
 
-    val rawJson = "\{\"id\": 1, \"name\": \"Alice\", \"age\": 30, \"address\": \{\"city\": \"Berlin\"}, \"friendIds\": [2, 3, 42]}"
+    val rawJson = r"""{"id": 1, "name": "Alice", "age": 30, "address": {"city": "Berlin"}, "friendIds": [2, 3, 42]}"""
     val user = JsonSerializer::deserializeJson<User>(rawJson) or {
         Console.writeLine("Failed to deserialize: {formatDecodeError(error)}")
         return

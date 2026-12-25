@@ -52,6 +52,8 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     private readonly CallInferenceAnalyzer _callInference;
     private readonly OperatorAndCastAnalyzer _operators;
     private readonly CollectionAndControlExprAnalyzer _collectionsAndControl;
+    internal MatchAndPatternAnalyzer MatchAndPatterns { get; }
+    internal SelectExprAnalyzer Selects { get; }
 
     internal IStatementAnalyzer? Statements { get; set; }
     internal IImplementationAnalyzer? Implementations { get; set; }
@@ -67,10 +69,24 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         _callInference = new CallInferenceAnalyzer(symbols, this, _access, _staticAndObjectInit, _calls);
         _operators = new OperatorAndCastAnalyzer(symbols, this, _capabilities);
         _collectionsAndControl = new CollectionAndControlExprAnalyzer(symbols, this);
+        MatchAndPatterns = new MatchAndPatternAnalyzer(symbols, this);
+        Selects = new SelectExprAnalyzer(symbols, this, _capabilities);
     }
 
     public string? Analyze(Expr expr, SemanticScope scope, IDiagnosticSink diagnostics) =>
         AnalyzeExpr(expr, scope, diagnostics).ToSymbolName();
+
+    internal ShardType AnalyzeLambdaWithBoundary(
+        LambdaExpr lambda,
+        ShardType? expectedType,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics,
+        ImmutBoundaryKind boundary)
+    {
+        var result = _collectionsAndControl.AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics, boundary);
+        (_symbols as SymbolTable)?.RecordExprType(lambda, result);
+        return result;
+    }
 
     internal ShardType AnalyzeExpr(Expr expr, SemanticScope scope, IDiagnosticSink diagnostics) =>
         AnalyzeExprWithExpected(expr, null, scope, diagnostics);
@@ -89,11 +105,19 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             var result = expr switch
             {
+                IntLiteralExpr lit => NumericTypes.InferContextualIntLiteralType(lit, isNegated: false, expectedType) ?? ShardType.Named("int"),
+                UnaryExpr { Operator: "-", Operand: IntLiteralExpr lit } negLit
+                    when NumericTypes.InferContextualIntLiteralType(lit, isNegated: true, expectedType) is { } inferredNeg
+                    => RecordNegatedLiteral(lit, inferredNeg),
                 LambdaExpr lambda => _collectionsAndControl.AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics),
                 ArrayLiteralExpr arr => _collectionsAndControl.AnalyzeArrayLiteral(arr, expectedType, scope, diagnostics),
                 CallExpr call => _callInference.AnalyzeCallWithExpected(call, expectedType, scope, diagnostics),
                 IfExpr ifExpr => _collectionsAndControl.AnalyzeIfExpr(ifExpr, expectedType, scope, diagnostics),
                 BlockExpr blockExpr => _collectionsAndControl.AnalyzeBlockExpr(blockExpr, expectedType, scope, diagnostics),
+                MatchExpr matchExpr => MatchAndPatterns.AnalyzeMatchExpr(matchExpr, expectedType, scope, diagnostics),
+                SelectExpr selectExpr => Selects.AnalyzeSelect(selectExpr, expectedType, isStatement: false, scope, diagnostics),
+                ContextualVariantExpr cv => MatchAndPatterns.AnalyzeContextualVariant(cv, expectedType, scope, diagnostics),
+                TypedObjectInitExpr init when init.TypeTarget is StaticAccessExpr => _staticAndObjectInit.AnalyzeTypedObjectInit(init, expectedType, scope, diagnostics),
                 _ when ExprAnalyzers.TryGetValue(expr.GetType(), out var handler) => handler(this, expr, scope, diagnostics),
                 _ => ShardType.Unknown
             };
@@ -104,6 +128,12 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         {
             diagnostics.CurrentLine = prevLine;
         }
+    }
+
+    private ShardType RecordNegatedLiteral(IntLiteralExpr lit, ShardType inferredType)
+    {
+        (_symbols as SymbolTable)?.RecordExprType(lit, inferredType);
+        return inferredType;
     }
 
     public void CheckRequiredCapabilities(

@@ -1,4 +1,4 @@
-import stl/system
+import std/system
 
 // # Description
 // Echo program with "echo:" prefix

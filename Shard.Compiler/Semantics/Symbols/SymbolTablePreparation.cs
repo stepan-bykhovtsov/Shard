@@ -218,6 +218,18 @@ internal sealed class SymbolTablePreparation(
                         if (!seenTypesByNs.TryAdd((entry.Namespace, d.Name), entry.FileModulePath))
                             unitDiag?.Error($"Duplicate declaration '{d.Name}' in namespace '{nsLabel}'.");
                         break;
+                    case EnumDecl en:
+                        if (!seenTypesByNs.TryAdd((entry.Namespace, en.Name), entry.FileModulePath))
+                            unitDiag?.Error($"Duplicate declaration '{en.Name}' in namespace '{nsLabel}'.");
+                        break;
+                    case UnionDecl u:
+                        if (!seenTypesByNs.TryAdd((entry.Namespace, u.Name), entry.FileModulePath))
+                            unitDiag?.Error($"Duplicate declaration '{u.Name}' in namespace '{nsLabel}'.");
+                        break;
+                    case TypeAliasDecl ta:
+                        if (!seenTypesByNs.TryAdd((entry.Namespace, ta.Name), entry.FileModulePath))
+                            unitDiag?.Error($"Duplicate declaration '{ta.Name}' in namespace '{nsLabel}'.");
+                        break;
                     case ErrorDecl e:
                         if (!seenTypesByNs.TryAdd((entry.Namespace, e.Name), entry.FileModulePath))
                             unitDiag?.Error($"Duplicate declaration '{e.Name}' in namespace '{nsLabel}'.");
@@ -315,6 +327,30 @@ internal sealed class SymbolTablePreparation(
                 ResolveTypeParamConstraints(data.TypeParams, scope, tpSet);
                 foreach (var field in data.Fields)
                     ResolveTypeRefTree(field.Type, scope, tpSet);
+                break;
+            }
+            case EnumDecl enumDecl:
+            {
+                if (enumDecl.ValueType is not null)
+                    ResolveTypeRefTree(enumDecl.ValueType, scope, null);
+                break;
+            }
+            case UnionDecl unionDecl:
+            {
+                var tpSet = unionDecl.TypeParams?.Select(t => t.Name).ToHashSet();
+                ResolveTypeParamConstraints(unionDecl.TypeParams, scope, tpSet);
+                foreach (var variant in unionDecl.Variants)
+                {
+                    foreach (var f in variant.Fields)
+                        ResolveTypeRefTree(f.Type, scope, tpSet);
+                }
+                break;
+            }
+            case TypeAliasDecl aliasDecl:
+            {
+                var tpSet = aliasDecl.TypeParams?.Select(t => t.Name).ToHashSet();
+                ResolveTypeParamConstraints(aliasDecl.TypeParams, scope, tpSet);
+                ResolveTypeRefTree(aliasDecl.TargetType, scope, tpSet);
                 break;
             }
             case ErrorDecl err:

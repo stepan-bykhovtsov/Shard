@@ -73,26 +73,51 @@ internal static class ParsingHelpers
     public static bool TryFindClosingGenericBracket(ITokenStream tokens, int startOffset, out int closingOffset)
     {
         closingOffset = -1;
-        if (tokens.Peek(startOffset).Kind != TokenKind.Less)
+        int offset = startOffset;
+        if (tokens.Peek(offset).Kind != TokenKind.Less)
             return false;
 
-        int i = startOffset + 1;
-        int depth = 1;
-        while (depth > 0)
+        offset++;
+        SkipNewLinesAt(tokens, ref offset);
+        while (true)
         {
-            if (!TryStepGenericDepth(tokens.Peek(i).Kind, ref depth))
+            if (!TrySkipTypeArg(tokens, ref offset))
                 return false;
 
-            if (depth == 0)
+            SkipNewLinesAt(tokens, ref offset);
+            var next = tokens.Peek(offset).Kind;
+            if (next == TokenKind.Comma)
             {
-                closingOffset = i;
+                offset++;
+                SkipNewLinesAt(tokens, ref offset);
+                continue;
+            }
+
+            if (next == TokenKind.Greater)
+            {
+                closingOffset = offset;
                 return true;
             }
 
-            i++;
+            return false;
+        }
+    }
+
+    private static void SkipNewLinesAt(ITokenStream tokens, ref int offset)
+    {
+        while (tokens.Peek(offset).Kind == TokenKind.NewLine)
+            offset++;
+    }
+
+    private static bool TrySkipTypeArg(ITokenStream tokens, ref int offset)
+    {
+        if (tokens.Peek(offset).Kind == TokenKind.IntLiteral)
+        {
+            offset++;
+            return true;
         }
 
-        return false;
+        return TrySkipTypeRef(tokens, ref offset);
     }
 
     public static int ParseIntLiteral(Token token, string kindLabel)
@@ -101,6 +126,17 @@ internal static class ParsingHelpers
             throw new ParseException($"{kindLabel} '{token.Lexeme}' is out of range", token);
 
         return value;
+    }
+
+    public static IntLiteralExpr ParseIntLiteralExpr(Token token)
+    {
+        if (long.TryParse(token.Lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out long value))
+            return new IntLiteralExpr(value);
+
+        if (ulong.TryParse(token.Lexeme, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            return new IntLiteralExpr(0) { RawText = token.Lexeme };
+
+        throw new ParseException($"Integer literal '{token.Lexeme}' is out of range", token);
     }
 
     public static Expr? ParseOptionalInitializer(ITokenStream tokens, Func<ITokenStream, Expr> parseExpr)
@@ -212,6 +248,20 @@ internal static class ParsingHelpers
         if (!TrySkipQualifiedGenericName(tokens, ref offset))
             return false;
 
+        if (tokens.Peek(offset).Kind == TokenKind.Colon)
+        {
+            offset++;
+            if (tokens.Peek(offset).Kind != TokenKind.Identifier)
+                return false;
+            offset++;
+            if (tokens.Peek(offset).Kind == TokenKind.Less)
+            {
+                if (!TryFindClosingGenericBracket(tokens, offset, out int ifaceClosing))
+                    return false;
+                offset = ifaceClosing + 1;
+            }
+        }
+
         if (tokens.Peek(offset).Kind == TokenKind.Question)
             offset++;
 
@@ -220,16 +270,44 @@ internal static class ParsingHelpers
 
     private static bool TrySkipParenthesizedTypeRef(ITokenStream tokens, ref int offset)
     {
-        int depth = 1;
-        offset++;
-        while (depth > 0)
+        offset++; // '('
+        SkipNewLinesAt(tokens, ref offset);
+        if (tokens.Peek(offset).Kind == TokenKind.RParen)
         {
-            var k = tokens.Peek(offset).Kind;
-            if (k == TokenKind.EndOfFile) return false;
-            if (k == TokenKind.LParen) depth++;
-            else if (k == TokenKind.RParen) depth--;
             offset++;
+            if (tokens.Peek(offset).Kind != TokenKind.Arrow)
+                return false;
+            offset++;
+            return TrySkipPrimaryTypeRef(tokens, ref offset);
         }
+
+        if (!TrySkipTypeRef(tokens, ref offset))
+            return false;
+
+        SkipNewLinesAt(tokens, ref offset);
+        if (tokens.Peek(offset).Kind == TokenKind.Comma)
+        {
+            while (tokens.Peek(offset).Kind == TokenKind.Comma)
+            {
+                offset++;
+                SkipNewLinesAt(tokens, ref offset);
+                if (!TrySkipTypeRef(tokens, ref offset))
+                    return false;
+                SkipNewLinesAt(tokens, ref offset);
+            }
+
+            if (tokens.Peek(offset).Kind != TokenKind.RParen)
+                return false;
+            offset++;
+            if (tokens.Peek(offset).Kind != TokenKind.Arrow)
+                return false;
+            offset++;
+            return TrySkipPrimaryTypeRef(tokens, ref offset);
+        }
+
+        if (tokens.Peek(offset).Kind != TokenKind.RParen)
+            return false;
+        offset++;
 
         if (tokens.Peek(offset).Kind == TokenKind.Arrow)
         {
@@ -256,25 +334,6 @@ internal static class ParsingHelpers
 
         tokens.Consume(TokenKind.Hash, "Expected '#'");
         return string.Join("/", segments);
-    }
-
-    private static bool TryStepGenericDepth(TokenKind kind, ref int depth)
-    {
-        if (kind == TokenKind.Less)
-        {
-            depth++;
-            return true;
-        }
-
-        if (kind == TokenKind.Greater)
-        {
-            depth--;
-            return true;
-        }
-
-        return kind is TokenKind.Identifier or TokenKind.IntLiteral
-            or TokenKind.Comma or TokenKind.Question or TokenKind.KwMut or TokenKind.KwOr
-            or TokenKind.Slash or TokenKind.Hash or TokenKind.Colon;
     }
 
     public static string NormalizeTestSourceName(string raw)

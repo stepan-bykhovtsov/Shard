@@ -1,0 +1,37 @@
+﻿import std/collections
+
+enum DrinkKind {
+    Espresso
+    Latte
+    Matcha
+}
+
+data Menu {
+    Map<DrinkKind, int> prices
+    int maxWaitMillis
+}
+
+data Order {
+    int id
+    string customer
+    DrinkKind drink
+}
+
+data RoastBatch {
+    int workerId
+    int batchNo
+    int checksum
+}
+
+error BrewError {
+    OutOfBeans
+    MilkBurned
+    TimedOut
+    Shutdown
+}
+
+union KitchenEvent {
+    Served(int orderId, string customer, DrinkKind drink, int baristaId, string details, int price)
+    Dropped(int orderId, string customer, DrinkKind drink, BrewError reason)
+    RoastArrived(int workerId, int batchNo)
+}

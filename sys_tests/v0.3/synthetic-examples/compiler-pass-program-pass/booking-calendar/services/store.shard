@@ -1,0 +1,132 @@
+import std/collections
+import domain
+
+// # File shard analysis
+// Defines storage and notification capability interfaces (`RoomCatalog`, `NotificationSink`) alongside their in-memory implementations (`InMemory:RoomCatalog`, `InMemory:NotificationSink`) in namespace `services`.
+// Deliberately keeps `NotificationSink` independent of `Sized` so callers can register both `use catalog` and `use sink` in the same lexical scope without composite-capability `Sized` conflicts.
+
+// # Description
+// Room registry capability interface extending `Sized` with duplicate-safe registration, lookup by ID, and ordered listing of all registered rooms.
+// # Shard analysis
+// Separates read-only queries (`findById`, `listAll`, inherited `size`/`isEmpty`) from mutation (`mut fun register`) and returns `void or RoomError` for expected duplicate-ID failures while using `Room?` for absent lookups.
+interface RoomCatalog : Sized {
+    // # Description
+    // Registers `room` in the catalog, returning `RoomError.DuplicateRoom(room.id)` if a room with the same ID already exists.
+    // # Shard analysis
+    // Declared `mut fun` and returns `void or RoomError` so falling off the end signals registration success without exceptions.
+    mut fun register(Room room) -> void or RoomError
+    // # Description
+    // Returns the registered `Room` matching `id`, or `null` if no such room exists.
+    // # Shard analysis
+    // Returns nullable `Room?` per Shard's failure triad for unambiguous absence.
+    fun findById(string id) -> Room?
+    // # Description
+    // Returns a read-only `List<Room>` containing all registered rooms in registration order.
+    // # Shard analysis
+    // Read-only `fun` returning a snapshot `List<Room>` so callers cannot mutate catalog storage through the returned list.
+    fun listAll() -> List<Room>
+}
+
+// # Description
+// In-memory `RoomCatalog` implementation storing rooms in a `Map<string, Room>` alongside a registration-order `List<string>`.
+// # Shard analysis
+// Uses short composite naming (`InMemory:RoomCatalog`), explicit field types for generic factory initializers (`mut val Map<string, Room>`, `mut val List<string>`), and no `inner` hacks in production code.
+InMemory:RoomCatalog {
+    mut val Map<string, Room> _rooms = Map::empty<string, Room>()
+    mut val List<string> _order = List::empty<string>()
+
+    // # Description
+    // Returns the number of registered rooms in `InMemory:RoomCatalog`.
+    // # Shard analysis
+    // Expression-body read-only `fun` fulfilling `Sized.size()`.
+    fun size() -> int = _rooms.size()
+
+    // # Description
+    // Returns `true` when `InMemory:RoomCatalog` contains zero rooms, or `false` otherwise.
+    // # Shard analysis
+    // Expression-body read-only `fun` fulfilling `Sized.isEmpty()`.
+    fun isEmpty() -> bool = _rooms.isEmpty()
+
+    // # Description
+    // Inserts `room` into `_rooms` and appends its ID to `_order`, or returns `RoomError.DuplicateRoom(room.id)` if already registered.
+    // # Shard analysis
+    // Checks `_rooms.containsKey(room.id)` before writing so duplicates return a typed `RoomError` rather than silently overwriting existing room metadata.
+    mut fun register(Room room) -> void or RoomError {
+        if (_rooms.containsKey(room.id)) {
+            return RoomError.DuplicateRoom(room.id)
+        }
+        _rooms.put(room.id, room)
+        _order.add(room.id)
+    }
+
+    // # Description
+    // Looks up `id` in `_rooms` and returns the matching `Room` or `null` if absent.
+    // # Shard analysis
+    // Delegates directly to `Map.getOrNull`, avoiding panics on unknown room IDs.
+    fun findById(string id) -> Room? = _rooms.getOrNull(id)
+
+    // # Description
+    // Collects and returns all registered `Room` records in original registration order as a read-only `List<Room>`.
+    // # Shard analysis
+    // Builds a fresh `mut val List<Room>` snapshot (explicitly typed) and widens it automatically to read-only `List<Room>` on return.
+    fun listAll() -> List<Room> {
+        mut val List<Room> rooms = List::empty<Room>()
+        for (id in _order) {
+            val room = _rooms.getOrNull(id)
+            if (room is not null) {
+                rooms.add(room)
+            }
+        }
+        return rooms
+    }
+}
+
+// # Description
+// Notification sink capability interface recording booking audit messages and exposing recorded entries and total count.
+// # Shard analysis
+// Intentionally does NOT inherit `Sized` (using `count()` instead of `size()`), allowing `RoomCatalog : Sized` and `NotificationSink` to coexist in the same `use` scope with zero composite-capability overlap.
+interface NotificationSink {
+    // # Description
+    // Appends a notification `message` to the sink.
+    // # Shard analysis
+    // Declared `mut fun` because appending changes the sink's internal log.
+    mut fun notify(string message)
+    // # Description
+    // Returns all recorded notification messages as a read-only `List<string>`.
+    // # Shard analysis
+    // Read-only `fun` exposing an immutable view so readers cannot mutate recorded history.
+    fun messages() -> List<string>
+    // # Description
+    // Returns the number of notifications recorded so far as an `int`.
+    // # Shard analysis
+    // Named `count()` rather than extending `Sized` specifically to avoid colliding with `RoomCatalog : Sized` in shared capability scopes.
+    fun count() -> int
+}
+
+// # Description
+// In-memory `List<string>`-backed implementation of `NotificationSink` storing messages in insertion order.
+// # Shard analysis
+// Uses `mut val List<string> _messages = List::empty<string>()` with explicit generic typing and automatic `mut List<string> -> List<string>` widening in `messages()`.
+InMemory:NotificationSink {
+    mut val List<string> _messages = List::empty<string>()
+
+    // # Description
+    // Records `message` at the end of `_messages`.
+    // # Shard analysis
+    // Requires `mut fun` to mutate `_messages` via `add`.
+    mut fun notify(string message) {
+        _messages.add(message)
+    }
+
+    // # Description
+    // Returns all accumulated notification messages as a read-only `List<string>`.
+    // # Shard analysis
+    // Implicitly widens `mut List<string>` to `List<string>` on return, preventing external callers from mutating `_messages`.
+    fun messages() -> List<string> = _messages
+
+    // # Description
+    // Returns the count of notifications stored in `_messages`.
+    // # Shard analysis
+    // Pure read-only expression-body query delegating to `_messages.size()`.
+    fun count() -> int = _messages.size()
+}

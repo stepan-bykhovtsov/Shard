@@ -1,0 +1,128 @@
+﻿// # File shard analysis
+// Defines Shard's foundational collection traits (`Iterator`, `Iterable`, `Sized`, `Collection`, `Indexed`) and core ambient value-policy interfaces (`Eq`, `Hash`, `Ord`, `Display`) in `std/collections`.
+// Notice two deliberate architectural decisions:
+// 1. `Eq<T>`, `Hash<T>`, `Ord<T>`, and `Display<T>` are independent atomic interfaces (none inherits another), so any combination can be requested via `with` or `uses` without composite capability conflicts.
+// 2. `Collection<T>.contains` takes `with Eq<T>` at call time rather than forcing `uses Eq<T>` on every collection, enabling `List<Interface>` for types without equality and lexical `use Eq<T> { ... }` overrides at call sites.
+
+// # Description
+// Stateful cursor interface for sequentially traversing elements of type `T`.
+// # Shard
+// Separates read-only lookahead (`fun hasNext() -> bool`) from state-advancing reads (`mut fun next() -> T`); compatible directly with Shard's `for (item in iter)` loop.
+interface Iterator<T> {
+    // # Description
+    // Returns `true` if at least one more element is available from this iterator, or `false` if exhausted.
+    // # Shard
+    // Read-only `fun` so calling `hasNext()` repeatedly is idempotent and permitted on non-`mut` references.
+    fun hasNext() -> bool
+    // # Description
+    // Advances the iterator and returns the next element of type `T`, panicking if no elements remain.
+    // # Shard
+    // Declared `mut fun` because advancing the cursor mutates iterator state; requires `mut Iterator<T>`.
+    mut fun next() -> T
+}
+
+// # Description
+// Read-only interface for any container or sequence that can produce a fresh `mut Iterator<T>`.
+// # Shard
+// Enables `for (item in source)` loops and generic constraint inference (`<V, T : Iterable<V>>`); `iterator()` is read-only `fun` but returns `mut Iterator<T>` following Shard's "return `mut`" rule.
+interface Iterable<T> {
+    // # Description
+    // Creates and returns a new independent `mut Iterator<T>` positioned at the start of the sequence.
+    // # Shard
+    // Read-only `fun` returning `mut Iterator<T>` so immutable collections (`val List<int>`) can still be iterated without mutating the collection itself.
+    fun iterator() -> mut Iterator<T>
+}
+
+// # Description
+// Minimal interface for containers that expose a finite element count (`size`) and emptiness check (`isEmpty`).
+// # Shard
+// Small orthogonal contract used as a generic constraint (e.g., `SizedExpectation<T : Sized>`) so utilities needing only size do not over-constrain callers to `List<T>`.
+interface Sized {
+    // # Description
+    // Returns the number of elements currently stored in the container as an `int`.
+    // # Shard
+    // Read-only `fun` without any `with` capabilities; internal size invariants must never depend on external `Eq<int>`.
+    fun size() -> int
+    // # Description
+    // Returns `true` if the container contains zero elements, or `false` otherwise.
+    // # Shard
+    // Read-only `fun` relying on ambient `Eq<int>` internally (`_size == 0`) rather than exposing `with Eq<int>`, protecting collection invariants from caller overrides.
+    fun isEmpty() -> bool
+}
+
+// # Description
+// Ambient value-equality policy interface comparing two values of type `T`.
+// # Shard
+// Backs Shard's `==` and `!=` operators (when neither operand is a `null` literal). Preloaded as an ambient default for primitives, `data`, and `error` (structural), omitted for interfaces (use `===` for reference identity), and overridable lexically via `use Eq<T> { ... }`.
+interface Eq<T> {
+    // # Description
+    // Returns `true` if `a` and `b` of type `T` are considered equal under this policy, or `false` otherwise.
+    // # Shard
+    // Pure read-only `fun`; anonymous `use Eq<T> { ... }` implementations receive their own root ambient defaults, preventing infinite recursion when using `==` inside `eq`.
+    fun eq(T a, T b) -> bool
+}
+
+// # Description
+// Ambient hashing policy interface computing an integer hash code for a value of type `T`.
+// # Shard
+// Independent of `Eq<T>` (no interface inheritance) so `Hash<T>` and `Eq<T>` can be composed freely in `uses Hash<K>, Eq<K>` on `HashMap` and `Hash:Set` without composite-capability conflicts.
+interface Hash<T> {
+    // # Description
+    // Computes and returns an `int` hash code for `value` of type `T`.
+    // # Shard
+    // Pure read-only `fun`; auto-synthesized structurally for primitives, `data`, and `error`, and captured at construction time by hash-based collections via `uses Hash<T>`.
+    fun hash(T value) -> int
+}
+
+// # Description
+// Ordering policy interface defining a total order over nullable values of type `T?`.
+// # Shard
+// Auto-synthesized as an ambient default for primitives, but NOT for `data` or `error` types (which have no single natural ordering); external sorting functions like `sortList<T>(mut List<T>) with Ord<T>` accept `Ord<T>` via capabilities instead of baking `.sort()` into `List<T>`.
+interface Ord<T> {
+    // # Description
+    // Compares nullable values `a` and `b`, returning a negative `int` if `a < b`, `0` if equal, or a positive `int` if `a > b`.
+    // # Shard
+    // Accepts `T?` parameters so comparators handle `null` explicitly via `is null` flow-narrowing before accessing fields of `a` and `b`.
+    fun compare(T? a, T? b) -> int
+}
+
+// # Description
+// Ambient formatting policy interface converting a value of type `T` into a human-readable `string`.
+// # Shard
+// Auto-synthesized for primitives, `data`, `error`, and recursively for `List<T>`, `Map<K, V>`, and `Iterable<T>` (quoting nested `string` values), while allowing domain-specific overrides via `use Display<MyType> { ... }`.
+interface Display<T> {
+    // # Description
+    // Formats `value` of type `T` into a `string` representation.
+    // # Shard
+    // Pure read-only `fun`; used by `Expect` failure diagnostics and customizable per lexical block with `use`.
+    fun display(T value) -> string
+}
+
+// # Description
+// Composite read-only collection interface combining `Iterable<T>` and `Sized` with membership testing via `contains`.
+// # Shard
+// Declares `contains(T item) with Eq<T>` on the method (not `uses Eq<T>` on the type) so collections of non-`Eq` types like `List<Console>` remain valid and call-site `use Eq<T> { ... }` overrides work cleanly.
+interface Collection<T> : Iterable<T>, Sized {
+    // # Description
+    // Returns `true` if `item` is present in this collection according to the active `Eq<T>` capability, or `false` otherwise.
+    // # Shard
+    // Exemplifies Shard's rule for generic equality: because `T` is generic, `with Eq<T>` is declared explicitly on the operation.
+    fun contains(T item) with Eq<T> -> bool
+}
+
+// # Description
+// Read-only random-access lookup interface mapping keys/indices of type `K` to values of type `T`.
+// # Shard
+// Pairs Shard's failure triad with the `[]` indexing protocol: `get(K)` backs `target[key]` and panics on invalid lookup, while `getOrNull(K) -> T?` returns `ShardOption<T>` (`null`) for expected misses.
+interface Indexed<T, K> {
+    // # Description
+    // Returns the element associated with `index` of type `K`, panicking if the index/key is out of bounds or absent.
+    // # Shard
+    // Backs `target[index]` read syntax via Shard's indexing protocol; reserve for guaranteed lookups and prefer `getOrNull(index) ?: fallback` when absence is expected.
+    fun get(K index) -> T
+    // # Description
+    // Returns the element associated with `index` as `T?`, or `null` if the index/key is out of bounds or absent.
+    // # Shard
+    // Uses generic `T?` (compiled to `ShardOption<T>`) so lookups in containers of nullable elements (`List<int?>`, `Map<string, string?>`) cleanly distinguish missing slots (`None`) from stored `null` (`Some(null)`).
+    fun getOrNull(K index) -> T?
+}

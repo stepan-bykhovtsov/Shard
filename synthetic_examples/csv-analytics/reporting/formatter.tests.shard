@@ -1,0 +1,79 @@
+import std/collections
+import std/testing/expectations
+import csv
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `TableStyle` (`AsciiTable:TableStyle`, `MarkdownTable:TableStyle`) and `ReportFmt` in `reporting/formatter.tests.shard`.
+// Demonstrates direct lexical `select` testing of `library interface` strategies (including `by` delegation from `MarkdownTable:TableStyle` to `AsciiTable:TableStyle`) and exhaustive formatting checks over all `CsvError` and `AnalyticsError` variants.
+
+// # Description
+// Test suite verifying both `AsciiTable:TableStyle` and `MarkdownTable:TableStyle` via lexical `select`, as well as `ReportFmt::formatSummaries` output in both modes.
+// # Shard analysis
+// Exercises sibling `select` blocks independently within leaf `test` scopes and confirms `MarkdownTable:TableStyle` inherits `formatRow` through `by AsciiTable:TableStyle`.
+test "TableStyle" {
+    test "AsciiTable: renders boxed borders and padded rows" {
+        uselib AsciiTable:TableStyle
+        expect(TableStyle::styleName()).toBe("ascii")
+        expect(TableStyle::formatRow(["A", "12"], [4, 3])).toBe("| A    | 12  |")
+
+        val rendered = TableStyle::renderTable(["Key", "Val"], [["North", "70"]], [5, 3])
+        expect(rendered).toBe("+-------+-----+\n| Key   | Val |\n+-------+-----+\n| North | 70  |\n+-------+-----+")
+    }
+
+    test "MarkdownTable: delegates formatRow and renders dashed header divider" {
+        uselib MarkdownTable:TableStyle
+        expect(TableStyle::styleName()).toBe("markdown")
+        expect(TableStyle::formatRow(["A", "12"], [4, 3])).toBe("| A    | 12  |")
+
+        val rendered = TableStyle::renderTable(["Key", "Val"], [["North", "70"]], [5, 3])
+        expect(rendered).toBe("| Key   | Val |\n| ----- | --- |\n| North | 70  |")
+    }
+
+    test "ReportFmt.formatSummaries: chooses ascii or markdown style based on flag" {
+        val List<GroupSummary> items = [
+            GroupSummary::{
+                groupKey = "North",
+                orderCount = 2,
+                totalUnits = 3,
+                totalRevenue = 70.0,
+                avgOrderValue = 35.0,
+                minOrderValue = 20.0,
+                maxOrderValue = 50.0
+            }
+        ]
+
+        val ascii = ReportFmt::formatSummaries("By Region", items, false)
+        val md = ReportFmt::formatSummaries("By Region", items, true)
+
+        expect(ascii.startsWith("By Region [ascii]\n+")).toBeTrue()
+        expect(ascii.contains("| North")).toBeTrue()
+        expect(md.startsWith("By Region [markdown]\n|")).toBeTrue()
+        expect(md.contains("| -----")).toBeTrue()
+    }
+}
+
+// # Description
+// Test suite verifying `ReportFmt::formatCsvError` and `ReportFmt::formatAnalyticsError` produce exact diagnostics for every `CsvError` and `AnalyticsError` variant.
+// # Shard analysis
+// Covers nested `AnalyticsError.CsvFailed(CsvError.*)` wrapping alongside direct schema and row-field validation errors.
+test "ReportFmtErrors" {
+    test "ReportFmt.formatCsvError: formats all CsvError variants" {
+        expect(ReportFmt::formatCsvError(CsvError.EmptyInput)).toBe("CSV_ERROR: input is empty")
+        expect(ReportFmt::formatCsvError(CsvError.UnclosedQuote(4))).toBe("CSV_ERROR: unclosed quote on row 4")
+        expect(ReportFmt::formatCsvError(CsvError.ColumnMismatch(3, 5, 2))).toBe("CSV_ERROR: row 3 has 2 columns, expected 5")
+    }
+
+    test "ReportFmt.formatAnalyticsError: formats all AnalyticsError variants" {
+        val emptyWrap = AnalyticsError.CsvFailed(CsvError.EmptyInput)
+        val quoteWrap = AnalyticsError.CsvFailed(CsvError.UnclosedQuote(2))
+        val colWrap = AnalyticsError.CsvFailed(CsvError.ColumnMismatch(5, 4, 3))
+
+        expect(ReportFmt::formatAnalyticsError(emptyWrap)).toBe("ANALYTICS_ERROR: CSV_ERROR: input is empty")
+        expect(ReportFmt::formatAnalyticsError(quoteWrap)).toBe("ANALYTICS_ERROR: CSV_ERROR: unclosed quote on row 2")
+        expect(ReportFmt::formatAnalyticsError(colWrap)).toBe("ANALYTICS_ERROR: CSV_ERROR: row 5 has 3 columns, expected 4")
+        expect(ReportFmt::formatAnalyticsError(AnalyticsError.MissingColumn("unit_price"))).toBe("ANALYTICS_ERROR: missing column 'unit_price'")
+        expect(ReportFmt::formatAnalyticsError(AnalyticsError.InvalidRowField(3, "quantity", "abc"))).toBe("ANALYTICS_ERROR: invalid field 'quantity' value 'abc' on row 3")
+    }
+}

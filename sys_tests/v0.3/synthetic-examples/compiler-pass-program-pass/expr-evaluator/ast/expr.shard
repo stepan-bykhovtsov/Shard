@@ -1,0 +1,219 @@
+import std/collections
+import std/string
+import eval
+
+// # File shard analysis
+// Declares the polymorphic `interface Expr` AST contract, shared fallback `Base:Expr`, and concrete node implementations (`NumberLit:Expr`, `VarRef:Expr`, `UnaryOp:Expr`, `BinaryOp:Expr`) in namespace `ast`.
+// Demonstrates key Shard idioms: full implementation delegation (`by Base:Expr()`), explicit predicates/accessors replacing forbidden interface downcasting (`isLiteral`, `isVariable`, `asNumberOrNull`), `with VariableStore, Eq<double>` on `eval()` so `==`/`!=` respect caller-supplied epsilon tolerance, and isolating `isExactZero` without `with Eq<double>` so division-by-zero always checks exact IEEE zero.
+
+// # Description
+// Checks whether `value` is exactly equal to `0.0` using root ambient exact `Eq<double>`, returning `true` for `0.0` or `-0.0` and `false` otherwise.
+// # Shard analysis
+// Deliberately omits `with Eq<double>` so calling `isExactZero(r)` inside `BinaryOp.eval()` stays immune to caller-provided epsilon `use approxDoubleEq(...)` policies.
+fun isExactZero(double value) -> bool = value == 0.0
+
+// # Description
+// Polymorphic abstract syntax tree node contract supporting node-kind inspection (`kind`, `isLiteral`, `isVariable`, `asNumberOrNull`), parenthesized rendering (`format`), and evaluation (`eval() -> double or EvalError`).
+// # Shard analysis
+// Models polymorphic AST nodes with read-only `fun` methods and explicit predicates/nullable accessor instead of interface `is` or downcasts (`as` is upcast-only in Shard). `eval()` requests `with VariableStore, Eq<double>` so variable lookup and numeric `==`/`!=` honor caller-scoped capabilities.
+interface Expr {
+    // # Description
+    // Returns a short identifier string describing the AST node kind (`"number"`, `"var"`, `"unary"`, or `"binary"`).
+    // # Shard analysis
+    // Read-only interface query replacing runtime type inspection on `Expr` references.
+    fun kind() -> string
+    // # Description
+    // Returns `true` if this `Expr` node is a numeric literal (`NumberLit:Expr`), or `false` otherwise.
+    // # Shard analysis
+    // Safe interface predicate defaulted to `false` in `Base:Expr` and overridden by `NumberLit:Expr`.
+    fun isLiteral() -> bool
+    // # Description
+    // Returns `true` if this `Expr` node is a variable reference (`VarRef:Expr`), or `false` otherwise.
+    // # Shard analysis
+    // Safe interface predicate defaulted to `false` in `Base:Expr` and overridden by `VarRef:Expr`.
+    fun isVariable() -> bool
+    // # Description
+    // Returns the numeric value as `double?` when this node is a literal, or `null` for non-literal nodes.
+    // # Shard analysis
+    // Idiomatic nullable accessor returning `double?` rather than downcasting or panicking on non-literal AST nodes.
+    fun asNumberOrNull() -> double?
+    // # Description
+    // Renders this `Expr` subtree into a deterministic, fully parenthesized expression `string`.
+    // # Shard analysis
+    // Pure read-only `fun` enabling lossless structural inspection of operator precedence in tests and `EvalReport`.
+    fun format() -> string
+    // # Description
+    // Evaluates this `Expr` subtree to a `double` value (comparison operators yield `1.0` for `true` and `0.0` for `false`), returning an `EvalError` on undefined variables, division by zero, or unknown operators.
+    // # Shard analysis
+    // Requests `with VariableStore, Eq<double>` at call time, showcasing Shard's third `with Eq<...>` rule: concrete-type equality is exposed explicitly when the caller chooses precision policy (`approxDoubleEq(eps)`).
+    fun eval() with VariableStore, Eq<double> -> double or EvalError
+}
+
+// # Description
+// Shared fallback implementation of `Expr` returning `false` for `isLiteral()`/`isVariable()`, `null` for `asNumberOrNull()`, and panicking on unimplemented `kind()`, `format()`, and `eval()`.
+// # Shard analysis
+// Shard replaces class inheritance with composition: concrete node implementations attach `by Base:Expr()` and override only the members they specialize.
+Base:Expr {
+    // # Description
+    // Default `Base:Expr.kind()` that panics with `"Expr.kind not implemented"`.
+    // # Shard analysis
+    // Uses `Never`-typed `panic(...)` as a concise expression-body guard for unoverridden base members.
+    fun kind() -> string = panic("Expr.kind not implemented")
+    // # Description
+    // Default `Base:Expr.isLiteral()` returning `false`.
+    // # Shard analysis
+    // Overridden to `true` only by `NumberLit:Expr`.
+    fun isLiteral() -> bool = false
+    // # Description
+    // Default `Base:Expr.isVariable()` returning `false`.
+    // # Shard analysis
+    // Overridden to `true` only by `VarRef:Expr`.
+    fun isVariable() -> bool = false
+    // # Description
+    // Default `Base:Expr.asNumberOrNull()` returning `null`.
+    // # Shard analysis
+    // Nullable return eliminates boilerplate `null` overrides across non-literal AST nodes.
+    fun asNumberOrNull() -> double? = null
+    // # Description
+    // Default `Base:Expr.format()` that panics with `"Expr.format not implemented"`.
+    // # Shard analysis
+    // Expression-body `panic(...)` satisfies `-> string` when a subtype fails to override `format()`.
+    fun format() -> string = panic("Expr.format not implemented")
+    // # Description
+    // Default `Base:Expr.eval()` that panics with `"Expr.eval not implemented"`.
+    // # Shard analysis
+    // Matches `Expr.eval()` capability signature `with VariableStore, Eq<double>` while returning `double or EvalError`.
+    fun eval() with VariableStore, Eq<double> -> double or EvalError = panic("Expr.eval not implemented")
+}
+
+// # Description
+// Literal AST node implementing `Expr` for a constant `double value`.
+// # Shard analysis
+// Uses short composite naming (`NumberLit:Expr`) and full delegation `by Base:Expr()` to inherit `isVariable() -> false`.
+NumberLit:Expr(double value) {
+    by Base:Expr()
+    // # Description
+    // Returns `"number"` as the node kind tag of `NumberLit:Expr`.
+    // # Shard analysis
+    // Explicit override taking precedence over `by Base:Expr()`.
+    fun kind() -> string = "number"
+    // # Description
+    // Returns `true` indicating `NumberLit:Expr` represents a numeric literal.
+    // # Shard analysis
+    // Overrides `Base:Expr.isLiteral()`.
+    fun isLiteral() -> bool = true
+    // # Description
+    // Returns the wrapped constant `value` as a non-null `double?`.
+    // # Shard analysis
+    // Overrides `Base:Expr.asNumberOrNull()` with implicit `double -> double?` widening.
+    fun asNumberOrNull() -> double? = value
+    // # Description
+    // Formats `NumberLit:Expr` using `String::fromDouble(value)`.
+    // # Shard analysis
+    // Delegates formatting to `std/string`'s compiler-intrinsic `String::fromDouble`.
+    fun format() -> string = String::fromDouble(value)
+    // # Description
+    // Evaluates `NumberLit:Expr` directly to its stored `double value` without reading `VariableStore`.
+    // # Shard analysis
+    // Expression body satisfies `-> double or EvalError` via implicit success wrapping even though it cannot fail.
+    fun eval() with VariableStore, Eq<double> -> double or EvalError = value
+}
+
+// # Description
+// Variable reference AST node implementing `Expr` by looking up `string name` inside the active `VariableStore` capability.
+// # Shard analysis
+// Uses short composite naming (`VarRef:Expr`) and `by Base:Expr()` delegation to omit default `isLiteral()` and `asNumberOrNull()` boilerplate.
+VarRef:Expr(string name) {
+    by Base:Expr()
+    // # Description
+    // Returns `"var"` as the node kind tag of `VarRef:Expr`.
+    // # Shard analysis
+    // Explicit read-only override ahead of `by Base:Expr()`.
+    fun kind() -> string = "var"
+    // # Description
+    // Returns `true` indicating `VarRef:Expr` represents a variable reference.
+    // # Shard analysis
+    // Overrides `Base:Expr.isVariable()`.
+    fun isVariable() -> bool = true
+    // # Description
+    // Formats `VarRef:Expr` as its identifier `name`.
+    // # Shard analysis
+    // Immutable expression-body getter returning `name`.
+    fun format() -> string = name
+    // # Description
+    // Resolves `name` via `VariableStore.get(name)` and returns its `double` value, or `EvalError.UndefinedVariable(name)` if absent.
+    // # Shard analysis
+    // Pairs Shard's nullable lookup (`double?`) with `?: return` directly into a typed domain error (`EvalError.UndefinedVariable(name)`) without panicking.
+    fun eval() with VariableStore, Eq<double> -> double or EvalError {
+        val value = VariableStore.get(name) ?: return EvalError.UndefinedVariable(name)
+        return value
+    }
+}
+
+// # Description
+// Unary operator AST node implementing `Expr` for prefix `"-"` and `"+"` over a child `Expr operand`.
+// # Shard analysis
+// Uses `by Base:Expr()` delegation and propagates both `EvalError` (via `or error`) and `with VariableStore, Eq<double>` transparently into `operand.eval()`.
+UnaryOp:Expr(string op, Expr operand) {
+    by Base:Expr()
+    // # Description
+    // Returns `"unary"` as the node kind tag of `UnaryOp:Expr`.
+    // # Shard analysis
+    // Overrides `Base:Expr.kind()`.
+    fun kind() -> string = "unary"
+    // # Description
+    // Formats `UnaryOp:Expr` as `"(<op><operand>)"` using string interpolation.
+    // # Shard analysis
+    // Pure recursive AST rendering via Shard string interpolation.
+    fun format() -> string = "({op}{operand.format()})"
+    // # Description
+    // Evaluates `operand` and applies unary `"-"` (negation) or `"+"` (identity), returning `EvalError.UnknownOperator(op)` for any other operator string.
+    // # Shard analysis
+    // Uses `val value = operand.eval() or error` for same-type `EvalError` propagation and compares `op` with root ambient `Eq<string>`.
+    fun eval() with VariableStore, Eq<double> -> double or EvalError {
+        val value = operand.eval() or error
+        if (op == "-") return -value
+        if (op == "+") return value
+        return EvalError.UnknownOperator(op)
+    }
+}
+
+// # Description
+// Binary operator AST node implementing `Expr` for arithmetic (`+`, `-`, `*`, `/`) and comparison (`==`, `!=`, `<`, `<=`, `>`, `>=`) operators over `left` and `right` child expressions.
+// # Shard analysis
+// Demonstrates Shard's lexical `with Eq<double>` semantics: `==` and `!=` on evaluated `double` operands dispatch through the caller's active `Eq<double>` (such as `approxDoubleEq(0.001)`), while division-by-zero delegates to `isExactZero(r)` so epsilon equality never hides valid small divisors like `0.0005`.
+BinaryOp:Expr(string op, Expr left, Expr right) {
+    by Base:Expr()
+    // # Description
+    // Returns `"binary"` as the node kind tag of `BinaryOp:Expr`.
+    // # Shard analysis
+    // Overrides `Base:Expr.kind()`.
+    fun kind() -> string = "binary"
+    // # Description
+    // Formats `BinaryOp:Expr` as `"(<left> <op> <right>)"` with explicit parentheses making precedence unambiguous.
+    // # Shard analysis
+    // Recursive read-only `fun` built with Shard string interpolation.
+    fun format() -> string = "({left.format()} {op} {right.format()})"
+    // # Description
+    // Evaluates `left` then `right` left-to-right, returning `double` arithmetic results or `1.0`/`0.0` for comparisons, `EvalError.DivisionByZero` on exact zero divisor, or `EvalError.UnknownOperator` for unsupported operators.
+    // # Shard analysis
+    // Propagates child errors via `or error`, guards `/` using ambient-exact `isExactZero(r)`, evaluates `==`/`!=` through caller-supplied `with Eq<double>`, and returns `if`-expressions (`if (l == r) 1.0 else 0.0`).
+    fun eval() with VariableStore, Eq<double> -> double or EvalError {
+        val l = left.eval() or error
+        val r = right.eval() or error
+        if (op == "+") return l + r
+        if (op == "-") return l - r
+        if (op == "*") return l * r
+        if (op == "/") {
+            if (isExactZero(r)) return EvalError.DivisionByZero(op)
+            return l / r
+        }
+        if (op == "==") return if (l == r) 1.0 else 0.0
+        if (op == "!=") return if (l != r) 1.0 else 0.0
+        if (op == "<") return if (l < r) 1.0 else 0.0
+        if (op == "<=") return if (l <= r) 1.0 else 0.0
+        if (op == ">") return if (l > r) 1.0 else 0.0
+        if (op == ">=") return if (l >= r) 1.0 else 0.0
+        return EvalError.UnknownOperator(op)
+    }
+}

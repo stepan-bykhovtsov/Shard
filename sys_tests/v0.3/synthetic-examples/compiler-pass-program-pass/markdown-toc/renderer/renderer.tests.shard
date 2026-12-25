@@ -1,0 +1,155 @@
+import std/collections
+import std/testing/expectations
+import domain
+import parser
+
+use Expect
+
+// # File shard analysis
+// Unit tests for the `renderer` namespace covering `TocGenerator::generate` (depth filtering, duplicate anchor deduplication, slug mode selection, and error mapping) and `TocRenderer` (Markdown list, escaped HTML list, indented outline, and diagnostic error formatting).
+// Demonstrates installing `use Markdown:HeadingParser()` per leaf `test` to satisfy `with mut HeadingParser` and isolating mutable state inside Shard's `immut` test boundaries.
+
+// # Description
+// Test group verifying `TocGenerator::generate` filters heading levels, deduplicates repeated titles, switches between `github` and `compact` slug modes, and returns typed `TocError` failures.
+// # Shard analysis
+// Installs `mut val parser = Markdown:HeadingParser()` and `use parser` locally inside each leaf test so `TocGenerator::generate` receives its required `mut HeadingParser` capability cleanly.
+test "TocGenerator" {
+    test "TocGenerator.generate: filters headings by minLevel and maxLevel and deduplicates anchors" {
+        mut val parser = Markdown:HeadingParser()
+        use parser
+        val md = "# Title\n## Overview\n### Details\n#### Deep\n## Overview\n```sh\n## Ignored\n```\n## Overview"
+        val opts = TocOptions::{ minLevel = 2, maxLevel = 3 }
+        val doc = TocGenerator::generate(md, opts, "github") or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(doc.totalLines).toBe(9)
+        expect(doc.skippedCodeLines).toBe(1)
+        expect(doc.entries).toHaveSize(4)
+        expect(doc.entries[0].slug).toBe("overview")
+        expect(doc.entries[1].slug).toBe("details")
+        expect(doc.entries[2].slug).toBe("overview-1")
+        expect(doc.entries[3].slug).toBe("overview-2")
+    }
+
+    test "TocGenerator.generate: supports compact slug mode alongside github default" {
+        mut val parser = Markdown:HeadingParser()
+        use parser
+        val md = "# API_v2: Getting Started"
+        val opts = TocOptions::{}
+        val compact = TocGenerator::generate(md, opts, "compact") or {
+            expect(true).toBeFalse()
+            return
+        }
+        val github = TocGenerator::generate(md, opts, "github") or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(compact.entries[0].slug).toBe("apiv2gettingstarted")
+        expect(github.entries[0].slug).toBe("api_v2-getting-started")
+    }
+
+    test "TocGenerator.generate: returns InvalidDepthRange when options bounds are invalid" {
+        mut val parser = Markdown:HeadingParser()
+        use parser
+        val _ = TocGenerator::generate("# Ok", TocOptions::{ minLevel = 4, maxLevel = 2 }, "github") or {
+            val err = error
+            expect(err is TocError.InvalidDepthRange).toBeTrue()
+            expect(TocRenderer::formatError(err)).toBe("INVALID_DEPTH_RANGE: minLevel=4, maxLevel=2 (expected 1 <= minLevel <= maxLevel <= 6)")
+            return
+        }
+        expect(true).toBeFalse()
+    }
+
+    test "TocGenerator.generate: wraps UnclosedCodeFence inside ParseFailed" {
+        mut val parser = Markdown:HeadingParser()
+        use parser
+        val _ = TocGenerator::generate("# Start\n```\ncode", TocOptions::{}, "github") or {
+            val err = error
+            expect(err is TocError.ParseFailed).toBeTrue()
+            expect(TocRenderer::formatError(err)).toBe("PARSE_FAILED: unclosed code fence opened at line 2")
+            return
+        }
+        expect(true).toBeFalse()
+    }
+
+    test "TocGenerator.generate: wraps InvalidHeadingLevel inside ParseFailed" {
+        mut val parser = Markdown:HeadingParser()
+        use parser
+        val _ = TocGenerator::generate("####### Too Deep", TocOptions::{}, "github") or {
+            val err = error
+            expect(err is TocError.ParseFailed).toBeTrue()
+            expect(TocRenderer::formatError(err)).toBe("PARSE_FAILED: invalid heading level 7 at line 1")
+            return
+        }
+        expect(true).toBeFalse()
+    }
+
+    test "TocGenerator.generate: rejects out-of-range minLevel below 1 and maxLevel above 6" {
+        mut val parser = Markdown:HeadingParser()
+        use parser
+        val _lowMinResult = TocGenerator::generate("# Ok", TocOptions::{ minLevel = 0, maxLevel = 3 }, "github") or {
+            val err1 = error
+            expect(err1 is TocError.InvalidDepthRange).toBeTrue()
+            val _highMaxResult = TocGenerator::generate("# Ok", TocOptions::{ minLevel = 1, maxLevel = 7 }, "github") or {
+                val err2 = error
+                expect(err2 is TocError.InvalidDepthRange).toBeTrue()
+                return
+            }
+            expect(true).toBeFalse()
+            return
+        }
+        expect(true).toBeFalse()
+    }
+}
+
+// # Description
+// Test group verifying `TocRenderer` outputs for Markdown lists, HTML lists with escaping, indented outlines, empty documents, and `includeLineNumbers`.
+// # Shard analysis
+// Constructs `mut val List<TocEntry> entries = [ TocEntry::{ ... } ]` with an explicit element type so Shard widens `mut TocEntry` literals to immutable `TocEntry` inside the list.
+test "TocRenderer" {
+    test "TocRenderer.renderMarkdownList: indents relative to minLevel and includes optional line numbers" {
+        mut val List<TocEntry> entries = [
+            TocEntry::{ level = 2, title = "Intro", slug = "intro", lineNumber = 1 },
+            TocEntry::{ level = 3, title = "Sub Topic", slug = "sub-topic", lineNumber = 4 }
+        ]
+        val doc = TocDocument::{ entries = entries, skippedCodeLines = 0, totalLines = 5 }
+        val plainOpts = TocOptions::{ minLevel = 2, maxLevel = 4, includeLineNumbers = false }
+        val lineOpts = TocOptions::{ minLevel = 2, maxLevel = 4, includeLineNumbers = true }
+
+        expect(TocRenderer::renderMarkdownList(doc, plainOpts)).toBe("- [Intro](#intro)\n  - [Sub Topic](#sub-topic)")
+        expect(TocRenderer::renderMarkdownList(doc, lineOpts)).toBe("- [Intro](#intro) (line 1)\n  - [Sub Topic](#sub-topic) (line 4)")
+    }
+
+    test "TocRenderer.renderHtmlList: escapes HTML characters and formats empty documents" {
+        mut val List<TocEntry> entries = [
+            TocEntry::{ level = 1, title = "R&D <\"Core\">", slug = "rd-core", lineNumber = 2 }
+        ]
+        val doc = TocDocument::{ entries = entries, skippedCodeLines = 0, totalLines = 2 }
+        val emptyDoc = TocDocument::{ entries = List::empty<TocEntry>(), skippedCodeLines = 0, totalLines = 0 }
+        val opts = TocOptions::{ includeLineNumbers = true }
+
+        expect(TocRenderer::renderHtmlList(emptyDoc, opts)).toBe("<ul class=\"toc\"></ul>")
+        expect(TocRenderer::renderHtmlList(doc, opts)).toBe("<ul class=\"toc\">\n  <li class=\"level-1\"><a href=\"#rd-core\">R&amp;D &lt;&quot;Core&quot;&gt;</a> <span class=\"line\">L2</span></li>\n</ul>")
+    }
+
+    test "TocRenderer.renderIndentedOutline: formats levels slugs and optional line tags" {
+        mut val List<TocEntry> entries = [
+            TocEntry::{ level = 1, title = "Guide", slug = "guide", lineNumber = 1 },
+            TocEntry::{ level = 2, title = "Usage", slug = "usage", lineNumber = 3 }
+        ]
+        val doc = TocDocument::{ entries = entries, skippedCodeLines = 0, totalLines = 3 }
+        val opts = TocOptions::{ minLevel = 1, maxLevel = 3, includeLineNumbers = true }
+
+        expect(TocRenderer::renderIndentedOutline(doc, opts)).toBe("H1 Guide -> #guide [L1]\n  H2 Usage -> #usage [L3]")
+    }
+
+    test "TocRenderer.renderMarkdownList: returns empty string for empty document" {
+        val emptyDoc = TocDocument::{ entries = List::empty<TocEntry>(), skippedCodeLines = 0, totalLines = 0 }
+        val opts = TocOptions::{}
+        expect(TocRenderer::renderMarkdownList(emptyDoc, opts)).toBe("")
+        expect(TocRenderer::renderIndentedOutline(emptyDoc, opts)).toBe("")
+    }
+}

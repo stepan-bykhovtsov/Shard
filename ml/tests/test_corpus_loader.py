@@ -1,4 +1,4 @@
-"""Tests for loading and CPT-chunking `examples/` and `Shard.Cli/stl/` corpora."""
+"""Tests for loading and CPT-chunking `examples/` and `Shard.Cli/std/` corpora."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from shard_ml.pipeline import run_pipeline
 
 
 class CorpusLoaderTests(unittest.TestCase):
-    def test_loads_examples_and_stl_with_test_toggle_and_intrinsic_flag(self) -> None:
+    def test_loads_examples_and_std_with_test_toggle_and_intrinsic_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             order = root / "examples" / "order-engine" / "domain"
@@ -25,9 +25,9 @@ class CorpusLoaderTests(unittest.TestCase):
             (order / "models.shard").write_text("data Order { int id }\n", encoding="utf-8")
             (order / "domain.tests.shard").write_text('test "ok" {}\n', encoding="utf-8")
 
-            stl_str = root / "Shard.Cli" / "stl" / "string"
-            stl_str.mkdir(parents=True)
-            (stl_str / "string.shard").write_text(
+            std_str = root / "Shard.Cli" / "std" / "string"
+            std_str.mkdir(parents=True)
+            (std_str / "string.shard").write_text(
                 'library String {\n    fun empty() -> string = "DONE BY COMPILER"\n}\n',
                 encoding="utf-8",
             )
@@ -46,15 +46,15 @@ class CorpusLoaderTests(unittest.TestCase):
             )
             self.assertEqual(len(examples_no_tests[0].files), 1)
 
-            stl_projects = load_corpus_projects(
-                root, "Shard.Cli/stl", source_kind="stl", language_version="v0.2", include_test_files=True
+            std_projects = load_corpus_projects(
+                root, "Shard.Cli/std", source_kind="std", language_version="v0.2", include_test_files=True
             )
-            self.assertEqual(len(stl_projects), 1)
-            self.assertEqual(stl_projects[0].project_id, "stl/string")
-            self.assertEqual(stl_projects[0].expect, "compile_pass")
-            self.assertTrue(is_intrinsic_stub_file(stl_projects[0].files[0].content))
+            self.assertEqual(len(std_projects), 1)
+            self.assertEqual(std_projects[0].project_id, "std/string")
+            self.assertEqual(std_projects[0].expect, "compile_pass")
+            self.assertTrue(is_intrinsic_stub_file(std_projects[0].files[0].content))
 
-            chunks = build_code_cpt_chunks(stl_projects, max_chunk_chars=500)
+            chunks = build_code_cpt_chunks(std_projects, max_chunk_chars=500)
             self.assertEqual(len(chunks), 1)
             self.assertIn("compiler-intrinsic-stub", chunks[0].text)
             self.assertEqual(chunks[0].text.count("```"), 2)
@@ -62,15 +62,15 @@ class CorpusLoaderTests(unittest.TestCase):
     def test_splits_large_code_file_on_line_boundaries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            col = root / "Shard.Cli" / "stl" / "collections"
+            col = root / "Shard.Cli" / "std" / "collections"
             col.mkdir(parents=True)
             big_code = "\n".join(f"fun fn{i}(int x) -> int = x + {i}" for i in range(60))
             (col / "list.shard").write_text(big_code + "\n", encoding="utf-8")
 
-            stl = load_corpus_projects(
-                root, "Shard.Cli/stl", source_kind="stl", language_version="v0.2"
+            std = load_corpus_projects(
+                root, "Shard.Cli/std", source_kind="std", language_version="v0.2"
             )
-            chunks = build_code_cpt_chunks(stl, max_chunk_chars=600)
+            chunks = build_code_cpt_chunks(std, max_chunk_chars=600)
             self.assertGreaterEqual(len(chunks), 3)
             for idx, chunk in enumerate(chunks, start=1):
                 self.assertIn(f"[part {idx}/{len(chunks)}]", chunk.text)
@@ -110,9 +110,9 @@ include_test_files = true
 include_in_cpt = true
 exclude_globs = []
 
-[stl]
+[std]
 enabled = true
-root = "Shard.Cli/stl"
+root = "Shard.Cli/std"
 language_version = "v0.2"
 include_test_files = true
 include_in_cpt = true
@@ -159,22 +159,22 @@ cpt_chunks = 10
             )
             (ex_dir / "math.shard").write_text(shared_code, encoding="utf-8")
 
-            # Identical file in stl/ should be deduplicated out of CPT chunks.
-            stl_dir = root / "Shard.Cli" / "stl" / "math"
-            stl_dir.mkdir(parents=True)
-            (stl_dir / "math.shard").write_text(shared_code, encoding="utf-8")
+            # Identical file in std/ should be deduplicated out of CPT chunks.
+            std_dir = root / "Shard.Cli" / "std" / "math"
+            std_dir.mkdir(parents=True)
+            (std_dir / "math.shard").write_text(shared_code, encoding="utf-8")
 
             cfg = load_config(cfg_path)
             res = run_pipeline(root, cfg, output_dir_override=root / "out")
 
             self.assertEqual(res.metrics["totals"]["example_files"], 1)
-            self.assertEqual(res.metrics["totals"]["stl_files"], 1)
+            self.assertEqual(res.metrics["totals"]["std_files"], 1)
             self.assertEqual(res.metrics["totals"]["cpt_dropped_dups"], 1)
             self.assertEqual(res.metrics["totals"]["cpt_chunks"], 1)
             self.assertIn("raw_corpus_files", res.artifacts)
             self.assertTrue(res.artifacts["raw_corpus_files"].is_file())
 
-            # Inline annotations keep their real `source_kind` (`example` / `stl`).
+            # Inline annotations keep their real `source_kind` (`example` / `std`).
             parsed_ex = parse_shard_file_annotations(
                 shared_code,
                 "examples/demo/math.shard",
@@ -182,6 +182,97 @@ cpt_chunks = 10
             )
             self.assertEqual(parsed_ex.symbols[0].source_kind, "example")
             self.assertIn("example", {ex.source_kind for ex in res.sft_kept})
+
+    def test_synthetic_examples_stay_in_train_split_only(self) -> None:
+        toml = """
+[project]
+name = "synthetic-test"
+schema_version = "1.0"
+default_language_version = "v0.2"
+target_model = "Qwen-3.5-Flash-9B"
+seed = 42
+
+[paths]
+output_dir = "ml/data"
+
+[guides]
+roots = ["docs/guides"]
+exclude_globs = ["**/README.md"]
+language_version = "v0.2"
+min_section_chars = 20
+max_cpt_chunk_chars = 1000
+approx_chars_per_token = 3.5
+
+[sys_tests]
+root = "sys_tests"
+include_test_files = false
+versions = []
+
+[examples]
+enabled = false
+root = "examples"
+
+[std]
+enabled = false
+root = "Shard.Cli/std"
+
+[synthetic_examples]
+enabled = true
+root = "synthetic_examples"
+language_version = "v0.2"
+include_test_files = true
+include_in_cpt = true
+exclude_globs = []
+
+[annotations]
+require_at_least_one_tag = true
+strip_annotation_comments_from_code = true
+
+[dedup]
+enabled = true
+shingle_size = 4
+near_dup_report_threshold = 0.70
+near_dup_drop_threshold = 0.95
+
+[split]
+train_ratio = 0.80
+val_ratio = 0.10
+test_ratio = 0.10
+min_groups_for_three_way = 3
+
+[prompts]
+system_ru = "SYS_RU"
+system_en = "SYS_EN"
+generate_description_to_code = true
+
+[tokenizer]
+mode = "heuristic"
+
+[targets]
+cpt_chunks = 10
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "ml" / "configs" / "dataset.toml"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(toml, encoding="utf-8")
+
+            for idx in range(4):
+                proj = root / "synthetic_examples" / f"proj_{idx}"
+                proj.mkdir(parents=True)
+                (proj / "main.shard").write_text(
+                    f"// # Description\n// Computes value plus {idx} for synthetic project {idx}.\n"
+                    f"fun calc{idx}(int x) -> int = x + {idx}\n",
+                    encoding="utf-8",
+                )
+
+            cfg = load_config(cfg_path)
+            res = run_pipeline(root, cfg, output_dir_override=root / "out")
+
+            self.assertEqual(res.metrics["totals"]["synthetic_files"], 4)
+            self.assertGreater(len(res.sft_kept), 0)
+            self.assertEqual({ex.source_kind for ex in res.sft_kept}, {"synthetic"})
+            self.assertEqual({ex.split for ex in res.sft_kept}, {"train"})
 
 
 if __name__ == "__main__":

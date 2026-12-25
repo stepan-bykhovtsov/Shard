@@ -1,0 +1,97 @@
+import std/collections
+import std/system
+import std/util
+import domain
+
+// # File shard analysis
+// Concrete service implementations (`InMemory:Inventory`, `Sandbox:PaymentGateway`, `Memory:AuditLog`) in namespace `services`.
+// Exemplifies Shard's production service discipline: short composite names (`InMemory:Inventory`, not `InMemoryInventory:Inventory`), explicit field types on generic factory fields (`mut val Map<string, int> _stock = Map::empty<string, int>()`), honest `mut fun` without `inner` in core services, and constructor-time capability capture (`uses Clock, mut Random`).
+
+// # Description
+// In-memory `Map<string, int>`-backed implementation of `Inventory` tracking available quantities per SKU.
+// # Shard
+// Declares `mut val Map<string, int> _stock = Map::empty<string, int>()` with an explicit field type (required for generic factory initializers in `Impl:Interface`) and `mut val` (not `mut var`, since `_stock` is never reassigned).
+InMemory:Inventory {
+    mut val Map<string, int> _stock = Map::empty<string, int>()
+
+    // # Description
+    // Returns the stocked quantity for `sku` from `_stock`, or `0` if `sku` is not present.
+    // # Shard
+    // Idiomatic safe map lookup using `_stock.getOrNull(sku) ?: 0` instead of calling `containsKey` + `get` or panicking on missing SKUs.
+    fun available(string sku) -> int = _stock.getOrNull(sku) ?: 0
+
+    // # Description
+    // Increases the stock count for `sku` by `quantity`, ignoring non-positive quantities.
+    // # Shard
+    // Declared `mut fun` to mutate `_stock` via `put` while reading the existing balance through `available(sku)`.
+    mut fun restock(string sku, int quantity) {
+        if (quantity <= 0) return
+        val current = available(sku)
+        _stock.put(sku, current + quantity)
+    }
+
+    // # Description
+    // Reserves `quantity` units of `sku`, returning `InventoryError.UnknownSku` if absent, `InventoryError.InsufficientStock` if short, or deducting the amount on success.
+    // # Shard
+    // Uses `-> void or InventoryError` where falling off the end of the function returns success (`Ok`), and checks `_stock.containsKey(sku)` before `_stock.get(sku)` so unknown SKUs return a typed domain error rather than panicking.
+    mut fun reserve(string sku, int quantity) -> void or InventoryError {
+        if (!_stock.containsKey(sku)) {
+            return InventoryError.UnknownSku(sku)
+        }
+        val current = _stock.get(sku)
+        if (current < quantity) {
+            return InventoryError.InsufficientStock(sku, quantity, current)
+        }
+        _stock.put(sku, current - quantity)
+    }
+}
+
+// # Description
+// Simulated `PaymentGateway` implementation enforcing a `maxLimitCents` cap and generating `"tx-<orderId>-<ts>-<nonce>"` transaction IDs using `Clock` and `Random`.
+// # Shard
+// Uses `uses Clock, mut Random` to capture system effects at construction time rather than leaking `Clock`/`Random` into every caller of `PaymentGateway.charge`, and uses short composite naming (`Sandbox:PaymentGateway`).
+Sandbox:PaymentGateway(int maxLimitCents) uses Clock, mut Random {
+    // # Description
+    // Returns `"sandbox"` as the provider identifier of `Sandbox:PaymentGateway`.
+    // # Shard
+    // Expression-body read-only `fun` implementing `PaymentGateway.providerName()`.
+    fun providerName() -> string = "sandbox"
+
+    // # Description
+    // Validates `cents` against `(0, maxLimitCents]` and returns a timestamped, randomized transaction ID string or a `PaymentError` (`ZeroOrNegativeAmount` / `Declined`).
+    // # Shard
+    // Requires `mut fun` because calling `Random.nextIntBetween(100, 999)` mutates the captured `uses mut Random` dependency; uses string interpolation for both error messages and transaction IDs.
+    mut fun charge(string orderId, int cents) -> string or PaymentError {
+        if (cents <= 0) {
+            return PaymentError.ZeroOrNegativeAmount(cents)
+        }
+        if (cents > maxLimitCents) {
+            return PaymentError.Declined("exceeds limit {maxLimitCents}")
+        }
+        val ts = Clock.now()
+        val nonce = Random.nextIntBetween(100, 999)
+        return "tx-{orderId}-{ts}-{nonce}"
+    }
+}
+
+// # Description
+// In-memory `List<string>`-backed implementation of `AuditLog` storing recorded entries in insertion order.
+// # Shard
+// Explicitly types `mut val List<string> _items = List::empty<string>()` as an `Impl` field and exposes it as read-only `List<string>` via `entries()` (automatic `mut T -> T` widening).
+Memory:AuditLog {
+    mut val List<string> _items = List::empty<string>()
+
+    // # Description
+    // Appends `entry` to the internal `_items` list of `Memory:AuditLog`.
+    // # Shard
+    // Declared `mut fun` because it mutates `_items` via `add`; no `inner` hack is used in production services.
+    mut fun record(string entry) {
+        _items.add(entry)
+    }
+
+    // # Description
+    // Returns the accumulated audit log entries as a read-only `List<string>`.
+    // # Shard
+    // Implicitly widens `mut List<string>` (`_items`) to read-only `List<string>` on return, preventing callers from mutating the log outside `record`.
+    fun entries() -> List<string> = _items
+}

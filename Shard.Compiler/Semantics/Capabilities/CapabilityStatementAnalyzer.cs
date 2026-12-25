@@ -52,9 +52,9 @@ internal sealed class CapabilityStatementAnalyzer(
         scope.Capabilities.TryRevoke(capKey, diagnostics.Error);
     }
 
-    public void AnalyzeSelect(SelectStmt selectStmt, SemanticScope scope, IDiagnosticSink diagnostics)
+    public void AnalyzeUselib(UselibStmt uselibStmt, SemanticScope scope, IDiagnosticSink diagnostics)
     {
-        switch (selectStmt.Target)
+        switch (uselibStmt.Target)
         {
             case ImplRefExpr implRef:
                 AnalyzeSelectImplRef(implRef, scope, diagnostics);
@@ -66,16 +66,16 @@ internal sealed class CapabilityStatementAnalyzer(
 
             case IdentifierExpr id when (scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Interface) ?? id.Name) is var ifaceKey
                 && symbols.Interfaces.TryGetValue(ifaceKey, out var iface) && iface.IsLibrary:
-                diagnostics.Error($"Cannot 'select' library interface '{id.Name}' directly; specify a library implementation like '<Name>:{id.Name}'.");
+                diagnostics.Error($"Cannot 'uselib' library interface '{id.Name}' directly; specify a library implementation like '<Name>:{id.Name}'.");
                 break;
 
             case IdentifierExpr id when (scope.UnitScope?.ResolveSymbol(null, id.Name, SymbolKindFilter.Library) ?? id.Name) is var libKey
                 && symbols.FindLibrary(libKey) is not null:
-                diagnostics.Error($"Library '{id.Name}' does not implement a 'library interface' and cannot be used with 'select'.");
+                diagnostics.Error($"Library '{id.Name}' does not implement a 'library interface' and cannot be used with 'uselib'.");
                 break;
 
             default:
-                diagnostics.Error("'select' expects a '<Name>:<LibraryInterface>' library.");
+                diagnostics.Error("'uselib' expects a '<Name>:<LibraryInterface>' library.");
                 break;
         }
     }
@@ -120,7 +120,7 @@ internal sealed class CapabilityStatementAnalyzer(
         IDiagnosticSink diagnostics)
     {
         if (implRef.TypeArgs is { Count: > 0 } || implRef.InterfaceType.TypeArgs.Count > 0)
-            diagnostics.Error($"Library '{libKey}' cannot take generic type arguments in 'select'.");
+            diagnostics.Error($"Library '{libKey}' cannot take generic type arguments in 'uselib'.");
         (symbols as SymbolTable)?.RecordExprType(implRef, ShardType.Named(libKey));
         (symbols as SymbolTable)?.RecordResolvedExprSymbol(implRef, libKey);
         scope.SelectLibrary(ifaceKey, libKey);
@@ -142,9 +142,9 @@ internal sealed class CapabilityStatementAnalyzer(
             null) ?? libKey;
 
         if (symbols.Implementations.ContainsKey(implMatchKey))
-            diagnostics.Error($"'{implMatchKey}' is an interface implementation, not a library; 'select' expects a 'library' implementing a 'library interface'.");
+            diagnostics.Error($"'{implMatchKey}' is an interface implementation, not a library; 'uselib' expects a 'library' implementing a 'library interface'.");
         else if (symbols.Interfaces.TryGetValue(resolvedIfaceName, out var iface) && !iface.IsLibrary)
-            diagnostics.Error($"Cannot 'select' non-library interface '{iface.Name}'.");
+            diagnostics.Error($"Cannot 'uselib' non-library interface '{iface.Name}'.");
         else
             diagnostics.Error($"Unknown library '{libKey}'.");
     }
@@ -153,11 +153,11 @@ internal sealed class CapabilityStatementAnalyzer(
     {
         string? symKey = scope.UnitScope?.ResolveSymbol(qr.Namespace, qr.Name, SymbolKindFilter.Any, diagnostics);
         if (symKey is not null && symbols.Interfaces.TryGetValue(symKey, out var iface) && iface.IsLibrary)
-            diagnostics.Error($"Cannot 'select' library interface '{qr.Name}' directly; specify a library implementation like '<Name>:{qr.Name}'.");
+            diagnostics.Error($"Cannot 'uselib' library interface '{qr.Name}' directly; specify a library implementation like '<Name>:{qr.Name}'.");
         else if (symKey is not null && symbols.Libraries.ContainsKey(symKey))
-            diagnostics.Error($"Library '{qr.Name}' does not implement a 'library interface' and cannot be used with 'select'.");
+            diagnostics.Error($"Library '{qr.Name}' does not implement a 'library interface' and cannot be used with 'uselib'.");
         else
-            diagnostics.Error("'select' expects a '<Name>:<LibraryInterface>' library.");
+            diagnostics.Error("'uselib' expects a '<Name>:<LibraryInterface>' library.");
     }
 
     public void AnalyzeUse(UseStmt useStmt, SemanticScope scope, IDiagnosticSink diagnostics)

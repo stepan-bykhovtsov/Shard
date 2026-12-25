@@ -1,0 +1,86 @@
+\A=== Policy: strict \(review>=30, block>=60\) ===
+Decision \[TX-1001\] => APPROVE \(score=0, matched=0/6, ts=\d+\)
+  \[MISS \+0\] high-amount
+  \[MISS \+0\] high-velocity
+  \[MISS \+0\] risky-country
+  \[MISS \+0\] new-account
+  \[MISS \+0\] unverified-device
+  \[MISS \+0\] new-account-unverified-burst
+Decision \[TX-1002\] => REVIEW \(score=35, matched=1/6, ts=\d+\)
+  \[HIT  \+35\] high-amount \(amount meets or exceeds 1000\.0\)
+  \[MISS \+0\] high-velocity
+  \[MISS \+0\] risky-country
+  \[MISS \+0\] new-account
+  \[MISS \+0\] unverified-device
+  \[MISS \+0\] new-account-unverified-burst
+Decision \[TX-1003\] => BLOCK \(score=150, matched=6/6, ts=\d+\)
+  \[HIT  \+35\] high-amount \(amount meets or exceeds 1000\.0\)
+  \[HIT  \+25\] high-velocity \(hourly velocity exceeds 5\)
+  \[HIT  \+40\] risky-country \(originates from elevated-risk country\)
+  \[HIT  \+15\] new-account \(account age is below 30 days\)
+  \[HIT  \+15\] unverified-device \(device fingerprint is unverified\)
+  \[HIT  \+20\] new-account-unverified-burst \(new account on unverified device with amount >= 500\.0\)
+REJECTED \[TX-1004\] -> INVALID_TRANSACTION: transaction amount must be positive
+Trace \(strict\):
+  1\. high-amount -> MISS
+  2\. high-velocity -> MISS
+  3\. risky-country -> MISS
+  4\. new-account -> MISS
+  5\. unverified-device -> MISS
+  6\. new-account-unverified-burst -> MISS
+  7\. high-amount -> HIT
+  8\. high-velocity -> MISS
+  9\. risky-country -> MISS
+  10\. new-account -> MISS
+  11\. unverified-device -> MISS
+  12\. new-account-unverified-burst -> MISS
+  13\. high-amount -> HIT
+  14\. high-velocity -> HIT
+  15\. risky-country -> HIT
+  16\. new-account -> HIT
+  17\. unverified-device -> HIT
+  18\. new-account-unverified-burst -> HIT
+
+=== Policy: balanced \(review>=45, block>=80\) ===
+Decision \[TX-1001\] => APPROVE \(score=0, matched=0/6, ts=\d+\)
+  \[MISS \+0\] high-amount
+  \[MISS \+0\] high-velocity
+  \[MISS \+0\] risky-country
+  \[MISS \+0\] new-account
+  \[MISS \+0\] unverified-device
+  \[MISS \+0\] new-account-unverified-burst
+Decision \[TX-1002\] => APPROVE \(score=35, matched=1/6, ts=\d+\)
+  \[HIT  \+35\] high-amount \(amount meets or exceeds 1000\.0\)
+  \[MISS \+0\] high-velocity
+  \[MISS \+0\] risky-country
+  \[MISS \+0\] new-account
+  \[MISS \+0\] unverified-device
+  \[MISS \+0\] new-account-unverified-burst
+Decision \[TX-1003\] => BLOCK \(score=150, matched=6/6, ts=\d+\)
+  \[HIT  \+35\] high-amount \(amount meets or exceeds 1000\.0\)
+  \[HIT  \+25\] high-velocity \(hourly velocity exceeds 5\)
+  \[HIT  \+40\] risky-country \(originates from elevated-risk country\)
+  \[HIT  \+15\] new-account \(account age is below 30 days\)
+  \[HIT  \+15\] unverified-device \(device fingerprint is unverified\)
+  \[HIT  \+20\] new-account-unverified-burst \(new account on unverified device with amount >= 500\.0\)
+REJECTED \[TX-1004\] -> INVALID_TRANSACTION: transaction amount must be positive
+Trace \(balanced\):
+  1\. high-amount -> MISS
+  2\. high-velocity -> MISS
+  3\. risky-country -> MISS
+  4\. new-account -> MISS
+  5\. unverified-device -> MISS
+  6\. new-account-unverified-burst -> MISS
+  7\. high-amount -> HIT
+  8\. high-velocity -> MISS
+  9\. risky-country -> MISS
+  10\. new-account -> MISS
+  11\. unverified-device -> MISS
+  12\. new-account-unverified-burst -> MISS
+  13\. high-amount -> HIT
+  14\. high-velocity -> HIT
+  15\. risky-country -> HIT
+  16\. new-account -> HIT
+  17\. unverified-device -> HIT
+  18\. new-account-unverified-burst -> HIT
+\z

@@ -34,7 +34,7 @@ object ShardTokenTypes {
     @JvmField val KW_WITH = ShardTokenType("KW_WITH")
     @JvmField val KW_USE = ShardTokenType("KW_USE")
     @JvmField val KW_REVOKE = ShardTokenType("KW_REVOKE")
-    @JvmField val KW_SELECT = ShardTokenType("KW_SELECT")
+    @JvmField val KW_USELIB = ShardTokenType("KW_USELIB")
     @JvmField val KW_BY = ShardTokenType("KW_BY")
     @JvmField val KW_VAL = ShardTokenType("KW_VAL")
     @JvmField val KW_VAR = ShardTokenType("KW_VAR")
@@ -56,6 +56,11 @@ object ShardTokenTypes {
     @JvmField val KW_ERROR = ShardTokenType("KW_ERROR")
     @JvmField val KW_OR = ShardTokenType("KW_OR")
     @JvmField val KW_TEST = ShardTokenType("KW_TEST")
+    @JvmField val KW_ENUM = ShardTokenType("KW_ENUM")
+    @JvmField val KW_UNION = ShardTokenType("KW_UNION")
+    @JvmField val KW_TYPEALIAS = ShardTokenType("KW_TYPEALIAS")
+    @JvmField val KW_MATCH = ShardTokenType("KW_MATCH")
+    @JvmField val KW_SELECT = ShardTokenType("KW_SELECT")
 
     @JvmField val LBRACE = ShardTokenType("LBRACE")
     @JvmField val RBRACE = ShardTokenType("RBRACE")
@@ -97,6 +102,7 @@ object ShardTokenTypes {
     @JvmField val BANG = ShardTokenType("BANG")
     @JvmField val AND_AND = ShardTokenType("AND_AND")
     @JvmField val OR_OR = ShardTokenType("OR_OR")
+    @JvmField val PIPE = ShardTokenType("PIPE")
 
     val KEYWORD_MAP: Map<String, IElementType> = mapOf(
         "as" to KW_AS,
@@ -109,7 +115,7 @@ object ShardTokenTypes {
         "with" to KW_WITH,
         "use" to KW_USE,
         "revoke" to KW_REVOKE,
-        "select" to KW_SELECT,
+        "uselib" to KW_USELIB,
         "by" to KW_BY,
         "val" to KW_VAL,
         "var" to KW_VAR,
@@ -131,9 +137,18 @@ object ShardTokenTypes {
         "error" to KW_ERROR,
         "or" to KW_OR,
         "test" to KW_TEST,
+        "enum" to KW_ENUM,
+        "union" to KW_UNION,
+        "typealias" to KW_TYPEALIAS,
+        "match" to KW_MATCH,
+        "select" to KW_SELECT,
     )
 
-    val PRIMITIVE_TYPES: Set<String> = setOf("int", "double", "string", "bool", "char", "void")
+    val PRIMITIVE_TYPES: Set<String> = setOf(
+        "int", "int8", "int16", "int32", "int64",
+        "uint8", "uint16", "uint32", "uint64", "byte",
+        "double", "string", "bool", "char", "void",
+    )
 
     val RECOGNIZED_STRING_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '"', '\\', '{')
     val RECOGNIZED_CHAR_ESCAPES: Set<Char> = setOf('n', 't', 'r', 'b', 'f', '\'', '"', '\\', '0')
@@ -160,6 +175,7 @@ object ShardTokenTypes {
         ">=" to GREATER_EQUALS,
         "&&" to AND_AND,
         "||" to OR_OR,
+        "|" to PIPE,
         "." to DOT,
         ":" to COLON,
         "#" to HASH,

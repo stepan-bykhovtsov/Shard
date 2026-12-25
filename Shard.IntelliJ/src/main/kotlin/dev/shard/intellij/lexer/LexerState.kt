@@ -3,41 +3,59 @@ package dev.shard.intellij.lexer
 import com.intellij.psi.tree.IElementType
 
 /**
- * Immutable lexical mode representing string, block-comment, and nested interpolation brace-depth state.
- * Encoding fits into 13 non-negative bits so IntelliJ's incremental lexer stores and restores states deterministically.
+ * Immutable lexical mode representing string (regular, raw, triple-quoted), block-comment,
+ * and nested interpolation brace-depth state.
+ * Encoding fits into 20 non-negative bits so IntelliJ's incremental lexer stores and restores states deterministically.
  */
 sealed interface LexerState {
     val inStringText: Boolean
+    val inRawString: Boolean
+    val inTripleString: Boolean
     val inBlockComment: Boolean
     val expectingImportPath: Boolean
     val inImportPath: Boolean
     val interpolationDepths: List<Int>
+    val parentTripleMask: Int
 
     data object Normal : LexerState {
         override val inStringText: Boolean get() = false
+        override val inRawString: Boolean get() = false
+        override val inTripleString: Boolean get() = false
         override val inBlockComment: Boolean get() = false
         override val expectingImportPath: Boolean get() = false
         override val inImportPath: Boolean get() = false
         override val interpolationDepths: List<Int> get() = emptyList()
+        override val parentTripleMask: Int get() = 0
     }
 
     data object ExpectingImportPath : LexerState {
         override val inStringText: Boolean get() = false
+        override val inRawString: Boolean get() = false
+        override val inTripleString: Boolean get() = false
         override val inBlockComment: Boolean get() = false
         override val expectingImportPath: Boolean get() = true
         override val inImportPath: Boolean get() = false
         override val interpolationDepths: List<Int> get() = emptyList()
+        override val parentTripleMask: Int get() = 0
     }
 
     data object InImportPath : LexerState {
         override val inStringText: Boolean get() = false
+        override val inRawString: Boolean get() = false
+        override val inTripleString: Boolean get() = false
         override val inBlockComment: Boolean get() = false
         override val expectingImportPath: Boolean get() = false
         override val inImportPath: Boolean get() = true
         override val interpolationDepths: List<Int> get() = emptyList()
+        override val parentTripleMask: Int get() = 0
     }
 
-    data class InString(override val interpolationDepths: List<Int> = emptyList()) : LexerState {
+    data class InString(
+        override val interpolationDepths: List<Int> = emptyList(),
+        override val inRawString: Boolean = false,
+        override val inTripleString: Boolean = false,
+        override val parentTripleMask: Int = 0,
+    ) : LexerState {
         override val inStringText: Boolean get() = true
         override val inBlockComment: Boolean get() = false
         override val expectingImportPath: Boolean get() = false
@@ -47,14 +65,20 @@ sealed interface LexerState {
     data class InBlockComment(
         override val interpolationDepths: List<Int> = emptyList(),
         val resumeExpectingImport: Boolean = false,
+        override val parentTripleMask: Int = 0,
     ) : LexerState {
         override val inStringText: Boolean get() = false
+        override val inRawString: Boolean get() = false
+        override val inTripleString: Boolean get() = false
         override val inBlockComment: Boolean get() = true
         override val expectingImportPath: Boolean get() = false
         override val inImportPath: Boolean get() = false
     }
 
-    data class InInterpolation(override val interpolationDepths: List<Int>) : LexerState {
+    data class InInterpolation(
+        override val interpolationDepths: List<Int>,
+        override val parentTripleMask: Int = 0,
+    ) : LexerState {
         init {
             require(interpolationDepths.isNotEmpty()) {
                 "InInterpolation requires at least one interpolation brace-depth frame"
@@ -62,22 +86,30 @@ sealed interface LexerState {
         }
 
         override val inStringText: Boolean get() = false
+        override val inRawString: Boolean get() = false
+        override val inTripleString: Boolean get() = false
         override val inBlockComment: Boolean get() = false
         override val expectingImportPath: Boolean get() = false
         override val inImportPath: Boolean get() = false
     }
 
-    fun enterString(): LexerState = InString(interpolationDepths)
+    fun enterString(isRaw: Boolean = false, isTriple: Boolean = false): LexerState =
+        InString(interpolationDepths, inRawString = isRaw, inTripleString = isTriple, parentTripleMask = parentTripleMask)
 
-    fun exitString(): LexerState = codeStateFor(interpolationDepths)
+    fun exitString(): LexerState = codeStateFor(interpolationDepths, parentTripleMask)
 
-    fun enterBlockComment(): LexerState = InBlockComment(interpolationDepths, resumeExpectingImport = expectingImportPath)
+    fun enterBlockComment(): LexerState =
+        InBlockComment(interpolationDepths, resumeExpectingImport = expectingImportPath, parentTripleMask = parentTripleMask)
 
     fun exitBlockComment(): LexerState =
         if (interpolationDepths.isEmpty() && this is InBlockComment && resumeExpectingImport) ExpectingImportPath
-        else codeStateFor(interpolationDepths)
+        else codeStateFor(interpolationDepths, parentTripleMask)
 
-    fun enterInterpolation(): LexerState = InInterpolation(interpolationDepths + 0)
+    fun enterInterpolation(): LexerState =
+        InInterpolation(
+            interpolationDepths + 0,
+            ((parentTripleMask shl 1) or (if (inTripleString) 1 else 0)) and TRIPLE_MASK,
+        )
 
     fun resetImportState(): LexerState =
         if (interpolationDepths.isEmpty()) Normal else this
@@ -85,17 +117,23 @@ sealed interface LexerState {
     fun openBrace(): Pair<IElementType, LexerState> {
         if (interpolationDepths.isEmpty()) return ShardTokenTypes.LBRACE to Normal
         val updated = interpolationDepths.dropLast(1) + (interpolationDepths.last() + 1)
-        return ShardTokenTypes.LBRACE to InInterpolation(updated)
+        return ShardTokenTypes.LBRACE to InInterpolation(updated, parentTripleMask)
     }
 
     fun closeBrace(): Pair<IElementType, LexerState> {
         if (interpolationDepths.isEmpty()) return ShardTokenTypes.RBRACE to Normal
         val topDepth = interpolationDepths.last()
         if (topDepth == 0) {
-            return ShardTokenTypes.INTERPOLATION_END to InString(interpolationDepths.dropLast(1))
+            val resumeTriple = (parentTripleMask and 1) != 0
+            return ShardTokenTypes.INTERPOLATION_END to InString(
+                interpolationDepths.dropLast(1),
+                inRawString = false,
+                inTripleString = resumeTriple,
+                parentTripleMask = parentTripleMask ushr 1,
+            )
         }
         val updated = interpolationDepths.dropLast(1) + (topDepth - 1)
-        return ShardTokenTypes.RBRACE to InInterpolation(updated)
+        return ShardTokenTypes.RBRACE to InInterpolation(updated, parentTripleMask)
     }
 
     fun encode(): Int {
@@ -116,6 +154,9 @@ sealed interface LexerState {
             val depth = interpolationDepths[i].coerceIn(0, MAX_ENCODED_DEPTH)
             encoded = encoded or (depth shl (HEADER_BITS + i * BITS_PER_DEPTH))
         }
+        if (inRawString) encoded = encoded or (1 shl RAW_BIT)
+        if (inTripleString) encoded = encoded or (1 shl TRIPLE_BIT)
+        encoded = encoded or ((parentTripleMask and TRIPLE_MASK) shl TRIPLE_MASK_SHIFT)
         return encoded
     }
 
@@ -135,21 +176,28 @@ sealed interface LexerState {
         private const val IMPORT_EXPECTING = 1
         private const val IMPORT_IN_PATH = 2
         private const val IMPORT_MASK = 0b11
+        private const val RAW_BIT = IMPORT_SHIFT + 2
+        private const val TRIPLE_BIT = RAW_BIT + 1
+        private const val TRIPLE_MASK_SHIFT = TRIPLE_BIT + 1
+        private const val TRIPLE_MASK = 0b111
 
-        private fun codeStateFor(depths: List<Int>): LexerState =
-            if (depths.isEmpty()) Normal else InInterpolation(depths)
+        private fun codeStateFor(depths: List<Int>, tripleMask: Int): LexerState =
+            if (depths.isEmpty()) Normal else InInterpolation(depths, tripleMask)
 
         fun decode(encoded: Int): LexerState {
             if (encoded <= 0) return Normal
             val mode = encoded and MODE_MASK
             val count = (encoded ushr MODE_BITS) and COUNT_MASK
             val importBits = (encoded ushr IMPORT_SHIFT) and IMPORT_MASK
+            val isRaw = ((encoded ushr RAW_BIT) and 1) != 0
+            val isTriple = ((encoded ushr TRIPLE_BIT) and 1) != 0
+            val tripleMask = (encoded ushr TRIPLE_MASK_SHIFT) and TRIPLE_MASK
             val depths = List(count) { i ->
                 (encoded ushr (HEADER_BITS + i * BITS_PER_DEPTH)) and MAX_ENCODED_DEPTH
             }
             return when (mode) {
-                MODE_STRING -> InString(depths)
-                MODE_BLOCK_COMMENT -> InBlockComment(depths, resumeExpectingImport = importBits == IMPORT_EXPECTING)
+                MODE_STRING -> InString(depths, inRawString = isRaw, inTripleString = isTriple, parentTripleMask = tripleMask)
+                MODE_BLOCK_COMMENT -> InBlockComment(depths, resumeExpectingImport = importBits == IMPORT_EXPECTING, parentTripleMask = tripleMask)
                 else -> if (depths.isEmpty()) {
                     when (importBits) {
                         IMPORT_EXPECTING -> ExpectingImportPath
@@ -157,7 +205,7 @@ sealed interface LexerState {
                         else -> Normal
                     }
                 } else {
-                    InInterpolation(depths)
+                    InInterpolation(depths, tripleMask)
                 }
             }
         }

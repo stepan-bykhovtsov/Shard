@@ -1,0 +1,34 @@
+\A=== Planned Tasks \(sorted by priority desc, deadline asc\) ===
+  \[run-tests\] prio=9 deadline=\d+ deps=\[compile\] retries=0
+  \[fetch-data\] prio=8 deadline=\d+ deps=\[none\] retries=2
+  \[compile\] prio=7 deadline=\d+ deps=\[fetch-data,lint-schema\] retries=0
+  \[archive\] prio=5 deadline=\d+ deps=\[fetch-data\] retries=0
+  \[lint-schema\] prio=5 deadline=\d+ deps=\[none\] retries=0
+=== Executing DeadlineFirst Schedule ===
+  \[fetch-data\] t=\d+\.\.\d+ attempts=1 output=executed:fetch-data:attempt=2:t=\d+
+  \[archive\] t=\d+\.\.\d+ attempts=1 output=executed:archive:attempt=1:t=\d+
+  \[lint-schema\] t=\d+\.\.\d+ attempts=1 output=executed:lint-schema:attempt=1:t=\d+
+  \[compile\] t=\d+\.\.\d+ attempts=1 output=executed:compile:attempt=1:t=\d+
+  \[run-tests\] t=\d+\.\.\d+ attempts=1 output=executed:run-tests:attempt=1:t=\d+
+Summary: completed=5 failed=0 skipped=0
+=== Execution Log ===
+  schedule-start:policy=deadline-first:tasks=5:executor=simulated
+  retry:fetch-data:attempt=1/3:simulated blip 1/1
+  exec-ok:fetch-data:attempt=2
+  task-done:fetch-data:t=\d+\.\.\d+
+  exec-ok:archive:attempt=1
+  task-done:archive:t=\d+\.\.\d+
+  exec-ok:lint-schema:attempt=1
+  task-done:lint-schema:t=\d+\.\.\d+
+  exec-ok:compile:attempt=1
+  task-done:compile:t=\d+\.\.\d+
+  exec-ok:run-tests:attempt=1
+  task-done:run-tests:t=\d+\.\.\d+
+  schedule-complete:completed=5
+=== Fatal Task Demo ===
+FAILED -> TASK_FAILED\(deploy\) -> FATAL_FAILURE\(deploy\): configured fatal failure
+Summary: completed=0 failed=1 skipped=1
+=== Cyclic Plan Demo ===
+FAILED -> INVALID_PLAN -> CYCLIC_DEPENDENCY: cycle involves 'step-a'
+Summary: completed=0 failed=1 skipped=1
+\z

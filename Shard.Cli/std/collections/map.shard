@@ -1,0 +1,395 @@
+﻿// # File shard analysis
+// Implements Shard's associative map collection: `data MapEntry<K, V>`, `interface Map<K, V>`, its open-addressing implementation `HashMap<K, V>:Map<K, V>`, and its companion `library Map` in `std/collections`.
+// Demonstrates core Shard idioms together: immutable generic `data` records, `uses Hash<K>, Eq<K>` (key invariants locked at construction) vs `with Eq<V>` on `containsValue` (call-site policy), `ShardOption<V>` for generic `V?` in `getOrNull`/`put`/`remove`, the `[]` indexing protocol (`get` + `mut fun set`), and anonymous `Iterable`/`Iterator` views (`keys()`, `values()`).
+
+// # Description
+// Immutable generic key-value pair record storing a map `key` of type `K` and its associated `value` of type `V`.
+// # Shard
+// Modeled as a pure `data` type with immutable `val` fields (default) and no methods; automatically gets structural `Eq`, `Hash`, and `Display` whenever `K` and `V` support them, and is constructed via `MapEntry<K, V>::{ key = ..., value = ... }`.
+data MapEntry<K, V> {
+    K key
+    V value
+}
+
+// # Description
+// Associative key-value map interface extending `Iterable<MapEntry<K, V>>`, `Sized`, and `Indexed<V, K>` with key/value queries, mutations, and key/value view iterables.
+// # Shard
+// Combines `Indexed<V, K>` (`get`, `getOrNull`) with `mut fun set(K, V)` to enable `map[key] = val` and `map[key] += delta` indexing syntax, and places `with Eq<V>` on `containsValue` so values do not need `Eq<V>` unless value-scanning is called.
+interface Map<K, V> : Iterable<MapEntry<K, V>>, Sized, Indexed<V, K> {
+    // # Description
+    // Returns `true` if `key` exists in the map, or `false` otherwise.
+    // # Shard
+    // Does not take `with Eq<K>` because key lookup must obey the `Hash<K>`/`Eq<K>` captured at map construction (`uses`).
+    fun containsKey(K key) -> bool
+    // # Description
+    // Returns `true` if any stored value in the map equals `value` according to the caller's `Eq<V>` capability.
+    // # Shard
+    // Takes `with Eq<V>` at call time (unlike keys, which use `uses`), because linear value scans do not affect bucket invariants and can safely honor lexical `use Eq<V> { ... }` overrides.
+    fun containsValue(V value) with Eq<V> -> bool
+    // # Description
+    // Inserts or overwrites the entry for `key` with `value`, returning `void`.
+    // # Shard
+    // Marked `mut fun` and paired with `Indexed.get(K)` to enable subscript write (`m[k] = v`) and compound operators (`m[k] += n`) via Shard's indexing protocol.
+    mut fun set(K key, V value) -> void
+    // # Description
+    // Inserts or overwrites the entry for `key` with `value`, returning the previous value as `V?` or `null` if `key` was not present.
+    // # Shard
+    // Returns generic `V?` (`ShardOption<V>`) so maps with nullable values (`Map<string, int?>`) distinguish a newly inserted key (`None`) from overwriting a stored `null` (`Some(null)`).
+    mut fun put(K key, V value) -> V?
+    // # Description
+    // Deletes the entry for `key` if present, returning its previous value as `V?` or `null` if `key` was absent.
+    // # Shard
+    // Uses `mut fun` and generic `V?` (`ShardOption<V>`) to handle absence without panicking while supporting nullable value types cleanly.
+    mut fun remove(K key) -> V?
+    // # Description
+    // Removes all entries from the map, resetting its size to `0`.
+    // # Shard
+    // Declared `mut fun` because clearing modifies the map's backing tables in place.
+    mut fun clear() -> void
+    // # Description
+    // Returns a read-only `Iterable<K>` view over all keys currently stored in the map.
+    // # Shard
+    // Read-only `fun` returning `Iterable<K>` so callers can iterate `for (k in map.keys())` on immutable `Map<K, V>` references.
+    fun keys() -> Iterable<K>
+    // # Description
+    // Returns a read-only `Iterable<V>` view over all values currently stored in the map.
+    // # Shard
+    // Read-only `fun` returning `Iterable<V>` usable directly in `for (v in map.values())` and `Expect` iterable matchers.
+    fun values() -> Iterable<V>
+}
+
+// _states: 0 = empty, 1 = occupied, 2 = tombstone
+// # Description
+// Open-addressing hash-table implementation of `Map<K, V>` using linear probing, tombstone states (`0` empty, `1` occupied, `2` tombstone), and automatic rehashing at 75% used slots.
+// # Shard
+// Captures `uses Hash<K>, Eq<K>` at construction time so key hashing and equality remain consistent across the map's entire lifetime; declares explicit field types for all three backing `RawArray` fields (`mut var RawArray<K?> _keys`, `mut var RawArray<V?> _values`, `mut var RawArray<int> _states`).
+HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
+    var _size = 0
+    var _used = 0
+    mut var RawArray<K?> _keys = RawArray::alloc<K>(8)
+    mut var RawArray<V?> _values = RawArray::alloc<V>(8)
+    mut var RawArray<int> _states = RawArray::filled<int>(8, 0)
+
+    // # Description
+    // Returns the number of live key-value entries currently stored in `HashMap<K, V>:Map<K, V>`.
+    // # Shard
+    // Expression-body read-only `fun` implementing `Sized.size()`.
+    fun size() -> int = _size
+    // # Description
+    // Returns `true` if `HashMap<K, V>:Map<K, V>` contains zero live entries (`_size == 0`), or `false` otherwise.
+    // # Shard
+    // Uses ambient `Eq<int>` internally without exposing `with Eq<int>`, keeping internal invariants immune to caller overrides.
+    fun isEmpty() -> bool = _size == 0
+
+    // # Description
+    // Computes a non-negative starting bucket index in `[0, cap)` for `key` using the captured `Hash<K>` capability.
+    // # Shard
+    // Normalizes negative modulo results (`if (idx < 0) idx += cap`) so any custom `Hash<K>` implementation works safely.
+    fun bucketIndex(K key, int cap) -> int {
+        var idx = Hash<K>.hash(key) % cap
+        if (idx < 0) idx += cap
+        return idx
+    }
+
+    // # Description
+    // Linearly probes `HashMap<K, V>:Map<K, V>` for `key`, returning its occupied slot index or `-1` if absent.
+    // # Shard
+    // Unwraps occupied `RawArray<K?>` entries via `?: panic("Unreachable state")` (handling `Some(null)` keys cleanly via `ShardOption<K>`) and compares keys with captured `Eq<K>.eq(...)`.
+    fun findSlot(K key) -> int {
+        val cap = _keys.length()
+        var idx = bucketIndex(key, cap)
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) return -1
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (Eq<K>.eq(existing, key)) return idx
+            }
+            idx = (idx + 1) % cap
+        }
+        return -1
+    }
+
+    // # Description
+    // Reallocates the key, value, and state `RawArray` tables of `HashMap<K, V>:Map<K, V>` to `newCap` and reinserts all occupied entries without tombstones.
+    // # Shard
+    // Justified `mut var` reassignment of backing `RawArray` fields during table resizing or tombstone compaction.
+    mut fun rehash(int newCap) {
+        val oldCap = _keys.length()
+        val oldKeys = _keys
+        val oldValues = _values
+        val oldStates = _states
+
+        _keys = RawArray::alloc<K>(newCap)
+        _values = RawArray::alloc<V>(newCap)
+        _states = RawArray::filled<int>(newCap, 0)
+        _size = 0
+        _used = 0
+
+        for (var int i = 0; i < oldCap; i++) {
+            if (oldStates.get(i) == 1) {
+                val k = oldKeys.get(i) ?: panic("Unreachable state")
+                val v = oldValues.get(i) ?: panic("Unreachable state")
+                put(k, v)
+            }
+        }
+    }
+
+    // # Description
+    // Returns the value mapped to `key` in `HashMap<K, V>:Map<K, V>`, panicking with `"Key not found in map!"` if `key` is absent.
+    // # Shard
+    // Backs `map[key]` reads; uses explicit `?: panic("Unreachable state")` to unwrap `ShardOption<V>` while preserving `Some(null)` when `V` itself is nullable.
+    fun get(K key) -> V {
+        val idx = findSlot(key)
+        if (idx == -1) panic("Key not found in map!")
+        return _values.get(idx) ?: panic("Unreachable state")
+    }
+
+    // # Description
+    // Returns the value mapped to `key` in `HashMap<K, V>:Map<K, V>` as `V?`, or `null` if `key` is not present.
+    // # Shard
+    // Idiomatic safe lookup paired with `?: fallback` in application code (e.g., `_stock.getOrNull(sku) ?: 0`); preserves `None` vs `Some(null)` via `ShardOption<V>`.
+    fun getOrNull(K key) -> V? {
+        val idx = findSlot(key)
+        if (idx == -1) return null
+        return _values.get(idx)
+    }
+
+    // # Description
+    // Returns `true` if `key` occupies a live slot in `HashMap<K, V>:Map<K, V>`, or `false` otherwise.
+    // # Shard
+    // Read-only `fun` delegating directly to `findSlot(key) != -1`.
+    fun containsKey(K key) -> bool {
+        return findSlot(key) != -1
+    }
+
+    // # Description
+    // Scans all occupied slots of `HashMap<K, V>:Map<K, V>` and returns `true` if any value equals `value` under the caller's `Eq<V>` capability.
+    // # Shard
+    // Uses call-site `with Eq<V>` rather than construction-time `uses`, allowing maps over value types without `Eq` and supporting lexical `use Eq<V> { ... }` overrides during scans.
+    fun containsValue(V value) with Eq<V> -> bool {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            if (_states.get(i) == 1) {
+                val existing = _values.get(i) ?: panic("Unreachable state")
+                if (Eq<V>.eq(existing, value)) return true
+            }
+        }
+        return false
+    }
+
+    // # Description
+    // Assigns `value` to `key` in `HashMap<K, V>:Map<K, V>` by delegating to `put(key, value)` and discarding the previous value.
+    // # Shard
+    // Enables subscript writes (`map[key] = value`) and compound assignment (`map[key] += n`) via Shard's indexing protocol.
+    mut fun set(K key, V value) {
+        put(key, value)
+    }
+
+    // # Description
+    // Inserts or updates `(key, value)` in `HashMap<K, V>:Map<K, V>`, rehashing at 75% load, reusing the first encountered tombstone on insert, and returning the prior value as `V?` (`null` if newly inserted).
+    // # Shard
+    // Compacts tombstones without growing when `_size * 2 < cap`; returns `ShardOption<V>` (`None` for fresh keys, `Some(prev)` for overwrites including `Some(null)`).
+    mut fun put(K key, V value) -> V? {
+        val cap = _keys.length()
+        if ((_used + 1) * 4 >= cap * 3) {
+            var int nextCap = cap
+            if (_size * 2 >= cap) {
+                nextCap = cap * 2
+            }
+            rehash(nextCap)
+        }
+
+        val currentCap = _keys.length()
+        var idx = bucketIndex(key, currentCap)
+        var firstTombstone = -1
+
+        while (true) {
+            val st = _states.get(idx)
+            if (st == 0) {
+                var target = idx
+                if (firstTombstone != -1) {
+                    target = firstTombstone
+                }
+                if (_states.get(target) == 0) {
+                    _used++
+                }
+                _keys.set(target, key)
+                _values.set(target, value)
+                _states.set(target, 1)
+                _size++
+                return null
+            }
+            if (st == 1) {
+                val existing = _keys.get(idx) ?: panic("Unreachable state")
+                if (Eq<K>.eq(existing, key)) {
+                    val prev = _values.get(idx)
+                    _values.set(idx, value)
+                    return prev
+                }
+            } else if (firstTombstone == -1) {
+                firstTombstone = idx
+            }
+            idx = (idx + 1) % currentCap
+        }
+        return null
+    }
+
+    // # Description
+    // Removes `key` from `HashMap<K, V>:Map<K, V>` by marking its slot as tombstone (`2`), clearing key/value references, decrementing `_size`, and returning the previous value as `V?` (or `null` if absent).
+    // # Shard
+    // Preserves open-addressing probe chains via tombstone state `2` and returns `ShardOption<V>` (`prev`) before clearing `_values`.
+    mut fun remove(K key) -> V? {
+        val idx = findSlot(key)
+        if (idx == -1) return null
+        val prev = _values.get(idx)
+        _keys.set(idx, null)
+        _values.set(idx, null)
+        _states.set(idx, 2)
+        _size--
+        return prev
+    }
+
+    // # Description
+    // Clears all keys, values, and states in `HashMap<K, V>:Map<K, V>` back to empty (`0`) and resets `_size` and `_used` to `0`.
+    // # Shard
+    // Marked `mut fun`; clears references in both `_keys` and `_values` while purging all tombstones.
+    mut fun clear() {
+        val cap = _keys.length()
+        for (var int i = 0; i < cap; i++) {
+            _keys.set(i, null)
+            _values.set(i, null)
+            _states.set(i, 0)
+        }
+        _size = 0
+        _used = 0
+    }
+
+    // # Description
+    // Returns a fresh `mut Iterator<MapEntry<K, V>>` yielding each occupied `(key, value)` pair in `HashMap<K, V>:Map<K, V>` while skipping empty and tombstone slots.
+    // # Shard
+    // Uses an anonymous `Iterator<MapEntry<K, V>> { ... }` implementation that constructs immutable `MapEntry<K, V>::{ key = k, value = v }` records on demand and panics cleanly on exhausted `next()`.
+    fun iterator() -> mut Iterator<MapEntry<K, V>> = Iterator<MapEntry<K, V>> {
+        var int cursor = 0
+
+        fun hasNext() -> bool {
+            val cap = _keys.length()
+            var scan = cursor
+            while (scan < cap && _states.get(scan) != 1) {
+                scan++
+            }
+            return scan < cap
+        }
+
+        mut fun next() -> MapEntry<K, V> {
+            val cap = _keys.length()
+            while (cursor < cap && _states.get(cursor) != 1) {
+                cursor++
+            }
+            if (cursor >= cap) panic("Iterator out of bounds!")
+            val k = _keys.get(cursor) ?: panic("Unreachable state")
+            val v = _values.get(cursor) ?: panic("Unreachable state")
+            cursor++
+            return MapEntry<K, V>::{ key = k, value = v }
+        }
+    }
+
+    // # Description
+    // Returns a lazy `Iterable<K>` view over the occupied keys of `HashMap<K, V>:Map<K, V>`.
+    // # Shard
+    // Nests an anonymous `Iterator<K> { ... }` inside an anonymous `Iterable<K> { ... }` without allocating an intermediate `List<K>`.
+    fun keys() -> Iterable<K> = Iterable<K> {
+        fun iterator() -> mut Iterator<K> = Iterator<K> {
+            var int cursor = 0
+
+            fun hasNext() -> bool {
+                val cap = _keys.length()
+                var scan = cursor
+                while (scan < cap && _states.get(scan) != 1) {
+                    scan++
+                }
+                return scan < cap
+            }
+
+            mut fun next() -> K {
+                val cap = _keys.length()
+                while (cursor < cap && _states.get(cursor) != 1) {
+                    cursor++
+                }
+                if (cursor >= cap) panic("Iterator out of bounds!")
+                val k = _keys.get(cursor) ?: panic("Unreachable state")
+                cursor++
+                return k
+            }
+        }
+    }
+
+    // # Description
+    // Returns a lazy `Iterable<V>` view over the occupied values of `HashMap<K, V>:Map<K, V>`.
+    // # Shard
+    // Uses nested anonymous `Iterable<V>` / `Iterator<V>` implementations capturing `_keys`, `_values`, and `_states` for zero-copy traversal in `for (v in map.values())`.
+    fun values() -> Iterable<V> = Iterable<V> {
+        fun iterator() -> mut Iterator<V> = Iterator<V> {
+            var int cursor = 0
+
+            fun hasNext() -> bool {
+                val cap = _keys.length()
+                var scan = cursor
+                while (scan < cap && _states.get(scan) != 1) {
+                    scan++
+                }
+                return scan < cap
+            }
+
+            mut fun next() -> V {
+                val cap = _keys.length()
+                while (cursor < cap && _states.get(cursor) != 1) {
+                    cursor++
+                }
+                if (cursor >= cap) panic("Iterator out of bounds!")
+                val v = _values.get(cursor) ?: panic("Unreachable state")
+                cursor++
+                return v
+            }
+        }
+    }
+}
+
+// # Description
+// Companion factory and equality-policy library for `Map<K, V>`, providing `empty<K, V>()`, `of<K, V>(...)`, and `eq<K, V>()`.
+// # Shard
+// Coexists with `interface Map<K, V>` in `std/collections`; forwards `with Hash<K>, Eq<K>` into `HashMap` construction and follows Shard's "return `mut`" factory idiom.
+library Map {
+    // # Description
+    // Creates and returns a new empty mutable `Map<K, V>` backed by `HashMap<K, V>:Map<K, V>`, requiring `Hash<K>` and `Eq<K>`.
+    // # Shard
+    // Propagates active `Hash<K>` and `Eq<K>` capabilities into `HashMap<K, V>:Map<K, V>()` and returns `mut Map<K, V>` so callers decide whether to keep it mutable (`mut val`) or freeze it (`val`).
+    fun empty<K, V>() with Hash<K>, Eq<K> -> mut Map<K, V> = HashMap<K, V>:Map<K, V>()
+
+    // # Description
+    // Creates and returns a new mutable `Map<K, V>` populated from `RawArray<MapEntry<K, V>> entries`, where later duplicate keys overwrite earlier ones.
+    // # Shard
+    // Accepts `RawArray<MapEntry<K, V>>` so callers can pass inline `[ MapEntry<K, V>::{ ... } ]` literals without an intermediate `List` allocation.
+    fun of<K, V>(RawArray<MapEntry<K, V>> entries) with Hash<K>, Eq<K> -> mut Map<K, V> {
+        mut val result = Map::empty<K, V>()
+        for (entry in entries) {
+            result.put(entry.key, entry.value)
+        }
+        return result
+    }
+
+    // # Description
+    // Constructs an order-independent `Eq<Map<K, V>>` policy comparing two maps by size, key membership, and value equality using `Eq<V>`.
+    // # Shard
+    // Opt-in structural map equality activated lexically via `use Map::eq<K, V>()`; captures the caller's `Eq<V>` in an anonymous `Eq<Map<K, V>> { ... }` implementation.
+    fun eq<K, V>() with Eq<V> -> Eq<Map<K, V>> = Eq<Map<K, V>> {
+        fun eq(Map<K, V> a, Map<K, V> b) -> bool {
+            if (a.size() != b.size()) return false
+            for (entry in a) {
+                if (!b.containsKey(entry.key)) return false
+                if (!Eq<V>.eq(entry.value, b.get(entry.key))) return false
+            }
+            return true
+        }
+    }
+}

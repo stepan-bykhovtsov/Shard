@@ -19,8 +19,13 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     private fun assertNoPsiErrors(file: ShardFile) {
         val errors = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java)
+        val text = file.text
         assertTrue(
-            "Expected no PsiErrorElements, found: ${errors.map { "${it.errorDescription} at '${it.text}'" }}",
+            "Expected no PsiErrorElements, found: ${errors.map { e ->
+                val off = e.textRange.startOffset
+                val ctx = text.substring(maxOf(0, off - 12), minOf(text.length, off + 16)).replace("\n", "\\n")
+                "${e.errorDescription} at $off ('$ctx')"
+            }}",
             errors.isEmpty(),
         )
     }
@@ -397,8 +402,8 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
                 return picked
             }
 
-            fun selectAndStaticAccess() -> int {
-                select Fast:MathOps
+            fun uselibAndStaticAccess() -> int {
+                uselib Fast:MathOps
                 val a = Fast:MathOps::mul(2, 3)
                 return MathOps::mul(4, 5) + a
             }
@@ -410,13 +415,13 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     fun testParsesAllImportFormsAndHashQualifiedReferencesWithoutErrors() {
         val code = """
-            import stl
-            import stl/*
-            import stl/collections
-            import stl/collections/*
-            import stl/collections {list, set}
-            import stl/collections/list
-            import stl/collections/list as stdlist
+            import std
+            import std/*
+            import std/collections
+            import std/collections/*
+            import std/collections {list, set}
+            import std/collections/list
+            import std/collections/list as stdlist
 
             LocalBoxImpl:models/box#Box<int>(models/user#User owner) {
                 models/audit#Audit by owner.audit
@@ -425,17 +430,17 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
             fun run(models/user#User user) -> void {
                 val x = 1
                 val fromOther = other#x
-                val list = stl/collections/list#Lists::empty<int>()
+                val list = std/collections/list#Lists::empty<int>()
                 val list2 = stdlist#Lists::empty<int>()
                 val boxed = models/box#BoxImpl:models/box#Box(user)
                 val obj = models/user#User::{ name = "Alice" }
                 val ok = obj is models/user#User
                 val cast = obj as models/user#User
-                use stl/system#Console {
+                use std/system#Console {
                     fun writeLine(string text) -> void {}
                 }
-                select alpha/ops#Impl:Calc
-                revoke stl/system#Console
+                uselib alpha/ops#Impl:Calc
+                revoke std/system#Console
             }
         """.trimIndent()
 
@@ -454,7 +459,7 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     fun testParsesLocalFunctionsAndTestNodes() {
         val code = """
-            import stl/testing/expectations
+            import std/testing/expectations
 
             use Expect
             use Fast:MathOps
@@ -488,5 +493,86 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
         val file = parseShard("test { val x = 1 }")
         val errors = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java)
         assertTrue(errors.any { it.errorDescription.contains("Block test requires a name") })
+    }
+
+    fun testParsesFunctionTypesInsideGenericArgsWithoutErrors() {
+        val code = """
+            data TransitionContext { string actor }
+
+            Map:GuardRegistry {
+                mut val Map<string, (TransitionContext) -> bool> _guards = Map::empty<string, (TransitionContext) -> bool>()
+                mut val List<((int) -> bool)?> _checks = List::empty<((int) -> bool)?>()
+            }
+
+            fun demo(int a, int b, int c, int d) -> bool {
+                use Box<(int) -> bool> {
+                    fun check((int) -> bool fn) -> bool = fn(1)
+                }
+                return a < (b - c) && (b - c) > d
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+    }
+
+    fun testParsesEnumUnionTypealiasMatchAndExtendedIsPatternsWithoutErrors() {
+        val code = """
+            typealias StringMap<V> = Map<string, V>
+
+            enum HttpCode(int) {
+                Ok = 200
+                NotFound = 404
+            }
+
+            union JsonValue {
+                Null
+                Bool(bool)
+                Object(StringMap<JsonValue>)
+            }
+
+            error TransitionError {
+                Invalid(HttpCode code, string reason)
+            }
+
+            fun classify(JsonValue v, HttpCode c, char ch) -> string {
+                val ok = c is .Ok | .NotFound
+                val isObj = v is .Object(entries)
+                val kind = match (ch) {
+                    'a'..'z' | 'A'..'Z' -> "alpha"
+                    '0'..'9' -> "digit"
+                    else -> "other"
+                }
+                val txt = match (v) {
+                    .Null -> "null"
+                    .Bool(b) if b -> "true"
+                    .Bool(_) -> "false"
+                    .Object as o -> r"${'$'}{ok}:{isObj}:{kind}"
+                }
+                return txt
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+    }
+
+    fun testParsesSelectStatementAndExpressionWithoutErrors() {
+        val code = """
+            fun worker(Channel<int> inbox, Channel<int> outbox) with Cancellation {
+                while (true) {
+                    select {
+                        val msg = inbox.recv() -> outbox.send(msg)
+                        outbox.send(42) -> 0
+                        after(Duration::seconds(5)) -> 1
+                        cancelled -> break
+                        else -> continue
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
     }
 }

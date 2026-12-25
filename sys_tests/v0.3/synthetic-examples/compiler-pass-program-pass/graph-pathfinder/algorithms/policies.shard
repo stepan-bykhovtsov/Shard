@@ -1,0 +1,79 @@
+import std/collections
+import std/string
+import graph
+
+// # File shard analysis
+// Defines pluggable edge-cost weighting policies (`interface EdgeCost`, `Distance:EdgeCost`, `TrafficAdjusted:EdgeCost`) and deterministic string sorting helpers (`stringOrd`, `sortStrings`) in namespace `algorithms`.
+// Models `EdgeCost` as a regular capability `interface` (not a `library interface`) so callers can activate policies with `use` and pass them down the call stack into `Pathfinder::dijkstra`.
+
+// # Description
+// Capability interface computing the non-negative traversal cost of a directed `Edge`.
+// # Shard analysis
+// Single-method `interface` (rather than `library interface`) because `use` propagates down the call stack into `Pathfinder::dijkstra(...) with EdgeCost`, whereas `select` is strictly lexical to a single block. Keeping it single-method also makes inline anonymous `use EdgeCost { fun cost(Edge e) -> double = ... }` overrides concise.
+interface EdgeCost {
+    // # Description
+    // Computes the traversal cost weight of `edge` as a `double`.
+    // # Shard analysis
+    // Pure read-only `fun` accepting read-only `Edge`.
+    fun cost(Edge edge) -> double
+}
+
+// # Description
+// Default `EdgeCost` implementation weighting each edge strictly by its base `distance` field.
+// # Shard analysis
+// Short composite implementation name (`Distance:EdgeCost`); stateless singleton-like capability activated via `use Distance:EdgeCost()`.
+Distance:EdgeCost {
+    // # Description
+    // Returns `edge.distance` as the unmodified traversal cost.
+    // # Shard analysis
+    // Expression-body read-only implementation of `EdgeCost.cost`.
+    fun cost(Edge edge) -> double = edge.distance
+}
+
+// # Description
+// Congestion-aware `EdgeCost` implementation scaling each edge's base `distance` by its `trafficFactor`.
+// # Shard analysis
+// Demonstrates runtime strategy swapping via capabilities: activating `use TrafficAdjusted:EdgeCost()` changes Dijkstra's optimal path without altering `Pathfinder::dijkstra`.
+TrafficAdjusted:EdgeCost {
+    // # Description
+    // Returns `edge.distance * edge.trafficFactor` as the congestion-adjusted traversal cost.
+    // # Shard analysis
+    // Expression-body pure calculation keeping `data Edge` free of policy methods.
+    fun cost(Edge edge) -> double = edge.distance * edge.trafficFactor
+}
+
+// # Description
+// Stateless string-ordering library providing an explicit lexicographical `Ord<string>` policy and in-place `sortStrings` helper.
+// # Shard analysis
+// Modeled as a pure `library` (matching Shard's `library MoneyFmt` / `library String` style) so both `library Pathfinder` and `library GraphFmt` can invoke `StringOrder::sortStrings(...)` statically via `Lib::method` qualification.
+library StringOrder {
+    // # Description
+    // Returns an explicit lexicographical `Ord<string>` comparator delegating to `String::compare` with `null` ordered before non-null values.
+    // # Shard analysis
+    // Uses an anonymous `Ord<string> { ... }` implementation handling `string?` parameters through `is null` flow-narrowing early returns, ready to pass to `use` for deterministic tie-breaking.
+    fun stringOrd() -> Ord<string> = Ord<string> {
+        fun compare(string? a, string? b) -> int {
+            if (a is null && b is null) return 0
+            if (a is null) return -1
+            if (b is null) return 1
+            return String::compare(a, b)
+        }
+    }
+
+    // # Description
+    // Sorts a mutable `List<string>` in place using the active `Ord<string>` capability.
+    // # Shard analysis
+    // Idiomatic external sorting helper in Shard (since `List<T>` omits `.sort()`): accepts `mut List<string>` to signal in-place mutation, takes `with Ord<string>` so callers may override ordering lexically, and relies on the `[]` indexing protocol for reads and writes.
+    fun sortStrings(mut List<string> items) with Ord<string> {
+        val n = items.size()
+        for (var int i = 0; i < n; i++) {
+            for (var int j = i + 1; j < n; j++) {
+                if (Ord<string>.compare(items[i], items[j]) > 0) {
+                    val tmp = items[i]
+                    items[i] = items[j]
+                    items[j] = tmp
+                }
+            }
+        }
+    }
+}

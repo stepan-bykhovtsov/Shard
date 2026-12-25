@@ -7,10 +7,10 @@
 ## Часть А. Быстрый старт и базовые механики
 
 ### Подключение `Expect` и основные матчеры
-Стандартная библиотека утверждений живёт в [`Shard.Cli/stl/testing/expectations.shard`](../../../../Shard.Cli/stl/testing/expectations.shard). В шапке тестового файла обычно пишут:
+Стандартная библиотека утверждений живёт в [`Shard.Cli/std/testing/expectations.shard`](../../../../Shard.Cli/std/testing/expectations.shard). В шапке тестового файла обычно пишут:
 
 ```shard
-import stl/testing/expectations
+import std/testing/expectations
 
 use Expect
 ```

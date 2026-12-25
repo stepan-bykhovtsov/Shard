@@ -5,7 +5,7 @@
 ## Встроенная конструкция `test`
 
 ```shard
-import stl/testing/expectations
+import std/testing/expectations
 
 use Expect
 
@@ -32,7 +32,7 @@ test checkPositive(5)
 - По умолчанию unit-тесты хранятся в `*.tests.shard` рядом с модулем (исключены из обычного запуска, подключаются при `--test`).
 - Внутри `test` автоматически предоставляется `mut TestRunner` (можно звать `TestRunner.assert(stmt, msg, ok)`, `TestRunner.fail(msg)`, `TestRunner.runCatchingPanic(action)`).
 
-## Каталог матчеров `Expect` (`stl/testing/expectations.shard`)
+## Каталог матчеров `Expect` (`std/testing/expectations.shard`)
 
 | Тип цели | Доступные матчеры |
 |---|---|

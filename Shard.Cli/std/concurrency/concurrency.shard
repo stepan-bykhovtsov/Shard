@@ -1,0 +1,116 @@
+// # File shard analysis
+// Standard concurrency module (`std/concurrency`) defining thread-pinned fibers, structured concurrency
+// (`Async`, `TaskScope`, `Task<T>`), cancellation capabilities (`Cancellation`, `CancellationSource`),
+// unified fiber/thread channels (`Channel<T>`), zero-copy immutable cross-thread sharing (`Shared<T>`),
+// isolated OS threads (`Threads`, `ThreadHandle<T>`), and duration values (`Duration`).
+// Methods implemented with `panic("DONE BY COMPILER")` are lowered by the compiler and `libshard_rt`.
+
+// Minimal duration type (target home: std/time)
+data Duration {
+    int millis
+}
+
+library Duration {
+    fun millis(int ms) -> Duration = Duration::{ millis = ms }
+    fun seconds(int s) -> Duration = Duration::{ millis = s * 1000 }
+    fun minutes(int m) -> Duration = Duration::{ millis = m * 60000 }
+}
+
+// --- Errors ---
+
+error CancelledError {
+    Cancelled
+}
+
+error ChannelError {
+    Closed
+    Cancelled
+}
+
+error ThreadError {
+    Panicked(string message)
+}
+
+// --- Cancellation (Capability) ---
+
+interface Cancellation {
+    fun isCancelled() -> bool
+    fun check() -> void or CancelledError
+}
+
+interface CancellationSource {
+    fun token() -> Cancellation
+    mut fun cancel() -> void
+}
+
+library Cancellation {
+    // Creates a manual cancellation source linked to the active parent Cancellation (if any)
+    fun create() -> mut CancellationSource = panic("DONE BY COMPILER")
+    // Creates a child token cancelled after timeout OR when the parent Cancellation is cancelled
+    fun withTimeout(Duration timeout) with Async, Cancellation -> Cancellation = panic("DONE BY COMPILER")
+}
+
+// --- Fibers & Structured Concurrency (within a single OS thread) ---
+
+interface Task<T> {
+    fun await() -> T
+    fun cancel() -> void
+    fun isDone() -> bool
+}
+
+interface TaskScope {
+    // Spawns a child fiber on the CURRENT OS thread.
+    // Body `work` is checked under an `immut` projection (like `test`).
+    fun spawn<T>(() -> T work) -> Task<T>
+}
+
+interface Async {
+    // Structured concurrency: waits until all child tasks complete or cancel.
+    fun scope<R>((TaskScope) -> R block) -> R
+    // Suspends the current fiber for `duration` (interrupted on Cancellation).
+    fun sleep(Duration duration) with Cancellation -> void or CancelledError
+    // Cooperatively yields execution to the next ready fiber on this OS thread.
+    fun yield() -> void
+}
+
+// --- Channels (work across both fibers and OS threads) ---
+
+interface Channel<T> {
+    fun send(T value) with Cancellation -> void or ChannelError
+    fun recv() with Cancellation -> T or ChannelError
+    fun trySend(T value) -> bool
+    fun tryRecv() -> T?
+    fun close() -> void
+    fun isClosed() -> bool
+}
+
+library Channel {
+    // capacity > 0: buffered; capacity == 0: rendezvous
+    fun bounded<T>(int capacity) -> Channel<T> = panic("DONE BY COMPILER")
+    fun unbounded<T>() -> Channel<T> = panic("DONE BY COMPILER")
+}
+
+// --- Shared read-only data across OS threads ---
+
+interface Shared<T> {
+    fun get() -> T
+}
+
+library Shared {
+    // Validates absence of `inner` in T, makes one immutable copy marked `is_atomic = 1, is_cyclic = 0`.
+    fun of<T>(T value) -> Shared<T> = panic("DONE BY COMPILER")
+}
+
+// --- Isolated OS threads (across CPU cores) ---
+
+interface ThreadHandle<T> {
+    // Suspends the current fiber until the OS thread completes (does not block the worker thread).
+    fun join() -> T or ThreadError
+}
+
+interface Threads {
+    // Spawns an isolated OS thread (own RC, CC, worker event loop).
+    fun spawn<T>(() -> T work) -> ThreadHandle<T>
+    // Number of available logical CPU cores.
+    fun cpuCount() -> int
+}

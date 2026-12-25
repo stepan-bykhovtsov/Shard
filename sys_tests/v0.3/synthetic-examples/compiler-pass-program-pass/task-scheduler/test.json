@@ -1,0 +1,5 @@
+{
+  "expect": "run",
+  "stdoutMode": "regex",
+  "description": "Synthetic example project: task-scheduler (regex matches dynamic Clock.now() timestamps)"
+}

@@ -58,7 +58,7 @@ fun demo() {
 fun isBig<T: Sized>(T col) -> bool = col.size() > 100
 ```
 
-Особенность Shard, которой не хватает в C# и Java — **вывод скрытых типовых параметров из ограничений**. Посмотрите на реальный код из [`expectations.shard`](../../../Shard.Cli/stl/testing/expectations.shard):
+Особенность Shard, которой не хватает в C# и Java — **вывод скрытых типовых параметров из ограничений**. Посмотрите на реальный код из [`expectations.shard`](../../../Shard.Cli/std/testing/expectations.shard):
 
 ```shard
 fun expect<V, T : Collection<V>>(T actual) -> CollectionExpectation<V, T>
@@ -75,7 +75,7 @@ fun expect<V, T : Collection<V>>(T actual) -> CollectionExpectation<V, T>
 > [!IMPORTANT]
 > В Shard перегрузки (верхнего уровня, локальные, в `library` и `interface`) разрешаются **строго сверху вниз (`first-match`)**. Срабатывает **первый сверху** кандидат, прошедший проверку аргументов, мутабельности (`mut`) и ограничений типов.
 
-Если поставить более общую перегрузку раньше частной — частная никогда не вызовется, и компилятор выдаст предупреждение о затенении. Посмотрите, как это сознательно используется в [`expectations.shard`](../../../Shard.Cli/stl/testing/expectations.shard#L673-L722):
+Если поставить более общую перегрузку раньше частной — частная никогда не вызовется, и компилятор выдаст предупреждение о затенении. Посмотрите, как это сознательно используется в [`expectations.shard`](../../../Shard.Cli/std/testing/expectations.shard#L673-L722):
 
 ```shard
 library Expect {

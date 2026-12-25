@@ -8,8 +8,8 @@ public sealed record EqualityResolution(string CapabilityKey, ShardType OperandT
 
 internal static class AmbientCapabilities
 {
-    public static readonly string[] PrimitiveTypes = ["int", "double", "string", "bool", "char"];
-    public static readonly string[] OrderedPrimitiveTypes = ["int", "double", "string", "bool", "char"];
+    public static readonly string[] PrimitiveTypes = NumericTypes.CanonicalNonVoidPrimitives;
+    public static readonly string[] OrderedPrimitiveTypes = NumericTypes.CanonicalNonVoidPrimitives;
 
     public static IEnumerable<string> EnumerateAmbientKeys(ISymbolTable symbols)
     {
@@ -18,6 +18,10 @@ internal static class AmbientCapabilities
             foreach (var p in PrimitiveTypes)
                 yield return $"{eqName}<{p}>";
             foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+                yield return $"{eqName}<{kv.Key}>";
+            foreach (var kv in symbols.Enums)
+                yield return $"{eqName}<{kv.Key}>";
+            foreach (var kv in symbols.Unions.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
                 yield return $"{eqName}<{kv.Key}>";
             foreach (var kv in symbols.Errors)
                 yield return $"{eqName}<{kv.Key}>";
@@ -29,6 +33,10 @@ internal static class AmbientCapabilities
                 yield return $"{hashName}<{p}>";
             foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
                 yield return $"{hashName}<{kv.Key}>";
+            foreach (var kv in symbols.Enums)
+                yield return $"{hashName}<{kv.Key}>";
+            foreach (var kv in symbols.Unions.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+                yield return $"{hashName}<{kv.Key}>";
             foreach (var kv in symbols.Errors)
                 yield return $"{hashName}<{kv.Key}>";
         }
@@ -37,6 +45,8 @@ internal static class AmbientCapabilities
         {
             foreach (var p in OrderedPrimitiveTypes)
                 yield return $"{ordName}<{p}>";
+            foreach (var kv in symbols.Enums)
+                yield return $"{ordName}<{kv.Key}>";
         }
 
         if (symbols.FindBuiltinInterfaceKey("Display") is { } displayName)
@@ -45,8 +55,25 @@ internal static class AmbientCapabilities
                 yield return $"{displayName}<{p}>";
             foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
                 yield return $"{displayName}<{kv.Key}>";
+            foreach (var kv in symbols.Enums)
+                yield return $"{displayName}<{kv.Key}>";
+            foreach (var kv in symbols.Unions.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+                yield return $"{displayName}<{kv.Key}>";
             foreach (var kv in symbols.Errors)
                 yield return $"{displayName}<{kv.Key}>";
+        }
+
+        if (symbols.FindBuiltinInterfaceKey("Bytes") is { } bytesKey
+            && ModulePathHelper.SplitCanonicalName(bytesKey).Namespace is "std/bytes" or "")
+        {
+            if (symbols.FindBuiltinInterfaceKey("Eq") is { } bEq)
+                yield return $"{bEq}<{bytesKey}>";
+            if (symbols.FindBuiltinInterfaceKey("Hash") is { } bHash)
+                yield return $"{bHash}<{bytesKey}>";
+            if (symbols.FindBuiltinInterfaceKey("Ord") is { } bOrd)
+                yield return $"{bOrd}<{bytesKey}>";
+            if (symbols.FindBuiltinInterfaceKey("Display") is { } bDisp)
+                yield return $"{bDisp}<{bytesKey}>";
         }
 
         if (symbols.FindBuiltinInterfaceKey("Compiler") is { } compilerName)
@@ -61,6 +88,13 @@ internal static class AmbientCapabilities
                 if (CodecSynthesizability.CanSynthesizeForData(kv.Key, isDecode: false, symbols))
                     yield return $"{encodeName}<{kv.Key}>";
             }
+            foreach (var kv in symbols.Enums)
+                yield return $"{encodeName}<{kv.Key}>";
+            foreach (var kv in symbols.Unions.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+            {
+                if (CodecSynthesizability.CanSynthesizeForUnion(kv.Key, isDecode: false, symbols))
+                    yield return $"{encodeName}<{kv.Key}>";
+            }
         }
 
         if (symbols.FindBuiltinInterfaceKey("Decode") is { } decodeName)
@@ -70,6 +104,13 @@ internal static class AmbientCapabilities
             foreach (var kv in symbols.DataTypes.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
             {
                 if (CodecSynthesizability.CanSynthesizeForData(kv.Key, isDecode: true, symbols))
+                    yield return $"{decodeName}<{kv.Key}>";
+            }
+            foreach (var kv in symbols.Enums)
+                yield return $"{decodeName}<{kv.Key}>";
+            foreach (var kv in symbols.Unions.Where(kv => kv.Value.TypeParams is null or { Count: 0 }))
+            {
+                if (CodecSynthesizability.CanSynthesizeForUnion(kv.Key, isDecode: true, symbols))
                     yield return $"{decodeName}<{kv.Key}>";
             }
         }
@@ -95,9 +136,12 @@ internal static class AmbientCapabilities
             return true;
 
         var (dataName, dataArgs) = SymbolTable.ParseGenericKey(capArgs[0]);
-        if (dataArgs.Count == 0 || !symbols.DataTypes.TryGetValue(dataName, out var dataDecl))
+        if (dataArgs.Count == 0)
             return false;
-        if ((dataDecl.TypeParams?.Count ?? 0) != dataArgs.Count)
+        int expectedArity = symbols.DataTypes.TryGetValue(dataName, out var dataDecl)
+            ? (dataDecl.TypeParams?.Count ?? 0)
+            : (symbols.Unions.TryGetValue(dataName, out var unionDecl) ? (unionDecl.TypeParams?.Count ?? 0) : -1);
+        if (expectedArity != dataArgs.Count)
             return false;
 
         foreach (var arg in dataArgs)
@@ -193,7 +237,7 @@ internal static class AmbientCapabilities
         }
         if (symbols.Errors.ContainsKey(name) && !isNullable)
             return ShardType.ErrorType(name);
-        return ShardType.Named(name, isNullable: isNullable, typeArgs: resolvedArgs);
+        return ShardType.Named(NumericTypes.Canonicalize(name), isNullable: isNullable, typeArgs: resolvedArgs);
     }
 
     private static bool IsKnownTypeTree(ShardType type, ISymbolTable symbols)

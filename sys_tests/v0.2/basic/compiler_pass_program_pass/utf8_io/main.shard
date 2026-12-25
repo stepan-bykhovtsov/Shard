@@ -1,4 +1,4 @@
-import stl/system
+import std/system
 
 fun main(System sys) -> void {
     use sys.console

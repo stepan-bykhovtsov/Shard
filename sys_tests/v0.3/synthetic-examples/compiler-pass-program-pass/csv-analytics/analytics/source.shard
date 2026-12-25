@@ -1,0 +1,188 @@
+import std/collections
+import std/string
+import csv
+
+// # File shard analysis
+// Defines the composable `RecordSource` abstraction, its loaded and region-filtered implementations (`Loaded:RecordSource`, `RegionFiltered:RecordSource`), and `library RecordLoader` in namespace `analytics`.
+// Demonstrates Shard's interface extension (`interface RecordSource : Sized`), decorator delegation via `by next`, layered error wrapping (`or AnalyticsError.CsvFailed(error)`), and nullable-to-domain validation using `String::parseInt` / `String::parseDouble` with `?: return AnalyticsError.InvalidRowField(...)`.
+
+// # Description
+// Read-only source of `SalesRecord` entries extending `Sized` with `allRecords()` and a descriptive `sourceName()`.
+// # Shard analysis
+// Extends STD `Sized` so implementations automatically work with `Expect`'s `SizedExpectation` matchers (`toBeEmpty`, `toHaveSize`) while separating data retrieval from formatting and aggregation.
+interface RecordSource : Sized {
+    // # Description
+    // Returns all `SalesRecord` items currently exposed by this source as a read-only `List<SalesRecord>`.
+    // # Shard analysis
+    // Read-only `fun` returning `List<SalesRecord>` so callers can inspect or aggregate records without mutating the source.
+    fun allRecords() -> List<SalesRecord>
+    // # Description
+    // Returns the human-readable identifier label describing this record source.
+    // # Shard analysis
+    // Pure read-only `fun` delegated seamlessly by decorators such as `RegionFiltered:RecordSource` via `by next`.
+    fun sourceName() -> string
+}
+
+// # Description
+// Concrete `RecordSource` wrapping a validated `List<SalesRecord>` under the given `label`.
+// # Shard analysis
+// Uses the short composite `Impl:Interface` naming convention (`Loaded:RecordSource`) with immutable `val` bindings captured at construction time.
+Loaded:RecordSource(List<SalesRecord> records, string label) {
+    val List<SalesRecord> _records = records
+    val string _label = label
+
+    // # Description
+    // Returns the backing read-only `List<SalesRecord>` stored inside `Loaded:RecordSource`.
+    // # Shard analysis
+    // Single-expression read-only implementation of `RecordSource.allRecords()`.
+    fun allRecords() -> List<SalesRecord> = _records
+    // # Description
+    // Returns the configured source label stored inside `Loaded:RecordSource`.
+    // # Shard analysis
+    // Expression-body implementation of `RecordSource.sourceName()`.
+    fun sourceName() -> string = _label
+    // # Description
+    // Returns the number of records held in `Loaded:RecordSource`.
+    // # Shard analysis
+    // Implements `Sized.size()` using `_records.size()` with no `with` capabilities.
+    fun size() -> int = _records.size()
+    // # Description
+    // Returns `true` when `Loaded:RecordSource` holds zero records, or `false` otherwise.
+    // # Shard analysis
+    // Implements `Sized.isEmpty()` without exposing any internal equality capability.
+    fun isEmpty() -> bool = _records.isEmpty()
+}
+
+// # Description
+// Decorator implementation of `RecordSource` wrapping `RecordSource next` to expose only records matching `allowedRegion`.
+// # Shard analysis
+// Demonstrates Shard's zero-boilerplate decorator pattern using `by next`: `sourceName()` delegates automatically to `next`, while `allRecords()`, `size()`, and `isEmpty()` reflect the eagerly filtered list built via `RecordLoader::filterByRegion`.
+RegionFiltered:RecordSource(RecordSource next, string allowedRegion) {
+    by next
+    val List<SalesRecord> _filtered = RecordLoader::filterByRegion(next.allRecords(), allowedRegion)
+
+    // # Description
+    // Returns only the `SalesRecord` entries from `next` whose `region` equals `allowedRegion`.
+    // # Shard analysis
+    // Overrides `RecordSource.allRecords()` while leaving `sourceName()` delegated through `by next`.
+    fun allRecords() -> List<SalesRecord> = _filtered
+    // # Description
+    // Returns the count of filtered records matching `allowedRegion`.
+    // # Shard analysis
+    // Overrides `Sized.size()` so size stays consistent with the filtered view rather than leaking `next.size()`.
+    fun size() -> int = _filtered.size()
+    // # Description
+    // Returns `true` if no records from `next` match `allowedRegion`, or `false` otherwise.
+    // # Shard analysis
+    // Overrides `Sized.isEmpty()` to report emptiness over the filtered records instead of the underlying source.
+    fun isEmpty() -> bool = _filtered.isEmpty()
+}
+
+// # Description
+// Stateless loader and filter utility library converting raw CSV text or parsed `CsvTable` values into validated `SalesRecord` lists or `RecordSource` instances.
+// # Shard analysis
+// Centralizes schema validation and error wrapping in a pure `library` so `Loaded:RecordSource` stays panic-free on untrusted CSV input.
+library RecordLoader {
+    // # Description
+    // Filters `records` to a new read-only `List<SalesRecord>` containing only entries whose `region` equals `allowedRegion`.
+    // # Shard analysis
+    // Builds into a local `mut val` list and widens implicitly to `List<SalesRecord>` on return, keeping comparisons on internal ambient `Eq<string>`.
+    fun filterByRegion(List<SalesRecord> records, string allowedRegion) -> List<SalesRecord> {
+        mut val List<SalesRecord> result = List::empty<SalesRecord>()
+        for (rec in records) {
+            if (rec.region == allowedRegion) {
+                result.add(rec)
+            }
+        }
+        return result
+    }
+
+    // # Description
+    // Converts a parsed `CsvTable` into validated `SalesRecord` entries (requiring columns `region`, `category`, `product`, `quantity`, `unit_price`, and supporting optional `promo_code`), returning `AnalyticsError.MissingColumn` or `AnalyticsError.InvalidRowField` on failure.
+    // # Shard analysis
+    // Maps header names to indices via `Map<string, int>` so columns may appear in any order, unwraps `getOrNull` with `?: return AnalyticsError.MissingColumn(...)`, and unwraps `String::parseInt` / `String::parseDouble` with `?: return AnalyticsError.InvalidRowField(...)`.
+    fun loadFromTable(CsvTable table) -> List<SalesRecord> or AnalyticsError {
+        mut val Map<string, int> colIndex = Map::empty<string, int>()
+        for (var int i = 0; i < table.headers.size(); i++) {
+            colIndex[table.headers[i].trim()] = i
+        }
+
+        val regionIdx = colIndex.getOrNull("region") ?: return AnalyticsError.MissingColumn("region")
+        val categoryIdx = colIndex.getOrNull("category") ?: return AnalyticsError.MissingColumn("category")
+        val productIdx = colIndex.getOrNull("product") ?: return AnalyticsError.MissingColumn("product")
+        val qtyIdx = colIndex.getOrNull("quantity") ?: return AnalyticsError.MissingColumn("quantity")
+        val priceIdx = colIndex.getOrNull("unit_price") ?: return AnalyticsError.MissingColumn("unit_price")
+        val promoIdx = colIndex.getOrNull("promo_code")
+
+        mut val List<SalesRecord> records = List::empty<SalesRecord>()
+        for (var int r = 0; r < table.rows.size(); r++) {
+            val row = table.rows[r]
+            val rowNum = r + 2
+
+            val region = row[regionIdx].trim()
+            if (region.isEmpty()) {
+                return AnalyticsError.InvalidRowField(rowNum, "region", row[regionIdx])
+            }
+
+            val category = row[categoryIdx].trim()
+            if (category.isEmpty()) {
+                return AnalyticsError.InvalidRowField(rowNum, "category", row[categoryIdx])
+            }
+
+            val product = row[productIdx].trim()
+            if (product.isEmpty()) {
+                return AnalyticsError.InvalidRowField(rowNum, "product", row[productIdx])
+            }
+
+            val rawQty = row[qtyIdx].trim()
+            val qty = String::parseInt(rawQty) ?: return AnalyticsError.InvalidRowField(rowNum, "quantity", rawQty)
+            if (qty <= 0) {
+                return AnalyticsError.InvalidRowField(rowNum, "quantity", rawQty)
+            }
+
+            val rawPrice = row[priceIdx].trim()
+            val unitPrice = String::parseDouble(rawPrice) ?: return AnalyticsError.InvalidRowField(rowNum, "unit_price", rawPrice)
+            if (unitPrice < 0.0) {
+                return AnalyticsError.InvalidRowField(rowNum, "unit_price", rawPrice)
+            }
+
+            var string? promo = null
+            if (promoIdx is not null) {
+                val rawPromo = row[promoIdx].trim()
+                if (!rawPromo.isEmpty()) {
+                    promo = rawPromo
+                }
+            }
+
+            records.add(SalesRecord::{
+                region = region,
+                category = category,
+                product = product,
+                quantity = qty,
+                unitPrice = unitPrice,
+                promoCode = promo
+            })
+        }
+
+        return records
+    }
+
+    // # Description
+    // Parses comma-delimited CSV `input` via `CsvParser::parse` and validates all rows into `List<SalesRecord>`, wrapping parse failures as `AnalyticsError.CsvFailed`.
+    // # Shard analysis
+    // Chains `CsvParser::parse(input, ',') or AnalyticsError.CsvFailed(error)` cleanly into `loadFromTable(table)` with no nested `if` error boilerplate.
+    fun loadFromCsv(string input) -> List<SalesRecord> or AnalyticsError {
+        val table = CsvParser::parse(input, ',') or AnalyticsError.CsvFailed(error)
+        return loadFromTable(table)
+    }
+
+    // # Description
+    // Parses CSV `input` using a custom `delimiter` and wraps the validated records in a `Loaded:RecordSource` labeled `sourceLabel`, or returns `AnalyticsError`.
+    // # Shard analysis
+    // Combines `or AnalyticsError.CsvFailed(error)` and `or error` pass-through before returning `Loaded:RecordSource(records, sourceLabel)` widened to `RecordSource`.
+    fun loadSource(string input, char delimiter, string sourceLabel) -> RecordSource or AnalyticsError {
+        val table = CsvParser::parse(input, delimiter) or AnalyticsError.CsvFailed(error)
+        val records = loadFromTable(table) or error
+        return Loaded:RecordSource(records, sourceLabel)
+    }
+}

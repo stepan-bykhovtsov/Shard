@@ -1,0 +1,26 @@
+import domain
+
+// # File shard analysis
+// Implements the `Audited:PaymentGateway` service decorator in namespace `services` (seeing `PaymentGateway` and `AuditLog` from sibling `interfaces.shard` without `import`).
+// Showcases three core Shard patterns together: passing a wrapped same-type dependency as a constructor parameter (`mut PaymentGateway next`), zero-boilerplate delegation (`by next`), and constructor-time capability capture (`uses mut AuditLog`) with `or { ...; return error }` pass-through error logging.
+
+// # Description
+// Decorator implementation of `PaymentGateway` wrapping a `mut PaymentGateway next` to record every successful and declined charge into `AuditLog`.
+// # Shard
+// Idiomatic Shard decorator: takes `mut PaymentGateway next` as a constructor parameter (since the capability container holds only one `PaymentGateway` slot), delegates `providerName()` automatically via `by next`, and captures `uses mut AuditLog` at construction time so auditing always targets the bound log without using `inner`.
+Audited:PaymentGateway(mut PaymentGateway next) uses mut AuditLog {
+    by next
+
+    // # Description
+    // Delegates charging `orderId` for `cents` to `next.charge`, records `"payment-declined:..."` or `"payment-ok:..."` in `AuditLog`, and propagates either the transaction ID or the original `PaymentError`.
+    // # Shard
+    // Uses `next.charge(...) or { AuditLog.record(...); return error }` to perform a side effect on failure while transparently propagating the exact `PaymentError`; requires `mut fun` both to call `next.charge` and to mutate the captured `uses mut AuditLog`.
+    mut fun charge(string orderId, int cents) -> string or PaymentError {
+        val tx = next.charge(orderId, cents) or {
+            AuditLog.record("payment-declined:{orderId}:{cents}")
+            return error
+        }
+        AuditLog.record("payment-ok:{orderId}:{tx}")
+        return tx
+    }
+}

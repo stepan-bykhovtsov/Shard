@@ -169,8 +169,8 @@ submitOrder(raw) or {
 
 ### 4.3 Точечные `import` и `#` при коллизиях
 ```shard
-// ✓ В рабочих модулях — точечные импорты (import .../* оставляем для STL и main.shard)
-import stl/collections
+// ✓ В рабочих модулях — точечные импорты (import .../* оставляем для STD и main.shard)
+import std/collections
 import domain
 import services {interfaces}
 import legacy/pricing as oldPricing

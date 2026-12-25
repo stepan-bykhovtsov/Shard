@@ -1,0 +1,262 @@
+import std/collections
+import std/reflection
+import std/string
+
+// # File shard analysis
+// Structural `Encode<T>` / `Decode<T>` JSON backend powered by `union JsonValue`,
+// `error JsonParseError`, and exhaustive `match` dispatch.
+
+JsonStructEncoder:StructEncoder(mut Map<string, JsonValue> _obj) {
+    mut fun field<T>(string name, T value) with Encode<T> -> void {
+        mut val child = JsonValueEncoder:Encoder()
+        Encode<T>.encode(value, child)
+        _obj.set(name, child.build())
+    }
+}
+
+JsonSeqEncoder:SeqEncoder(mut List<JsonValue> _arr) {
+    mut fun item<T>(T value) with Encode<T> -> void {
+        mut val child = JsonValueEncoder:Encoder()
+        Encode<T>.encode(value, child)
+        _arr.add(child.build())
+    }
+}
+
+JsonMapEncoder:MapEncoder(mut Map<string, JsonValue> _obj) {
+    mut fun entry<K, V>(K key, V value) with Encode<K>, Encode<V> -> void {
+        use CompactOptions:SerializationOptions()
+        mut val keyEncoder = JsonValueEncoder:Encoder()
+        Encode<K>.encode(key, keyEncoder)
+        val keyJson = keyEncoder.build()
+        val keyStr = match (keyJson) {
+            .String(s) -> s
+            else -> Json::serialize(keyJson)
+        }
+
+        mut val valEncoder = JsonValueEncoder:Encoder()
+        Encode<V>.encode(value, valEncoder)
+        _obj.set(keyStr, valEncoder.build())
+    }
+}
+
+JsonValueEncoder:Encoder {
+    var JsonValue _result = JsonValue.Null
+    mut var Map<string, JsonValue>? _activeObj = null
+    mut var List<JsonValue>? _activeArr = null
+
+    mut fun writeNull() -> void {
+        _result = JsonValue.Null
+    }
+
+    mut fun writeInt(int value) -> void {
+        _result = JsonValue.Number(value.toDouble())
+    }
+
+    mut fun writeDouble(double value) -> void {
+        _result = JsonValue.Number(value)
+    }
+
+    mut fun writeBool(bool value) -> void {
+        _result = JsonValue.Bool(value)
+    }
+
+    mut fun writeChar(char value) -> void {
+        _result = JsonValue.String(String::fromChar(value))
+    }
+
+    mut fun writeString(string value) -> void {
+        _result = JsonValue.String(value)
+    }
+
+    mut fun beginStruct(string typeName) -> mut StructEncoder {
+        mut val obj = Map::empty<string, JsonValue>()
+        _activeObj = obj
+        return JsonStructEncoder:StructEncoder(obj)
+    }
+
+    mut fun endStruct(mut StructEncoder structOut) -> void {
+        val obj = _activeObj ?: panic("No active JSON object in encoder")
+        _result = JsonValue.Object(obj)
+        _activeObj = null
+    }
+
+    mut fun beginSeq() -> mut SeqEncoder {
+        mut val arr = List::empty<JsonValue>()
+        _activeArr = arr
+        return JsonSeqEncoder:SeqEncoder(arr)
+    }
+
+    mut fun endSeq(mut SeqEncoder seqOut) -> void {
+        val arr = _activeArr ?: panic("No active JSON array in encoder")
+        _result = JsonValue.Array(arr)
+        _activeArr = null
+    }
+
+    mut fun beginMap() -> mut MapEncoder {
+        mut val obj = Map::empty<string, JsonValue>()
+        _activeObj = obj
+        return JsonMapEncoder:MapEncoder(obj)
+    }
+
+    mut fun endMap(mut MapEncoder mapOut) -> void {
+        val obj = _activeObj ?: panic("No active JSON object in encoder")
+        _result = JsonValue.Object(obj)
+        _activeObj = null
+    }
+
+    fun build() -> JsonValue = _result
+}
+
+JsonStructDecoder:StructDecoder(Map<string, JsonValue> _obj) {
+    fun hasField(string name) -> bool = _obj.containsKey(name)
+
+    mut fun field<T>(string name) with Decode<T> -> T or DecodeError {
+        if (!_obj.containsKey(name)) {
+            return DecodeError.MissingField(name)
+        }
+        mut val child = JsonValueDecoder:Decoder(_obj[name])
+        return Decode<T>.decode(child)
+    }
+}
+
+JsonSeqDecoder:SeqDecoder(List<JsonValue> _arr) {
+    var int _index = 0
+
+    fun hasNext() -> bool = _index < _arr.size()
+
+    mut fun next<T>() with Decode<T> -> T or DecodeError {
+        if (_index >= _arr.size()) {
+            return DecodeError.InvalidValue("Sequence exhausted")
+        }
+        val item = _arr[_index]
+        _index++
+        mut val child = JsonValueDecoder:Decoder(item)
+        return Decode<T>.decode(child)
+    }
+}
+
+JsonMapDecoder:MapDecoder(Map<string, JsonValue> _obj, List<string> _keys) {
+    var int _index = 0
+    var string? _currentKey = null
+
+    fun hasNext() -> bool = _index < _keys.size()
+
+    mut fun nextKey<K>() with Decode<K> -> K or DecodeError {
+        if (_index >= _keys.size()) {
+            return DecodeError.InvalidValue("Map exhausted")
+        }
+        val key = _keys[_index]
+        _currentKey = key
+        mut val keyDecoder = JsonValueDecoder:Decoder(JsonValue.String(key))
+        return Decode<K>.decode(keyDecoder)
+    }
+
+    mut fun nextValue<V>() with Decode<V> -> V or DecodeError {
+        val key = _currentKey ?: return DecodeError.InvalidValue("nextKey must be called before nextValue")
+        _currentKey = null
+        _index++
+        mut val valueDecoder = JsonValueDecoder:Decoder(_obj[key])
+        return Decode<V>.decode(valueDecoder)
+    }
+}
+
+JsonValueDecoder:Decoder(JsonValue _value) {
+    fun describeActual() -> string = match (_value) {
+        .Null -> "null"
+        .Object(_) -> "object"
+        .Array(_) -> "array"
+        .String(_) -> "string"
+        .Number(_) -> "number"
+        .Bool(_) -> "bool"
+    }
+
+    fun isNull() -> bool = _value is .Null
+
+    fun readInt() -> int or DecodeError = match (_value) {
+        .Number(n) -> {
+            val text = String::fromDouble(n)
+            String::parseInt(text) ?: return DecodeError.InvalidValue("Expected integer number, got '{text}'")
+        }
+        else -> return DecodeError.UnexpectedType("number", describeActual())
+    }
+
+    fun readDouble() -> double or DecodeError = match (_value) {
+        .Number(n) -> n
+        else -> return DecodeError.UnexpectedType("number", describeActual())
+    }
+
+    fun readBool() -> bool or DecodeError = match (_value) {
+        .Bool(b) -> b
+        else -> return DecodeError.UnexpectedType("bool", describeActual())
+    }
+
+    fun readChar() -> char or DecodeError = match (_value) {
+        .String(text) -> {
+            if (text.length() != 1) {
+                return DecodeError.InvalidValue("Expected single-character string, got '{text}'")
+            }
+            text.charAt(0)
+        }
+        else -> return DecodeError.UnexpectedType("string", describeActual())
+    }
+
+    fun readString() -> string or DecodeError = match (_value) {
+        .String(text) -> text
+        else -> return DecodeError.UnexpectedType("string", describeActual())
+    }
+
+    mut fun beginStruct(string typeName) -> mut StructDecoder or DecodeError = match (_value) {
+        .Object(obj) -> JsonStructDecoder:StructDecoder(obj)
+        else -> return DecodeError.UnexpectedType("object", describeActual())
+    }
+
+    mut fun endStruct(mut StructDecoder structIn) -> void or DecodeError {
+        return
+    }
+
+    mut fun beginSeq() -> mut SeqDecoder or DecodeError = match (_value) {
+        .Array(arr) -> JsonSeqDecoder:SeqDecoder(arr)
+        else -> return DecodeError.UnexpectedType("array", describeActual())
+    }
+
+    mut fun endSeq(mut SeqDecoder seqIn) -> void or DecodeError {
+        return
+    }
+
+    mut fun beginMap() -> mut MapDecoder or DecodeError = match (_value) {
+        .Object(obj) -> {
+            mut val keys = List::empty<string>()
+            for (key in obj.keys()) {
+                keys.add(key)
+            }
+            JsonMapDecoder:MapDecoder(obj, keys)
+        }
+        else -> return DecodeError.UnexpectedType("object", describeActual())
+    }
+
+    mut fun endMap(mut MapDecoder mapIn) -> void or DecodeError {
+        return
+    }
+}
+
+library JsonSerializer {
+    fun toJsonValue<T>(T value) with Encode<T> -> JsonValue {
+        mut val encoder = JsonValueEncoder:Encoder()
+        Encode<T>.encode(value, encoder)
+        return encoder.build()
+    }
+
+    fun serialize<T>(T value) with Encode<T>, SerializationOptions -> string {
+        return Json::serialize(toJsonValue<T>(value))
+    }
+
+    fun deserialize<T>(JsonValue jsonValue) with Decode<T> -> T or DecodeError {
+        mut val decoder = JsonValueDecoder:Decoder(jsonValue)
+        return Decode<T>.decode(decoder)
+    }
+
+    fun deserializeJson<T>(string raw) with Decode<T> -> T or DecodeError {
+        val jsonValue = Json::parse(raw) or return DecodeError.InvalidValue(Json::formatError(error))
+        return deserialize<T>(jsonValue)
+    }
+}

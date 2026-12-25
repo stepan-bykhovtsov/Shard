@@ -1,0 +1,61 @@
+import std/collections
+
+// # File shard analysis
+// Declares the core immutable domain models and layered error unions for `csv-analytics` inside namespace `csv`.
+// Demonstrates Shard's strict separation of pure data (`data` records with no methods and `PascalCase` names), nullable fields (`string? promoCode = null`), and typed discriminated `error` unions (`AnalyticsError.CsvFailed(CsvError cause)`) for layer-boundary wrapping.
+
+// # Description
+// Immutable table record holding parsed CSV column `headers` and row cells as `rows` (`List<List<string>>`).
+// # Shard analysis
+// Uses a pure `data` type with read-only `val` fields (default) and no methods; constructed via `CsvTable::{ headers = ..., rows = ... }`, leaving parsing and validation to stateless libraries.
+data CsvTable {
+    List<string> headers
+    List<List<string>> rows
+}
+
+// # Description
+// Immutable sales telemetry record storing `region`, `category`, `product`, integer `quantity`, floating-point `unitPrice`, and optional `promoCode` (defaulting to `null`).
+// # Shard analysis
+// Keeps counts (`int quantity`) separate from monetary values (`double unitPrice`) with no `double -> int` conversions, and models an optional CSV column cleanly with nullable `string? promoCode = null` default field syntax.
+data SalesRecord {
+    string region
+    string category
+    string product
+    int quantity
+    double unitPrice
+    string? promoCode = null
+}
+
+// # Description
+// Immutable aggregate summary for a single grouping key containing `groupKey`, `orderCount`, `totalUnits`, `totalRevenue`, `avgOrderValue`, `minOrderValue`, and `maxOrderValue`.
+// # Shard analysis
+// Pure `data` record receiving compiler-synthesized structural `Eq`, `Hash`, and `Display` (but intentionally not `Ord`, so sorting order is supplied externally via `Ord<GroupSummary>`).
+data GroupSummary {
+    string groupKey
+    int orderCount
+    int totalUnits
+    double totalRevenue
+    double avgOrderValue
+    double minOrderValue
+    double maxOrderValue
+}
+
+// # Description
+// Discriminated error union representing syntactic RFC-4180 CSV parsing failures: `EmptyInput`, `UnclosedQuote(int rowNumber)`, and `ColumnMismatch(int rowNumber, int expected, int actual)`.
+// # Shard analysis
+// Models expected, distinguishable parse failures as a typed `error` enum (per Shard's `T?` / `T or E` / `panic` triad) rather than throwing exceptions or returning sentinel values.
+error CsvError {
+    EmptyInput
+    UnclosedQuote(int rowNumber)
+    ColumnMismatch(int rowNumber, int expected, int actual)
+}
+
+// # Description
+// Higher-level analytics loading error union wrapping low-level `CsvError` via `CsvFailed(CsvError cause)` alongside schema and field errors (`MissingColumn(string name)`, `InvalidRowField(int rowNumber, string field, string raw)`).
+// # Shard analysis
+// Enables linear cross-layer error translation with `or AnalyticsError.CsvFailed(error)` so callers match on a single unified `AnalyticsError` boundary.
+error AnalyticsError {
+    CsvFailed(CsvError cause)
+    MissingColumn(string name)
+    InvalidRowField(int rowNumber, string field, string raw)
+}

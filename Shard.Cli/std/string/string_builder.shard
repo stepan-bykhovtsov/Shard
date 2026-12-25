@@ -1,0 +1,69 @@
+﻿// # File shard analysis
+// Implements the `StringBuilder` interface, its named implementation `String:StringBuilder`, and its companion factory `library StringBuilder` in `std/string`.
+// Demonstrates Shard's idiomatic pairing of an `interface` and a same-named `library` (`StringBuilder::empty()` vs `mut StringBuilder`), overloaded `mut fun append`, and "return `mut`" factories.
+
+// # Description
+// Interface for incrementally constructing a `string` by appending strings or characters and compiling the final result.
+// # Shard
+// Separates read-only observation (`fun compile() -> string`) from state mutation (`mut fun append(...)`) and uses method overloading by parameter type (`string` vs `char`).
+interface StringBuilder {
+    // # Description
+    // Returns the accumulated `string` value without mutating the builder.
+    // # Shard
+    // Read-only `fun` so a frozen `val StringBuilder` reference can still render its built string.
+    fun compile() -> string
+    // # Description
+    // Appends a `string s` to the end of the builder's accumulated text.
+    // # Shard
+    // Marked `mut fun` because appending mutates internal builder state; overloaded alongside `append(char)` via Shard's `first-match` overload resolution.
+    mut fun append(string s)
+    // # Description
+    // Appends a single `char c` to the end of the builder's accumulated text.
+    // # Shard
+    // Marked `mut fun` and overloaded with `append(string)` for ergonomic character-by-character building (e.g., string escaping or serialization).
+    mut fun append(char c)
+}
+
+// # Description
+// Default implementation of `StringBuilder` initialized with an initial string `st` and backed by a mutable `var string` buffer.
+// # Shard
+// Uses the short composite name `String:StringBuilder` and stores a mutable string binding as `var string state` (not `mut string`, since `mut` is disallowed on primitives).
+String:StringBuilder(string st) {
+    var string state = st
+    // # Description
+    // Returns the current accumulated `state` string of `String:StringBuilder`.
+    // # Shard
+    // Single-expression body (`= state`) implementing read-only `StringBuilder.compile()`.
+    fun compile() -> string = state
+    // # Description
+    // Appends `string s` to `String:StringBuilder`'s internal `state` via compound assignment `+=`.
+    // # Shard
+    // Requires `mut fun` because `this` must be mutable to reassign the `var string state` field.
+    mut fun append(string s) {
+        state += s
+    }
+    // # Description
+    // Appends `char c` to `String:StringBuilder`'s internal `state` via compound assignment `+=`.
+    // # Shard
+    // Requires `mut fun` to mutate `var string state` inside `String:StringBuilder`.
+    mut fun append(char c) {
+        state += c
+    }
+}
+
+// # Description
+// Companion factory library for creating mutable `StringBuilder` instances.
+// # Shard
+// Coexists cleanly with `interface StringBuilder` in the same namespace (`StringBuilder::empty()` targets the `library`, while `mut StringBuilder` targets the `interface`); factories follow the "return `mut`" idiom.
+library StringBuilder {
+    // # Description
+    // Creates and returns a new empty `mut StringBuilder`.
+    // # Shard
+    // Returns `mut StringBuilder` so callers can choose `mut val sb = StringBuilder::empty()` to append or widen immediately to read-only `StringBuilder`.
+    fun empty() -> mut StringBuilder = String:StringBuilder("")
+    // # Description
+    // Creates and returns a new `mut StringBuilder` pre-populated with `string s`.
+    // # Shard
+    // Expression-body factory following the "return `mut`" convention for freshly constructed stateful objects.
+    fun fromString(string s) -> mut StringBuilder = String:StringBuilder(s)
+}

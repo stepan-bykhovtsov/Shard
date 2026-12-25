@@ -1,0 +1,160 @@
+import std/collections
+import std/string
+import ast
+
+// # File shard analysis
+// Implements `library Lexer` in namespace `parser` to tokenize arithmetic and comparison expression strings into `List<Token> or LexError`.
+// Demonstrates Shard's idiomatic recursive/scanner style: nested local helper functions (`isWhitespace`, `isDigit`, `isIdentStart`, `isIdentPart`, `scanNumber`, `scanIdent`, `emit`) sharing mutable cursor `var int pos = 0`, `StringBuilder::empty()` for character accumulation, explicit `mut val List<Token> tokens = List::empty<Token>()`, and zero panics on malformed user input.
+
+// # Description
+// Stateless lexical analyzer converting raw arithmetic and comparison expression text into a `EOF`-terminated sequence of `Token` records.
+// # Shard analysis
+// Modeled as a pure `library` rather than an interface because tokenization has no interchangeable runtime state or external side effects; returns `List<Token> or LexError` instead of throwing or panicking.
+library Lexer {
+    // # Description
+    // Tokenizes `source` into integers, decimals, identifiers, operators (`+`, `-`, `*`, `/`, `==`, `!=`, `<`, `<=`, `>`, `>=`), parentheses, and a trailing `TokenKind::EOF` token, returning `LexError.UnexpectedChar` or `LexError.InvalidNumber` on malformed input.
+    // # Shard analysis
+    // Uses local functions capturing `source`, `len`, `var int pos`, and `mut val List<Token> tokens` without allocating a stateful lexer object. Malformed numbers return `LexError.InvalidNumber` via `scanNumber() -> Token or LexError` combined with `val numTok = scanNumber() or error`, and `mut val List<Token>` widens automatically to read-only `List<Token>` on return.
+    fun tokenize(string source) -> List<Token> or LexError {
+        val len = source.length()
+        var int pos = 0
+        mut val List<Token> tokens = List::empty<Token>()
+
+        fun isWhitespace(char c) -> bool = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+        fun isDigit(char c) -> bool = c >= '0' && c <= '9'
+        fun isIdentStart(char c) -> bool =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        fun isIdentPart(char c) -> bool = isIdentStart(c) || isDigit(c)
+
+        fun emit(string kind, string lexeme, int startPos) {
+            tokens.add(Token::{ kind = kind, lexeme = lexeme, position = startPos })
+        }
+
+        fun scanNumber() -> Token or LexError {
+            val start = pos
+            mut val sb = StringBuilder::empty()
+            while (pos < len && isDigit(source[pos])) {
+                sb.append(source[pos])
+                pos++
+            }
+            if (pos < len && source[pos] == '.') {
+                sb.append('.')
+                pos++
+                if (pos >= len || !isDigit(source[pos])) {
+                    return LexError.InvalidNumber(sb.compile(), start)
+                }
+                while (pos < len && isDigit(source[pos])) {
+                    sb.append(source[pos])
+                    pos++
+                }
+                if (pos < len && source[pos] == '.') {
+                    while (pos < len && (isDigit(source[pos]) || source[pos] == '.')) {
+                        sb.append(source[pos])
+                        pos++
+                    }
+                    return LexError.InvalidNumber(sb.compile(), start)
+                }
+            }
+            return Token::{ kind = TokenKind::NUMBER, lexeme = sb.compile(), position = start }
+        }
+
+        fun scanIdent() -> Token {
+            val start = pos
+            mut val sb = StringBuilder::empty()
+            while (pos < len && isIdentPart(source[pos])) {
+                sb.append(source[pos])
+                pos++
+            }
+            return Token::{ kind = TokenKind::IDENT, lexeme = sb.compile(), position = start }
+        }
+
+        while (pos < len) {
+            val ch = source[pos]
+            if (isWhitespace(ch)) {
+                pos++
+                continue
+            }
+            if (isDigit(ch)) {
+                val tok = scanNumber() or error
+                tokens.add(tok)
+                continue
+            }
+            if (isIdentStart(ch)) {
+                tokens.add(scanIdent())
+                continue
+            }
+
+            val start = pos
+            if (ch == '+') {
+                pos++
+                emit(TokenKind::PLUS, "+", start)
+                continue
+            }
+            if (ch == '-') {
+                pos++
+                emit(TokenKind::MINUS, "-", start)
+                continue
+            }
+            if (ch == '*') {
+                pos++
+                emit(TokenKind::STAR, "*", start)
+                continue
+            }
+            if (ch == '/') {
+                pos++
+                emit(TokenKind::SLASH, "/", start)
+                continue
+            }
+            if (ch == '(') {
+                pos++
+                emit(TokenKind::LPAREN, "(", start)
+                continue
+            }
+            if (ch == ')') {
+                pos++
+                emit(TokenKind::RPAREN, ")", start)
+                continue
+            }
+            if (ch == '=') {
+                if (pos + 1 < len && source[pos + 1] == '=') {
+                    pos += 2
+                    emit(TokenKind::EQ, "==", start)
+                    continue
+                }
+                return LexError.UnexpectedChar(ch, start)
+            }
+            if (ch == '!') {
+                if (pos + 1 < len && source[pos + 1] == '=') {
+                    pos += 2
+                    emit(TokenKind::NEQ, "!=", start)
+                    continue
+                }
+                return LexError.UnexpectedChar(ch, start)
+            }
+            if (ch == '<') {
+                if (pos + 1 < len && source[pos + 1] == '=') {
+                    pos += 2
+                    emit(TokenKind::LTE, "<=", start)
+                    continue
+                }
+                pos++
+                emit(TokenKind::LT, "<", start)
+                continue
+            }
+            if (ch == '>') {
+                if (pos + 1 < len && source[pos + 1] == '=') {
+                    pos += 2
+                    emit(TokenKind::GTE, ">=", start)
+                    continue
+                }
+                pos++
+                emit(TokenKind::GT, ">", start)
+                continue
+            }
+            return LexError.UnexpectedChar(ch, start)
+        }
+
+        emit(TokenKind::EOF, "", pos)
+        return tokens
+    }
+}

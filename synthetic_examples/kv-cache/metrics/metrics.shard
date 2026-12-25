@@ -1,0 +1,236 @@
+import cache
+
+// # File shard analysis
+// Implements cache telemetry models, the `CacheMetrics` capability interface, its in-memory counter implementation `Memory:CacheMetrics`, the generic `Metered<K, V>:Cache<K, V>` decorator, and a pure `hitRatePercent` calculation in namespace `metrics`.
+// Demonstrates both LR-001 (generic `by next` delegation on `Metered<K, V>:Cache<K, V>(mut Cache<K, V> next)`) and LR-002 (preserving nested `ShardOption<V>` across overridden `get`, `put`, and `invalidate` so `Some(null)` counts as a hit, overwrite, or invalidation rather than a miss).
+
+// # Description
+// Immutable point-in-time snapshot of cache telemetry counters covering `hits`, `misses`, `puts`, `overwrites`, `failedPuts`, `invalidations`, `evictions`, and `totalReads`.
+// # Shard analysis
+// Pure `data` record with immutable `val` fields and auto-synthesized `Eq`/`Hash`/`Display`, separating read-only reporting from mutable counter storage.
+data MetricsSnapshot {
+    int hits
+    int misses
+    int puts
+    int overwrites
+    int failedPuts
+    int invalidations
+    int evictions
+    int totalReads
+}
+
+// # Description
+// Capability interface for recording cache read, write, invalidation, and eviction telemetry events and reading an immutable `MetricsSnapshot`.
+// # Shard analysis
+// Separates mutating recorders (`mut fun`) from the read-only `snapshot()` query so observers can depend on immutable `CacheMetrics` while decorators capture `uses mut CacheMetrics`.
+interface CacheMetrics {
+    // # Description
+    // Increments the cache hit counter by one.
+    // # Shard analysis
+    // Declared `mut fun` because recording telemetry modifies metric state.
+    mut fun recordHit() -> void
+    // # Description
+    // Increments the cache miss counter by one.
+    // # Shard analysis
+    // Marked `mut fun` to require mutable access to the active `CacheMetrics` capability.
+    mut fun recordMiss() -> void
+    // # Description
+    // Records a successful `put` operation, incrementing `puts` and additionally incrementing `overwrites` when `overwrote` is `true`.
+    // # Shard analysis
+    // Distinguishes fresh inserts from live overwrites via explicit `bool overwrote`, allowing callers to track `Some(null)` overwrites accurately.
+    mut fun recordPut(bool overwrote) -> void
+    // # Description
+    // Increments the counter of `put` calls that failed with a `CacheError`.
+    // # Shard analysis
+    // Tracks recoverable domain validation errors separately from successful writes.
+    mut fun recordFailedPut() -> void
+    // # Description
+    // Increments the counter of `invalidate` calls that removed a live entry.
+    // # Shard analysis
+    // Declared `mut fun` so only live removals increment the invalidation counter.
+    mut fun recordInvalidation() -> void
+    // # Description
+    // Adds `count` to the cumulative eviction counter when `count > 0`.
+    // # Shard analysis
+    // Accepts a batch delta computed from `CacheSnapshot.evictedCount` so both `"expired"` and `"capacity"` evictions are tracked uniformly.
+    mut fun recordEvictions(int count) -> void
+    // # Description
+    // Returns an immutable `MetricsSnapshot` summarizing all counters collected so far.
+    // # Shard analysis
+    // Read-only `fun` returning a value snapshot independent of subsequent mutations.
+    fun snapshot() -> MetricsSnapshot
+    // # Description
+    // Resets all recorded telemetry counters back to zero.
+    // # Shard analysis
+    // Marked `mut fun` for controlled counter resets in tests or rolling reporting windows.
+    mut fun reset() -> void
+}
+
+// # Description
+// In-memory implementation of `CacheMetrics` maintaining scalar counters for cache hits, misses, writes, overwrites, failures, invalidations, and evictions.
+// # Shard analysis
+// Uses short composite name `Memory:CacheMetrics` and plain `var int` fields (never `mut var int`, since Shard forbids `mut` on primitive types).
+Memory:CacheMetrics() {
+    var int _hits = 0
+    var int _misses = 0
+    var int _puts = 0
+    var int _overwrites = 0
+    var int _failedPuts = 0
+    var int _invalidations = 0
+    var int _evictions = 0
+
+    // # Description
+    // Increments `_hits` by one in `Memory:CacheMetrics`.
+    // # Shard analysis
+    // Simple `mut fun` updating scalar `var int _hits` via `++`.
+    mut fun recordHit() {
+        _hits++
+    }
+
+    // # Description
+    // Increments `_misses` by one in `Memory:CacheMetrics`.
+    // # Shard analysis
+    // Simple `mut fun` updating scalar `var int _misses` via `++`.
+    mut fun recordMiss() {
+        _misses++
+    }
+
+    // # Description
+    // Increments `_puts` and, if `overwrote` is `true`, increments `_overwrites` in `Memory:CacheMetrics`.
+    // # Shard analysis
+    // Tracks both total writes and overwrites in one atomic counter update.
+    mut fun recordPut(bool overwrote) {
+        _puts++
+        if (overwrote) {
+            _overwrites++
+        }
+    }
+
+    // # Description
+    // Increments `_failedPuts` by one in `Memory:CacheMetrics`.
+    // # Shard analysis
+    // Separates validation failures (`CacheError.InvalidTtl`) from normal writes.
+    mut fun recordFailedPut() {
+        _failedPuts++
+    }
+
+    // # Description
+    // Increments `_invalidations` by one in `Memory:CacheMetrics`.
+    // # Shard analysis
+    // Simple `mut fun` updating scalar `var int _invalidations`.
+    mut fun recordInvalidation() {
+        _invalidations++
+    }
+
+    // # Description
+    // Adds positive `count` to `_evictions` in `Memory:CacheMetrics`, ignoring non-positive deltas.
+    // # Shard analysis
+    // Guards `_evictions += count` with `if (count > 0)` to keep the counter monotonically non-decreasing.
+    mut fun recordEvictions(int count) {
+        if (count > 0) {
+            _evictions += count
+        }
+    }
+
+    // # Description
+    // Builds and returns an immutable `MetricsSnapshot` with `totalReads` computed as `_hits + _misses`.
+    // # Shard analysis
+    // Read-only `fun` constructing a `MetricsSnapshot::{ ... }` record from current scalar fields.
+    fun snapshot() -> MetricsSnapshot = MetricsSnapshot::{
+        hits = _hits,
+        misses = _misses,
+        puts = _puts,
+        overwrites = _overwrites,
+        failedPuts = _failedPuts,
+        invalidations = _invalidations,
+        evictions = _evictions,
+        totalReads = _hits + _misses
+    }
+
+    // # Description
+    // Zeroes all telemetry counters inside `Memory:CacheMetrics`.
+    // # Shard analysis
+    // Marked `mut fun`; resets every `var int` field explicitly.
+    mut fun reset() {
+        _hits = 0
+        _misses = 0
+        _puts = 0
+        _overwrites = 0
+        _failedPuts = 0
+        _invalidations = 0
+        _evictions = 0
+    }
+}
+
+// # Description
+// Generic decorator implementing `Cache<K, V>` that wraps `mut Cache<K, V> next`, delegates read-only and administrative methods via `by next`, and records hits, misses, puts, overwrites, failed puts, invalidations, and eviction deltas into `CacheMetrics`.
+// # Shard analysis
+// Directly exercises generic `by next` delegation (`LR-001`) on `Metered<K, V>:Cache<K, V>`, binds `uses mut CacheMetrics` at construction time, and preserves nested `ShardOption<V>` optionality (`LR-002`) so `result is not null` correctly treats `Some(null)` as a live entry.
+Metered<K, V>:Cache<K, V>(mut Cache<K, V> next) uses mut CacheMetrics {
+    by next
+
+    // # Description
+    // Records any new evictions produced while calling `next` between `beforeEvictions` and `next.snapshot().evictedCount`.
+    // # Shard analysis
+    // Uses the captured `mut CacheMetrics` capability without requiring `Ttl`-specific hooks or downcasting.
+    mut fun syncEvictions(int beforeEvictions) {
+        val afterEvictions = next.snapshot().evictedCount
+        if (afterEvictions > beforeEvictions) {
+            CacheMetrics.recordEvictions(afterEvictions - beforeEvictions)
+        }
+    }
+
+    // # Description
+    // Delegates `get(key)` to `next`, tracks any expiration eviction delta, records a hit for `Some` (including `Some(null)`) or a miss for `None`, and returns the exact `V?` result.
+    // # Shard analysis
+    // Checks `result is null` on generic `V?` (`ShardOption<V>`), ensuring `Some(null)` increments hits rather than misses while returning `result` unchanged.
+    mut fun get(K key) -> V? {
+        val beforeEvictions = next.snapshot().evictedCount
+        val result = next.get(key)
+        syncEvictions(beforeEvictions)
+        if (result is null) {
+            CacheMetrics.recordMiss()
+        } else {
+            CacheMetrics.recordHit()
+        }
+        return result
+    }
+
+    // # Description
+    // Delegates `put(key, value, ttlSeconds)` to `next`, records failed puts on `CacheError`, tracks eviction deltas on success, records whether a live entry was overwritten (`prev is not null`), and returns `V? or CacheError`.
+    // # Shard analysis
+    // Uses `or { CacheMetrics.recordFailedPut(); return error }` to intercept and forward the exact `CacheError`, then checks `prev is not null` on `ShardOption<V>` so overwriting a live `null` counts as an overwrite.
+    mut fun put(K key, V value, int ttlSeconds) -> V? or CacheError {
+        val beforeEvictions = next.snapshot().evictedCount
+        val prev = next.put(key, value, ttlSeconds) or {
+            CacheMetrics.recordFailedPut()
+            return error
+        }
+        syncEvictions(beforeEvictions)
+        CacheMetrics.recordPut(prev is not null)
+        return prev
+    }
+
+    // # Description
+    // Delegates `invalidate(key)` to `next`, tracks any expiration eviction delta, records an invalidation when a live entry was removed (`prev is not null`), and returns the exact `V?` result.
+    // # Shard analysis
+    // Preserves `Some(null)` vs `None` via `ShardOption<V>`: invalidating a live cached `null` returns `Some(null)` and increments `invalidations`, while an absent or expired key returns `None`.
+    mut fun invalidate(K key) -> V? {
+        val beforeEvictions = next.snapshot().evictedCount
+        val prev = next.invalidate(key)
+        syncEvictions(beforeEvictions)
+        if (prev is not null) {
+            CacheMetrics.recordInvalidation()
+        }
+        return prev
+    }
+}
+
+// # Description
+// Computes the cache hit rate as a percentage in `[0.0, 100.0]`, returning `0.0` when `snapshot.totalReads` is zero.
+// # Shard analysis
+// Pure helper kept outside `data MetricsSnapshot` (Shard forbids methods on `data` types) and uses explicit `double` conversion arithmetic without division-by-zero risk.
+fun hitRatePercent(MetricsSnapshot snapshot) -> double {
+    if (snapshot.totalReads <= 0) return 0.0
+    return (snapshot.hits * 100.0) / (snapshot.totalReads * 1.0)
+}

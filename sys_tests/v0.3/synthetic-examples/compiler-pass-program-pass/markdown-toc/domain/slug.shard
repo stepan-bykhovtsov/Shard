@@ -1,0 +1,133 @@
+import std/collections
+import std/string
+
+// # File shard analysis
+// Implements character classification helpers, the selectable `library interface SlugStyle` with `GitHub:SlugStyle` and `AsciiCompact:SlugStyle`, and stateless duplicate-anchor tracking in `library SlugDeduplicator`.
+// Demonstrates Shard's lexical static strategy dispatch (`library interface` + `select`), immutable pure `library` namespaces, and caller-owned mutation (`mut Map<string, int>`) instead of hidden global state.
+
+// # Description
+// Pure character-classification utility library for ASCII slug normalization without relying on regex or mutable state.
+// # Shard analysis
+// Stateless `library` holding small predicate helpers over immutable primitive `char` values so both `SlugStyle` implementations stay concise and free of duplication.
+library CharRules {
+    // # Description
+    // Returns `true` when `char c` is a lowercase ASCII letter between `'a'` and `'z'` inclusive.
+    // # Shard analysis
+    // Expression-body pure function operating on primitive `char` comparisons.
+    fun isLowerAsciiLetter(char c) -> bool = c >= 'a' && c <= 'z'
+
+    // # Description
+    // Returns `true` when `char c` is an ASCII decimal digit between `'0'` and `'9'` inclusive.
+    // # Shard analysis
+    // Pure predicate helper avoiding magic integer character codes by comparing `char` literals directly.
+    fun isAsciiDigit(char c) -> bool = c >= '0' && c <= '9'
+
+    // # Description
+    // Returns `true` when `char c` is either a lowercase ASCII letter or an ASCII digit.
+    // # Shard analysis
+    // Composes sibling predicates inside `library CharRules` as a single boolean expression.
+    fun isLowerAlphaNum(char c) -> bool = isLowerAsciiLetter(c) || isAsciiDigit(c)
+
+    // # Description
+    // Returns `true` when `char c` is an ASCII whitespace delimiter (`' '`, `'\t'`, `'\r'`, or `'\n'`).
+    // # Shard analysis
+    // Pure expression-body predicate shared by slug normalization and Markdown scanner helpers.
+    fun isWhitespace(char c) -> bool = c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+// # Description
+// Static library interface defining a pure heading-to-anchor slug normalization strategy via `normalize(string title) -> string`.
+// # Shard analysis
+// Modeled as a `library interface` rather than an instance `interface` because slug formatting is pure and stateless; callers bind a concrete library lexically via `select GitHub:SlugStyle` or `select AsciiCompact:SlugStyle`.
+library interface SlugStyle {
+    // # Description
+    // Converts a raw heading `title` into a normalized URL fragment slug according to the currently selected `SlugStyle` strategy.
+    // # Shard analysis
+    // Dispatched lexically at the call site according to the enclosing block's active `select <Lib>:SlugStyle`.
+    fun normalize(string title) -> string
+}
+
+// # Description
+// GitHub-flavored `SlugStyle` implementation preserving lowercase ASCII alphanumerics and underscores, collapsing whitespace, slashes, and hyphens to single `'-'` separators, dropping other punctuation, and falling back to `"section"` when empty.
+// # Shard analysis
+// Uses composite `Lib:LibraryInterface` syntax (`library GitHub:SlugStyle`) and builds the result incrementally with a local `mut val sb = StringBuilder::empty()`.
+library GitHub:SlugStyle {
+    // # Description
+    // Normalizes `title` using `GitHub:SlugStyle` rules: lowercases, trims edges, keeps `'a'..'z'`, `'0'..'9'`, and `'_'`, maps whitespace, `'/'`, and `'-'` to collapsed single hyphens, strips trailing hyphens, and returns `"section"` if nothing remains.
+    // # Shard analysis
+    // Iterates directly over `title.trim().toLower()` by `char` using `for (ch in ...)`; uses `var bool pendingDash` for immutable-safe primitive state since `mut` is disallowed on primitives.
+    fun normalize(string title) -> string {
+        mut val sb = StringBuilder::empty()
+        var bool pendingDash = false
+        var bool wroteAny = false
+
+        for (ch in title.trim().toLower()) {
+            if (CharRules::isLowerAlphaNum(ch) || ch == '_') {
+                if (pendingDash && wroteAny) {
+                    sb.append('-')
+                }
+                sb.append(ch)
+                pendingDash = false
+                wroteAny = true
+            } else if (CharRules::isWhitespace(ch) || ch == '-' || ch == '/') {
+                if (wroteAny) {
+                    pendingDash = true
+                }
+            }
+        }
+
+        val result = sb.compile()
+        if (result.isEmpty()) return "section"
+        return result
+    }
+}
+
+// # Description
+// Compact ASCII `SlugStyle` implementation keeping only lowercase ASCII letters and digits with all whitespace, underscores, hyphens, and punctuation removed, falling back to `"section"` when empty.
+// # Shard analysis
+// Demonstrates swapping stateless behavior via `library AsciiCompact:SlugStyle` and `select AsciiCompact:SlugStyle` without altering caller signatures or allocating strategy objects.
+library AsciiCompact:SlugStyle {
+    // # Description
+    // Normalizes `title` using `AsciiCompact:SlugStyle` rules: trims and lowercases `title`, appends only `'a'..'z'` and `'0'..'9'` characters into a `StringBuilder`, and returns `"section"` when the filtered result is empty.
+    // # Shard analysis
+    // Uses `mut val StringBuilder` locally while keeping the `library` method itself completely pure and side-effect free.
+    fun normalize(string title) -> string {
+        mut val sb = StringBuilder::empty()
+        for (ch in title.trim().toLower()) {
+            if (CharRules::isLowerAlphaNum(ch)) {
+                sb.append(ch)
+            }
+        }
+        val result = sb.compile()
+        if (result.isEmpty()) return "section"
+        return result
+    }
+}
+
+// # Description
+// Pure helper library for generating collision-free anchor slugs by recording allocated counts in a caller-owned `Map<string, int>`.
+// # Shard analysis
+// Because Shard forbids mutable fields and `mut fun` inside a `library`, state lives outside in `mut Map<string, int> counts` passed explicitly to `nextUnique`.
+library SlugDeduplicator {
+    // # Description
+    // Allocates a unique anchor derived from `baseSlug` using `counts`: returns `baseSlug` on first use, or `baseSlug-1`, `baseSlug-2`, etc. skipping any candidate already registered in `counts`.
+    // # Shard analysis
+    // Uses `counts.getOrNull(baseSlug) ?: 0` for safe nullable lookup and `Map` subscript writes (`counts[key] = value`); registers every returned candidate key so an earlier literal `"intro-1"` heading never collides with a duplicate `"intro"`.
+    fun nextUnique(string baseSlug, mut Map<string, int> counts) -> string {
+        val count = counts.getOrNull(baseSlug) ?: 0
+        if (count == 0) {
+            counts[baseSlug] = 1
+            return baseSlug
+        }
+
+        var int suffix = count
+        var string candidate = "{baseSlug}-{suffix}"
+        while (counts.containsKey(candidate)) {
+            suffix++
+            candidate = "{baseSlug}-{suffix}"
+        }
+        counts[baseSlug] = suffix + 1
+        counts[candidate] = 1
+        return candidate
+    }
+}

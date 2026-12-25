@@ -76,6 +76,9 @@ internal sealed class StaticAndObjectInitAnalyzer(
 
     public ShardType AnalyzeStaticAccess(StaticAccessExpr sa, SemanticScope scope, IDiagnosticSink diagnostics)
     {
+        if (expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionStaticAccess(sa, scope, diagnostics, out var adtResult))
+            return adtResult;
+
         if (TryResolveStaticLibraryTarget(sa.Target, scope, diagnostics, out var lib, out var libIface, out string displayName))
         {
             if (lib is not null)
@@ -83,7 +86,7 @@ internal sealed class StaticAndObjectInitAnalyzer(
 
             if (libIface is not null)
             {
-                diagnostics.Error($"Cannot access '{sa.MemberName}' directly on library interface '{libIface.Name}'; use '<Lib>:{libIface.Name}::{sa.MemberName}' or 'select <Lib>:{libIface.Name}'.");
+                diagnostics.Error($"Cannot access '{sa.MemberName}' directly on library interface '{libIface.Name}'; use '<Lib>:{libIface.Name}::{sa.MemberName}' or 'uselib <Lib>:{libIface.Name}'.");
                 return ShardType.Unknown;
             }
         }
@@ -102,7 +105,10 @@ internal sealed class StaticAndObjectInitAnalyzer(
         return ShardType.Unknown;
     }
 
-    public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, SemanticScope scope, IDiagnosticSink diagnostics)
+    public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, SemanticScope scope, IDiagnosticSink diagnostics) =>
+        AnalyzeTypedObjectInit(init, null, scope, diagnostics);
+
+    public ShardType AnalyzeTypedObjectInit(TypedObjectInitExpr init, ShardType? expectedType, SemanticScope scope, IDiagnosticSink diagnostics)
     {
         if (init.TypeTarget is IdentifierExpr or QualifiedRefExpr)
         {

@@ -1,6 +1,6 @@
 # Глава 5.3. Лямбды, строки (`List`-подход) и рефлексия вызовов `Compiler`
 
-> [← Глава 5.2. Коллекции STL, протокол индексации `[]` и собственные итераторы](2_Collections_Indexing_And_Iterators.md) · [Оглавление книги](../README.md) · [Следующая глава: Пространства имён, `import` и `#`-квалификация →](4_Namespaces_Modules_And_Imports.md)
+> [← Глава 5.2. Коллекции STD, протокол индексации `[]` и собственные итераторы](2_Collections_Indexing_And_Iterators.md) · [Оглавление книги](../README.md) · [Следующая глава: Пространства имён, `import` и `#`-квалификация →](4_Namespaces_Modules_And_Imports.md)
 
 ---
 
@@ -40,8 +40,8 @@ fun makeCounterTag(string prefix) with Clock -> () -> string {
 }
 ```
 
-### Строковый API (`stl/string`) — всё на `List<T>`
-В стандартной библиотеке [`Shard.Cli/stl/string/string.shard`](../../../../Shard.Cli/stl/string/string.shard) строки неизменяемы, а все разбиения и объединения работают **на `List<T>`** (`List<string>` и `List<char>`):
+### Строковый API (`std/string`) — всё на `List<T>`
+В стандартной библиотеке [`Shard.Cli/std/string/string.shard`](../../../../Shard.Cli/std/string/string.shard) строки неизменяемы, а все разбиения и объединения работают **на `List<T>`** (`List<string>` и `List<char>`):
 
 - **Статическая библиотека `library String`:**
   - создание: `String::empty()`, `String::charRepeated(c, times)`, `String::fromChar(c)`, `String::fromChars(List<char> chars)`;
@@ -54,8 +54,8 @@ fun makeCounterTag(string prefix) with Clock -> () -> string {
   - нарезка и правка: `substringFrom(start)`, `substring(start, len)`, `toLower()`, `toUpper()`, `trim()`, `trimStart()`, `trimEnd()`, `padLeft(width, ch)`, `padRight(width, ch)`, `replace(old, new)`, `remove(start, count)`, `insert(start, val)`;
   - разбиение: `split(string sep) -> mut List<string>`, `splitChar(char sep) -> mut List<string>`, `splitLines() -> mut List<string>`.
 
-### Рефлексия вызовов `Compiler` (`stl/reflection`)
-Встроенный интерфейс [`Compiler`](../../../../Shard.Cli/stl/reflection/compiler.shard) — это ambient capability с двумя методами:
+### Рефлексия вызовов `Compiler` (`std/reflection`)
+Встроенный интерфейс [`Compiler`](../../../../Shard.Cli/std/reflection/compiler.shard) — это ambient capability с двумя методами:
 
 ```shard
 interface Compiler {
@@ -68,7 +68,7 @@ interface Compiler {
 - `Compiler.getMyArgumentName(0)` возвращает имя переданного идентификатора/члена (например, `"draft"` для `draft`, `"sku"` для `item.sku`, или `""` для составного выражения/литерала).
 
 ```shard
-import stl/reflection
+import std/reflection
 
 fun traceInt(int value) with ConsoleOutput -> void {
     val expr = Compiler.getMyArgumentExpression(0)
@@ -88,7 +88,7 @@ fun traceInt(int value) with ConsoleOutput -> void {
 А единство `List<T>` во всём строковом API (`splitChar('|') -> mut List<string>`, `toChars() -> mut List<char>`, `String::join`, `String::fromChars`) гарантирует, что вы сразу получаете обычную коллекцию с `.size()`, `[i]`, `for (x in ...)` и `Expect`, не переключаясь между несовместимыми типами массивов.
 
 ### Под капотом и тонкие углы: анатомия `Expect` (`expectations.shard`)
-Посмотрите, как устроен [`Shard.Cli/stl/testing/expectations.shard`](../../../../Shard.Cli/stl/testing/expectations.shard) — это эталонный синтез `Compiler`, перегрузок, дженериков и анонимных/именованных реализаций:
+Посмотрите, как устроен [`Shard.Cli/std/testing/expectations.shard`](../../../../Shard.Cli/std/testing/expectations.shard) — это эталонный синтез `Compiler`, перегрузок, дженериков и анонимных/именованных реализаций:
 
 1. **Захват выражения в точке входа.** Когда вы пишете `expect(receipt.totalCents).toBe(expectedTotal)`, фабрика `Expect::expect` сохраняет текст левой части:
    ```shard
@@ -105,7 +105,7 @@ fun traceInt(int value) with ConsoleOutput -> void {
    }
    ```
    В результате сообщение при провале теста читается естественно: `"receipt.totalCents should be 3240 but was 3600"`.
-3. **Разбор строки в `OrderEngine` и типовой `void`-контроль в лямбдах.** В 0-параметрической лямбде `{ list.get(-1) }` для `expect(...).toPanicWith(...)` последняя инструкция имеет не-`void` возвращаемый тип (`int`), поэтому если тело лямбды завершается вызовом метода с возвращаемым значением, а целевой тип — `() -> void`, либо добавьте явный `return`, либо присвойте результат `val _ = list.get(0)` (как в [`list.tests.shard`](../../../../Shard.Cli/stl/collections/list.tests.shard#L87)).
+3. **Разбор строки в `OrderEngine` и типовой `void`-контроль в лямбдах.** В 0-параметрической лямбде `{ list.get(-1) }` для `expect(...).toPanicWith(...)` последняя инструкция имеет не-`void` возвращаемый тип (`int`), поэтому если тело лямбды завершается вызовом метода с возвращаемым значением, а целевой тип — `() -> void`, либо добавьте явный `return`, либо присвойте результат `val _ = list.get(0)` (как в [`list.tests.shard`](../../../../Shard.Cli/std/collections/list.tests.shard#L87)).
 4. **Захват `Compiler` только при обращении.** Компилятор генерирует передачу стека аргументов `__WithCallArgs` только для тех функций, которые реально используют `Compiler` в теле или требуют его в `with Compiler`, поэтому для обычных функций накладные расходы равны нулю.
 
 ### Идиоматично vs Антипаттерн
@@ -136,8 +136,8 @@ fun traceInt(int value) with ConsoleOutput -> void {
 <summary>Показать решение и разбор</summary>
 
 1. ```shard
-   import stl/collections
-   import stl/string
+   import std/collections
+   import std/string
 
    fun normalizeCsvTags(string raw) -> string {
        mut val seen = Set::empty<string>()
@@ -154,16 +154,16 @@ fun traceInt(int value) with ConsoleOutput -> void {
    ```
    Здесь `splitChar(',')` даёт `List<string>`, `Set` отсекает дубликаты, а `String::join("; ", clean)` собирает результат из `List<string>`.
 2. ```shard
-   import stl/reflection
-   import stl/testing/test_runner
+   import std/reflection
+   import std/testing/test_runner
 
    fun check(bool cond) with mut TestRunner -> void {
        val expr = Compiler.getMyArgumentExpression(0)
        TestRunner.assert(expr, "{expr} expected to be true", cond)
    }
    ```
-3. В 0-параметрической лямбде `{ expr }` для функционального типа `() -> void` блок из одной инструкции допустим, если семантика принимает выражение как инструкцию `ExprStmt` (как `map.get("missing")` в [`map.tests.shard`](../../../../Shard.Cli/stl/collections/map.tests.shard#L169)). Но если внутри многострочного блока лямбды последняя строка — возвращающее значение выражение вроде `val _ = list.get(0)`, присваивание в `_` или явный `return` делает намерение «вернуть `void`» однозначным.
+3. В 0-параметрической лямбде `{ expr }` для функционального типа `() -> void` блок из одной инструкции допустим, если семантика принимает выражение как инструкцию `ExprStmt` (как `map.get("missing")` в [`map.tests.shard`](../../../../Shard.Cli/std/collections/map.tests.shard#L169)). Но если внутри многострочного блока лямбды последняя строка — возвращающее значение выражение вроде `val _ = list.get(0)`, присваивание в `_` или явный `return` делает намерение «вернуть `void`» однозначным.
 
 </details>
 
-> [← Глава 5.2. Коллекции STL, протокол индексации `[]` и собственные итераторы](2_Collections_Indexing_And_Iterators.md) · [Оглавление книги](../README.md) · [Следующая глава: Пространства имён, `import` и `#`-квалификация →](4_Namespaces_Modules_And_Imports.md)
+> [← Глава 5.2. Коллекции STD, протокол индексации `[]` и собственные итераторы](2_Collections_Indexing_And_Iterators.md) · [Оглавление книги](../README.md) · [Следующая глава: Пространства имён, `import` и `#`-квалификация →](4_Namespaces_Modules_And_Imports.md)

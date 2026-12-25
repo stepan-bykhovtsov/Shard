@@ -1,6 +1,6 @@
 # Пайплайн компиляции, лексический анализ, AST и парсер
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** Пайплайн и парсер · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** Пайплайн и парсер · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STD](cli-and-std.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
 ## 1. Фасад пайплайна (`Shard.Compiler/Pipeline/`)
 
@@ -9,7 +9,7 @@
   - `Parse(IReadOnlyList<SourceFile> sources)` — для каждого исходника создаёт лексер (`ShardLexerFactory`) и парсер (`ShardParserFactory`), возвращая список `CompilationUnit`.
   - `Compile(IReadOnlyList<SourceFile> sources, bool skipCodeGen = false, CompileOptions? options = null)`:
     1. Парсит все файлы в `CompilationUnit` (при `ParseException` бросает исключение на уровне синтаксиса).
-    2. Регистрирует все объявления верхнего уровня в одном общем `SymbolTable` (благодаря этому порядок файлов и объявлений не мешает взаимным ссылкам, включая STL + пользовательские файлы).
+    2. Регистрирует все объявления верхнего уровня в одном общем `SymbolTable` (благодаря этому порядок файлов и объявлений не мешает взаимным ссылкам, включая STD + пользовательские файлы).
     3. Запускает `ShardSemanticAnalyzer(symbols).Analyze(units)`.
     4. Если нет ошибок (`DiagnosticSeverity.Error`) и `!skipCodeGen`, вызывает `ShardCSharpEmitter.Emit(symbols, options)`.
     5. Возвращает `CompilationOutput(Units, Symbols, Diagnostics, EmittedCode)`.
@@ -26,7 +26,7 @@
 
 Ключевые особенности лексера:
 - **Ключевые слова:** `as`, `import`, `error`, `or`, `interface`, `library`, `data`, `fun`, `uses`, `with`, `use`, `revoke`, `select`, `by`, `val`, `var`, `mut`, `for`, `while`, `in`, `if`, `else`, `return`, `break`, `continue`, `is`, `not`, `null`, `true`, `false`, `test`. (`inner` и `panic` не зарезервированы в `KeywordTable` — обрабатываются контекстно на уровне парсера/семантики).
-- **Пути импорта (`import stl/*`) и `#`:** лексер поддерживает токен `#` (`TokenKind.Hash`) и контекстно отслеживает путь после `import`, чтобы `/*` в `import stl/*` лексеризовался как `/` + `*`, а не как блочный комментарий.
+- **Пути импорта (`import std/*`) и `#`:** лексер поддерживает токен `#` (`TokenKind.Hash`) и контекстно отслеживает путь после `import`, чтобы `/*` в `import std/*` лексеризовался как `/` + `*`, а не как блочный комментарий.
 - **Строковая интерполяция:** лексер поддерживает стек вложенности строк и фигурных скобок внутри `"hello {expr}"`, выдавая последовательность `StringStart`, `StringText`, `InterpolationStart`, токены выражения, `InterpolationEnd`, `StringEnd`. Поддерживаются экранирования (`\n`, `\t`, `\r`, `\"`, `\\`, `\{`).
 - **Символьные литералы (`CharLiteral`):** `'a'`, экранированные `'\n'`, `'\''` и т. д.; невалидные преобразуются в `TokenKind.Error`.
 - **Операторы longest-match:** `===`, `!==`, `==`, `!=`, `<=`, `>=`, `&&`, `||`, `?:`, `->`, `::`, `..`, `...`, `+=`, `-=`, `++`, `--`, `!`, `?`.

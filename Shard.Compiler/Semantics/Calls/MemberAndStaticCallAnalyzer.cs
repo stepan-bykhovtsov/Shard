@@ -1,5 +1,6 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Capabilities;
 using Shard.Compiler.Semantics.Expressions;
 using Shard.Compiler.Semantics.Statements;
 using Shard.Compiler.Semantics.Symbols;
@@ -28,6 +29,12 @@ internal sealed class MemberAndStaticCallAnalyzer(
         if (access.TryResolveErrorQualifier(ma.Target, scope, out var errDecl, out var errTarget, out var errCanonicalKey))
             return AnalyzeErrorVariantCall(ma, errTarget!, errCanonicalKey!, errDecl!, arguments, argTypes, diagnostics);
 
+        if (scope.LookupLocalShardType((ma.Target as IdentifierExpr)?.Name ?? "") is null
+            && expressions.MatchAndPatterns.TryAnalyzeUnionVariantCall(call, ma, arguments, argTypes, null, scope, diagnostics, out var unionVariantRes))
+        {
+            return unionVariantRes;
+        }
+
         var targetType = expressions.AnalyzeExpr(ma.Target, scope, diagnostics);
         if (ExpressionAccessAnalyzer.TryResolveTargetTypeName(targetType, "have method", ma.MemberName, diagnostics) is not string typeName)
             return ShardType.Unknown;
@@ -51,6 +58,9 @@ internal sealed class MemberAndStaticCallAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
+        if (expressions.MatchAndPatterns.TryAnalyzeEnumOrUnionStaticCall(call, sa, arguments, argTypes, null, scope, diagnostics, out var adtResult))
+            return adtResult;
+
         if (staticAndObjectInit.TryResolveStaticLibraryTarget(sa.Target, scope, diagnostics, out var lib, out var libIface, out string displayName))
         {
             IReadOnlyList<FunctionDecl> methods = [];
@@ -63,14 +73,17 @@ internal sealed class MemberAndStaticCallAnalyzer(
                 string ifaceKey = symbols.GetCanonicalKey(libIface);
                 if (!symbols.IsRawArraysName(ifaceKey))
                 {
-                    diagnostics.Error($"Cannot call method '{sa.MemberName}' directly on library interface '{libIface.Name}'; call a concrete '<Lib>:{libIface.Name}' or use 'select <Lib>:{libIface.Name}'.");
+                    diagnostics.Error($"Cannot call method '{sa.MemberName}' directly on library interface '{libIface.Name}'; call a concrete '<Lib>:{libIface.Name}' or use 'uselib <Lib>:{libIface.Name}'.");
                     return ShardType.Unknown;
                 }
                 methods = symbols.GetMethodOverloads(ifaceKey, sa.MemberName);
             }
 
             if (methods.Count > 0)
-                return ValidateAndResolveStaticMethods(call, sa, displayName, methods, arguments, argTypes, scope, diagnostics);
+            {
+                var result = ValidateAndResolveStaticMethods(call, sa, displayName, methods, arguments, argTypes, scope, diagnostics);
+                return ValidateAndNormalizeConcurrencyStaticCall(sa, lib, displayName, result, argTypes, diagnostics);
+            }
 
             diagnostics.Error($"Library '{displayName}' does not have method '{sa.MemberName}'.");
             return ShardType.Unknown;
@@ -365,5 +378,32 @@ internal sealed class MemberAndStaticCallAnalyzer(
             argTypes,
             scope,
             diagnostics);
+    }
+
+    private ShardType ValidateAndNormalizeConcurrencyStaticCall(
+        StaticAccessExpr sa,
+        LibraryDecl? lib,
+        string displayName,
+        ShardType result,
+        IReadOnlyList<ShardType> argTypes,
+        IDiagnosticSink diagnostics)
+    {
+        string libKey = lib is not null ? symbols.GetCanonicalKey(lib) : displayName;
+        if (ConcurrencyValidator.IsConcurrencyBuiltin(libKey, "Shared") && sa.MemberName == "of" && argTypes.Count == 1)
+        {
+            IReadOnlyList<ShardType>? explicitArgs = sa.TypeArgs is { Count: > 0 } raw
+                ? TypeArgumentHelper.ResolveTypeArgs(raw, symbols)
+                : null;
+            ConcurrencyValidator.ValidateSharedOf(argTypes[0], explicitArgs, symbols, diagnostics);
+            if (result is ShardType.NamedType { TypeArgs: [var inner] } named)
+                return named with { TypeArgs = [inner.AsReadOnly()] };
+        }
+        else if (ConcurrencyValidator.IsConcurrencyBuiltin(libKey, "Channel")
+            && sa.MemberName is "bounded" or "unbounded"
+            && result is ShardType.NamedType { TypeArgs: [var elem] })
+        {
+            ConcurrencyValidator.ValidateChannelElementType(elem, symbols, diagnostics);
+        }
+        return result;
     }
 }

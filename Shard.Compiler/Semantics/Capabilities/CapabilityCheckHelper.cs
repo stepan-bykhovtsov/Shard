@@ -45,6 +45,9 @@ internal sealed class CapabilityCheckHelper(ISymbolTable symbols)
         }
     }
 
+    public CapabilityEntry? FindOrSeedCapabilityForShardType(ShardType reqShard, string requiredKey, SemanticScope scope) =>
+        FindOrSeedWithNullableFallback(reqShard, requiredKey, scope);
+
     private void CheckSingleCapability(
         CapabilityRequirement req,
         SemanticScope scope,
@@ -57,7 +60,7 @@ internal sealed class CapabilityCheckHelper(ISymbolTable symbols)
             reqShard = GenericTypeSubstitution.Substitute(reqShard, typeMap);
         string requiredKey = reqShard.ToCapabilityKey();
 
-        var provider = FindOrSeedWithNullableEqFallback(reqShard, requiredKey, scope);
+        var provider = FindOrSeedWithNullableFallback(reqShard, requiredKey, scope);
         if (provider is not null)
         {
             MarkRead(provider);
@@ -77,18 +80,20 @@ internal sealed class CapabilityCheckHelper(ISymbolTable symbols)
         diagnostics.Error($"{ownerDisplay} requires capability '{requiredKey}', which {reason}.");
     }
 
-    private CapabilityEntry? FindOrSeedWithNullableEqFallback(ShardType reqShard, string requiredKey, SemanticScope scope)
+    private CapabilityEntry? FindOrSeedWithNullableFallback(ShardType reqShard, string requiredKey, SemanticScope scope)
     {
         var provider = FindOrSeedCapability(requiredKey, scope);
         if (provider is not null || scope.Capabilities.WasRevoked(requiredKey))
             return provider;
 
         if (reqShard is ShardType.NamedType { Name: var capName, TypeArgs: [ShardType capArg] }
-            && ModulePathHelper.ShortName(capName) is "Eq" or "Hash"
+            && ModulePathHelper.ShortName(capName) is "Eq" or "Hash" or "Display"
             && capArg.IsNullableType)
         {
-            string baseKey = $"{capName}<{capArg.AsNonNullable().ToCapabilityKey()}>";
-            return FindOrSeedCapability(baseKey, scope);
+            var innerArg = capArg.UnwrapOptional();
+            var innerCap = ShardType.Named(capName, typeArgs: [innerArg]);
+            string baseKey = innerCap.ToCapabilityKey();
+            return FindOrSeedWithNullableFallback(innerCap, baseKey, scope);
         }
 
         return null;

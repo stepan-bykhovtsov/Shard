@@ -1,0 +1,102 @@
+# Конфигурация основного дообучения Qwen3.5-9B-Instruct (BF16 LoRA) на Google Cloud Compute.
+# Рекомендуемая VM: NVIDIA A100 40GB (a2-highgpu-1g) или A100 80GB.
+
+[run]
+name = "qwen35-9b-shard-v0.2"
+stage = "sft"                    # "sft" | "cpt" | "all" (CPT -> SFT для A/B-сравнения)
+seed = 42
+output_dir = "ml/outputs/qwen35-9b"
+
+[model]
+model_id = "Qwen/Qwen3.5-9B"     # Instruct-чекпоинт Hugging Face (text-only LoRA, vision заморожен)
+backend = "auto"                 # "auto" (unsloth на CUDA, иначе transformers) | "unsloth" | "transformers"
+precision = "bf16"               # Нативная точность для A100 (без 4-bit искажений)
+load_in_4bit = false             # Для Qwen3.5 не рекомендуется 4-bit QLoRA (гибридная Gated DeltaNet архитектура)
+max_seq_length = 4096
+enable_thinking = false          # Совпадает с ml/configs/dataset.toml
+mask_empty_think = false         # false => учим закрывать пустой <think>\n\n</think>\n\n (безопасно для Ollama/LM Studio)
+gradient_checkpointing = true
+attn_implementation = "auto"     # "auto" | "flash_attention_2" | "sdpa" | "eager"
+
+[data]
+train_path = "ml/data/splits/train.jsonl"
+val_path = "ml/data/splits/val.jsonl"
+test_path = "ml/data/splits/test.jsonl"
+cpt_path = "ml/data/cpt/cpt_chunks.jsonl"
+tokenizer_cache_dir = "ml/data/cache/tokenizer"
+tokenizer_fallback_id = "Qwen/Qwen3.5-9B"
+drop_over_max_seq = true         # Отфильтровывать 6 примеров > 4096 токенов без обрезки кода
+group_by_length = true           # Бакетизация по длине без склейки разных примеров (безопасно для Gated DeltaNet)
+cpt_eval_ratio = 0.10            # Доля CPT-чанков для замера perplexity на этапе CPT
+
+[lora]
+r = 32
+lora_alpha = 64
+lora_dropout = 0.0               # 0.0 оптимально для быстрых ядер Unsloth
+bias = "none"
+# Проекции полного attention, MLP и Gated DeltaNet (linear_attn). Vision-энкодер всегда исключается.
+target_suffixes = [
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "up_proj",
+    "down_proj",
+    "in_proj_qkv",
+    "in_proj_z",
+    "in_proj_a",
+    "in_proj_b",
+    "out_proj",
+]
+
+[cpt]
+num_train_epochs = 2.0
+learning_rate = 3e-5
+per_device_train_batch_size = 2
+per_device_eval_batch_size = 2
+gradient_accumulation_steps = 8  # Эффективный batch = 16
+warmup_ratio = 0.05
+weight_decay = 0.01
+lr_scheduler_type = "cosine"
+logging_steps = 10
+eval_steps = 20
+save_steps = 20
+save_total_limit = 2
+max_grad_norm = 1.0
+
+[sft]
+num_train_epochs = 3.0
+learning_rate = 1e-4
+per_device_train_batch_size = 2
+per_device_eval_batch_size = 2
+gradient_accumulation_steps = 8  # Эффективный batch = 16 (~285 шагов/эпоха)
+warmup_ratio = 0.05
+weight_decay = 0.01
+lr_scheduler_type = "cosine"
+logging_steps = 10
+eval_steps = 50
+save_steps = 50
+save_total_limit = 3
+max_grad_norm = 1.0
+load_best_model_at_end = true
+
+[tracking]
+report_to = ["tensorboard", "wandb"]  # W&B включится автоматически при наличии ключа WANDB_API_KEY
+tensorboard_dir = "tb"
+wandb_project = "shard-qwen35"
+wandb_mode = "auto"                   # "auto" | "online" | "offline" | "disabled"
+
+[export]
+save_lora = true
+save_merged = true
+save_gguf = true
+gguf_quant = "q4_k_m"
+export_dir = "export"
+
+[smoke]
+train_samples = 16
+val_samples = 8
+cpt_samples = 16
+max_steps = 3
+max_seq_length = 512

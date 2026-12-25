@@ -1,4 +1,4 @@
-﻿import stl/*
+﻿import std/*
 
 // # Description
 // Util library for json-parser project

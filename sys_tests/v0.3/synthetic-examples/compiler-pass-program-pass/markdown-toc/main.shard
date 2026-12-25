@@ -1,0 +1,60 @@
+import std/system
+import domain
+import parser
+import renderer
+
+// # File shard analysis
+// Composition root for the `markdown-toc` sample application wiring `Console`, `Memory:ParseStats`, and `Tracing:HeadingParser(Markdown:HeadingParser())` to parse a realistic Markdown document, compare `GitHub:SlugStyle` and `AsciiCompact:SlugStyle`, demonstrate error handling via `or`, and report aggregated parser metrics.
+// Showcases Shard's top-level DI assembly: `use stats` before constructing `Tracing:HeadingParser(...)` (`uses mut ParseStats`), `or { ...; return }` error boundaries, and zero-mutation read-only rendering via `TocRenderer`.
+
+// # Description
+// Application entry point building a sample Markdown document with fenced code blocks, trailing closing hashes, empty headings, and repeated `"Overview"` sections; prints GitHub and AsciiCompact Tables of Contents, HTML output, indented outline, error-handling results, and final `ParseStats` counters.
+// # Shard analysis
+// Keeps `main(System sys)` strictly focused on capability wiring and scenario orchestration, delegating scanning, slug normalization, deduplication, and rendering to `domain`, `parser`, and `renderer`.
+fun main(System sys) {
+    use sys.console
+
+    mut val stats = Memory:ParseStats()
+    use stats
+    mut val parser = Tracing:HeadingParser(Markdown:HeadingParser())
+    use parser
+
+    val sampleMarkdown = "# Shard Markdown Guide\n\n## Overview\n\nSome intro text and #hashtag mention.\n\n```bash\n# Shell comment ignored inside backtick fence\n## Also ignored\n```\n\n### Setup ###\n\n~~~\n# Ignored inside tilde fence\n~~~\n\n##   \n\n## Overview\n\n### C# & <XML> Notes\n\n#### Deep Detail\n\n## Overview"
+    val tocOpts = TocOptions::{ minLevel = 1, maxLevel = 3, includeLineNumbers = true }
+
+    val githubDoc = TocGenerator::generate(sampleMarkdown, tocOpts, "github") or {
+        Console.writeLine("ERROR -> {TocRenderer::formatError(error)}")
+        return
+    }
+    Console.writeLine("=== Markdown TOC (GitHub:SlugStyle, depth 1..3) ===")
+    Console.writeLine(TocRenderer::renderMarkdownList(githubDoc, tocOpts))
+    Console.writeLine("Stats meta: totalLines={githubDoc.totalLines}, skippedCodeLines={githubDoc.skippedCodeLines}, entries={githubDoc.entries.size()}")
+
+    val compactDoc = TocGenerator::generate(sampleMarkdown, tocOpts, "compact") or {
+        Console.writeLine("ERROR -> {TocRenderer::formatError(error)}")
+        return
+    }
+    Console.writeLine("")
+    Console.writeLine("=== Indented Outline (AsciiCompact:SlugStyle, depth 1..3) ===")
+    Console.writeLine(TocRenderer::renderIndentedOutline(compactDoc, tocOpts))
+
+    Console.writeLine("")
+    Console.writeLine("=== HTML TOC (GitHub:SlugStyle) ===")
+    Console.writeLine(TocRenderer::renderHtmlList(githubDoc, tocOpts))
+
+    val brokenFence = "# Broken Doc\n\n```shard\n# oops, forgot closing fence"
+    val _unclosedResult = TocGenerator::generate(brokenFence, tocOpts, "github") or {
+        Console.writeLine("")
+        Console.writeLine("=== Error Handling Demo ===")
+        Console.writeLine("UNCLOSED -> {TocRenderer::formatError(error)}")
+        val snapAfterBroken = stats.snapshot()
+        Console.writeLine("Parser stats after error: docs={snapAfterBroken.documentsScanned}, headings={snapAfterBroken.headingsFound}, skippedCodeLines={snapAfterBroken.codeLinesSkipped}")
+        val badOpts = TocOptions::{ minLevel = 4, maxLevel = 2 }
+        val _badRangeResult = TocGenerator::generate(sampleMarkdown, badOpts, "github") or {
+            Console.writeLine("BAD_RANGE -> {TocRenderer::formatError(error)}")
+            Console.writeLine("Parser name: {parser.parserName()}")
+            return
+        }
+        return
+    }
+}

@@ -1,0 +1,42 @@
+import domain
+
+// # File shard analysis
+// Implements the `Retrying:TaskExecutor` decorator in namespace `services` (seeing `TaskExecutor` and `ExecutionLog` from sibling `interfaces.shard` without `import`).
+// Showcases idiomatic Shard decoration: wrapping a same-type constructor parameter (`mut TaskExecutor next`), zero-boilerplate delegation (`by next`), constructor-time capability capture (`uses mut ExecutionLog`), and copying keyword `error` into `val err = error` inside `or { ... }` to inspect `ExecError.TransientFailure`.
+
+// # Description
+// Decorator implementation of `TaskExecutor` that retries `ExecError.TransientFailure` up to `task.maxRetries` additional times while logging every attempt to `ExecutionLog`, immediately propagating `FatalFailure` and `DeadlineExceeded`.
+// # Shard analysis
+// Passes `mut TaskExecutor next` as a constructor parameter (since the capability container has a single `TaskExecutor` slot), delegates `executorName()` via `by next`, and binds `uses mut ExecutionLog` at construction time so retry logs always hit the configured log without `inner`.
+Retrying:TaskExecutor(mut TaskExecutor next) uses mut ExecutionLog {
+    by next
+
+    // # Description
+    // Dispatches `task` to `next.execute` up to `max(1, task.maxRetries + 1)` times, retrying only `ExecError.TransientFailure`, logging retries/aborts/successes to `ExecutionLog`, and returning either the output string or the terminal `ExecError`.
+    // # Shard analysis
+    // Copies `val err = error` inside `or { ... }` because Shard flow-narrowing applies to local identifiers rather than keyword `error`, then uses `return error` to propagate the exact `ExecError` union variant without losing type compatibility; ends with an unreachable fallback `return` matching Shard's `while (true)` return-validation idiom.
+    mut fun execute(TaskSpec task) -> string or ExecError {
+        val maxAttempts = if (task.maxRetries < 0) 1 else task.maxRetries + 1
+        var int attempt = 0
+
+        while (true) {
+            attempt++
+            val output = next.execute(task) or {
+                val err = error
+                if (err is ExecError.TransientFailure) {
+                    ExecutionLog.record("retry:{task.id}:attempt={attempt}/{maxAttempts}:{err.reason}")
+                    if (attempt < maxAttempts) {
+                        continue
+                    }
+                    return error
+                }
+                ExecutionLog.record("abort:{task.id}:attempt={attempt}:{TaskFmt::formatExecError(err)}")
+                return error
+            }
+            ExecutionLog.record("exec-ok:{task.id}:attempt={attempt}")
+            return output
+        }
+
+        return ExecError.FatalFailure(task.id, "unreachable retry state")
+    }
+}

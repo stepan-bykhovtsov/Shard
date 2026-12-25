@@ -164,8 +164,8 @@ class ShardFormattingAndCodeStyleTest : BasePlatformTestCase() {
 
     fun testReformatPreservesNamespaceImportAndHashQualificationSpacing() {
         val unformatted = """
-            import   stl/collections/*
-            import stl/collections/list   as   stdlist
+            import   std/collections/*
+            import std/collections/list   as   stdlist
 
             fun main() {
             val list = stdlist # Lists::empty<int>()
@@ -173,8 +173,8 @@ class ShardFormattingAndCodeStyleTest : BasePlatformTestCase() {
         """.trimIndent()
 
         val expected = """
-            import stl/collections/*
-            import stl/collections/list as stdlist
+            import std/collections/*
+            import std/collections/list as stdlist
 
             fun main() {
                 val list = stdlist#Lists::empty<int>()

@@ -1,0 +1,313 @@
+import std/collections
+import std/string
+import domain
+
+// # File shard analysis
+// Implements the `.ini`/`.env` parsing layer in namespace `parser`: `interface ParseAudit`, `Memory:ParseAudit`, `interface ConfigParser`, `Ini:ConfigParser`, the `Audited:ConfigParser` decorator using `by next` and `uses mut ParseAudit`, and stateless helpers in `library IniSupport`.
+// Demonstrates Shard's decorator pattern (`mut ConfigParser next` + `by next`), constructor-time capability binding (`uses mut ParseAudit`), `or error` propagation, and `val err = error` flow-narrowing inside `or { ... }` blocks.
+
+// # Description
+// Telemetry sink interface recording successful configuration parses, syntax failures (with offending line numbers), and cumulative parsed entry counts.
+// # Shard analysis
+// Separates mutating recording operations (`mut fun`) from read-only metric getters (`fun`) so reporting code can read audit totals without holding mutation rights.
+interface ParseAudit {
+    // # Description
+    // Records a successful parse run that produced `entryCount` entries from input of length `sourceLength`.
+    // # Shard analysis
+    // Marked `mut fun` because recording updates internal counters inside the audit sink.
+    mut fun recordParsed(int entryCount, int sourceLength)
+    // # Description
+    // Records a failed parse run that encountered a `SyntaxError` on 1-based `line`.
+    // # Shard analysis
+    // Marked `mut fun` and stores the offending line number as an immutable `int` without throwing exceptions.
+    mut fun recordFailed(int line)
+    // # Description
+    // Returns the total number of successful parse calls recorded so far.
+    // # Shard analysis
+    // Read-only `fun` observer usable on frozen `val ParseAudit` references.
+    fun parseCount() -> int
+    // # Description
+    // Returns the total number of failed parse calls recorded so far.
+    // # Shard analysis
+    // Read-only `fun` observer exposing cumulative failure metrics.
+    fun failureCount() -> int
+    // # Description
+    // Returns the cumulative number of entries yielded across all successful parses.
+    // # Shard analysis
+    // Read-only `fun` observer returning an aggregate counter without exposing internal state.
+    fun totalEntries() -> int
+    // # Description
+    // Returns the 1-based line number of the most recent syntax failure, or `null` if no failures have been recorded.
+    // # Shard analysis
+    // Uses `int?` rather than sentinel `-1` to distinguish "no failure yet" from an actual line number.
+    fun lastFailedLine() -> int?
+}
+
+// # Description
+// In-memory implementation of `ParseAudit` storing parse counts, failure counts, cumulative entry counts, and the most recent failure line number.
+// # Shard analysis
+// Uses `var int` counters (never `mut int`, since `mut` is disallowed on primitives) and nullable `var int? _lastFailedLine = null` for optional failure tracking.
+Memory:ParseAudit {
+    var int _parseCount = 0
+    var int _failureCount = 0
+    var int _totalEntries = 0
+    var int? _lastFailedLine = null
+
+    // # Description
+    // Increments `_parseCount` and adds `entryCount` to `_totalEntries`; `sourceLength` is accepted per the `ParseAudit` contract.
+    // # Shard analysis
+    // Declared `mut fun` to mutate integer counters via `++` and `+=`.
+    mut fun recordParsed(int entryCount, int sourceLength) {
+        if (sourceLength >= 0) {
+            _parseCount++
+            _totalEntries += entryCount
+        }
+    }
+
+    // # Description
+    // Increments `_failureCount` and stores `line` as `_lastFailedLine`.
+    // # Shard analysis
+    // Declared `mut fun` because it updates `_failureCount` and reassigns nullable `var int? _lastFailedLine`.
+    mut fun recordFailed(int line) {
+        _failureCount++
+        _lastFailedLine = line
+    }
+
+    // # Description
+    // Returns the recorded successful parse count of `Memory:ParseAudit`.
+    // # Shard analysis
+    // Expression-body read-only getter implementing `ParseAudit.parseCount()`.
+    fun parseCount() -> int = _parseCount
+
+    // # Description
+    // Returns the recorded syntax failure count of `Memory:ParseAudit`.
+    // # Shard analysis
+    // Expression-body read-only getter implementing `ParseAudit.failureCount()`.
+    fun failureCount() -> int = _failureCount
+
+    // # Description
+    // Returns the cumulative parsed entry count of `Memory:ParseAudit`.
+    // # Shard analysis
+    // Expression-body read-only getter implementing `ParseAudit.totalEntries()`.
+    fun totalEntries() -> int = _totalEntries
+
+    // # Description
+    // Returns the last recorded failure line number in `Memory:ParseAudit`, or `null` if none occurred.
+    // # Shard analysis
+    // Expression-body read-only getter returning `int?` without sentinel integers.
+    fun lastFailedLine() -> int? = _lastFailedLine
+}
+
+// # Description
+// Service contract for parsing raw `.ini`/`.env` configuration text into a canonical path-indexed map of `RawEntry` records or returning a `SyntaxError`.
+// # Shard analysis
+// Keeps `parserName()` read-only while marking `parse` as `mut fun` so stateful decorators like `Audited:ConfigParser` can record metrics through `uses mut ParseAudit` without hiding mutation behind `inner`.
+interface ConfigParser {
+    // # Description
+    // Returns the short identifier name of this parser implementation.
+    // # Shard analysis
+    // Read-only `fun` ideal for zero-boilerplate delegation via `by next` in decorators.
+    fun parserName() -> string
+    // # Description
+    // Parses `.ini`/`.env` `text` into a `Map<string, RawEntry>` keyed by `FieldPath::join(section, key)`, or returns a `SyntaxError` on the first malformed line.
+    // # Shard analysis
+    // Combines `mut fun` (supporting auditing decorators) with an explicit `T or SyntaxError` union so malformed user text never panics.
+    mut fun parse(string text) -> Map<string, RawEntry> or SyntaxError
+}
+
+// # Description
+// Stateless helper library providing line-level `.ini`/`.env` comment stripping, section header parsing, value unquoting, key/value extraction, and `SyntaxError` line inspection.
+// # Shard analysis
+// Encapsulates pure string algorithms inside a stateless `library` using `StringBuilder` and `T?` / `T or SyntaxError` contracts rather than mutating parser fields.
+library IniSupport {
+    // # Description
+    // Removes `#` and `;` comments from `line` while ignoring comment characters that appear inside single- or double-quoted literals (respecting `\` escapes).
+    // # Shard analysis
+    // Iterates `for (ch in line)` directly over `string` characters and builds output via `mut val sb = StringBuilder::empty()`, avoiding `RawArray<char>`.
+    fun stripComment(string line) -> string {
+        mut val sb = StringBuilder::empty()
+        var bool inSingle = false
+        var bool inDouble = false
+        var bool escaped = false
+
+        for (ch in line) {
+            if (escaped) {
+                sb.append(ch)
+                escaped = false
+                continue
+            }
+            if (ch == '\\' && (inSingle || inDouble)) {
+                sb.append(ch)
+                escaped = true
+                continue
+            }
+            if (ch == '"' && !inSingle) {
+                inDouble = !inDouble
+                sb.append(ch)
+                continue
+            }
+            if (ch == '\'' && !inDouble) {
+                inSingle = !inSingle
+                sb.append(ch)
+                continue
+            }
+            if ((ch == '#' || ch == ';') && !inSingle && !inDouble) {
+                break
+            }
+            sb.append(ch)
+        }
+
+        return sb.compile()
+    }
+
+    // # Description
+    // Parses a trimmed `[section]` header line at 1-based `lineNumber`: returns `null` if `trimmed` does not start with `[`, returns the trimmed section name when valid, or returns `SyntaxError.UnclosedSection(lineNumber)` if unclosed, empty, or followed by trailing characters.
+    // # Shard analysis
+    // Combines nullable absence and typed error failure (`-> string? or SyntaxError`): `null` cleanly signals "not a section line" while malformed `[...` lines yield a `SyntaxError`.
+    fun parseSectionHeader(string trimmed, int lineNumber) -> string? or SyntaxError {
+        if (!trimmed.startsWith("[")) return null
+        val closeIdx = trimmed.indexOf("]") ?: return SyntaxError.UnclosedSection(lineNumber)
+        if (closeIdx != trimmed.length() - 1) return SyntaxError.UnclosedSection(lineNumber)
+        val name = trimmed.substring(1, closeIdx - 1).trim()
+        if (name.isEmpty()) return SyntaxError.UnclosedSection(lineNumber)
+        return name
+    }
+
+    // # Description
+    // Removes matching surrounding `"` or `'` quotes from `trimmedValue`, decoding `\n`, `\t`, `\r`, `\\`, and escaped quote characters, or returns `SyntaxError.UnclosedQuote(lineNumber)` if unclosed or followed by trailing text; unquoted values are returned unchanged.
+    // # Shard analysis
+    // Uses `StringBuilder` for character-by-character unescaping and reports unmatched quotes or trailing junk explicitly via `string or SyntaxError`.
+    fun unquoteValue(string trimmedValue, int lineNumber) -> string or SyntaxError {
+        if (trimmedValue.isEmpty()) return ""
+        val first = trimmedValue.charAt(0)
+        if (first != '"' && first != '\'') return trimmedValue
+
+        mut val sb = StringBuilder::empty()
+        var bool escaped = false
+        var bool closed = false
+        var int closeIndex = -1
+
+        for (var int i = 1; i < trimmedValue.length(); i++) {
+            val ch = trimmedValue.charAt(i)
+            if (escaped) {
+                if (ch == 'n') {
+                    sb.append('\n')
+                } else if (ch == 't') {
+                    sb.append('\t')
+                } else if (ch == 'r') {
+                    sb.append('\r')
+                } else {
+                    sb.append(ch)
+                }
+                escaped = false
+                continue
+            }
+            if (ch == '\\') {
+                escaped = true
+                continue
+            }
+            if (ch == first) {
+                closed = true
+                closeIndex = i
+                break
+            }
+            sb.append(ch)
+        }
+
+        if (!closed) return SyntaxError.UnclosedQuote(lineNumber)
+        if (closeIndex != trimmedValue.length() - 1) return SyntaxError.UnclosedQuote(lineNumber)
+        return sb.compile()
+    }
+
+    // # Description
+    // Parses a trimmed `key = value` line inside `section` at 1-based `lineNumber` into a `RawEntry`, or returns `MissingEquals`, `EmptyKey`, or `UnclosedQuote`.
+    // # Shard analysis
+    // Chains `indexOf("=") ?: return ...` for nullable lookup and `unquoteValue(...) or error` for same-type `SyntaxError` propagation without nested conditionals.
+    fun parseEntryLine(string section, string trimmed, int lineNumber) -> RawEntry or SyntaxError {
+        val eqIdx = trimmed.indexOf("=") ?: return SyntaxError.MissingEquals(lineNumber)
+        val key = trimmed.substring(0, eqIdx).trim()
+        if (key.isEmpty()) return SyntaxError.EmptyKey(lineNumber)
+        val rawVal = trimmed.substringFrom(eqIdx + 1).trim()
+        val value = unquoteValue(rawVal, lineNumber) or error
+        return RawEntry::{
+            section = section,
+            key = key,
+            rawValue = value,
+            lineNumber = lineNumber
+        }
+    }
+
+    // # Description
+    // Extracts the 1-based source line number carried by any `SyntaxError` variant (`MissingEquals`, `EmptyKey`, `UnclosedSection`, or `UnclosedQuote`).
+    // # Shard analysis
+    // Flow-narrows local parameter `err` across all variants with `is` checks so payload field `err.line` is accessed safely without casts.
+    fun errorLine(SyntaxError err) -> int {
+        if (err is SyntaxError.MissingEquals) return err.line
+        if (err is SyntaxError.EmptyKey) return err.line
+        if (err is SyntaxError.UnclosedSection) return err.line
+        if (err is SyntaxError.UnclosedQuote) return err.line
+        return 0
+    }
+}
+
+// # Description
+// Standard `.ini`/`.env` implementation of `ConfigParser` supporting `[section]` blocks, `#`/`;` comments, quoted values with escapes, and last-write-wins duplicate keys.
+// # Shard analysis
+// Stateless named implementation (`Ini:ConfigParser`) delegating line-level mechanics to `library IniSupport` and returning a freshly populated `Map<string, RawEntry>` (widened from `mut Map<string, RawEntry>`).
+Ini:ConfigParser {
+    // # Description
+    // Returns `"ini"` as the identifier name of `Ini:ConfigParser`.
+    // # Shard analysis
+    // Expression-body read-only implementation of `ConfigParser.parserName()`.
+    fun parserName() -> string = "ini"
+
+    // # Description
+    // Splits `text` into lines, tracks the active `[section]` header, skips blank and comment-only lines, parses each `key = value` entry, overrides duplicate keys within the same path, and returns the resulting `Map<string, RawEntry>` or the first `SyntaxError`.
+    // # Shard analysis
+    // Uses `or error` to short-circuit on `SyntaxError`, `if (sectionHeader is not null)` flow-narrowing on `string?`, and subscript assignment `entries[path] = entry` backed by `Map.set`.
+    mut fun parse(string text) -> Map<string, RawEntry> or SyntaxError {
+        mut val Map<string, RawEntry> entries = Map::empty<string, RawEntry>()
+        val lines = text.splitLines()
+        var string currentSection = ""
+
+        for (var int i = 0; i < lines.size(); i++) {
+            val lineNumber = i + 1
+            val stripped = IniSupport::stripComment(lines[i]).trim()
+            if (stripped.isEmpty()) continue
+
+            val sectionHeader = IniSupport::parseSectionHeader(stripped, lineNumber) or error
+            if (sectionHeader is not null) {
+                currentSection = sectionHeader
+                continue
+            }
+
+            val entry = IniSupport::parseEntryLine(currentSection, stripped, lineNumber) or error
+            val path = FieldPath::join(entry.section, entry.key)
+            entries[path] = entry
+        }
+
+        return entries
+    }
+}
+
+// # Description
+// Decorator implementation of `ConfigParser` that forwards `parserName()` to `next` via `by next` and records parse successes, entry counts, and syntax failure lines in the captured `ParseAudit` sink.
+// # Shard analysis
+// Idiomatic Shard decorator pairing a wrapped `mut ConfigParser next` parameter, `by next` delegation, and constructor-time `uses mut ParseAudit` dependency injection; binds `val err = error` inside `or { ... }` before inspecting `SyntaxError`.
+Audited:ConfigParser(mut ConfigParser next) uses mut ParseAudit {
+    by next
+
+    // # Description
+    // Delegates parsing of `text` to `next.parse(text)`, records either the entry count and source length or the failing line number in `ParseAudit`, and returns the original `Map<string, RawEntry>` or `SyntaxError`.
+    // # Shard analysis
+    // Copies keyword `error` into `val err = error` inside `or { ... }` so `IniSupport::errorLine(err)` reads the typed `SyntaxError` before `return error` propagates the exact variant unchanged.
+    mut fun parse(string text) -> Map<string, RawEntry> or SyntaxError {
+        val parsed = next.parse(text) or {
+            val err = error
+            ParseAudit.recordFailed(IniSupport::errorLine(err))
+            return error
+        }
+        ParseAudit.recordParsed(parsed.size(), text.length())
+        return parsed
+    }
+}

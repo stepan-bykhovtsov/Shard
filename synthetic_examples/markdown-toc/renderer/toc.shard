@@ -1,0 +1,183 @@
+import std/collections
+import std/string
+import domain
+import parser
+
+// # File shard analysis
+// Implements Table-of-Contents assembly (`library TocGenerator`) and multi-format rendering (`library TocRenderer`) in namespace `renderer`.
+// Showcases Shard's `with mut HeadingParser` capability injection, lexical `select` bridging inside `normalizeWithStyle`, layered error wrapping (`or TocError.ParseFailed(error)`), `StringBuilder` output formatting, and local-binding narrowing (`val cause = err.cause`) for nested error unions.
+
+// # Description
+// Pure coordinator library validating depth filters, invoking the active `HeadingParser` capability, normalizing titles with the chosen `SlugStyle`, and deduplicating anchors into a `TocDocument`.
+// # Shard analysis
+// Stateless `library` taking `with mut HeadingParser` for dependency injection; isolates `select AsciiCompact:SlugStyle` and `select GitHub:SlugStyle` inside `normalizeWithStyle` because Shard's `select` binding is strictly lexical and does not propagate down the call stack.
+library TocGenerator {
+    // # Description
+    // Normalizes a heading `title` by lexically selecting `AsciiCompact:SlugStyle` when `slugMode == "compact"` and `GitHub:SlugStyle` for `"github"` or any other mode value.
+    // # Shard analysis
+    // Calls `SlugStyle::normalize(title)` directly inside the same block as each `select` directive so the static strategy binding resolves unambiguously under Shard's lexical `select` scoping.
+    fun normalizeWithStyle(string title, string slugMode) -> string {
+        if (slugMode == "compact") {
+            uselib AsciiCompact:SlugStyle
+            return SlugStyle::normalize(title)
+        }
+        uselib GitHub:SlugStyle
+        return SlugStyle::normalize(title)
+    }
+
+    // # Description
+    // Parses `markdown` through the active `HeadingParser`, validates that `options.minLevel`..`options.maxLevel` lies within `1..6` with `minLevel <= maxLevel`, filters headings by depth, normalizes slugs per `slugMode` (`"github"` or `"compact"`), deduplicates colliding anchors, and returns `TocDocument` or `TocError`.
+    // # Shard analysis
+    // Validates bounds before calling `HeadingParser.parse`, lifts `ParseError` into `TocError.ParseFailed` via `or TocError.ParseFailed(error)`, and allocates local `mut val` containers (`slugCounts` and `entries`) with explicit element/key-value types so ownership stays local.
+    fun generate(string markdown, TocOptions options, string slugMode) with mut HeadingParser -> TocDocument or TocError {
+        if (options.minLevel < 1 || options.maxLevel > 6 || options.minLevel > options.maxLevel) {
+            return TocError.InvalidDepthRange(options.minLevel, options.maxLevel)
+        }
+
+        val parsed = HeadingParser.parse(markdown) or TocError.ParseFailed(error)
+        mut val Map<string, int> slugCounts = Map::empty<string, int>()
+        mut val List<TocEntry> entries = List::empty<TocEntry>()
+
+        for (heading in parsed.headings) {
+            if (heading.level < options.minLevel || heading.level > options.maxLevel) {
+                continue
+            }
+            val baseSlug = normalizeWithStyle(heading.title, slugMode)
+            val uniqueSlug = SlugDeduplicator::nextUnique(baseSlug, slugCounts)
+            entries.add(TocEntry::{
+                level = heading.level,
+                title = heading.title,
+                slug = uniqueSlug,
+                lineNumber = heading.lineNumber
+            })
+        }
+
+        return TocDocument::{
+            entries = entries,
+            skippedCodeLines = parsed.skippedCodeLines,
+            totalLines = parsed.totalLines
+        }
+    }
+}
+
+// # Description
+// Pure presentation library rendering `TocDocument` instances as Markdown lists, escaped HTML unordered lists, or indented outlines via `StringBuilder`, and formatting `TocError` diagnostics.
+// # Shard analysis
+// Keeps formatting out of `data TocDocument` and `data TocEntry`; passes `mut StringBuilder` explicitly to helper `appendIndent` and uses local variable narrowing (`val cause = err.cause`) for nested error inspection.
+library TocRenderer {
+    // # Description
+    // Appends two spaces per nesting step above `minLevel` directly into `sb` (`level <= minLevel` appends nothing).
+    // # Shard analysis
+    // Takes `mut StringBuilder sb` to communicate in-place buffer mutation explicitly and uses an `if`-expression to clamp negative indentation steps to `0`.
+    fun appendIndent(mut StringBuilder sb, int level, int minLevel) {
+        val steps = if (level > minLevel) level - minLevel else 0
+        for (var int i = 0; i < steps; i++) {
+            sb.append("  ")
+        }
+    }
+
+    // # Description
+    // Escapes HTML special characters (`&`, `<`, `>`, and `"`) in `text` using a `StringBuilder` so heading titles render safely inside HTML anchor elements.
+    // # Shard analysis
+    // Iterates over `string` by `char` (`for (ch in text)`) using Shard's overloaded `sb.append(string)` and `sb.append(char)`.
+    fun escapeHtml(string text) -> string {
+        mut val sb = StringBuilder::empty()
+        for (ch in text) {
+            if (ch == '&') {
+                sb.append("&amp;")
+            } else if (ch == '<') {
+                sb.append("&lt;")
+            } else if (ch == '>') {
+                sb.append("&gt;")
+            } else if (ch == '"') {
+                sb.append("&quot;")
+            } else {
+                sb.append(ch)
+            }
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Renders `doc.entries` as a nested Markdown bullet list (`- [title](#slug)`) indented by two spaces per level above `options.minLevel`, appending ` (line N)` when `options.includeLineNumbers` is `true`, or returning `""` for an empty document.
+    // # Shard analysis
+    // Uses a local `mut val sb = StringBuilder::empty()` and index-aware newline joining without intermediate `List<string>` allocations.
+    fun renderMarkdownList(TocDocument doc, TocOptions options) -> string {
+        mut val sb = StringBuilder::empty()
+        var bool first = true
+        for (entry in doc.entries) {
+            if (!first) {
+                sb.append('\n')
+            }
+            first = false
+            appendIndent(sb, entry.level, options.minLevel)
+            sb.append("- [{entry.title}](#{entry.slug})")
+            if (options.includeLineNumbers) {
+                sb.append(" (line {entry.lineNumber})")
+            }
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Renders `doc.entries` as an HTML `<ul class="toc">` list with `level-N` list-item classes, HTML-escaped link text, and optional `<span class="line">LN</span>` annotations when `options.includeLineNumbers` is `true`.
+    // # Shard analysis
+    // Returns `<ul class="toc"></ul>` cleanly when `doc.entries.isEmpty()` and builds multi-line markup via `StringBuilder` + `escapeHtml`.
+    fun renderHtmlList(TocDocument doc, TocOptions options) -> string {
+        if (doc.entries.isEmpty()) {
+            return "<ul class=\"toc\"></ul>"
+        }
+        mut val sb = StringBuilder::empty()
+        sb.append("<ul class=\"toc\">")
+        for (entry in doc.entries) {
+            sb.append("\n  <li class=\"level-{entry.level}\"><a href=\"#{entry.slug}\">{escapeHtml(entry.title)}</a>")
+            if (options.includeLineNumbers) {
+                sb.append(" <span class=\"line\">L{entry.lineNumber}</span>")
+            }
+            sb.append("</li>")
+        }
+        sb.append("\n</ul>")
+        return sb.compile()
+    }
+
+    // # Description
+    // Renders `doc.entries` as a plain-text indented outline (`HN title -> #slug`) relative to `options.minLevel`, appending ` [LN]` when `options.includeLineNumbers` is `true`, or returning `""` for an empty document.
+    // # Shard analysis
+    // Reuses `appendIndent` with `mut StringBuilder` and Shard string interpolation for crisp, allocation-light output.
+    fun renderIndentedOutline(TocDocument doc, TocOptions options) -> string {
+        mut val sb = StringBuilder::empty()
+        var bool first = true
+        for (entry in doc.entries) {
+            if (!first) {
+                sb.append('\n')
+            }
+            first = false
+            appendIndent(sb, entry.level, options.minLevel)
+            sb.append("H{entry.level} {entry.title} -> #{entry.slug}")
+            if (options.includeLineNumbers) {
+                sb.append(" [L{entry.lineNumber}]")
+            }
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Converts any `TocError` variant (`InvalidDepthRange` or wrapped `ParseFailed`) into a human-readable diagnostic string containing line and level metadata.
+    // # Shard analysis
+    // Binds `val cause = err.cause` inside `if (err is TocError.ParseFailed)` because Shard's `is` flow-narrowing applies to local identifiers rather than member chains like `err.cause`.
+    fun formatError(TocError err) -> string {
+        if (err is TocError.InvalidDepthRange) {
+            return "INVALID_DEPTH_RANGE: minLevel={err.minLevel}, maxLevel={err.maxLevel} (expected 1 <= minLevel <= maxLevel <= 6)"
+        }
+        if (err is TocError.ParseFailed) {
+            val cause = err.cause
+            if (cause is ParseError.UnclosedCodeFence) {
+                return "PARSE_FAILED: unclosed code fence opened at line {cause.openLine}"
+            }
+            if (cause is ParseError.InvalidHeadingLevel) {
+                return "PARSE_FAILED: invalid heading level {cause.level} at line {cause.lineNumber}"
+            }
+        }
+        return "TOC_ERROR: unknown"
+    }
+}

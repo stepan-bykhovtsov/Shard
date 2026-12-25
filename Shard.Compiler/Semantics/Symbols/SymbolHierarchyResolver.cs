@@ -74,12 +74,24 @@ internal sealed class SymbolHierarchyResolver(SymbolTable symbols)
 
     public FieldDecl? FindField(string typeName, string fieldName) =>
         FindImplementationOrInterfaceMember(typeName, fieldName, static m => (m as MemberFieldDecl)?.Field, static f => f.Name)
-        ?? FindDataField(typeName, fieldName);
+        ?? FindDataField(typeName, fieldName)
+        ?? (fieldName == "value" && symbols.Enums.TryGetValue(typeName, out var en) && en.ValueType is not null
+            ? new FieldDecl(en.ValueType, "value")
+            : null);
 
     public IReadOnlyList<FunctionDecl> GetMethodOverloads(string typeName, string methodName)
     {
         if (typeName == "string")
             return StringBuiltins.GetInstanceMethods(symbols).TryGetValue(methodName, out var sm) ? [sm] : [];
+
+        if (typeName is "StringCursor" or "std/string#StringCursor")
+            return StringBuiltins.GetCursorInstanceMethods.TryGetValue(methodName, out var cm) ? [cm] : [];
+
+        if (symbols.Enums.ContainsKey(typeName))
+            return EnumBuiltins.InstanceMethods.TryGetValue(methodName, out var em) ? [em] : [];
+
+        if (NumericBuiltins.TryGetInstanceMethods(typeName, out var numMethods))
+            return numMethods.TryGetValue(methodName, out var nm) ? [nm] : [];
 
         if (symbols.TryFindImplementation(typeName, out var impl) && impl is not null)
         {

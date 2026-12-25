@@ -133,7 +133,7 @@ def run_pipeline(
         chars_per_token=cfg.guides.approx_chars_per_token,
     )
 
-    # 2. Load sys_tests, examples, and stl projects and parse inline ML annotations
+    # 2. Load sys_tests, examples, and std projects and parse inline ML annotations
     projects = load_sys_test_projects(
         resolved_root,
         sys_tests_root=cfg.sys_tests.root,
@@ -142,7 +142,11 @@ def run_pipeline(
     )
     corpus_projects: list[SysTestProject] = []
     corpus_cpt_projects: list[SysTestProject] = []
-    for source_kind, src_cfg in (("example", cfg.examples), ("stl", cfg.stl)):
+    for source_kind, src_cfg in (
+        ("example", cfg.examples),
+        ("std", cfg.std),
+        ("synthetic", cfg.synthetic_examples),
+    ):
         if not src_cfg.enabled:
             continue
         loaded = load_corpus_projects(
@@ -246,7 +250,7 @@ def run_pipeline(
         for ex in assigned_examples
     ]
 
-    # 5. Audit quality (sys_tests coverage kept separate from examples/stl corpus) and compute metrics
+    # 5. Audit quality (sys_tests coverage kept separate from examples/std corpus) and compute metrics
     sys_test_symbols = [s for s in symbols if s.source_kind == "sys_test"]
     sys_test_file_anns = [fa for fa in file_annotations if fa.source_kind == "sys_test"]
     audit = audit_dataset(

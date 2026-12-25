@@ -31,9 +31,37 @@ public enum CompileMode
 }
 
 /// <summary>
+/// Target backend selected for code emission.
+/// </summary>
+public enum CompileBackend
+{
+    C,
+    CSharp
+}
+
+/// <summary>
 /// Options controlling code generation behavior.
 /// </summary>
-public sealed record CompileOptions(CompileMode Mode = CompileMode.Run);
+public sealed record CompileOptions(
+    CompileMode Mode = CompileMode.Run,
+    CompileBackend Backend = CompileBackend.C,
+    bool Release = false);
+
+/// <summary>
+/// Result returned by a backend code emitter.
+/// </summary>
+public sealed record EmitResult(
+    string? Code,
+    IReadOnlyList<Diagnostic> Diagnostics);
+
+/// <summary>
+/// Pluggable backend emitter translating a semantically validated <see cref="ISymbolTable"/> into target code.
+/// </summary>
+public interface IBackendEmitter
+{
+    CompileBackend Backend { get; }
+    EmitResult Emit(ISymbolTable symbols, CompileOptions? options = null);
+}
 
 /// <summary>
 /// High-level compiler pipeline orchestrating lexing, parsing, symbol registration, semantic analysis, and code emission.

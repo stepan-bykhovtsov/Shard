@@ -24,12 +24,17 @@ public enum TokenKind
     KwInterface,
     KwLibrary,
     KwData,
+    KwEnum,
+    KwUnion,
+    KwTypealias,
+    KwMatch,
+    KwSelect,
     KwFun,
     KwUses,
     KwWith,
     KwUse,
     KwRevoke,
-    KwSelect,
+    KwUselib,
     KwBy,
     KwVal,
     KwVar,
@@ -88,7 +93,8 @@ public enum TokenKind
     Percent,
     Bang,
     AndAnd,
-    OrOr
+    OrOr,
+    Pipe
 }
 
 public readonly record struct SourceSpan(string File, int Line, int Column, int Length, int Offset = 0);

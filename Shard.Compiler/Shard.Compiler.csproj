@@ -7,4 +7,9 @@
         <RootNamespace>Shard.Compiler</RootNamespace>
     </PropertyGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="Shard.Backend.C" />
+        <InternalsVisibleTo Include="Shard.Backend.CSharp" />
+    </ItemGroup>
+
 </Project>
