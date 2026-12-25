@@ -479,4 +479,53 @@ public sealed class ConcurrencyTests
         string output = ShardTestHarness.CompileAndRunMain(source);
         Assert.Equal("done:5\n", output);
     }
+
+    [Fact]
+    public void AsyncScope_ExplicitTypeArgsWithOrHandler_InfersLambdaReturnType()
+    {
+        const string source = """
+            error WorkError {
+                Failed
+                Cancelled
+            }
+
+            fun step(bool fail) with Async -> string or WorkError {
+                if (fail) return WorkError.Failed
+                return "ok"
+            }
+
+            fun runWork(bool fail) with Async, Cancellation -> string or WorkError {
+                return Async.scope<string or WorkError> { s ->
+                    val t = s.spawn { step(fail) }
+                    val v = t.await() or { return error }
+                    "{v}!"
+                } or {
+                    return WorkError.Cancelled
+                }
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                use sys.async
+                use sys.cancellation
+
+                val r1 = runWork(false) or {
+                    ConsoleOutput.writeLine("err1")
+                    return
+                }
+                val r2 = runWork(true) or {
+                    val tag = match (error) {
+                        .Failed -> "failed"
+                        .Cancelled -> "cancelled"
+                    }
+                    ConsoleOutput.writeLine("{r1}|{tag}")
+                    return
+                }
+                ConsoleOutput.writeLine("{r1}|{r2}")
+            }
+            """;
+
+        string output = ShardTestHarness.CompileAndRunMain(source);
+        Assert.Equal("ok!|cancelled\n", output);
+    }
 }

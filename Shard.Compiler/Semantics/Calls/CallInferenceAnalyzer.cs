@@ -86,6 +86,12 @@ internal sealed class CallInferenceAnalyzer(
             : info.PreTypeMap;
 
         Dictionary<string, ShardType>? inferredMap = baseMap is not null ? new(baseMap) : null;
+        if (info.IsMemberCall && info.PreTypeMap is { Count: > 0 })
+        {
+            inferredMap ??= new Dictionary<string, ShardType>();
+            foreach (var (k, v) in info.PreTypeMap)
+                inferredMap[k] = v;
+        }
         if (typeParams is { Count: > 0 } && expectedType is not null && returnType is not null)
         {
             inferredMap ??= new Dictionary<string, ShardType>();
@@ -313,7 +319,7 @@ internal sealed class CallInferenceAnalyzer(
                 break;
 
             case MemberAccessExpr ma when !access.TryResolveErrorQualifier(ma.Target, scope, out _, out _, out _):
-                ResolveMemberCallCandidates(ma, scope, diagnostics, candidates, ref memberTargetType, ref isMemberCall, ref fallbackFnParams);
+                ResolveMemberCallCandidates(ma, scope, diagnostics, candidates, ref memberTargetType, ref isMemberCall, ref explicitTypeArgs, ref preTypeMap, ref fallbackFnParams);
                 break;
 
             case StaticAccessExpr sa:
@@ -387,8 +393,13 @@ internal sealed class CallInferenceAnalyzer(
         List<FunctionDecl> candidates,
         ref ShardType? memberTargetType,
         ref bool isMemberCall,
+        ref IReadOnlyList<ShardType>? explicitTypeArgs,
+        ref Dictionary<string, ShardType>? preTypeMap,
         ref IReadOnlyList<Parameter>? fallbackFnParams)
     {
+        if (ma.TypeArgs is { Count: > 0 })
+            explicitTypeArgs = TypeArgumentHelper.ResolveTypeArgs(ma.TypeArgs, symbols);
+
         var targetType = expressions.AnalyzeExpr(ma.Target, scope, diagnostics);
         if (targetType.ToSymbolName() is not string rawTypeName)
             return;
@@ -400,6 +411,8 @@ internal sealed class CallInferenceAnalyzer(
         {
             isMemberCall = true;
             candidates.AddRange(methodOverloads);
+            if (candidates.Count == 1 && candidates[0].TypeParams is { Count: > 0 } tp && explicitTypeArgs is not null)
+                preTypeMap = GenericTypeSubstitution.BuildTypeMap(tp, explicitTypeArgs);
             return;
         }
 
