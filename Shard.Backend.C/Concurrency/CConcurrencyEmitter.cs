@@ -71,7 +71,7 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
         sb.AppendLine();
     }
 
-    public void EmitShims(StringBuilder sb)
+    public void EmitShims(StringBuilder sb, bool moduleOnly = false)
     {
         var asyncIface = FindConcurrencyInterface("Async");
         var taskScopeIface = FindConcurrencyInterface("TaskScope");
@@ -92,29 +92,32 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
 
         sb.AppendLine("/* === Concurrency runtime shims === */");
 
-        if (cancelIface is not null)
-            EmitCancellationShims(sb, cancelIface, cancelSrcIface);
+        if (!moduleOnly)
+        {
+            if (cancelIface is not null)
+                EmitCancellationShims(sb, cancelIface, cancelSrcIface);
 
-        foreach (var task in taskIfaces)
-            EmitTaskShims(sb, task);
+            foreach (var task in taskIfaces)
+                EmitTaskShims(sb, task);
 
-        foreach (var th in thrIfaces)
-            EmitThreadHandleShims(sb, th);
+            foreach (var th in thrIfaces)
+                EmitThreadHandleShims(sb, th);
 
-        if (taskScopeIface is not null)
-            EmitTaskScopeShims(sb, taskScopeIface, taskIfaces);
+            if (taskScopeIface is not null)
+                EmitTaskScopeShims(sb, taskScopeIface, taskIfaces);
 
-        if (asyncIface is not null)
-            EmitAsyncShims(sb, asyncIface, taskScopeIface);
+            if (asyncIface is not null)
+                EmitAsyncShims(sb, asyncIface, taskScopeIface);
 
-        if (threadsIface is not null)
-            EmitThreadsShims(sb, threadsIface, thrIfaces);
+            if (threadsIface is not null)
+                EmitThreadsShims(sb, threadsIface, thrIfaces);
+        }
 
         foreach (var ch in chanIfaces)
-            EmitChannelShims(sb, ch);
+            EmitChannelShims(sb, ch, moduleOnly);
 
         foreach (var sh in sharedIfaces)
-            EmitSharedShims(sb, sh);
+            EmitSharedShims(sb, sh, moduleOnly);
 
         sb.AppendLine();
     }
@@ -389,7 +392,7 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
         sb.AppendLine($"{threadsIface.MangledName} sh_rt_threads = {{ (void*)&sh_rt_threads_obj, &sh_rt_threads_vt }};");
     }
 
-    private void EmitChannelShims(StringBuilder sb, IrInterfaceDecl ch)
+    private void EmitChannelShims(StringBuilder sb, IrInterfaceDecl ch, bool moduleOnly)
     {
         var elem = ch.TypeArgs[0];
         string elemC = types.CType(elem);
@@ -460,6 +463,8 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
         sb.AppendLine($"static void sh_rt_chan_close_{ch.MangledName}(void* self) {{ shard_channel_close((ShardChannel*)self); }}");
         sb.AppendLine($"static bool sh_rt_chan_isClosed_{ch.MangledName}(void* self) {{ return shard_channel_is_closed((ShardChannel*)self); }}");
 
+        if (moduleOnly)
+            sb.Append("static ");
         EmitSimpleVTable(sb, ch, ChannelVTableName(ch), new Dictionary<string, string>
         {
             ["send"] = $"sh_rt_chan_send_{ch.MangledName}",
@@ -476,7 +481,7 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
         sb.AppendLine("}");
     }
 
-    private void EmitSharedShims(StringBuilder sb, IrInterfaceDecl sh)
+    private void EmitSharedShims(StringBuilder sb, IrInterfaceDecl sh, bool moduleOnly)
     {
         var elem = sh.TypeArgs[0];
         string elemC = types.CType(elem);
@@ -488,6 +493,8 @@ internal sealed class CConcurrencyEmitter(CEmissionState state, CTypeEmitter typ
         sb.AppendLine("    return val;");
         sb.AppendLine("}");
 
+        if (moduleOnly)
+            sb.Append("static ");
         EmitSimpleVTable(sb, sh, SharedVTableName(sh), new Dictionary<string, string>
         {
             ["get"] = $"sh_rt_shared_get_{sh.MangledName}"

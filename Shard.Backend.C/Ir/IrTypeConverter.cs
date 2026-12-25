@@ -67,6 +67,87 @@ public static class IrTypeConverter
         return new IrUnionType(canonicalKey, typeArgs, IrMangler.MangleTypeName("union", canonicalKey, typeArgs), isHeap, hasRef);
     }
 
+    /// <summary>
+    /// Reconstructs a concrete <see cref="IrType"/> from its canonical key as recorded in <c>.smeta</c> link requests.
+    /// </summary>
+    public static IrType? FromCanonicalKey(string canonicalKey, ISymbolTable symbols)
+    {
+        if (string.IsNullOrWhiteSpace(canonicalKey))
+            return null;
+
+        string key = canonicalKey.Trim();
+        int orIdx = FindTopLevelOrSeparator(key);
+        if (orIdx > 0)
+        {
+            var valT = FromCanonicalKey(key[..orIdx], symbols);
+            var errT = FromCanonicalKey(key[(orIdx + 4)..], symbols);
+            return valT is not null && errT is not null ? MakeResult(valT, errT) : null;
+        }
+        if (key.EndsWith('?'))
+        {
+            var inner = FromCanonicalKey(key[..^1], symbols);
+            return inner is not null ? MakeOption(inner) : null;
+        }
+
+        switch (key)
+        {
+            case "int8": return IrType.Int8;
+            case "int16": return IrType.Int16;
+            case "int32": return IrType.Int32;
+            case "int" or "int64": return IrType.Int64;
+            case "uint8" or "byte": return IrType.UInt8;
+            case "uint16": return IrType.UInt16;
+            case "uint32": return IrType.UInt32;
+            case "uint64": return IrType.UInt64;
+            case "double": return IrType.Double;
+            case "bool": return IrType.Bool;
+            case "char": return IrType.Char;
+            case "string": return IrType.String;
+            case "void": return IrType.Void;
+            case "unit": return IrType.Unit;
+        }
+
+        var (baseName, argStrs) = SymbolTable.ParseGenericKey(key);
+        var args = new List<IrType>(argStrs.Count);
+        foreach (var argStr in argStrs)
+        {
+            var parsed = FromCanonicalKey(argStr, symbols);
+            if (parsed is null)
+                return null;
+            args.Add(parsed);
+        }
+
+        if (symbols.IsRawArrayName(baseName) && args.Count == 1)
+            return MakeRawArray(args[0]);
+        if (symbols.DataTypes.ContainsKey(baseName))
+            return MakeData(baseName, args);
+        if (symbols.Interfaces.ContainsKey(baseName))
+            return MakeInterface(baseName, args);
+        if (symbols.Unions.ContainsKey(baseName))
+            return MakeUnion(baseName, args, symbols);
+        if (symbols.Enums.ContainsKey(baseName))
+            return MakeEnum(baseName, symbols);
+        if (symbols.Errors.ContainsKey(baseName))
+            return MakeError(baseName, symbols);
+        if (symbols.Implementations.ContainsKey(baseName))
+            return new IrImplType(baseName, args, IrMangler.MangleTypeName("impl", baseName, args));
+        return null;
+    }
+
+    private static int FindTopLevelOrSeparator(string key)
+    {
+        int depth = 0;
+        for (int i = 0; i <= key.Length - 4; i++)
+        {
+            char c = key[i];
+            if (c is '<' or '(') depth++;
+            else if (c is '>' or ')') depth--;
+            else if (depth == 0 && key.AsSpan(i, 4).SequenceEqual(" or "))
+                return i;
+        }
+        return -1;
+    }
+
     public static bool IsUnionDirectlyRecursive(string unionKey, ISymbolTable symbols)
     {
         var visited = new HashSet<string>(StringComparer.Ordinal);

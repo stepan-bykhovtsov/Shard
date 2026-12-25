@@ -33,7 +33,12 @@ internal sealed class CRcAndGcEmitter(CEmissionState state, CTypeEmitter types)
             case IrUnionType { IsHeap: true }:
             case IrFunctionType { IsScoped: false }:
                 if (isRetain || releaseChildren)
-                    CEmissionState.AppendLine(sb, indent, $"{rcOp}({expr});");
+                {
+                    string op = !isRetain && state.Modular?.IsLocallyGreen(type) == true
+                        ? "SHARD_RELEASE_GREEN"
+                        : rcOp;
+                    CEmissionState.AppendLine(sb, indent, $"{op}({expr});");
+                }
                 break;
             case IrUnionType { IsHeap: false } flatU:
                 if (Ir.FindUnion(flatU.CanonicalKey) is { HasRefFields: true } uDecl)
@@ -382,7 +387,73 @@ internal sealed class CRcAndGcEmitter(CEmissionState state, CTypeEmitter types)
 
     private void EmitTypeInfoDef(StringBuilder sb, string mangledName, string displayName, bool isCyclic)
     {
+        if (state.Modular?.IsModule == true)
+        {
+            sb.AppendLine($"extern const ShardTypeInfo {types.TypeInfoName(mangledName)};");
+            return;
+        }
         string traceRef = isCyclic ? types.TraceFnName(mangledName) : "NULL";
         sb.AppendLine($"const ShardTypeInfo {types.TypeInfoName(mangledName)} = {{ \"{IrMangler.EscapeCString(displayName)}\", {(isCyclic ? "1u" : "0u")}, {traceRef}, {types.DropFnName(mangledName)} }};");
     }
+
+    public void EmitModularExternalTypeInfoDef(StringBuilder sb, string mangledName, string displayName, bool isCyclic, bool hasExternalTrace)
+    {
+        if (isCyclic && hasExternalTrace)
+            sb.AppendLine($"extern void {types.TraceFnName(mangledName)}(ShardRcHeader* obj, ShardVisitFn visit, ShardObjStack* stack);");
+        sb.AppendLine($"extern void {types.DropFnName(mangledName)}(ShardRcHeader* obj, bool release_children);");
+        string traceRef = isCyclic && hasExternalTrace ? types.TraceFnName(mangledName) : "NULL";
+        sb.AppendLine($"const ShardTypeInfo {types.TypeInfoName(mangledName)} = {{ \"{IrMangler.EscapeCString(displayName)}\", {(isCyclic ? "1u" : "0u")}, {traceRef}, {types.DropFnName(mangledName)} }};");
+    }
+
+    public void EmitModularOwnedTraceDrop(
+        StringBuilder sb,
+        string mangledName,
+        bool emitTrace,
+        List<(string Name, IrType Type)> fields)
+    {
+        if (emitTrace)
+        {
+            sb.AppendLine($"void {types.TraceFnName(mangledName)}(ShardRcHeader* sh_obj, ShardVisitFn visit, ShardObjStack* stack) {{");
+            sb.AppendLine($"    {mangledName}* self = ({mangledName}*)sh_obj;");
+            var traceFields = fields.Where(f => ContainsNonStringRcRef(f.Type)).ToList();
+            if (traceFields.Count == 0)
+                sb.AppendLine("    (void)self; (void)visit; (void)stack;");
+            else
+                foreach (var (name, type) in traceFields) EmitTraceFieldStmt(sb, $"self->{name}", type, 1);
+            sb.AppendLine("}");
+            state.Modular?.EmittedTraceTypes.Add(mangledName);
+        }
+
+        sb.AppendLine($"void {types.DropFnName(mangledName)}(ShardRcHeader* sh_obj, bool release_children) {{");
+        sb.AppendLine($"    {mangledName}* self = ({mangledName}*)sh_obj;");
+        var dropFields = fields.Where(f => f.Type.ContainsRef).ToList();
+        sb.AppendLine(dropFields.Count == 0 ? "    (void)self; (void)release_children;" : "    (void)release_children;");
+        foreach (var (name, type) in dropFields)
+            EmitDropFieldStmt(sb, $"self->{name}", type, 1);
+        sb.AppendLine("}");
+        state.Modular?.EmittedDropTypes.Add(mangledName);
+    }
+
+    public void EmitModularUnionTraceDrop(StringBuilder sb, IrUnionDecl u, bool emitTrace)
+    {
+        if (emitTrace)
+        {
+            sb.AppendLine($"void {types.TraceFnName(u.MangledName)}(ShardRcHeader* sh_obj, ShardVisitFn visit, ShardObjStack* stack) {{");
+            sb.AppendLine($"    {u.MangledName}* self = ({u.MangledName}*)sh_obj;");
+            if (!EmitVariantSwitch(sb, "(*self)", u.Variants, f => ContainsNonStringRcRef(f.Type), EmitTraceFieldStmtAction(sb), 1))
+                sb.AppendLine("    (void)self; (void)visit; (void)stack;");
+            sb.AppendLine("}");
+            state.Modular?.EmittedTraceTypes.Add(u.MangledName);
+        }
+
+        sb.AppendLine($"void {types.DropFnName(u.MangledName)}(ShardRcHeader* sh_obj, bool release_children) {{");
+        sb.AppendLine($"    {u.MangledName}* self = ({u.MangledName}*)sh_obj;");
+        bool any = EmitVariantSwitch(sb, "(*self)", u.Variants, f => f.Type.ContainsRef,
+            (fExpr, fType, ind) => EmitDropFieldStmt(sb, fExpr, fType, ind), 1);
+        sb.AppendLine(any ? "    (void)release_children;" : "    (void)self; (void)release_children;");
+        sb.AppendLine("}");
+        state.Modular?.EmittedDropTypes.Add(u.MangledName);
+    }
+
+    internal static List<(string Name, IrType Type)> GetImplGcFields(IrImplDecl im) => CollectImplGcFields(im);
 }

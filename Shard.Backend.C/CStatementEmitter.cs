@@ -218,15 +218,17 @@ internal sealed class CStatementEmitter
         }
     }
 
-    public void EmitStaticInit(StringBuilder sb)
+    public void EmitStaticInit(StringBuilder sb, string functionName = "__shard_static_init", Func<IrLibraryDecl, bool>? libraryFilter = null)
     {
-        sb.AppendLine("void __shard_static_init(void) {");
+        sb.AppendLine($"void {functionName}(void) {{");
         var fnState = new CFunctionState { CurrentReturnType = IrType.Void, UnwindEnabled = Ir.UsesUnwind, IsStaticInit = true };
         var scope = new CEmitterScope(null, 0);
         bool any = false;
 
         foreach (var lib in Ir.Libraries)
         {
+            if (libraryFilter is not null && !libraryFilter(lib))
+                continue;
             foreach (var f in lib.StaticFields.Where(f => f.Initializer is not null))
             {
                 any = true;

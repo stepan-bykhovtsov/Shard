@@ -7,6 +7,11 @@ using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Backend.C.Ir;
 
+public sealed record IrGenericSeed(
+    string Kind,
+    string CanonicalKey,
+    IReadOnlyList<string> TypeArgKeys);
+
 /// <summary>
 /// Whole-program fixed-point monomorphization worklist orchestrator.
 /// Coordinates <see cref="TypeDeclMonomorphizer"/>, <see cref="ImplAndSlotMonomorphizer"/>,
@@ -18,9 +23,9 @@ internal sealed class IrMonomorphizer
 
     private readonly MonomorphizerState _state;
 
-    private IrMonomorphizer(ISymbolTable symbols, CompileOptions options)
+    private IrMonomorphizer(ISymbolTable symbols, CompileOptions options, string modulePrefix)
     {
-        _state = new MonomorphizerState(symbols, options);
+        _state = new MonomorphizerState(symbols, options) { ModulePrefix = modulePrefix };
         _state.Types = new TypeDeclMonomorphizer(_state);
         _state.Impls = new ImplAndSlotMonomorphizer(_state);
         _state.Ambients = new AmbientMonomorphizer(_state);
@@ -28,10 +33,16 @@ internal sealed class IrMonomorphizer
         _state.Calls = new CallWalker(_state);
     }
 
-    public static IrProgram Run(ISymbolTable symbols, CompileOptions options)
+    public static IrProgram Run(
+        ISymbolTable symbols,
+        CompileOptions options,
+        string modulePrefix = "",
+        bool seedAllConcrete = false,
+        IReadOnlyList<string>? extraAmbientKeys = null,
+        IReadOnlyList<IrGenericSeed>? extraGenericSeeds = null)
     {
-        var mono = new IrMonomorphizer(symbols, options);
-        mono.Execute();
+        var mono = new IrMonomorphizer(symbols, options, modulePrefix);
+        mono.Execute(seedAllConcrete, extraAmbientKeys, extraGenericSeeds);
         return mono._state.Program;
     }
 
@@ -46,22 +57,144 @@ internal sealed class IrMonomorphizer
     internal static bool IsStdConcurrencyKey(string key) =>
         ModulePathHelper.SplitCanonicalName(key).Namespace is "std/concurrency" or "";
 
-    private void Execute()
+    private void Execute(bool seedAllConcrete, IReadOnlyList<string>? extraAmbientKeys, IReadOnlyList<IrGenericSeed>? extraGenericSeeds)
     {
         SeedPrimitiveTypeNames();
         SeedNonIntrinsicLibraryStaticFields();
 
-        if (_state.Options.Mode == CompileMode.Test)
+        if (seedAllConcrete)
+            SeedAllConcreteTopLevelDeclarations();
+        else if (_state.Options.Mode == CompileMode.Test)
             SeedTestMode();
         else
             SeedRunMode();
 
-        foreach (var key in _state.Symbols.UsedAmbientKeys.OrderBy(k => k, StringComparer.Ordinal))
+        if (extraGenericSeeds is { Count: > 0 })
+            SeedExternalGenericRequests(extraGenericSeeds);
+
+        var ambients = new HashSet<string>(_state.Symbols.UsedAmbientKeys, StringComparer.Ordinal);
+        if (extraAmbientKeys is not null)
+        {
+            foreach (var k in extraAmbientKeys)
+                ambients.Add(k);
+        }
+        foreach (var key in ambients.OrderBy(k => k, StringComparer.Ordinal))
             _state.Ambients.EnqueueAmbient(key, MonomorphizerState.RootDepth);
 
         while (_state.Worklist.Count > 0)
             _state.Worklist.Dequeue()();
     }
+
+    private void SeedExternalGenericRequests(IReadOnlyList<IrGenericSeed> seeds)
+    {
+        var symbols = _state.Symbols;
+        foreach (var seed in seeds)
+        {
+            var typeArgs = new List<IrType>(seed.TypeArgKeys.Count);
+            bool allResolved = true;
+            foreach (var argKey in seed.TypeArgKeys)
+            {
+                var resolved = IrTypeConverter.FromCanonicalKey(argKey, symbols);
+                if (resolved is null)
+                {
+                    allResolved = false;
+                    break;
+                }
+                typeArgs.Add(resolved);
+            }
+            if (!allResolved)
+                continue;
+
+            switch (seed.Kind)
+            {
+                case "interface":
+                    if (symbols.Interfaces.ContainsKey(seed.CanonicalKey))
+                        _state.Types.EnqueueInterface(seed.CanonicalKey, typeArgs, MonomorphizerState.RootDepth);
+                    break;
+                case "data":
+                    if (symbols.DataTypes.ContainsKey(seed.CanonicalKey))
+                        _state.Types.EnqueueData(seed.CanonicalKey, typeArgs, MonomorphizerState.RootDepth);
+                    break;
+                case "union":
+                    if (symbols.Unions.ContainsKey(seed.CanonicalKey))
+                        _state.Types.EnqueueUnion(seed.CanonicalKey, typeArgs, MonomorphizerState.RootDepth);
+                    break;
+                case "impl":
+                    if (symbols.Implementations.ContainsKey(seed.CanonicalKey))
+                        _state.Impls.EnqueueNamedImpl(seed.CanonicalKey, typeArgs, MonomorphizerState.RootDepth);
+                    break;
+                case "fun":
+                    if (symbols.Functions.TryGetValue(seed.CanonicalKey, out var fn) && fn.TypeParams is { Count: > 0 })
+                    {
+                        var map = BuildTypeMap(fn.TypeParams, typeArgs);
+                        _state.Types.EnqueueFunction(fn, typeArgs, map, MonomorphizerState.RootDepth);
+                    }
+                    break;
+                case "lib_fun":
+                    int sep = seed.CanonicalKey.IndexOf("::", StringComparison.Ordinal);
+                    if (sep > 0)
+                    {
+                        string libKey = seed.CanonicalKey[..sep];
+                        string methodName = seed.CanonicalKey[(sep + 2)..];
+                        if (symbols.Libraries.TryGetValue(libKey, out var lib))
+                        {
+                            var method = lib.Members.OfType<MemberMethodDecl>()
+                                .Select(m => m.Method)
+                                .FirstOrDefault(m => m.Name == methodName && (m.TypeParams?.Count ?? 0) == typeArgs.Count);
+                            if (method is not null && method.TypeParams is { Count: > 0 })
+                            {
+                                var map = BuildTypeMap(method.TypeParams, typeArgs);
+                                _state.Types.EnqueueLibraryMethod(libKey, method, typeArgs, map, MonomorphizerState.RootDepth);
+                            }
+                        }
+                    }
+                    break;
+                case "vslot":
+                    int vsep = seed.CanonicalKey.IndexOf("::", StringComparison.Ordinal);
+                    if (vsep > 0)
+                    {
+                        string ifaceKey = seed.CanonicalKey[..vsep];
+                        string methodName = seed.CanonicalKey[(vsep + 2)..];
+                        if (symbols.Interfaces.TryGetValue(ifaceKey, out var iface))
+                        {
+                            var method = iface.Members.OfType<MemberMethodDecl>()
+                                .Select(m => m.Method)
+                                .FirstOrDefault(m => m.Name == methodName && (m.TypeParams?.Count ?? 0) == typeArgs.Count);
+                            if (method is not null)
+                                _state.Impls.AddGenericInterfaceSlot(ifaceKey, method, typeArgs, MonomorphizerState.RootDepth);
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    private Dictionary<string, ShardType> BuildTypeMap(IReadOnlyList<TypeParameter> typeParams, IReadOnlyList<IrType> typeArgs)
+    {
+        var map = new Dictionary<string, ShardType>(StringComparer.Ordinal);
+        for (int i = 0; i < typeParams.Count && i < typeArgs.Count; i++)
+            map[typeParams[i].Name] = IrTypeToShardType(typeArgs[i]);
+        return map;
+    }
+
+    private static ShardType IrTypeToShardType(IrType type) => type switch
+    {
+        IrPrimitiveType p => ShardType.Named(p.DisplayName),
+        IrStringType => ShardType.Named("string"),
+        IrVoidType => new ShardType.VoidType(),
+        IrUnitType => ShardType.Named("unit"),
+        IrOptionType opt => IrTypeToShardType(opt.InnerType).WrapOptional(),
+        IrResultType res => new ShardType.ErrorUnionType(IrTypeToShardType(res.ValueType), res.ErrorType.CanonicalKey),
+        IrDataType d => new ShardType.NamedType(d.BaseCanonicalKey, TypeArgs: d.TypeArgs.Select(IrTypeToShardType).ToList()),
+        IrInterfaceType i => new ShardType.NamedType(i.BaseCanonicalKey, TypeArgs: i.TypeArgs.Select(IrTypeToShardType).ToList()),
+        IrUnionType u => new ShardType.NamedType(u.BaseCanonicalKey, TypeArgs: u.TypeArgs.Select(IrTypeToShardType).ToList()),
+        IrEnumType en => ShardType.Named(en.BaseCanonicalKey),
+        IrErrorFamilyType er => new ShardType.ErrorFamilyType(er.BaseCanonicalKey),
+        IrImplType im => SymbolTable.TryParseImplKey(im.ImplKey, out var pk)
+            ? new ShardType.ImplType(pk.ImplName, pk.IfaceName, TypeArgs: im.TypeArgs.Select(IrTypeToShardType).ToList())
+            : new ShardType.NamedType(im.ImplKey, TypeArgs: im.TypeArgs.Select(IrTypeToShardType).ToList()),
+        _ => ShardType.Named(type.CanonicalKey)
+    };
 
     private void SeedPrimitiveTypeNames()
     {

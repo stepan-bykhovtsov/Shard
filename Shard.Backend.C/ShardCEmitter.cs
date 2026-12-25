@@ -32,13 +32,26 @@ public sealed class ShardCEmitter : IBackendEmitter
         return code ?? throw new InvalidOperationException("C11 code generation returned no source code.");
     }
 
-    public (string? Code, IReadOnlyList<Diagnostic> Diagnostics) EmitWithDiagnostics(ISymbolTable symbols, CompileOptions? options = null)
-    {
-        var ir = IrPassRunner.Build(symbols, options);
-        if (ir.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
-            return (null, ir.Diagnostics);
+    internal sealed record EmitterContext(
+        CEmissionState State,
+        CTypeEmitter Types,
+        CAmbientEmitter Ambients,
+        CCallEmitter Calls,
+        CExpressionEmitter Exprs,
+        CStatementEmitter Stmts,
+        CImplAndLambdaEmitter Impls,
+        CAdtEmitter Adt,
+        CMatchEmitter Matches,
+        CDeepCopyEmitter DeepCopy,
+        CConcurrencyEmitter Concurrency,
+        CSelectEmitter Selects);
 
-        var state = new CEmissionState(ir, symbols);
+    internal static EmitterContext CreateEmitterContext(
+        IrProgram ir,
+        ISymbolTable symbols,
+        Shard.Backend.C.Modular.CModularEmissionConfig? modular = null)
+    {
+        var state = new CEmissionState(ir, symbols) { Modular = modular };
         var types = new CTypeEmitter(state);
         var ambients = new CAmbientEmitter(state, types);
         var calls = new CCallEmitter(state, types, ambients);
@@ -65,6 +78,18 @@ public sealed class ShardCEmitter : IBackendEmitter
         stmts.ImplEmitter = impls;
         stmts.MatchEmitter = matches;
         stmts.SelectEmitter = selects;
+
+        return new EmitterContext(state, types, ambients, calls, exprs, stmts, impls, adt, matches, deepCopy, concurrency, selects);
+    }
+
+    public (string? Code, IReadOnlyList<Diagnostic> Diagnostics) EmitWithDiagnostics(ISymbolTable symbols, CompileOptions? options = null)
+    {
+        var ir = IrPassRunner.Build(symbols, options);
+        if (ir.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+            return (null, ir.Diagnostics);
+
+        var ctx = CreateEmitterContext(ir, symbols);
+        var (state, types, ambients, _, _, stmts, impls, adt, _, deepCopy, concurrency, _) = ctx;
 
         var header = new StringBuilder(128 * 1024);
         var bodies = new StringBuilder(128 * 1024);
@@ -115,10 +140,14 @@ public sealed class ShardCEmitter : IBackendEmitter
         if (ir.Mode == CompileMode.Test || ir.HasMain)
             EmitMain(bodies, ir, symbols, types, state, ambients, concurrency);
 
-        // Assemble final C11 TU: header + interned string literals + hoisted helper forward decls + hoisted helpers + bodies
+        return (AssembleFinalSource(header, bodies, state, isStaticLiterals: false), ir.Diagnostics);
+    }
+
+    internal static string AssembleFinalSource(StringBuilder header, StringBuilder bodies, CEmissionState state, bool isStaticLiterals)
+    {
         var finalSb = new StringBuilder(header.Length + bodies.Length + 64 * 1024);
         finalSb.Append(header);
-        EmitStringLiteralTable(finalSb, state);
+        EmitStringLiteralTable(finalSb, state, isStaticLiterals);
         if (state.HoistedForwardDecls.Length > 0)
         {
             finalSb.AppendLine("/* === Hoisted helper forward declarations === */");
@@ -132,23 +161,23 @@ public sealed class ShardCEmitter : IBackendEmitter
             finalSb.AppendLine();
         }
         finalSb.Append(bodies);
-
-        return (finalSb.ToString(), ir.Diagnostics);
+        return finalSb.ToString();
     }
 
-    private static void EmitStringLiteralTable(StringBuilder sb, CEmissionState state)
+    internal static void EmitStringLiteralTable(StringBuilder sb, CEmissionState state, bool isStatic = false)
     {
         if (state.StringLiterals.Count == 0)
             return;
+        string kw = isStatic ? "static " : string.Empty;
         sb.AppendLine("/* === Interned UTF-8 string literals === */");
         foreach (var lit in state.StringLiterals)
         {
-            sb.AppendLine($"ShardString {lit.CName} = {{ SHARD_RC_HEADER_IMMORTAL, {lit.ByteLen}u, {lit.CharLen}u, {(lit.IsAscii ? "1u" : "0u")}, \"{lit.EscapedC}\" }};");
+            sb.AppendLine($"{kw}ShardString {lit.CName} = {{ SHARD_RC_HEADER_IMMORTAL, {lit.ByteLen}u, {lit.CharLen}u, {(lit.IsAscii ? "1u" : "0u")}, \"{lit.EscapedC}\" }};");
         }
         sb.AppendLine();
     }
 
-    private static void EmitLibraryStaticFields(StringBuilder sb, CEmissionState state, CTypeEmitter types)
+    internal static void EmitLibraryStaticFields(StringBuilder sb, CEmissionState state, CTypeEmitter types)
     {
         bool any = false;
         foreach (var lib in state.Ir.Libraries)
@@ -168,7 +197,7 @@ public sealed class ShardCEmitter : IBackendEmitter
             sb.AppendLine();
     }
 
-    private static void EmitFunctionForwardDecls(StringBuilder sb, IrProgram ir, CStatementEmitter stmts)
+    internal static void EmitFunctionForwardDecls(StringBuilder sb, IrProgram ir, CStatementEmitter stmts)
     {
         sb.AppendLine("/* === Function forward declarations === */");
         foreach (var fn in ir.Functions)
@@ -176,14 +205,14 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine();
     }
 
-    private static void EmitAllFunctions(StringBuilder sb, IrProgram ir, CStatementEmitter stmts)
+    internal static void EmitAllFunctions(StringBuilder sb, IrProgram ir, CStatementEmitter stmts)
     {
         sb.AppendLine("/* === Functions === */");
         foreach (var fn in ir.Functions)
             stmts.EmitFunctionBody(sb, fn);
     }
 
-    private static void EmitRuntimeShimForwardDecls(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types)
+    internal static void EmitRuntimeShimForwardDecls(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types)
     {
         bool hasConsole = FindInterface(ir, symbols, "Console") is not null;
         bool hasClock = FindInterface(ir, symbols, "Clock") is not null;
@@ -204,7 +233,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine();
     }
 
-    private static void EmitRuntimeShims(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CConcurrencyEmitter concurrency)
+    internal static void EmitRuntimeShims(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CConcurrencyEmitter concurrency)
     {
         var conIn = FindInterface(ir, symbols, "ConsoleInput");
         var conOut = FindInterface(ir, symbols, "ConsoleOutput");
@@ -329,7 +358,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine($"const {types.VTableTypeName(iface)} {vtName} = {{ {string.Join(", ", inits)} }};");
     }
 
-    private static void EmitMain(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CEmissionState state, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
+    internal static void EmitMain(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CEmissionState state, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
     {
         sb.AppendLine("int main(void) {");
         sb.AppendLine("    shard_io_init();");

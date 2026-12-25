@@ -1,3 +1,5 @@
+using Shard.Backend.C.Modular;
+using Shard.Backend.C.Modular.Smeta;
 using Shard.Compiler;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
@@ -98,6 +100,9 @@ internal static class StandardCliDispatcher
 
     private static int BuildProject(string baseDir, string projectDir, string outputDir, CompileBackend backend, bool release, TextWriter stderr)
     {
+        if (backend == CompileBackend.C)
+            return BuildProjectModularC(baseDir, projectDir, outputDir, release, stderr);
+
         var sources = ShardSourceCollector.CollectProject(
             baseDir,
             projectDir,
@@ -139,9 +144,61 @@ internal static class StandardCliDispatcher
         bool hasEntryPoint = mainFn is not null;
         bool entryReturnsInt = mainFn?.ReturnType?.Name == "int";
 
-        return backend == CompileBackend.CSharp
-            ? TempProjectRunner.BuildArtifact(result.EmittedCode, hasEntryPoint, entryReturnsInt, outputDir, stderr, release)
-            : TempProjectRunner.BuildArtifactC(result.EmittedCode, hasEntryPoint, outputDir, stderr, release);
+        return TempProjectRunner.BuildArtifact(result.EmittedCode, hasEntryPoint, entryReturnsInt, outputDir, stderr, release);
+    }
+
+    private static int BuildProjectModularC(string baseDir, string projectDir, string outputDir, bool release, TextWriter stderr)
+    {
+        var split = ShardSourceCollector.CollectProjectSplit(
+            baseDir,
+            projectDir,
+            includeTests: false,
+            excludedDir: outputDir,
+            out string? errorCode,
+            out string? errorMessage);
+        if (split is null)
+        {
+            stderr.WriteLine(DiagnosticFormatter.FormatError(errorCode ?? DiagnosticFormatter.IoErrorCode, projectDir, errorMessage ?? "Unable to collect sources."));
+            return ExitError;
+        }
+
+        var (stdSources, projectSources) = split.Value;
+        string sharedCacheDir = Path.Combine(Path.GetTempPath(), "shard-modular-cache");
+        string projectCacheDir = Path.Combine(outputDir, ".shard-cache");
+        var options = new ModularBuildOptions(
+            CacheDir: projectCacheDir,
+            OutputDir: outputDir,
+            BuildMode: release ? SmetaBuildMode.Release : SmetaBuildMode.Debug,
+            HasStdPackage: stdSources.Count > 0,
+            SharedCacheDir: sharedCacheDir);
+
+        ModularBuildResult result;
+        try
+        {
+            result = new ShardModularCompiler().Build(stdSources, projectSources, options);
+        }
+        catch (ParseException ex)
+        {
+            stderr.WriteLine(DiagnosticFormatter.Format(ex));
+            return ExitError;
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine(DiagnosticFormatter.FormatError(DiagnosticFormatter.CompileErrorCode, null, ex.Message));
+            return ExitError;
+        }
+
+        foreach (var diag in result.Diagnostics)
+            stderr.WriteLine(DiagnosticFormatter.Format(diag));
+
+        if (!result.Success)
+            return ExitError;
+
+        string? entryExe = result.EntryExecutablePath is not null
+            ? Path.GetFileName(result.EntryExecutablePath)
+            : string.Empty;
+        TempProjectRunner.WriteArtifactManifestC(outputDir, entryExe, result.HasEntryPoint, release);
+        return ExitOk;
     }
 
     internal static bool IsBackendOption(string arg) =>

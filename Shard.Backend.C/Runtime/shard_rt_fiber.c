@@ -186,19 +186,7 @@ struct ShardTask {
     ShardTaskWaiter* waiters;
 };
 
-struct ShardTaskScope {
-    ShardWorker* home_worker;
-    ShardCancelNode* cancel_node;
-    ShardTaskScope* prev_scope;
-    ShardTask** tasks;
-    size_t tasks_len;
-    size_t tasks_cap;
-    size_t active_count;
-    bool early_return;
-    bool has_panic;
-    ShardString* first_panic_msg;
-    ShardFiber* join_waiter;
-};
+/* ShardTaskScope is defined in shard_rt.h so link units can stack-allocate it. */
 
 struct ShardWorker {
     ShardFiber* main_fiber;
@@ -319,6 +307,10 @@ ShardWorker* shard_worker_current(void) {
 
 ShardFiber* shard_fiber_current(void) {
     return shard_worker_current()->current_fiber;
+}
+
+ShardWorker* shard_fiber_worker(ShardFiber* f) {
+    return f ? f->worker : NULL;
 }
 
 void shard_fiber_set_suspended(ShardFiber* f) {

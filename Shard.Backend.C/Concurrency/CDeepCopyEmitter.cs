@@ -49,6 +49,23 @@ internal sealed class CDeepCopyEmitter(CEmissionState state, CTypeEmitter types)
         foreach (var t in Ir.DeepCopyTypes)
             Enqueue(t);
 
+        foreach (var iface in Ir.Interfaces)
+        {
+            string shortName = ModulePathHelper.ShortName(iface.BaseCanonicalKey);
+            if (shortName is "Channel" or "Shared" && iface.TypeArgs.Count == 1)
+                Enqueue(iface.TypeArgs[0]);
+            else if (shortName == "Threads")
+            {
+                foreach (var slot in iface.GenericSlots.Where(s => s.MethodName == "spawn"))
+                {
+                    if (slot.Parameters.Count == 1)
+                        Enqueue(slot.Parameters[0].Type);
+                    if (slot.MethodTypeArgs.Count == 1)
+                        Enqueue(slot.MethodTypeArgs[0]);
+                }
+            }
+        }
+
         foreach (var lam in Ir.Lambdas)
         {
             if (Ir.ThreadSpawnLambdas.Contains(lam.SourceExpr))

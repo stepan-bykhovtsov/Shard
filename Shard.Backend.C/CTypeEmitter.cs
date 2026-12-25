@@ -132,6 +132,12 @@ internal sealed class CTypeEmitter
 
     public bool ContainsNonStringRcRef(IrType type) => _rc.ContainsNonStringRcRef(type);
     public void EmitTypeInfoAndTraceDrop(StringBuilder sb) => _rc.EmitTypeInfoAndTraceDrop(sb);
+    public void EmitModularExternalTypeInfoDef(StringBuilder sb, string mangledName, string displayName, bool isCyclic, bool hasExternalTrace) =>
+        _rc.EmitModularExternalTypeInfoDef(sb, mangledName, displayName, isCyclic, hasExternalTrace);
+    public void EmitModularOwnedTraceDrop(StringBuilder sb, string mangledName, bool emitTrace, List<(string Name, IrType Type)> fields) =>
+        _rc.EmitModularOwnedTraceDrop(sb, mangledName, emitTrace, fields);
+    public void EmitModularUnionTraceDrop(StringBuilder sb, IrUnionDecl u, bool emitTrace) =>
+        _rc.EmitModularUnionTraceDrop(sb, u, emitTrace);
 
     public CExprResult EmitConvert(StringBuilder preamble, CFunctionState fnState, CExprResult value, IrType targetType, int indent, bool consumeOwnership = true) =>
         _conv.EmitConvert(preamble, fnState, value, targetType, indent, consumeOwnership);

@@ -88,7 +88,7 @@ internal sealed class CLocalAndTestEmitter(
 
         var captured = CollectScopeCaptures(scope);
         int id = state.NextLocalFnId();
-        string cName = $"sh_lfn_{id}_{IrMangler.MangleSegment(lf.Function.Name)}";
+        string cName = $"sh_lfn_{state.LocalFnPrefix}{id}_{IrMangler.MangleSegment(lf.Function.Name)}";
         var (envStructName, envVarName) = EmitCaptureEnv(sb, id, "l", captured, scope, indent);
         string sigStr = stmts.BuildFunctionSignature(irFn, cName, envStructName is not null ? $"{envStructName}* sh_env" : null);
         state.HoistedForwardDecls.AppendLine($"{sigStr};");
@@ -141,7 +141,7 @@ internal sealed class CLocalAndTestEmitter(
         string nameExpr = ResolveTestNameExpr(sb, test, scope, fnState, indent);
         string locLit = state.FormatCStringLiteral($"{test.Span.Line}");
         int id = state.NextLocalFnId();
-        string fnName = $"sh_ntest_{id}";
+        string fnName = $"sh_ntest_{state.LocalFnPrefix}{id}";
 
         var captured = CollectScopeCaptures(scope);
         var (envStruct, envVar) = EmitCaptureEnv(sb, id, "t", captured, scope, indent);

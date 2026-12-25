@@ -61,7 +61,7 @@ internal sealed class ImplAndSlotMonomorphizer(MonomorphizerState state)
         BodyContext outerCtx)
     {
         bool isUseStmt = useStmt is not null;
-        string rawId = $"anon_{state.NextAnonImplId()}";
+        string rawId = state.NextAnonImplRawId();
         string canonical = $"{rawId}:{ifaceType.CanonicalKey}";
 
         var irImpl = new IrImplDecl

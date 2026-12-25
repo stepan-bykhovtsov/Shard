@@ -61,6 +61,7 @@ struct ShardRcHeader {
 #define SHARD_RC_OF(ptr) ((ShardRcHeader*)(ptr))
 #define SHARD_RETAIN(ptr) shard_retain(SHARD_RC_OF(ptr))
 #define SHARD_RELEASE(ptr) shard_release(SHARD_RC_OF(ptr))
+#define SHARD_RELEASE_GREEN(ptr) shard_release_green(SHARD_RC_OF(ptr))
 
 ShardRcHeader* shard_alloc(size_t size, const ShardTypeInfo* info);
 ShardRcHeader* shard_alloc_atomic(size_t size, const ShardTypeInfo* info);
@@ -68,6 +69,22 @@ bool shard_rc_is_atomic(const ShardRcHeader* obj);
 void shard_rc_mark_atomic(ShardRcHeader* obj);
 void shard_retain(ShardRcHeader* obj);
 void shard_release(ShardRcHeader* obj);
+void shard_drop_and_free_non_cyclic(ShardRcHeader* obj);
+
+static inline void shard_release_green(ShardRcHeader* obj) {
+    if (!obj || (obj->flags & SHARD_RC_IMMORTAL) != 0u) {
+        return;
+    }
+    if ((obj->flags & SHARD_RC_IS_ATOMIC) != 0u) {
+        shard_release(obj);
+        return;
+    }
+    int64_t rc = atomic_load_explicit(&obj->strong_rc, memory_order_relaxed) - 1;
+    atomic_store_explicit(&obj->strong_rc, rc, memory_order_relaxed);
+    if (rc <= 0) {
+        shard_drop_and_free_non_cyclic(obj);
+    }
+}
 
 void shard_weak_retain(ShardRcHeader* obj);
 void shard_weak_release(ShardRcHeader* obj);
@@ -429,6 +446,7 @@ typedef struct ShardCancelWaiter {
 
 ShardWorker* shard_worker_current(void);
 ShardFiber* shard_fiber_current(void);
+ShardWorker* shard_fiber_worker(ShardFiber* f);
 void shard_fiber_set_suspended(ShardFiber* f);
 uint64_t shard_worker_rand_u64(ShardWorker* w);
 void shard_worker_schedule(ShardWorker* w);
@@ -452,6 +470,20 @@ bool shard_cancel_is_active(const ShardCancelNode* cap_cancel, const ShardCancel
 ShardCancelNode* shard_cancel_with_timeout(int64_t timeout_ms, ShardCancelNode* parent);
 ShardCancelNode* shard_fiber_active_cancel(void);
 ShardCancelNode* shard_fiber_set_active_cancel(ShardCancelNode* node);
+
+struct ShardTaskScope {
+    ShardWorker* home_worker;
+    ShardCancelNode* cancel_node;
+    ShardTaskScope* prev_scope;
+    ShardTask** tasks;
+    size_t tasks_len;
+    size_t tasks_cap;
+    size_t active_count;
+    bool early_return;
+    bool has_panic;
+    ShardString* first_panic_msg;
+    ShardFiber* join_waiter;
+};
 
 /* Structured concurrency: Task & TaskScope */
 typedef void (*ShardTaskEntryFn)(void* closure_env, void* result_out);

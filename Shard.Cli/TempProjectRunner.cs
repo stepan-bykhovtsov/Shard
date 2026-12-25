@@ -286,6 +286,16 @@ internal static class TempProjectRunner
         return StandardCliDispatcher.ExitError;
     }
 
+    internal static void WriteArtifactManifestC(string outputDir, string? entryExecutable, bool hasEntryPoint, bool release)
+    {
+        var manifest = new ArtifactManifest(
+            Backend: C11BackendId,
+            EntryExecutable: entryExecutable ?? string.Empty,
+            HasEntryPoint: hasEntryPoint,
+            Profile: release ? "release" : null);
+        WriteManifest(outputDir, manifest);
+    }
+
     private static void WriteManifest(string outputDir, ArtifactManifest manifest)
     {
         string manifestPath = Path.Combine(outputDir, ArtifactManifestFileName);

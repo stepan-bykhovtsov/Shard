@@ -57,14 +57,16 @@ internal sealed class MonomorphizerState(ISymbolTable symbols, CompileOptions op
     private int _anonImplCounter;
     private int _lambdaCounter;
 
+    public string ModulePrefix { get; init; } = string.Empty;
+
     public TypeDeclMonomorphizer Types { get; set; } = null!;
     public ImplAndSlotMonomorphizer Impls { get; set; } = null!;
     public AmbientMonomorphizer Ambients { get; set; } = null!;
     public BodyWalker Body { get; set; } = null!;
     public CallWalker Calls { get; set; } = null!;
 
-    public int NextAnonImplId() => ++_anonImplCounter;
-    public int NextLambdaId() => ++_lambdaCounter;
+    public string NextAnonImplRawId() => $"{ModulePrefix}anon_{++_anonImplCounter}";
+    public string NextLambdaRawId() => $"{ModulePrefix}lam_{++_lambdaCounter}";
 
     public bool CheckDepth(string baseKey, DepthNode parentDepth, out DepthNode nextDepth)
     {

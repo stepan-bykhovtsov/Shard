@@ -484,7 +484,7 @@ internal sealed class BodyWalker(MonomorphizerState state)
         var irLambda = new IrLambdaDecl
         {
             SourceExpr = lambda,
-            MangledName = IrMangler.MangleTypeName("lam", $"lam_{state.NextLambdaId()}"),
+            MangledName = IrMangler.MangleTypeName("lam", state.NextLambdaRawId()),
             FunctionType = fnType,
             TypeMap = ctx.TypeMap,
             EnclosingImplKey = ctx.EnclosingImplKey,

@@ -9,10 +9,16 @@ namespace Shard.Backend.C.Ir;
 /// </summary>
 public static class IrPassRunner
 {
-    public static IrProgram Build(ISymbolTable symbols, CompileOptions? options = null)
+    public static IrProgram Build(
+        ISymbolTable symbols,
+        CompileOptions? options = null,
+        string modulePrefix = "",
+        bool seedAllConcrete = false,
+        IReadOnlyList<string>? extraAmbientKeys = null,
+        IReadOnlyList<IrGenericSeed>? extraGenericSeeds = null)
     {
         var effectiveOptions = options ?? new CompileOptions();
-        var program = IrMonomorphizer.Run(symbols, effectiveOptions);
+        var program = IrMonomorphizer.Run(symbols, effectiveOptions, modulePrefix, seedAllConcrete, extraAmbientKeys, extraGenericSeeds);
         IrEscapeAnalyzer.Run(program, symbols);
         IrCyclicAnalyzer.Run(program, symbols);
         PropagateEffects(program);

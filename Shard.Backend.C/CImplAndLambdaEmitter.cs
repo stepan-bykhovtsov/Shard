@@ -82,54 +82,70 @@ internal sealed class CImplAndLambdaEmitter(
     {
         sb.AppendLine("/* === Implementation forward declarations === */");
         foreach (var im in Ir.Implementations)
-        {
-            if (!(im.IsScoped && im.IsAnonymous))
-            {
-                var ctorSig = BuildCtorSignature(im);
-                sb.AppendLine($"{ctorSig};");
-            }
-
-            foreach (var m in DeduplicateImplMethods(im))
-                sb.AppendLine($"{BuildImplMethodSignature(im, m)};");
-
-            var ownIface = Ir.FindInterface(im.InterfaceType.CanonicalKey);
-            if (ownIface is not null)
-            {
-                foreach (var f in ownIface.Fields)
-                {
-                    sb.AppendLine($"{types.CType(f.Type)} {im.MangledName}_get_{f.Name}(void* sh_self);");
-                    if (f.IsVar && f.SetterSlotName is not null)
-                        sb.AppendLine($"void {im.MangledName}_set_{f.Name}(void* sh_self, {types.CType(f.Type)} sh_val);");
-                }
-                sb.AppendLine($"extern const {types.VTableTypeName(ownIface)} {types.GetImplVTableName(im, ownIface)};");
-            }
-
-            // Transitive base sub-vtables for O(1) upcasts
-            foreach (var baseIface in CollectAllBaseInterfaces(im.InterfaceType.CanonicalKey))
-            {
-                if (baseIface.CanonicalKey == im.InterfaceType.CanonicalKey)
-                    continue;
-                sb.AppendLine($"extern const {types.VTableTypeName(baseIface)} {types.GetImplVTableName(im, baseIface)};");
-            }
-        }
+            EmitSingleImplForwardDecl(sb, im);
         sb.AppendLine();
+    }
+
+    internal void EmitSingleImplForwardDecl(StringBuilder sb, IrImplDecl im)
+    {
+        if (!(im.IsScoped && im.IsAnonymous))
+            sb.AppendLine($"{BuildCtorSignature(im)};");
+
+        foreach (var m in DeduplicateImplMethods(im))
+            sb.AppendLine($"{BuildImplMethodSignature(im, m)};");
+
+        var ownIface = Ir.FindInterface(im.InterfaceType.CanonicalKey);
+        if (ownIface is not null)
+        {
+            foreach (var f in ownIface.Fields)
+            {
+                sb.AppendLine($"{types.CType(f.Type)} {im.MangledName}_get_{f.Name}(void* sh_self);");
+                if (f.IsVar && f.SetterSlotName is not null)
+                    sb.AppendLine($"void {im.MangledName}_set_{f.Name}(void* sh_self, {types.CType(f.Type)} sh_val);");
+            }
+            sb.AppendLine($"extern const {types.VTableTypeName(ownIface)} {types.GetImplVTableName(im, ownIface)};");
+        }
+
+        // Transitive base sub-vtables for O(1) upcasts
+        foreach (var baseIface in CollectAllBaseInterfaces(im.InterfaceType.CanonicalKey))
+        {
+            if (baseIface.CanonicalKey == im.InterfaceType.CanonicalKey)
+                continue;
+            sb.AppendLine($"extern const {types.VTableTypeName(baseIface)} {types.GetImplVTableName(im, baseIface)};");
+        }
     }
 
     public void EmitAllImpls(StringBuilder sb)
     {
         sb.AppendLine("/* === Implementation constructors, methods, and vtables === */");
         foreach (var im in Ir.Implementations)
-        {
-            // Named impls (even IsScoped like Default:ActionExpectation!) MUST allocate on RC heap so returning them never dangles!
-            if (!(im.IsScoped && im.IsAnonymous))
-                EmitNamedImplCtor(sb, im);
-
-            foreach (var m in DeduplicateImplMethods(im))
-                EmitImplMethod(sb, im, m);
-
-            EmitImplFieldAccessorsAndVTables(sb, im);
-        }
+            EmitSingleImpl(sb, im);
         sb.AppendLine();
+    }
+
+    internal void EmitSingleImpl(StringBuilder sb, IrImplDecl im, bool skipGenericMethods = false)
+    {
+        // Named impls (even IsScoped like Default:ActionExpectation!) MUST allocate on RC heap so returning them never dangles!
+        if (!(im.IsScoped && im.IsAnonymous))
+            EmitNamedImplCtor(sb, im);
+
+        foreach (var m in DeduplicateImplMethods(im))
+        {
+            if (skipGenericMethods && (m.IsGenericInstance || m.GenericSlotId is not null))
+                continue;
+            EmitImplMethod(sb, im, m);
+        }
+
+        EmitImplFieldAccessorsAndVTables(sb, im);
+    }
+
+    internal void EmitGenericImplMethods(StringBuilder sb, IrImplDecl im)
+    {
+        foreach (var m in DeduplicateImplMethods(im))
+        {
+            if (m.IsGenericInstance || m.GenericSlotId is not null)
+                EmitImplMethod(sb, im, m);
+        }
     }
 
     private string BuildCtorSignature(IrImplDecl im)
@@ -369,6 +385,47 @@ internal sealed class CImplAndLambdaEmitter(
         var allIfaces = CollectAllBaseInterfaces(im.InterfaceType.CanonicalKey);
         foreach (var iface in allIfaces)
         {
+            if (state.Modular?.IsModule == true)
+            {
+                var baseSyms = new List<string>();
+                foreach (var b in iface.BaseInterfaces)
+                {
+                    if (Ir.FindInterface(b.CanonicalKey) is { } bDecl)
+                        baseSyms.Add(types.GetImplVTableName(im, bDecl));
+                }
+                var entries = new List<(string SlotName, string? TargetSymbol, string? TargetSignature)>();
+                foreach (var f in iface.Fields)
+                {
+                    string getterName = $"{im.MangledName}_get_{f.Name}";
+                    entries.Add((f.GetterSlotName, getterName, $"{types.CType(f.Type)} {getterName}(void* sh_self)"));
+                    if (f.IsVar && f.SetterSlotName is not null)
+                    {
+                        string setterName = $"{im.MangledName}_set_{f.Name}";
+                        entries.Add((f.SetterSlotName, setterName, $"void {setterName}(void* sh_self, {types.CType(f.Type)} sh_val)"));
+                    }
+                }
+                foreach (var m in iface.Methods)
+                {
+                    var matched = FindImplMethodForInterfaceMethod(im, m);
+                    if (matched is null)
+                    {
+                        entries.Add((m.MangledSlotName, null, null));
+                        continue;
+                    }
+                    string targetSym = GetAdapterOrDirect(im, matched, m.Parameters, m.CapParams, m.ReturnType, m.UsesCompiler, m.MangledSlotName);
+                    var sigParams = types.BuildMethodSlotParamTypes(m.Parameters, m.CapParams, m.UsesCompiler);
+                    string targetSig = $"{types.CReturnType(m.ReturnType)} {targetSym}({string.Join(", ", sigParams)})";
+                    entries.Add((m.MangledSlotName, targetSym, targetSig));
+                }
+                state.Modular.RecordedVTables.Add(new Shard.Backend.C.Modular.Smeta.SmetaVTableEntry(
+                    im.MangledName,
+                    iface.CanonicalKey,
+                    types.GetImplVTableName(im, iface),
+                    baseSyms,
+                    entries));
+                continue;
+            }
+
             var inits = new List<string>();
             foreach (var b in iface.BaseInterfaces)
             {
@@ -451,7 +508,8 @@ internal sealed class CImplAndLambdaEmitter(
             args.Add(slotUsesCompiler ? "sh_arg_count" : "INT64_C(0)");
         }
 
-        string sigStr = $"static {types.CReturnType(slotRet)} {adName}({string.Join(", ", sig)})";
+        string linkage = state.Modular?.IsModule == true ? string.Empty : "static ";
+        string sigStr = $"{linkage}{types.CReturnType(slotRet)} {adName}({string.Join(", ", sig)})";
         state.HoistedForwardDecls.AppendLine($"{sigStr};");
         var adSb = state.HoistedHelpers;
         adSb.AppendLine($"{sigStr} {{");
@@ -477,7 +535,7 @@ internal sealed class CImplAndLambdaEmitter(
         && x.GenericSlotId is null
         && x.IsMutable == m.IsMutable;
 
-    private IrImplMethodDecl? FindImplMethodForInterfaceMethod(IrImplDecl im, IrInterfaceMethodDecl m)
+    internal IrImplMethodDecl? FindImplMethodForInterfaceMethod(IrImplDecl im, IrInterfaceMethodDecl m)
     {
         var dedup = DeduplicateImplMethods(im);
         return dedup.FirstOrDefault(x => x.InterfaceMethodDecl is not null && ReferenceEquals(x.InterfaceMethodDecl, m.Decl))
@@ -602,74 +660,78 @@ internal sealed class CImplAndLambdaEmitter(
             return;
         sb.AppendLine("/* === Lambda bodies === */");
         foreach (var lam in Ir.Lambdas)
-        {
-            sb.AppendLine($"{BuildLambdaSignature(lam)} {{");
-            sb.AppendLine($"    {lam.MangledName}* sh_env = ({lam.MangledName}*)sh_env_raw;");
-            sb.AppendLine("    (void)sh_env;");
-            var scope = new CEmitterScope(null, 0) { TypeMap = lam.TypeMap };
-            if (Ir.Mode == Shard.Compiler.Pipeline.CompileMode.Test && Symbols.FindBuiltinInterfaceKey("TestRunner") is { } trKey)
-                scope.AddCapability(new CCapEntry(trKey, "TestRunner", IrTypeConverter.MakeInterface(trKey, []), null, "sh_rt_test_runner", true));
-            foreach (var cv in lam.CapturedVars)
-            {
-                if (cv.IsThisCapture)
-                {
-                    scope.EnclosingThisType = cv.Type;
-                    scope.EnclosingThisCExpr = $"sh_env->{cv.FieldName}";
-                    if (cv.Type is IrImplType imT)
-                        scope.EnclosingImpl = Ir.FindImplByMangled(imT.MangledName) ?? Ir.FindImpl(imT.CanonicalKey);
-                }
-                else if (cv.IsCapability)
-                {
-                    scope.AddCapability(new CCapEntry(cv.SourceName, ModulePathHelper.ShortName(cv.Type.CanonicalKey), (IrInterfaceType)cv.Type, null, $"sh_env->{cv.FieldName}", cv.IsMutable));
-                }
-                else
-                {
-                    scope.Locals[cv.SourceName] = new CLocalVar(cv.SourceName, $"sh_env->{cv.FieldName}", cv.Type, cv.ByRef, cv.ByRef, cv.IsMutable);
-                }
-            }
-            for (int i = 0; i < lam.SourceExpr.Parameters.Count && i < lam.FunctionType.ParamTypes.Count; i++)
-            {
-                string pName = lam.SourceExpr.Parameters[i];
-                string cParam = IrMangler.EscapeIdentifier(pName);
-                scope.Locals[pName] = new CLocalVar(pName, cParam, lam.FunctionType.ParamTypes[i], false, false, false);
-                sb.AppendLine($"    (void){cParam};");
-            }
-            var fState = new CFunctionState
-            {
-                CurrentReturnType = lam.FunctionType.ReturnType,
-                CurrentResultErrorType = (lam.FunctionType.ReturnType as IrResultType)?.ErrorType,
-                UsesCompiler = lam.UsesCompiler,
-                UnwindEnabled = Ir.UsesUnwind,
-                IsAsyncScopeLambda = Ir.AsyncScopeLambdas.Contains(lam.SourceExpr)
-            };
-            bool emittedTrailingReturn = false;
-            for (int i = 0; i < lam.SourceExpr.Body.Count; i++)
-            {
-                var stmt = lam.SourceExpr.Body[i];
-                if (i == lam.SourceExpr.Body.Count - 1
-                    && stmt is ExprStmt tailExpr
-                    && lam.FunctionType.ReturnType is not IrVoidType)
-                {
-                    stmts.EmitReturnStmt(sb, tailExpr.Expression, scope, fState, 1, isExplicitReturn: false);
-                    emittedTrailingReturn = true;
-                }
-                else
-                {
-                    stmts.EmitStmt(sb, stmt, scope, fState, 1);
-                }
-            }
-            if (!emittedTrailingReturn)
-            {
-                types.PopAndEmitCleanupReleases(sb, fState, 0, 1);
-                if (lam.FunctionType.ReturnType is not IrVoidType)
-                    sb.AppendLine($"    return {types.ZeroExpr(lam.FunctionType.ReturnType)};");
-            }
-            sb.AppendLine("}");
-            sb.AppendLine();
-        }
+            EmitSingleLambda(sb, lam);
+        sb.AppendLine();
     }
 
-    private string BuildLambdaSignature(IrLambdaDecl lam)
+    internal void EmitSingleLambda(StringBuilder sb, IrLambdaDecl lam)
+    {
+        sb.AppendLine($"{BuildLambdaSignature(lam)} {{");
+        sb.AppendLine($"    {lam.MangledName}* sh_env = ({lam.MangledName}*)sh_env_raw;");
+        sb.AppendLine("    (void)sh_env;");
+        var scope = new CEmitterScope(null, 0) { TypeMap = lam.TypeMap };
+        if (Ir.Mode == Shard.Compiler.Pipeline.CompileMode.Test && Symbols.FindBuiltinInterfaceKey("TestRunner") is { } trKey)
+            scope.AddCapability(new CCapEntry(trKey, "TestRunner", IrTypeConverter.MakeInterface(trKey, []), null, "sh_rt_test_runner", true));
+        foreach (var cv in lam.CapturedVars)
+        {
+            if (cv.IsThisCapture)
+            {
+                scope.EnclosingThisType = cv.Type;
+                scope.EnclosingThisCExpr = $"sh_env->{cv.FieldName}";
+                if (cv.Type is IrImplType imT)
+                    scope.EnclosingImpl = Ir.FindImplByMangled(imT.MangledName) ?? Ir.FindImpl(imT.CanonicalKey);
+            }
+            else if (cv.IsCapability)
+            {
+                scope.AddCapability(new CCapEntry(cv.SourceName, ModulePathHelper.ShortName(cv.Type.CanonicalKey), (IrInterfaceType)cv.Type, null, $"sh_env->{cv.FieldName}", cv.IsMutable));
+            }
+            else
+            {
+                scope.Locals[cv.SourceName] = new CLocalVar(cv.SourceName, $"sh_env->{cv.FieldName}", cv.Type, cv.ByRef, cv.ByRef, cv.IsMutable);
+            }
+        }
+        for (int i = 0; i < lam.SourceExpr.Parameters.Count && i < lam.FunctionType.ParamTypes.Count; i++)
+        {
+            string pName = lam.SourceExpr.Parameters[i];
+            string cParam = IrMangler.EscapeIdentifier(pName);
+            scope.Locals[pName] = new CLocalVar(pName, cParam, lam.FunctionType.ParamTypes[i], false, false, false);
+            sb.AppendLine($"    (void){cParam};");
+        }
+        var fState = new CFunctionState
+        {
+            CurrentReturnType = lam.FunctionType.ReturnType,
+            CurrentResultErrorType = (lam.FunctionType.ReturnType as IrResultType)?.ErrorType,
+            UsesCompiler = lam.UsesCompiler,
+            UnwindEnabled = Ir.UsesUnwind,
+            IsAsyncScopeLambda = Ir.AsyncScopeLambdas.Contains(lam.SourceExpr)
+        };
+        bool emittedTrailingReturn = false;
+        for (int i = 0; i < lam.SourceExpr.Body.Count; i++)
+        {
+            var stmt = lam.SourceExpr.Body[i];
+            if (i == lam.SourceExpr.Body.Count - 1
+                && stmt is ExprStmt tailExpr
+                && lam.FunctionType.ReturnType is not IrVoidType)
+            {
+                stmts.EmitReturnStmt(sb, tailExpr.Expression, scope, fState, 1, isExplicitReturn: false);
+                emittedTrailingReturn = true;
+            }
+            else
+            {
+                stmts.EmitStmt(sb, stmt, scope, fState, 1);
+            }
+        }
+        if (!emittedTrailingReturn)
+        {
+            types.PopAndEmitCleanupReleases(sb, fState, 0, 1);
+            if (lam.FunctionType.ReturnType is not IrVoidType)
+                sb.AppendLine($"    return {types.ZeroExpr(lam.FunctionType.ReturnType)};");
+        }
+        sb.AppendLine("}");
+        sb.AppendLine();
+    }
+
+    internal string BuildLambdaSignature(IrLambdaDecl lam)
     {
         var sig = new List<string> { "void* sh_env_raw" };
         for (int i = 0; i < lam.FunctionType.ParamTypes.Count; i++)

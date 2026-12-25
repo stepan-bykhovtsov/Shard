@@ -61,6 +61,59 @@ internal static class ShardSourceCollector
             .ToList();
     }
 
+    public static (IReadOnlyList<SourceFile> StdSources, IReadOnlyList<SourceFile> ProjectSources)? CollectProjectSplit(
+        string baseDir,
+        string projectDir,
+        bool includeTests,
+        string? excludedDir,
+        out string? errorCode,
+        out string? errorMessage)
+    {
+        errorCode = null;
+        errorMessage = null;
+
+        string fullProjectDir = Path.GetFullPath(projectDir);
+        if (!Directory.Exists(fullProjectDir))
+        {
+            errorCode = DiagnosticFormatter.IoErrorCode;
+            errorMessage = $"Directory not found: {fullProjectDir}";
+            return null;
+        }
+
+        string stdDir = Path.Combine(baseDir, "std");
+        var stdMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        AddDirectoryShardFiles(stdMap, baseDir, stdDir, SearchOption.AllDirectories, includeTests: false);
+
+        var projMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? fullExcluded = excludedDir is null ? null : Path.GetFullPath(excludedDir);
+        int addedProjectFiles = AddDirectoryShardFiles(
+            projMap,
+            fullProjectDir,
+            fullProjectDir,
+            SearchOption.AllDirectories,
+            includeTests,
+            skipBuildDirs: true,
+            overwriteExisting: true,
+            excludedDir: fullExcluded);
+
+        if (addedProjectFiles == 0)
+        {
+            errorCode = DiagnosticFormatter.NoSourcesErrorCode;
+            errorMessage = "No .shard source files found in directory.";
+            return null;
+        }
+
+        var stdSources = stdMap
+            .OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new SourceFile(kv.Value, File.ReadAllText(kv.Key)))
+            .ToList();
+        var projectSources = projMap
+            .OrderBy(kv => kv.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => new SourceFile(kv.Value, File.ReadAllText(kv.Key)))
+            .ToList();
+        return (stdSources, projectSources);
+    }
+
     public static IReadOnlyList<SourceFile>? CollectProject(
         string baseDir,
         string projectDir,

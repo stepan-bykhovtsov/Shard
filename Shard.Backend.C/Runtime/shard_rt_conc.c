@@ -567,7 +567,7 @@ int32_t shard_channel_send(ShardChannel* ch, void* value_ptr, ShardCancelNode* c
 
     while (atomic_load_explicit(&waiter.standalone_status, memory_order_acquire) == 0) {
         shard_fiber_set_suspended(cur);
-        shard_worker_schedule(cur->worker);
+        shard_worker_schedule(shard_fiber_worker(cur));
     }
 
     if (reg1) shard_cancel_unregister_waiter(cap_cancel, &cw1);
@@ -651,7 +651,7 @@ int32_t shard_channel_recv(ShardChannel* ch, void* out_ptr, ShardCancelNode* cap
 
     while (atomic_load_explicit(&waiter.standalone_status, memory_order_acquire) == 0) {
         shard_fiber_set_suspended(cur);
-        shard_worker_schedule(cur->worker);
+        shard_worker_schedule(shard_fiber_worker(cur));
     }
 
     if (reg1) shard_cancel_unregister_waiter(cap_cancel, &cw1);
@@ -691,7 +691,7 @@ int32_t shard_select(ShardSelectOp* ops, int32_t count, ShardCancelNode* cap_can
         return -1;
     }
     ShardFiber* cur = shard_fiber_current();
-    ShardWorker* w = cur->worker;
+    ShardWorker* w = shard_fiber_worker(cur);
     ShardCancelNode* active_c = shard_fiber_active_cancel();
 
     for (;;) {
@@ -1220,6 +1220,6 @@ int32_t shard_thread_join(ShardThreadHandle* h, void* out_ptr, ShardString** pan
         h->waiters = &waiter;
         shard_fiber_set_suspended(cur);
         shard_cmutex_unlock(&h->mu);
-        shard_worker_schedule(cur->worker);
+        shard_worker_schedule(shard_fiber_worker(cur));
     }
 }

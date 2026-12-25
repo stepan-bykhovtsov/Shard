@@ -242,6 +242,7 @@ internal sealed class CEmissionState(IrProgram ir, ISymbolTable symbols)
 
     public HashSet<string> EmittedLocalFnDecls { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, string> StaticFieldCNameByKey { get; } = new(StringComparer.Ordinal);
+    internal Shard.Backend.C.Modular.CModularEmissionConfig? Modular { get; set; }
 
     public string InternString(string value)
     {
@@ -279,6 +280,8 @@ internal sealed class CEmissionState(IrProgram ir, ISymbolTable symbols)
     public int NextArrayId() => _arrayCounter++;
 
     public int NextLocalFnId() => _localFnCounter++;
+
+    public string LocalFnPrefix => Modular?.ModulePrefix ?? string.Empty;
 
     public string GetStaticFieldCName(IrLibraryDecl lib, IrField field)
     {

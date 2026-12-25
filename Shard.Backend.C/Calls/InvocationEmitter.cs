@@ -122,6 +122,11 @@ internal sealed class InvocationEmitter(CEmissionState state, CTypeEmitter types
         var slot = FindMatchingGenericSlot(ifaceType, ifaceDecl, methodName, resolvedDecl, methodTypeArgs, call);
         if (slot is not null)
         {
+            if (state.Modular?.IsModule == true)
+            {
+                return EmitModularGenericVcall(call, targetVal, ifaceDecl, slot,
+                    preamble, scope, fnState, indent, forwardCallerCompilerArgs, preEvaluatedArgs);
+            }
             return EmitSlotInvoke(call, targetVal, slot.MangledSlotName, slot.Parameters, slot.CapParams,
                 slot.ReturnType, slot.UsesCompiler, preamble, scope, fnState, indent, forwardCallerCompilerArgs, preEvaluatedArgs);
         }
@@ -205,6 +210,55 @@ internal sealed class InvocationEmitter(CEmissionState state, CTypeEmitter types
             AppendCompilerHiddenArgs(call, callArgs, preamble, fnState, indent, forwardCallerCompilerArgs);
 
         return EmitInvoke($"({targetVal.Code}).vtable->{slotName}", callArgs, returnType, checkUnwind: true, preamble, fnState, indent);
+    }
+
+    private CExprResult EmitModularGenericVcall(
+        CallExpr? call,
+        CExprResult targetVal,
+        IrInterfaceDecl ifaceDecl,
+        IrGenericSlot slot,
+        StringBuilder preamble,
+        CEmitterScope scope,
+        CFunctionState fnState,
+        int indent,
+        bool forwardCallerCompilerArgs,
+        IReadOnlyList<CExprResult>? preEvaluatedArgs)
+    {
+        string trampolineName = $"sh_vcall_{ifaceDecl.MangledName}_{slot.MangledSlotName}";
+        state.Modular!.GenericVcalls.TryAdd(
+            trampolineName,
+            new Shard.Backend.C.Modular.GenericVcallTrampoline(
+                trampolineName,
+                ifaceDecl.MangledName,
+                slot.MangledSlotName,
+                slot.ReturnType,
+                slot.Parameters,
+                slot.CapParams,
+                slot.UsesCompiler));
+
+        var callArgs = new List<string> { targetVal.Code };
+        if (preEvaluatedArgs is not null)
+        {
+            for (int i = 0; i < preEvaluatedArgs.Count; i++)
+            {
+                IrType? paramT = i < slot.Parameters.Count ? slot.Parameters[i].Type : null;
+                var argVal = paramT is not null ? types.EmitConvert(preamble, fnState, preEvaluatedArgs[i], paramT, indent) : preEvaluatedArgs[i];
+                string tmp = types.HoistToTemp(preamble, fnState, argVal, indent);
+                if (argVal.IsOwned && argVal.Type.ContainsRef)
+                    fnState.PushCleanup(tmp, argVal.Type, isTemp: true);
+                callArgs.Add(tmp);
+            }
+        }
+        else if (call is not null)
+        {
+            EmitHoistedArgs(call, slot.Parameters, preamble, scope, fnState, indent, callArgs);
+        }
+
+        AppendCapabilities(slot.CapParams, callArgs, preamble, scope, fnState, indent);
+        if (slot.UsesCompiler)
+            AppendCompilerHiddenArgs(call, callArgs, preamble, fnState, indent, forwardCallerCompilerArgs);
+
+        return EmitInvoke(trampolineName, callArgs, slot.ReturnType, checkUnwind: true, preamble, fnState, indent);
     }
 
     public CExprResult EmitImplInstanceCall(

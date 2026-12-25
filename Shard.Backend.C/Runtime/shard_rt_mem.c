@@ -427,6 +427,52 @@ static void shard_mem_drain_deferred_drops(void) {
     shard_mem_cc.drop_depth = saved_depth;
 }
 
+static void shard_mem_drop_zero_rc(ShardRcHeader* obj, bool is_atomic) {
+    if (!is_atomic) {
+        shard_mem_set_color(obj, SHARD_RC_BLACK);
+    }
+    if (!obj->type_info || !obj->type_info->drop_fn) {
+        shard_mem_release_strong_weak_ref(obj, is_atomic);
+    } else if (shard_mem_cc.drop_depth >= SHARD_RC_DROP_DEPTH_LIMIT) {
+        shard_mem_stack_push(&shard_mem_cc.deferred_drops, obj);
+        return;
+    } else {
+        bool is_root_drop = (shard_mem_cc.drop_depth == 0u);
+        shard_mem_cc.drop_depth++;
+        obj->type_info->drop_fn(obj, true);
+        shard_mem_cc.drop_depth--;
+        shard_mem_release_strong_weak_ref(obj, is_atomic);
+        if (is_root_drop) {
+            if (shard_mem_cc.deferred_drops.len > 0u) {
+                shard_mem_drain_deferred_drops();
+            }
+            if (!shard_mem_cc.collecting &&
+                shard_mem_cc.roots_len >= shard_mem_cc.threshold &&
+                shard_mem_cc.roots_len > 0u) {
+                shard_mem_collect_cycles();
+            }
+        }
+        return;
+    }
+    if (shard_mem_cc.drop_depth == 0u &&
+        !shard_mem_cc.collecting &&
+        shard_mem_cc.roots_len >= shard_mem_cc.threshold &&
+        shard_mem_cc.roots_len > 0u) {
+        shard_mem_collect_cycles();
+    }
+}
+
+void shard_drop_and_free_non_cyclic(ShardRcHeader* obj) {
+    if (!obj || (obj->flags & SHARD_RC_IMMORTAL) != 0u) {
+        return;
+    }
+    if (shard_rc_load_strong_relaxed(obj) < 0) {
+        shard_panic_cstr("internal error: release on object with strong_rc <= 0");
+        return;
+    }
+    shard_mem_drop_zero_rc(obj, false);
+}
+
 void shard_release(ShardRcHeader* obj) {
     if (!obj || (obj->flags & SHARD_RC_IMMORTAL) != 0u) {
         return;
@@ -452,38 +498,7 @@ void shard_release(ShardRcHeader* obj) {
     }
 
     if (became_zero) {
-        if (!is_atomic) {
-            shard_mem_set_color(obj, SHARD_RC_BLACK);
-        }
-        if (!obj->type_info || !obj->type_info->drop_fn) {
-            shard_mem_release_strong_weak_ref(obj, is_atomic);
-        } else if (shard_mem_cc.drop_depth >= SHARD_RC_DROP_DEPTH_LIMIT) {
-            shard_mem_stack_push(&shard_mem_cc.deferred_drops, obj);
-            return;
-        } else {
-            bool is_root_drop = (shard_mem_cc.drop_depth == 0u);
-            shard_mem_cc.drop_depth++;
-            obj->type_info->drop_fn(obj, true);
-            shard_mem_cc.drop_depth--;
-            shard_mem_release_strong_weak_ref(obj, is_atomic);
-            if (is_root_drop) {
-                if (shard_mem_cc.deferred_drops.len > 0u) {
-                    shard_mem_drain_deferred_drops();
-                }
-                if (!shard_mem_cc.collecting &&
-                    shard_mem_cc.roots_len >= shard_mem_cc.threshold &&
-                    shard_mem_cc.roots_len > 0u) {
-                    shard_mem_collect_cycles();
-                }
-            }
-            return;
-        }
-        if (shard_mem_cc.drop_depth == 0u &&
-            !shard_mem_cc.collecting &&
-            shard_mem_cc.roots_len >= shard_mem_cc.threshold &&
-            shard_mem_cc.roots_len > 0u) {
-            shard_mem_collect_cycles();
-        }
+        shard_mem_drop_zero_rc(obj, is_atomic);
     } else if (!is_atomic && (obj->flags & SHARD_RC_IS_CYCLIC) != 0u) {
         if (shard_mem_color(obj) != SHARD_RC_PURPLE) {
             shard_mem_set_color(obj, SHARD_RC_PURPLE);

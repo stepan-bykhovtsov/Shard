@@ -293,11 +293,16 @@ internal sealed class CTypeDefEmitter(CEmissionState state, CTypeEmitter types)
             sb.AppendLine($"    {types.CReturnType(m.ReturnType)} (*{m.MangledSlotName})({string.Join(", ", sig)});");
             any = true;
         }
-        foreach (var s in iface.GenericSlots)
+        // In modular Phase 1, modules see ONLY the fixed non-generic vtable prefix so adding
+        // new generic slots in downstream modules never invalidates compiled .o/.a layouts.
+        if (state.Modular?.IsModule != true)
         {
-            var sig = BuildMethodSlotParamTypes(s.Parameters, s.CapParams, s.UsesCompiler);
-            sb.AppendLine($"    {types.CReturnType(s.ReturnType)} (*{s.MangledSlotName})({string.Join(", ", sig)});");
-            any = true;
+            foreach (var s in iface.GenericSlots)
+            {
+                var sig = BuildMethodSlotParamTypes(s.Parameters, s.CapParams, s.UsesCompiler);
+                sb.AppendLine($"    {types.CReturnType(s.ReturnType)} (*{s.MangledSlotName})({string.Join(", ", sig)});");
+                any = true;
+            }
         }
         if (!any)
             sb.AppendLine("    uint8_t _unused;");

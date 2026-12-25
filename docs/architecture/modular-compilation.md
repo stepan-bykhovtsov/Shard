@@ -1,6 +1,6 @@
 ﻿# Архитектурная спецификация: модульная компиляция и манифесты (`.o` / `.a` + `.smeta`)
 
-> **Статус:** проект целевой системы сборки поверх C11-бэкенда.
+> **Статус:** реализовано в `Shard.Backend.C/Modular/` и интегрировано в `Shard.Cli` (`shard build` / `shard run` для `--backend c`).
 > **Базовые опоры:** [c-design.md](c-design.md) (§1 закрытый мир, §2 RC/CC/`GREEN`/`weak`, §5 whole-program vtable-слоты, §6 `Test` unwind, §9.5 библиотечные проекты), [reference.md](../language/reference.md) (§12 папка как `namespace`).
 
 ---
