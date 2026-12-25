@@ -31,11 +31,24 @@ public static class RuntimeArchiveBuilder
         string headerPath = Path.Combine(includeDir, "shard_rt.h");
         if (!File.Exists(headerPath) || File.ReadAllText(headerPath, Utf8NoBom) != ShardCRuntimeResources.HeaderSource)
             File.WriteAllText(headerPath, ShardCRuntimeResources.HeaderSource, Utf8NoBom);
+        var extraHeaders = ShardCRuntimeResources.GetExtraHeaders();
+        foreach (var (relPath, extraSource) in extraHeaders)
+        {
+            string extraPath = Path.Combine(includeDir, relPath.Replace('/', Path.DirectorySeparatorChar));
+            string? extraDir = Path.GetDirectoryName(extraPath);
+            if (!string.IsNullOrEmpty(extraDir))
+                Directory.CreateDirectory(extraDir);
+            if (!File.Exists(extraPath) || File.ReadAllText(extraPath, Utf8NoBom) != extraSource)
+                File.WriteAllText(extraPath, extraSource, Utf8NoBom);
+        }
 
         var implSources = ShardCRuntimeResources.GetImplementationSources();
         var compileFlags = CToolchainDetector.BuildCompileFlags(toolchain, profile, cache.ProfileKind, isNativeExternal: false);
+        string combinedHeaderSource = extraHeaders.Count == 0
+            ? ShardCRuntimeResources.HeaderSource
+            : ShardCRuntimeResources.HeaderSource + string.Concat(extraHeaders.Select(h => $"\n/* {h.RelativePath} */\n{h.Source}"));
         string rtHash = BuildCache.ComputeRuntimeHash(
-            ShardCRuntimeResources.HeaderSource,
+            combinedHeaderSource,
             implSources,
             toolchain.CompilerId,
             compileFlags,
@@ -55,7 +68,8 @@ public static class RuntimeArchiveBuilder
             string cPath = Path.Combine(objDir, fileName);
             string oPath = Path.Combine(objDir, Path.ChangeExtension(fileName, ".o"));
             File.WriteAllText(cPath, source, Utf8NoBom);
-            if (!CToolchainRunner.CompileObject(toolchain, profile, cache.ProfileKind, cPath, oPath, [includeDir], isNativeExternal: false, extraCFlags: null, out error))
+            bool isThirdParty = ShardCRuntimeResources.IsThirdPartyImplementation(fileName);
+            if (!CToolchainRunner.CompileObject(toolchain, profile, cache.ProfileKind, cPath, oPath, [includeDir], isNativeExternal: isThirdParty, extraCFlags: null, out error))
                 return false;
             objs.Add(oPath);
         }

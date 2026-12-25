@@ -13,6 +13,7 @@
 
     <ItemGroup>
         <EmbeddedResource Include="Runtime\*.h" />
+        <EmbeddedResource Include="Runtime\ThirdParty\*.h" />
         <EmbeddedResource Include="Runtime\**\*.c" />
     </ItemGroup>
 
