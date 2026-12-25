@@ -1,6 +1,6 @@
-import stl/collections
-import stl/reflection
-import stl/string
+import std/collections
+import std/reflection
+import std/string
 import domain
 
 // # File shard analysis
@@ -161,7 +161,7 @@ KvTextMapEncoder:MapEncoder(mut StringBuilder _out) {
 // # Description
 // Streaming `Encoder` implementation emitting compact key-value text representations for primitives, nulls, `data` structs, sequences, and maps.
 // # Shard analysis
-// Implements Shard's compile-time codec protocol (`stl/reflection/codec.shard`) with `mut val StringBuilder _out`, exposing read-only `fun compile() -> string` and returning fresh mutable scoped encoders from `begin*`.
+// Implements Shard's compile-time codec protocol (`std/reflection/codec.shard`) with `mut val StringBuilder _out`, exposing read-only `fun compile() -> string` and returning fresh mutable scoped encoders from `begin*`.
 KvTextEncoder:Encoder {
     mut val StringBuilder _out = StringBuilder::empty()
 

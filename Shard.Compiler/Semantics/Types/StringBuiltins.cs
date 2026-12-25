@@ -13,10 +13,10 @@ internal static class StringBuiltins
     private static readonly TypeRef StringType = Type("string");
 
     private static readonly IReadOnlyDictionary<string, FunctionDecl> RootInstanceMethods = BuildMethods(listNamespace: null);
-    private static readonly IReadOnlyDictionary<string, FunctionDecl> StlInstanceMethods = BuildMethods(listNamespace: "stl/collections");
+    private static readonly IReadOnlyDictionary<string, FunctionDecl> StlInstanceMethods = BuildMethods(listNamespace: "std/collections");
 
     public static IReadOnlyDictionary<string, FunctionDecl> GetInstanceMethods(ISymbolTable symbols) =>
-        symbols.FindBuiltinInterfaceKey("List") == "stl/collections#List"
+        symbols.FindBuiltinInterfaceKey("List") == "std/collections#List"
             ? StlInstanceMethods
             : RootInstanceMethods;
 

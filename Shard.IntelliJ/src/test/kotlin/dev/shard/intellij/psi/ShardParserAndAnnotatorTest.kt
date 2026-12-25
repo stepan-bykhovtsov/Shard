@@ -410,13 +410,13 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     fun testParsesAllImportFormsAndHashQualifiedReferencesWithoutErrors() {
         val code = """
-            import stl
-            import stl/*
-            import stl/collections
-            import stl/collections/*
-            import stl/collections {list, set}
-            import stl/collections/list
-            import stl/collections/list as stdlist
+            import std
+            import std/*
+            import std/collections
+            import std/collections/*
+            import std/collections {list, set}
+            import std/collections/list
+            import std/collections/list as stdlist
 
             LocalBoxImpl:models/box#Box<int>(models/user#User owner) {
                 models/audit#Audit by owner.audit
@@ -425,17 +425,17 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
             fun run(models/user#User user) -> void {
                 val x = 1
                 val fromOther = other#x
-                val list = stl/collections/list#Lists::empty<int>()
+                val list = std/collections/list#Lists::empty<int>()
                 val list2 = stdlist#Lists::empty<int>()
                 val boxed = models/box#BoxImpl:models/box#Box(user)
                 val obj = models/user#User::{ name = "Alice" }
                 val ok = obj is models/user#User
                 val cast = obj as models/user#User
-                use stl/system#Console {
+                use std/system#Console {
                     fun writeLine(string text) -> void {}
                 }
                 select alpha/ops#Impl:Calc
-                revoke stl/system#Console
+                revoke std/system#Console
             }
         """.trimIndent()
 
@@ -454,7 +454,7 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
 
     fun testParsesLocalFunctionsAndTestNodes() {
         val code = """
-            import stl/testing/expectations
+            import std/testing/expectations
 
             use Expect
             use Fast:MathOps

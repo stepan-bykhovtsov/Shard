@@ -512,9 +512,9 @@ class ShardLexerBehaviorTest {
     @Test
     fun `import wildcard and hash tokens lex cleanly including incremental states`() {
         val sample = """
-            import /* header */ stl/*
-            import stl/collections/*
-            import stl/collections/list as stdlist
+            import /* header */ std/*
+            import std/collections/*
+            import std/collections/list as stdlist
             val x = stdlist#Lists::empty<int>() /* real comment */
         """.trimIndent()
 

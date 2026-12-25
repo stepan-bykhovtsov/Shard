@@ -1,7 +1,7 @@
 # LANG_REQUIRMENTS.md — Требования к языку Shard из синтетических проектов
 
 Этот файл ведётся координатором при разработке проектов в `synthetic_examples/`.
-Если субагент упирается в ограничение языка, компилятора или STL, которое **невозможно обойти без костылей**, проект замораживается и удаляется из `synthetic_examples/`, а недостающая возможность фиксируется здесь.
+Если субагент упирается в ограничение языка, компилятора или STD, которое **невозможно обойти без костылей**, проект замораживается и удаляется из `synthetic_examples/`, а недостающая возможность фиксируется здесь.
 
 ---
 
@@ -10,12 +10,12 @@
 | Проект | Статус | Причина заморозки | Связанное требование |
 | --- | --- | --- | --- |
 | `kv-cache` | **UNFROZEN (воскрешён в Волне 2)** | Ранее заморожен из-за `CS0305` в `Metered<K, V>:Cache<K, V>` с `by next` и схлопывания `(string?)?` в `string?`. Оба ограничения исправлены в коммите `d3ce74a`. | `LR-001` *(resolved)*, `LR-002` *(resolved)* |
-| `rate-limiter` | **FROZEN (удалён)** | Token Bucket с дробной скоростью пополнения (`double refillPerSecond`) требует `floor`/`ceil` и конвертации `double -> int` (`remaining`, `retryAfterSeconds`), которых нет в языке и STL. | `LR-003` |
+| `rate-limiter` | **FROZEN (удалён)** | Token Bucket с дробной скоростью пополнения (`double refillPerSecond`) требует `floor`/`ceil` и конвертации `double -> int` (`remaining`, `retryAfterSeconds`), которых нет в языке и STD. | `LR-003` |
 | `state-machine` | **FROZEN (удалён)** | Парсер (`ParsingHelpers.TryStepGenericDepth`) не допускает функциональные типы `(T) -> R` внутри обобщённых аргументов `<...>` (например `Map::empty<string, (TransitionContext) -> bool>()`). | `LR-004` |
 
 ---
 
-## Зафиксированные требования к языку и STL
+## Зафиксированные требования к языку и STD
 
 ### `LR-001` — Делегирование `by` в обобщённых реализациях `Impl<...>:Interface<...>` *(RESOLVED — commit `d3ce74a`)*
 
@@ -57,15 +57,15 @@
   expect(unwrappedPeek).toBeNull() // ошибка: StringExpectation does not have method 'toBeNull'
   ```
 - **Почему без фичи возникают костыли:** для контейнеров и кэшей с nullable-значениями (`Cache<string, string?>`, `Map<string, string?>`) невозможно отличить `Some(null)` от `None` в вызывающем коде без создания искусственных обёрток `data Box<V> { V value }`.
-- **Требуемый дизайн:** либо отслеживать глубину вложенной опциональности (`NullableDepth` / `OptionType`) в `ShardType`, не вызывая `__UnwrapOptionIdentity` поверх уже nullable `T?` и снимая `?:` только один внешний слой, либо ввести явный STL-тип `Option<T>` (`Some(T)` / `None`) для generic-контейнеров.
+- **Требуемый дизайн:** либо отслеживать глубину вложенной опциональности (`NullableDepth` / `OptionType`) в `ShardType`, не вызывая `__UnwrapOptionIdentity` поверх уже nullable `T?` и снимая `?:` только один внешний слой, либо ввести явный STD-тип `Option<T>` (`Some(T)` / `None`) для generic-контейнеров.
 
 ---
 
-### `LR-003` — Числовые конвертации (`double -> int`, `int -> double`) и `stl/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`)
+### `LR-003` — Числовые конвертации (`double -> int`, `int -> double`) и `std/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`)
 
 - **Источник:** `synthetic_examples/rate-limiter` (заморожен и удалён в Волне 2).
-- **Проблема в компиляторе / STL:**
-  1. В `Shard.Cli/stl/` отсутствует библиотека `stl/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`).
+- **Проблема в компиляторе / STD:**
+  1. В `Shard.Cli/std/` отсутствует библиотека `std/math` (`floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`).
   2. В `Shard.Compiler/Semantics/Types/TypeCompatibility.cs` (`IsNamedAssignable`) `int` и `double` строго несовместимы, а `as` (`OperatorAndCastAnalyzer.CanCastUp`) разрешён только для апкастов интерфейсов/реализаций. В итоге при наличии арифметического промоушена `(int, double) -> double` нет ни одного легального способа конвертировать `double` обратно в `int` (кроме O(n)-циклов или парсинга `String::fromDouble`).
 - **Минимальный repro:**
   ```shard
@@ -78,7 +78,7 @@
   }
   ```
 - **Почему без фичи возникают костыли:** для алгоритмов с дробными скоростями/округлением (`TokenBucket` с `double refillPerSecond` и целочисленными `remaining`/`retryAfterSeconds`, финансовые расчёты с центами) приходится либо писать O(value)-циклы `while (n + 1 <= x) n++`, либо парсить `String::fromDouble(x)` (ломается на `1E-05`/`1E+12`).
-- **Требуемый дизайн:** добавить компиляторный интринсик `Shard.Cli/stl/math/math.shard` (`library Math`: `floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`, а также явные `floorToInt`/`ceilToInt`/`roundToInt`/`truncToInt` с проверкой `NaN`/`Infinity`/overflow или `int?`, и `Double::fromInt(int) -> double`), сохраняя `as` исключительно для апкастов интерфейсов/реализаций.
+- **Требуемый дизайн:** добавить компиляторный интринсик `Shard.Cli/std/math/math.shard` (`library Math`: `floor`, `ceil`, `round`, `trunc`, `min`, `max`, `abs`, а также явные `floorToInt`/`ceilToInt`/`roundToInt`/`truncToInt` с проверкой `NaN`/`Infinity`/overflow или `int?`, и `Double::fromInt(int) -> double`), сохраняя `as` исключительно для апкастов интерфейсов/реализаций.
 
 ---
 
@@ -88,7 +88,7 @@
 - **Проблема в компиляторе:** `Shard.Compiler/Parsing/ParsingHelpers.cs` (`TryStepGenericDepth` / `TryFindClosingGenericBracket`) не пропускает токены функциональных типов (`LParen`, `RParen`, `Arrow`) внутри `<...>`. Из-за этого `LooksLikeGenericArgs` в `ExpressionParser.cs`, `IsDelegateMemberStart` в `DeclarationParser.cs`, `ParseUseTarget` в `StatementParser.cs` и `TrySkipPrimaryTypeRef` возвращают `false` и `<` парсится как оператор сравнения.
 - **Минимальный repro:**
   ```shard
-  import stl/collections
+  import std/collections
 
   data TransitionContext { string actor }
 

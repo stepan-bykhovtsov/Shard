@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 
 // # File shard analysis
 // Generic rule abstraction, boolean combinators (`AllOf`, `AnyOf`, `Not`), tracing capability (`TraceCollector` + `Memory:TraceCollector`), and generic `Traced<T>:Rule<T>` decorator in namespace `core`.
@@ -41,7 +41,7 @@ AllOf<T>:Rule<T>(string ruleName, List<Rule<T>> children) {
     // # Description
     // Formats this conjunction as `"AND(<child1>, <child2>, ...)"` using each child rule's `describe()` output.
     // # Shard analysis
-    // Accumulates descriptions into an explicitly typed `mut val List<string>` and joins them with STL `String::join`.
+    // Accumulates descriptions into an explicitly typed `mut val List<string>` and joins them with STD `String::join`.
     fun describe() -> string {
         mut val List<string> parts = List::empty<string>()
         for (child in children) {

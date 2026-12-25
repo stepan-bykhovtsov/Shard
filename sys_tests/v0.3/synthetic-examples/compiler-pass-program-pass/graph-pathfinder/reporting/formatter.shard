@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import graph
 import algorithms
 

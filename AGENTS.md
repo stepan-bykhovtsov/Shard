@@ -13,7 +13,7 @@
 | `Shard.Compiler/` | Ядро фронтенда Shard (lexer, AST, parser, semantics, pipeline, `IBackendEmitter`) | C# / `.NET 10` (`net10.0`) |
 | `Shard.Backend.C/` | Основной ISO C11 backend (`Ir/`, C11-эмиттер и встроенный рантайм `Runtime/`) | C# / `.NET 10` + ISO C11 |
 | `Shard.Backend.CSharp/` | Deprecated C# backend (`[Obsolete]`, `--backend csharp` для проверки паритета) | C# / `.NET 10` |
-| `Shard.Cli/` | Консольный раннер, `--ast` дампер (`AstPrinter`) и стандартная библиотека (`stl/**/*.shard`) | C# / `.NET 10` |
+| `Shard.Cli/` | Консольный раннер, `--ast` дампер (`AstPrinter`) и стандартная библиотека (`std/**/*.shard`) | C# / `.NET 10` |
 | `Shard.Tests/` | Unit- и end-to-end интеграционные тесты (xUnit + компиляция и запуск сгенерированного C# через Roslyn) | xUnit / `net10.0` |
 | `Shard.IntelliJ/` | Плагин для IntelliJ IDEA (лексер, PSI-парсер, семантический аннотатор, подсветка, форматер) | Kotlin / Gradle / IntelliJ Platform (`sinceBuild = 262`) |
 | `tools/quality/` | Локальные и CI-инструменты контроля качества (CRAP по OpenCover/JaCoCo, DRY через `jscpd`) | Python 3 / PowerShell / Node.js |
@@ -43,7 +43,7 @@ dotnet test --verbosity minimal --filter "FullyQualifiedName~CapabilityPolicyAnd
 
 ### Запуск программ и AST через CLI (`Shard.Cli`)
 
-`ShardCliRunner` автоматически подгружает STL-файлы из `Shard.Cli/stl/**/*.shard` (исключая `*.tests.shard`), определяет рабочую директорию (`Shard.Cli/` или текущую) и либо выводит AST, либо генерирует C# и запускает сборку/выполнение через `dotnet run` во временном каталоге `%TEMP%\shard-cli-build\<guid>`.
+`ShardCliRunner` автоматически подгружает STD-файлы из `Shard.Cli/std/**/*.shard` (исключая `*.tests.shard`), определяет рабочую директорию (`Shard.Cli/` или текущую) и либо выводит AST, либо генерирует C# и запускает сборку/выполнение через `dotnet run` во временном каталоге `%TEMP%\shard-cli-build\<guid>`.
 
 ```powershell
 # Собрать и выполнить main.shard (по умолчанию берётся main.shard в Shard.Cli)
@@ -122,10 +122,10 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
    - В `ShardCSharpEmitter` включён `#nullable enable` и `#pragma warning disable CS0162` (для паттерна `while (true)` с недостижимым завершающим `return`).
    - Имена `data`-типов в тестах называйте с заглавной буквы (`User`, а не `user`), иначе Roslyn выдаст предупреждение `CS8981`.
 
-2. **STL-файлы и `*.tests.shard`**
-   - Все боевые `.shard`-файлы в `Shard.Cli/stl/**` автоматически подключаются и в CLI (`ShardCliRunner`), и в тестах (`ShardTestHarness`, `CSharpCodeGenAndPipelineTests`).
-   - Файлы `*.tests.shard` (например `Shard.Cli/stl/collections/list.tests.shard`) намеренно исключены из автозагрузки STL, чтобы черновики будущих тестов не ломали парсер. Сохраняйте этот фильтр при любых изменениях загрузки STL.
-   - `Shard.Cli/stl/string/string.shard` содержит интринсик-заглушку `library String` и закомментированную документацию методов `string` (`DONE BY COMPILER`). В `CSharpCodeGenAndPipelineTests.EndToEnd_SystemAndUtilStl_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly` она фильтруется явно; `ShardTestHarness` подключает её вместе с остальной STL.
+2. **STD-файлы и `*.tests.shard`**
+   - Все боевые `.shard`-файлы в `Shard.Cli/std/**` автоматически подключаются и в CLI (`ShardCliRunner`), и в тестах (`ShardTestHarness`, `CSharpCodeGenAndPipelineTests`).
+   - Файлы `*.tests.shard` (например `Shard.Cli/std/collections/list.tests.shard`) намеренно исключены из автозагрузки STD, чтобы черновики будущих тестов не ломали парсер. Сохраняйте этот фильтр при любых изменениях загрузки STD.
+   - `Shard.Cli/std/string/string.shard` содержит интринсик-заглушку `library String` и закомментированную документацию методов `string` (`DONE BY COMPILER`). В `CSharpCodeGenAndPipelineTests.EndToEnd_SystemAndUtilStd_RuntimeShims_And_MemberWithCapabilities_ExecuteCorrectly` она фильтруется явно; `ShardTestHarness` подключает её вместе с остальной STD.
 
 3. **Составные имена реализаций и библиотек (`Impl:Interface`, `Lib:Interface`)**
    - Именованные реализации хранятся в `SymbolTable.Implementations` под ключом `Impl:Interface` (`__Impl_<Impl>_<Iface>` в C#). `Impl` без `:Interface` не является именем типа.
@@ -146,14 +146,14 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 
 ## 4. Чеклист при изменении языка или компилятора
 
-Если вы добавляете или меняете синтаксическую конструкцию, правило семантики или конструкцию STL, пройдите все слои:
+Если вы добавляете или меняете синтаксическую конструкцию, правило семантики или конструкцию STD, пройдите все слои:
 
 1. **Лексика (`Shard.Compiler/Lexing/`)**: `Token.cs`, `KeywordTable.cs`, `ShardLexer.cs`.
 2. **AST (`Shard.Compiler/Ast/`) + принтер**: `AstBase.cs`, `Declarations.cs`, `Statements.cs`, `Expressions.cs` и `Shard.Cli/AstPrinting/AstPrinter.cs`.
 3. **Парсер (`Shard.Compiler/Parsing/`)**: `ShardParser.cs`, `TokenStream.cs`, `Structure/` (`DeclarationParser.cs`, `StatementParser.cs`, `TypeRefParser.cs`), `Expressions/` (`ExpressionParser.cs`, `OperatorPrecedenceTable.cs`).
 4. **Семантика (`Shard.Compiler/Semantics/`)**: `ShardSemanticAnalyzer.cs`, `SemanticScope.cs`, `FlowNarrowing.cs`, `Symbols/` (`SymbolTable.cs`), `Types/` (`TypeCompatibility.cs`, `GenericTypeSubstitution.cs`), `Capabilities/` (`CapabilityContainer.cs`), `Calls/`, `Expressions/` (`ExpressionTypeAnalyzer.cs`, `OrElseAnalyzer.cs`), `Statements/` (`StatementAnalyzer.cs`, `ReturnValidator.cs`).
 5. **Кодогенерация (`Shard.Backend.C/` — по умолчанию; `Shard.Backend.CSharp/` — deprecated `--backend csharp`)**: для C11 — `Ir/`, `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`, `Runtime/`; для C# — `ShardCSharpEmitter.cs`, `CSharpRuntimeSupportEmitter.cs`, `CSharpAmbientDefaultsEmitter.cs`, `Types/`, `Expressions/`, `Statements/`.
-6. **STL и спецификация**: `Shard.Cli/stl/**/*.shard`, [docs/language/reference.md](docs/language/reference.md), [docs/language/standard-capabilities.md](docs/language/standard-capabilities.md).
+6. **STD и спецификация**: `Shard.Cli/std/**/*.shard`, [docs/language/reference.md](docs/language/reference.md), [docs/language/standard-capabilities.md](docs/language/standard-capabilities.md).
 7. **IntelliJ-плагин (`Shard.IntelliJ/`)**: синхронизируйте `ShardTokenTypes.kt`, `ShardLexer.kt`/`LexerState.kt`, `psi/` (`ShardElementTypes.kt`, `ShardPsiElements.kt`), `psi/parser/` (`ShardParser.kt` и подпарсеры), `ShardAnnotator.kt`, `ShardFormattingModelBuilder.kt` и тесты в `Shard.IntelliJ/src/test/`.
 8. **Документация кода**: при изменении архитектуры или добавлении новых модулей обновляйте [CODE_DOCS.md](CODE_DOCS.md) и соответствующие файлы в `docs/architecture/` (индекс: [docs/README.md](docs/README.md)).
 
@@ -161,7 +161,7 @@ Push-Location Shard.IntelliJ; .\gradlew.bat runIde; Pop-Location
 
 ## 5. Правила проверки перед завершением задачи
 
-- После любых правок компилятора/STL/тестов обязательно запускайте `dotnet test --verbosity minimal` (все тесты должны проходить с `0` ошибок).
+- После любых правок компилятора/STD/тестов обязательно запускайте `dotnet test --verbosity minimal` (все тесты должны проходить с `0` ошибок).
 - После любых правок `Shard.IntelliJ/` обязательно запускайте `.\gradlew.bat test --console=plain` в каталоге `Shard.IntelliJ`.
 - Если правили `Shard.Cli/` или `main.shard`, проверьте запуск `dotnet run --project Shard.Cli -- main.shard`.
 - Если правили `tools/quality/` или качественные конфиги/CI, запустите `python -m unittest discover -s tools/quality -v` и `npx.cmd jscpd --threshold 3` (при установленном `node_modules/`).

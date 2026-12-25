@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 
 // # File shard analysis
 // Houses stateless scheduling policies, anonymous `Ord<TaskSpec>` and `Display<TaskExecution>` capability factories, generic sorting, and pure formatting utilities for namespace `domain`.

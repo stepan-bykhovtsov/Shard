@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import domain
 import services
 
@@ -81,7 +81,7 @@ library Detailed:ReportStyle {
     // # Description
     // Formats `row` into aligned columns separated by spaces using `padRight` on `accountCode`, `accountName`, `kind`, `totalDebit`, and `totalCredit`.
     // # Shard analysis
-    // Uses immutable `val` bindings and `string.padRight(width, ' ')` from `stl/string` with explicit inter-column spacing so long floating-point strings never collide.
+    // Uses immutable `val` bindings and `string.padRight(width, ' ')` from `std/string` with explicit inter-column spacing so long floating-point strings never collide.
     fun formatRow(TrialBalanceRow row) -> string {
         val codeCol = row.accountCode.padRight(6, ' ')
         val nameCol = row.accountName.padRight(18, ' ')

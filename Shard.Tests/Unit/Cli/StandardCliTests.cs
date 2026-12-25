@@ -24,7 +24,7 @@ public sealed class StandardCliTests : IDisposable
         string outDir = Path.Combine(_tempDir, "out");
         Directory.CreateDirectory(projDir);
         File.WriteAllText(Path.Combine(projDir, "main.shard"), """
-            import stl/system
+            import std/system
 
             fun main(System sys) -> void {
                 use sys.console
@@ -166,7 +166,7 @@ public sealed class StandardCliTests : IDisposable
         string outDir = Path.Combine(_tempDir, "cs-out");
         Directory.CreateDirectory(projDir);
         File.WriteAllText(Path.Combine(projDir, "main.shard"), """
-            import stl/system
+            import std/system
 
             fun main(System sys) -> void {
                 use sys.console

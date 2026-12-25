@@ -1,4 +1,4 @@
-import stl/system
+import std/system
 
 // # Description
 // Test main function that reads a line from STDIN, panics if the line is "boom" and outputs "ok: {line}" otherwise

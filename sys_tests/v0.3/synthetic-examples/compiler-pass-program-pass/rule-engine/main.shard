@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import core
 import fraud
 import reporting
 
 // # File shard analysis
-// Composition root for the `rule-engine` project in the root namespace, importing `core`, `fraud`, and `reporting` alongside `stl/collections` and `stl/system`.
+// Composition root for the `rule-engine` project in the root namespace, importing `core`, `fraud`, and `reporting` alongside `std/collections` and `std/system`.
 // Wires `sys.console`, `sys.clock`, and `Memory:TraceCollector`, wraps the validated fraud suite via `FraudRuleSet::wrapTraced` (exercising generic `Traced<Transaction>:Rule<Transaction>` with `by next`), evaluates four diverse transactions under both `select Strict:DecisionPolicy` and `select Balanced:DecisionPolicy`, handles invalid input via `or { ...; continue }`, and prints formatted audit reports and rule-execution traces.
 
 // # Description

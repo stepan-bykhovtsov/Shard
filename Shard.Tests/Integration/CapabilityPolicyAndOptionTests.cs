@@ -1095,7 +1095,7 @@ public sealed class CapabilityPolicyAndOptionTests
                 """),
             new("parser/scanner.shard", """
                 import domain
-                import stl/string
+                import std/string
 
                 library HeadingScanner {
                     fun parseAtxHeading(string line) -> Heading? or ParseError {
@@ -1108,7 +1108,7 @@ public sealed class CapabilityPolicyAndOptionTests
             new("main.shard", """
                 import domain
                 import parser
-                import stl/system
+                import std/system
 
                 fun main(System sys) -> void {
                     use sys.console

@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Declares the ambient `Compiler` call-site and type-name reflection capability in `stl/reflection`.
+// Declares the ambient `Compiler` call-site and type-name reflection capability in `std/reflection`.
 // Shard avoids heavy runtime reflection; instead, the compiler automatically injects call-site argument metadata only for functions that reference `Compiler` (or declare `with Compiler`), keeping zero overhead elsewhere.
 
 // # Description

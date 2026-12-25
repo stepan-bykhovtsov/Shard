@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import domain
 import parser
 
@@ -114,7 +114,7 @@ library ConfigValidator {
     // # Description
     // Extracts and parses a required `double` entry at `FieldPath::join(section, key)` from `entries`, returning `MissingRequired` if absent or `InvalidDouble` if `String::parseDouble` fails.
     // # Shard analysis
-    // Bridges STL `String::parseDouble -> double?` into the richer `SchemaError` domain union via `?: return`.
+    // Bridges STD `String::parseDouble -> double?` into the richer `SchemaError` domain union via `?: return`.
     fun readRequiredDouble(Map<string, RawEntry> entries, string section, string key) -> double or SchemaError {
         val path = FieldPath::join(section, key)
         val entry = entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)
@@ -125,7 +125,7 @@ library ConfigValidator {
     // # Description
     // Extracts and parses a required `bool` entry at `FieldPath::join(section, key)` from `entries`, returning `MissingRequired` if absent or `InvalidBool` if `String::parseBool` fails.
     // # Shard analysis
-    // Translates STL `bool?` parse failure into `SchemaError.InvalidBool(path, entry.rawValue)` so error diagnostics preserve the offending path and text.
+    // Translates STD `bool?` parse failure into `SchemaError.InvalidBool(path, entry.rawValue)` so error diagnostics preserve the offending path and text.
     fun readRequiredBool(Map<string, RawEntry> entries, string section, string key) -> bool or SchemaError {
         val path = FieldPath::join(section, key)
         val entry = entries.getOrNull(path) ?: return SchemaError.MissingRequired(path)

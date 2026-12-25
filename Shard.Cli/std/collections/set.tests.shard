@@ -1,9 +1,9 @@
-import stl/testing/expectations
+import std/testing/expectations
 
 use Expect
 
 // # File shard analysis
-// Built-in test suite for `Set<T>` (`Hash<T>:Set<T>` and `library Set`), co-located in `stl/collections` as `set.tests.shard`.
+// Built-in test suite for `Set<T>` (`Hash<T>:Set<T>` and `library Set`), co-located in `std/collections` as `set.tests.shard`.
 // Demonstrates Shard's capability-driven testing: overriding `Hash<int>` and `Eq<string>` via `use` before `Set::empty` to test hash-collision chains, tombstones, and construction-time `uses` capture, testing `Set::eq<int>()`, ambient `Display<Set<T>>`, and `ShardOption<T>` for `Set<int?>` and `Set<string?>`.
 
 // # Description

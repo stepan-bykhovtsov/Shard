@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import domain
 import services
 import reporting
 
 // # File shard analysis
-// Composition root for the `ledger-accounting` application in the root namespace, importing `domain`, `services`, and `reporting` plus minimal STL modules (`stl/collections`, `stl/system`).
+// Composition root for the `ledger-accounting` application in the root namespace, importing `domain`, `services`, and `reporting` plus minimal STD modules (`std/collections`, `std/system`).
 // Demonstrates Shard's compile-time DI wiring: activates `sys.console` and `sys.clock`, injects `InMemory:AccountBook` and `InMemory:AuditTrail`, wraps `DoubleEntry:Ledger("USD")` inside `Audited:Ledger`, handles a rejected unbalanced entry gracefully via `or`, reconciles Sales Revenue under exact vs scoped `use MoneyMath::approxEq(0.01)` equality, sorts rows via `use trialBalanceOrdByCode()`, and prints trial balances in both `Compact:ReportStyle` and `Detailed:ReportStyle`.
 
 // # Description

@@ -1,6 +1,6 @@
 # Архитектурная спецификация целевого C11-бэкенда
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C11, по умолчанию) · [CodeGen (C#, `--backend csharp`)](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C11, по умолчанию) · [CodeGen (C#, `--backend csharp`)](codegen-csharp.md) · [CLI и STD](cli-and-std.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
 > **Статус:** **реализовано и используется по умолчанию** (`CompileBackend.C` в `ShardCompiler`, `Shard.Cli`, `ShardTestHarness`).
 > Опциональный C#-бэкенд (`--backend csharp` / `CompileBackend.CSharp`, описан в [codegen-csharp.md](codegen-csharp.md)) сохранён для проверки паритета.
@@ -14,7 +14,7 @@
 
 ## 1. Цели и базовые принципы
 
-- **Закрытый мир (whole-program compilation):** компилятор видит все `.shard`-файлы проекта и STL при финальной сборке исполняемого файла.
+- **Закрытый мир (whole-program compilation):** компилятор видит все `.shard`-файлы проекта и STD при финальной сборке исполняемого файла.
 - **Чистый C11 без расширений GCC:** отсутствие `({ ... })`, nested functions и `-fwrapv`-зависимостей — сборка под Clang, GCC, MSVC и `zig cc`.
 - **Без глобального stop-the-world GC и без `type erasure`:** предсказуемая память, отсутствие второго «стёртого» мира типов, минимальное число новых концепций в языке.
 - **Нулевое общее изменяемое состояние между потоками:** изоляция потоков без усложнения системы типов квалификаторами вроде `immut`, `iso` или `move`.
@@ -92,11 +92,11 @@ stateDiagram-v2
 | **`capturing`** *(если значение сохраняется или возвращается)* | RC-объект в куче `{ rc_header, fn_or_vtable*, captured_fields... }` | Только по значению/ссылке (`retain`), **нельзя** мутировать локальный `var`. При захвате полей `this` захватывается **весь `this` с `retain`** | Можно возвращать (например, `iterator()`), хранить в полях `data`/`Impl` и в коллекциях, передавать в `spawn` при соблюдении правил потоков |
 
 - **Правило совместимости:** `capturing -> scoped` (неявное расширение, симметрично `mut T -> T`). Обратное преобразование `scoped -> capturing` запрещено.
-- **Текущие конструкции STL:**
+- **Текущие конструкции STD:**
   - `use Interface { ... }` всегда является **`scoped`** (живёт строго в лексическом блоке, spy-моки с `inner var` и локальными `var` работают без кучи).
-  - Возвращаемые анонимные реализации — `Array<T>.iterator()` ([list.shard](../../Shard.Cli/stl/collections/list.shard#L33-L40)), `HashMap` ([map.shard](../../Shard.Cli/stl/collections/map.shard#L168-L243)), `Hash` ([set.shard](../../Shard.Cli/stl/collections/set.shard#L111-L136)) — являются **`capturing`**. При переезде захват `this` делается целиком через `retain`, устраняя текущую особенность [CaptureAnalyzer.cs](../../Shard.Backend.CSharp/Statements/CaptureAnalyzer.cs#L65-L73) / [CSharpImplementationEmitter.cs](../../Shard.Backend.CSharp/Statements/CSharpImplementationEmitter.cs#L250-L269), где поля вроде `_size` копируются в `readonly`-поле снимком.
-  - `TestRunner.runCatchingPanic` ([test_runner.shard](../../Shard.Cli/stl/testing/test_runner.shard#L5)) принимает `scoped`-лямбду.
-  - `Default:ActionExpectation` ([expectations.shard](../../Shard.Cli/stl/testing/expectations.shard#L236-L267)) сейчас сохраняет `action` в поле; см. открытый вопрос в разделе 10.
+  - Возвращаемые анонимные реализации — `Array<T>.iterator()` ([list.shard](../../Shard.Cli/std/collections/list.shard#L33-L40)), `HashMap` ([map.shard](../../Shard.Cli/std/collections/map.shard#L168-L243)), `Hash` ([set.shard](../../Shard.Cli/std/collections/set.shard#L111-L136)) — являются **`capturing`**. При переезде захват `this` делается целиком через `retain`, устраняя текущую особенность [CaptureAnalyzer.cs](../../Shard.Backend.CSharp/Statements/CaptureAnalyzer.cs#L65-L73) / [CSharpImplementationEmitter.cs](../../Shard.Backend.CSharp/Statements/CSharpImplementationEmitter.cs#L250-L269), где поля вроде `_size` копируются в `readonly`-поле снимком.
+  - `TestRunner.runCatchingPanic` ([test_runner.shard](../../Shard.Cli/std/testing/test_runner.shard#L5)) принимает `scoped`-лямбду.
+  - `Default:ActionExpectation` ([expectations.shard](../../Shard.Cli/std/testing/expectations.shard#L236-L267)) сейчас сохраняет `action` в поле; см. открытый вопрос в разделе 10.
 
 ---
 
@@ -127,7 +127,7 @@ stateDiagram-v2
   - он создаёт два разных мира типов внутри компилятора (мономорфизированный остальной код vs стёртый `T` внутри реализаций generic-методов интерфейсов), из-за чего нельзя естественно использовать `List<T>` или `Option<T>` внутри реализации вроде `StructEncoder.field<T>`;
   - в Shard есть 16-байтные fat pointers интерфейсов и составные `Option<Interface>` / `Result<Interface, Error>` (≥24 байт), что потребовало бы `void* arg` / `void* out` и `ShardTypeDesc*` (с `retain`/`release`/`copy`/`drop`) на каждом вызове;
   - добавляет упаковку/распаковку и блокирует инлайнинг в горячих путях `Encoder`/`Decoder`.
-- **Решение для generic-методов интерфейсов** (`StructEncoder.field<T>`, `SeqEncoder.item<T>`, `MapEncoder.entry<K, V>`, `StructDecoder.field<T>`, `SeqDecoder.next<T>`, `MapDecoder.nextKey<K>`/`nextValue<V>` в [codec.shard](../../Shard.Cli/stl/reflection/codec.shard#L8-L51), а также `Compiler.getTypeName<T>()`):
+- **Решение для generic-методов интерфейсов** (`StructEncoder.field<T>`, `SeqEncoder.item<T>`, `MapEncoder.entry<K, V>`, `StructDecoder.field<T>`, `SeqDecoder.next<T>`, `MapDecoder.nextKey<K>`/`nextValue<V>` в [codec.shard](../../Shard.Cli/std/reflection/codec.shard#L8-L51), а также `Compiler.getTypeName<T>()`):
   - используется **whole-program генерация vtable-слотов**: worklist мономорфизации крутится до неподвижной точки, и в vtable интерфейса генерируется отдельный типизированный слот на каждую реально вызванную в программе пару `(метод, конкретные <T>)`;
   - для `Compiler.getTypeName<T>()` подставляется константа `const char*` из мономорфизации;
   - полиморфная рекурсия ограничивается порогом глубины мономорфизации с диагностикой компилятора.
@@ -167,22 +167,22 @@ stateDiagram-v2
   - `RawArray::alloc`/`length` и индексы работают с `int` (`int64_t`);
   - `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`, `Encode<T>`, `Decode<T>` поддерживаются для всех 8 новых типов;
   - `double` ↔ `string` — строго **независимо от `LC_NUMERIC`**.
-- **Затронутые места текущей STL:**
-  - [random.shard](../../Shard.Cli/stl/util/random.shard#L11) — сейчас зашит 32-битный LCG (`2147483647`), потребуется адаптация под `int32` или 64-битный алгоритм;
+- **Затронутые места текущей STD:**
+  - [random.shard](../../Shard.Cli/std/util/random.shard#L11) — сейчас зашит 32-битный LCG (`2147483647`), потребуется адаптация под `int32` или 64-битный алгоритм;
   - `Clock.now()` ([CSharpRuntimeSupportEmitter.cs](../../Shard.Backend.CSharp/CSharpRuntimeSupportEmitter.cs#L295)) — сейчас режет timestamp через `unchecked((int)...)`, перейдёт на полноценный `int64` Unix timestamp.
 
 ---
 
 ## 8. Строки и символы: везде UTF-8
 
-**Решение:** единая кодировка во всём рантайме, STL и I/O — **UTF-8**.
+**Решение:** единая кодировка во всём рантайме, STD и I/O — **UTF-8**.
 
 - **`ShardString`:** иммутабельный RC-буфер UTF-8 + завершающий `\0` (`byte_len`, опционально `char_len` / флаг `is_ascii` для `O(1)` на ASCII-строках).
   - Литералы размещаются в `.rodata` с `rc = IMMORTAL`.
   - Динамические строки используют атомарный RC для безопасного шаринга между потоками без копирования.
 - **`char`:** **Unicode code point (`uint32_t`)**, а не один байт UTF-8 (чтобы кириллица и другие символы корректно представлялись в `char`).
 - **Индексация и длина:** `s.length()`, `s[i]`, `s.charAt(i)`, `for (ch in s)` оперируют **символами (code points)**, а не байтами (с быстрым путём по `is_ascii`).
-- **Unicode-операции STL** ([string.shard](../../Shard.Cli/stl/string/string.shard)): `toLower`, `toUpper`, `isBlank`, `trim`, `equalsIgnoreCase` реализуются поверх вшитого **`utf8proc`** (компактный `.c`/`.h` без внешних зависимостей).
+- **Unicode-операции STD** ([string.shard](../../Shard.Cli/std/string/string.shard)): `toLower`, `toUpper`, `isBlank`, `trim`, `equalsIgnoreCase` реализуются поверх вшитого **`utf8proc`** (компактный `.c`/`.h` без внешних зависимостей).
 - **Интерполяция, `String::join`, `String::concat`:** собираются через `ShardStringBuilder` в один итоговый `ShardString`.
 - **I/O и Windows:** `stdin`/`stdout`/`stderr` переводятся в UTF-8 без BOM и бинарный режим с `\n` по [контракту CLI](../testing/compiler-cli-contract.md#L40-L43).
 
@@ -207,7 +207,7 @@ stateDiagram-v2
 
 ## 10. Статус открытых вопросов
 
-1. **`Expect` / `ActionExpectation` ([expectations.shard](../../Shard.Cli/stl/testing/expectations.shard#L236-L267)):** **решено.** Поле `Default:ActionExpectation.action` помечается как `IsScopedField = true` (`scoped` fat pointer на живой стековый фрейм вызывающей функции), а сама оболочка `Default:ActionExpectation` выделяется на RC-куче (`GREEN`, освобождается в конце инструкции), поэтому возврат из `Expect::expect(...)` не даёт висячий указатель.
+1. **`Expect` / `ActionExpectation` ([expectations.shard](../../Shard.Cli/std/testing/expectations.shard#L236-L267)):** **решено.** Поле `Default:ActionExpectation.action` помечается как `IsScopedField = true` (`scoped` fat pointer на живой стековый фрейм вызывающей функции), а сама оболочка `Default:ActionExpectation` выделяется на RC-куче (`GREEN`, освобождается в конце инструкции), поэтому возврат из `Expect::expect(...)` не даёт висячий указатель.
 2. **Явные числовые преобразования (`int8..uint64`):** отложено до добавления соответствующих типов в лексер/семантику; сейчас `int` фиксирован как `int64_t` с wrapping-арифметикой через беззнаковые касты и явными проверками `/ 0`, `% 0`, `MIN / -1`.
 3. **Порог полиморфной рекурсии:** **решено.** В `IrMonomorphizer` задан лимит `MaxMonomorphizationDepth = 32` с генерацией диагностики компилятора при превышении.
 4. **Unicode и C11-тулчейн:** **решено.** Вместо внешнего `utf8proc` в `libshard_rt` встроены компактные таблицы Unicode 16.0.0 (`shard_rt_unicode.c`, 185 `lower`-диапазонов, 198 `upper`-диапазонов, 8 `ws`-диапазонов). Выбор компилятора: переменная окружения `SHARD_CC` либо автоопределение `gcc` / `clang` / `cc` / `C:\msys64\ucrt64\bin\gcc.exe` со строгими флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm`.

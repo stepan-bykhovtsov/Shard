@@ -346,7 +346,7 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void Stl_ClockedRandom_WithUsesDependency_CompilesAndRuns()
+    public void Std_ClockedRandom_WithUsesDependency_CompilesAndRuns()
     {
         const string source = """
             Fixed:Clock(int fixedNow) {
@@ -390,7 +390,7 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void Stl_ClockNow_And_ConsoleReadLine_CompileAndRun()
+    public void Std_ClockNow_And_ConsoleReadLine_CompileAndRun()
     {
         const string source = """
             fun main(System sys) -> void {
@@ -821,7 +821,7 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void Stl_StringLibrary_And_StringInstanceMethods_CompileAndRun()
+    public void Std_StringLibrary_And_StringInstanceMethods_CompileAndRun()
     {
         const string source = """
             fun main(System sys) -> void {
@@ -999,7 +999,7 @@ public sealed class LanguageExamplesIntegrationTests
     }
 
     [Fact]
-    public void Stl_RawArrays_And_RawArray_CompileAndRun()
+    public void Std_RawArrays_And_RawArray_CompileAndRun()
     {
         const string source = """
             fun main(System sys) -> void {
@@ -1311,7 +1311,7 @@ public sealed class LanguageExamplesIntegrationTests
                 }
                 """),
             new("app/helper.shard", """
-                import stl/collections
+                import std/collections
                 import math/ops
                 use List
                 use Base:MathOps
@@ -1322,9 +1322,9 @@ public sealed class LanguageExamplesIntegrationTests
                 }
                 """),
             new("app/main.shard", """
-                import stl/system/*
-                import stl/collections
-                import stl/string
+                import std/system/*
+                import std/collections
+                import std/string
                 import math/ops
                 import app/helper
 
@@ -1358,7 +1358,7 @@ public sealed class LanguageExamplesIntegrationTests
                 library B { fun dup() -> int = 2 }
                 """),
             new("main.shard", """
-                import stl/collections
+                import std/collections
                 import math/ops
                 import a
 
@@ -1391,9 +1391,9 @@ public sealed class LanguageExamplesIntegrationTests
         var files = new Shard.Compiler.Pipeline.SourceFile[]
         {
             new("overloads.shard", """
-                import stl/system/*
-                import stl/collections
-                import stl/reflection
+                import std/system/*
+                import std/collections
+                import std/reflection
 
                 interface TagA { fun tagA() -> string }
                 interface TagB { fun tagB() -> string }
@@ -1601,9 +1601,9 @@ public sealed class LanguageExamplesIntegrationTests
         string projectOutput = ShardTestHarness.CompileAndRunProject(
         [
             new("main.shard", """
-                import stl/system
-                import stl/collections
-                import stl/string
+                import std/system
+                import std/collections
+                import std/string
 
                 fun main(System sys) {
                     use sys.console
@@ -1798,9 +1798,9 @@ public sealed class LanguageExamplesIntegrationTests
     public void Compiler_GetTypeName_ReturnsShardTypeNames_WithoutSystemReflection()
     {
         const string source = """
-            import stl/system
-            import stl/collections
-            import stl/reflection
+            import std/system
+            import std/collections
+            import std/reflection
 
             data Tag {
                 string label
@@ -1864,8 +1864,8 @@ public sealed class LanguageExamplesIntegrationTests
     public void AnonImpl_Inside_LibraryMethod_CanCall_EnclosingLibraryGenericMethods()
     {
         const string source = """
-            import stl/system
-            import stl/reflection
+            import std/system
+            import std/reflection
 
             interface Producer {
                 fun produce<U>(string key) -> U

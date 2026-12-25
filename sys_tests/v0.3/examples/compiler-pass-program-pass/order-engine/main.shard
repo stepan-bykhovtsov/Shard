@@ -1,12 +1,12 @@
-import stl/collections
-import stl/system
-import stl/util
+import std/collections
+import std/system
+import std/util
 import domain
 import services
 import engine
 
 // # File shard analysis
-// Composition root for the `OrderEngine` capstone project, sitting in the root namespace and importing the three layered folder namespaces (`domain`, `services`, `engine`) alongside targeted STL imports (`stl/collections`, `stl/system`, `stl/util`).
+// Composition root for the `OrderEngine` capstone project, sitting in the root namespace and importing the three layered folder namespaces (`domain`, `services`, `engine`) alongside targeted STD imports (`std/collections`, `std/system`, `std/util`).
 // Demonstrates Shard's compile-time DI assembly: `main(System sys)` activates system capabilities (`sys.console`, `sys.clock`, `Clocked:Random()`), instantiates mutable services as `mut val`, wraps `Sandbox:PaymentGateway` inside `Audited:PaymentGateway`, handles per-order failures inline via `or { ...; continue }`, and activates domain `Ord`/`Display` policies locally via `use`.
 
 // # Description

@@ -1,5 +1,5 @@
-﻿import stl/system
-import stl/collections
+﻿import std/system
+import std/collections
 
 // # Description
 // Data type describing user: integer id, string name, integer age, list of integer friend ids. Everything is immutable.

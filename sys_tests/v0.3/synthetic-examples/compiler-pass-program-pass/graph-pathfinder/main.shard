@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import graph
 import algorithms
 import reporting
 
 // # File shard analysis
-// Composition root for `graph-pathfinder`, importing the three layered namespaces (`graph`, `algorithms`, `reporting`) alongside `stl/collections` and `stl/system`.
+// Composition root for `graph-pathfinder`, importing the three layered namespaces (`graph`, `algorithms`, `reporting`) alongside `std/collections` and `std/system`.
 // Demonstrates Shard's capability wiring (`use sys.console`, `use metrics`, `use Distance:EdgeCost()`, `use TrafficAdjusted:EdgeCost()`), lexical strategy selection (`select Compact:RouteStyle` vs `select Detailed:RouteStyle`), the `Instrumented:WeightedGraph` decorator, and typed error handling via `or { ... }` with `GraphFmt::formatError`.
 
 // # Description

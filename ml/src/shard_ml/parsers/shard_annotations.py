@@ -186,7 +186,7 @@ def _scan_line_syntax(
     saw_top_eq = False
     base_depth = brace_depth
 
-    # Shard wildcard imports (`import stl/*`) contain `/*` which is not a block comment.
+    # Shard wildcard imports (`import std/*`) contain `/*` which is not a block comment.
     if not in_block_comment and line.lstrip().startswith("import "):
         return brace_depth, paren_depth, in_block_comment, interp_stack, False, False
 

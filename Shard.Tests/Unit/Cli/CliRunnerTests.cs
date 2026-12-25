@@ -125,7 +125,7 @@ public sealed class CliRunnerTests : IDisposable
 
         string mainFile = Path.Combine(_tempDir, "main.shard");
         File.WriteAllText(mainFile, """
-            import stl/system/*
+            import std/system/*
             import app/greeter
             import models/user as m
 

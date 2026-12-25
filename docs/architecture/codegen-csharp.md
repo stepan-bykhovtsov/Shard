@@ -1,6 +1,6 @@
 # Генерация C# кода и рантайм (`Shard.Backend.CSharp/`, deprecated)
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C#, опционально) · [CodeGen (C11, по умолчанию)](codegen-c-design.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C#, опционально) · [CodeGen (C11, по умолчанию)](codegen-c-design.md) · [CLI и STD](cli-and-std.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
 Весь код компилируется в единый C#-файл в пространстве имён `ShardApp;` с директивами `#nullable enable` и `#pragma warning disable CS0162`.
 
@@ -70,7 +70,7 @@
   - Класс `__ShardRuntime`: `__ShardPanic<T>`, `__FillArray<T>`, `__UnwrapOption*`, `__ToOption*`, `__EqNullable*`, `__UnwrapNotNull*`, `__UnwrapOk`, а при использовании `Compiler` — стек аргументов вызовов (`__WithCallArgs`, `__WithCallArgsVoid`, `__GetCompilerArgName`, `__GetCompilerArgExpr`).
   - Адаптеры `__NullableEqVal<T>`, `__NullableEqRef<T>`.
   - Системные шимы при наличии соответствующих интерфейсов: `__RuntimeConsole`, `__RuntimeClock`, `__RuntimeSystem`.
-  - В режиме `CompileMode.Test` генерируется `__ShardTests` (`Run`, `Report`, дерево узлов с изолированным выполнением) и при наличии `stl/testing#TestRunner` — реализация `RuntimeTestRunner` (`__ShardTests.Runner`) и исключение `ShardTestAssertionException` для проваленных `assert`/`expect`.
+  - В режиме `CompileMode.Test` генерируется `__ShardTests` (`Run`, `Report`, дерево узлов с изолированным выполнением) и при наличии `std/testing#TestRunner` — реализация `RuntimeTestRunner` (`__ShardTests.Runner`) и исключение `ShardTestAssertionException` для проваленных `assert`/`expect`.
 - [`CSharpAmbientDefaultsEmitter.cs`](../../Shard.Backend.CSharp/CSharpAmbientDefaultsEmitter.cs), [`StructuralDataModel.cs`](../../Shard.Backend.CSharp/StructuralDataModel.cs) & [`CSharpCodecEmitter.cs`](../../Shard.Backend.CSharp/CSharpCodecEmitter.cs):
   - `StructuralDataModel` унифицирует обход полей `data`-типов (включая generic-подстановку и `ShardOption<T>`) для синтезируемых `Eq<T>`, `Hash<T>`, `Display<T>`, `Encode<T>` и `Decode<T>`.
   - По `symbols.UsedAmbientKeys` генерирует ленивые синглтоны `__Default_Eq_*`, `__Default_Hash_*`, `__Default_Ord_*`, `__Default_Display_*`, `__Default_Encode_*`, `__Default_Decode_*`, `__Default_*_Compiler` и таблицу имён типов `__ShardTypeNames` (для `Compiler.getTypeName<T>()`, без `System.Reflection`).

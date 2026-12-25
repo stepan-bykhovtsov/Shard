@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import csv
 import analytics
 import reporting
 
 // # File shard analysis
-// Composition root for `csv-analytics` residing in the root namespace and wiring `csv`, `analytics`, and `reporting` with `stl/system` and `stl/collections`.
+// Composition root for `csv-analytics` residing in the root namespace and wiring `csv`, `analytics`, and `reporting` with `std/system` and `std/collections`.
 // Demonstrates end-to-end Shard orchestration: parsing an RFC-4180 multi-region CSV (containing quoted commas and escaped `""` quotes), filtering through the `RegionFiltered:RecordSource` decorator, grouping and sorting via `Ord<GroupSummary>`, checking tolerance equality via lexical `use SalesAnalytics::approxDoubleEq(0.01)`, rendering both ASCII and Markdown tables via `select`, and handling malformed CSV inputs cleanly via `or`.
 
 // # Description

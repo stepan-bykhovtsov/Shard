@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Implements the `StringBuilder` interface, its named implementation `String:StringBuilder`, and its companion factory `library StringBuilder` in `stl/string`.
+// Implements the `StringBuilder` interface, its named implementation `String:StringBuilder`, and its companion factory `library StringBuilder` in `std/string`.
 // Demonstrates Shard's idiomatic pairing of an `interface` and a same-named `library` (`StringBuilder::empty()` vs `mut StringBuilder`), overloaded `mut fun append`, and "return `mut`" factories.
 
 // # Description

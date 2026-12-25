@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Defines the root `System` capability object passed to `fun main(System sys)` in `stl/system`.
+// Defines the root `System` capability object passed to `fun main(System sys)` in `std/system`.
 // Shard has no ambient globals for I/O or time; `main` receives `System` and explicitly activates needed sub-capabilities via `use sys.console` and `use sys.clock` instead of threading `System` through business logic.
 
 // # Description

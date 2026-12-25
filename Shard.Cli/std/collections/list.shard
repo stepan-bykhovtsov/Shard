@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Implements Shard's primary dynamic sequence collection: `interface List<T>`, its array-backed implementation `Array<T>:List<T>`, and its companion `library List` in `stl/collections`.
+// Implements Shard's primary dynamic sequence collection: `interface List<T>`, its array-backed implementation `Array<T>:List<T>`, and its companion `library List` in `std/collections`.
 // Showcases key Shard idioms: coexisting `interface List<T>` and `library List`, short composite naming (`Array<T>:List<T>`), explicit generic field types (`mut var RawArray<T?> _data`), `ShardOption<T>` for generic `T?`, anonymous `Iterator<T> { ... }`, `?: panic("...")` invariants, `with Eq<T>` on `contains` (instead of `uses`), and external `List::orderedEq<T>()` equality policy.
 
 // # Description
@@ -124,7 +124,7 @@ Array<T>:List<T> {
     // # Description
     // Doubles the capacity of the backing `RawArray<T?>` buffer in `Array<T>:List<T>`, copying existing slots into the newly allocated array.
     // # Shard
-    // Internal helper marked `mut fun` because it reassigns `mut var _data`; uses `RawArray::alloc<T>` and `RawArray::copy`—the intended low-level STL use case for `RawArray`.
+    // Internal helper marked `mut fun` because it reassigns `mut var _data`; uses `RawArray::alloc<T>` and `RawArray::copy`—the intended low-level STD use case for `RawArray`.
     mut fun extend() {
         int newAlloc = _data.length() * 2
         mut var newData = RawArray::alloc<T>(newAlloc)
@@ -232,7 +232,7 @@ Array<T>:List<T> {
 // # Description
 // Companion factory and policy library for `List<T>`, providing `empty<T>()` and `orderedEq<T>()`.
 // # Shard
-// Coexists with `interface List<T>` in `stl/collections` (`List::...` targets the stateless `library`, while `List<T>` is the interface type). Because `library<T>` does not exist in Shard, methods are individually parameterized with `<T>`.
+// Coexists with `interface List<T>` in `std/collections` (`List::...` targets the stateless `library`, while `List<T>` is the interface type). Because `library<T>` does not exist in Shard, methods are individually parameterized with `<T>`.
 library List {
     // # Description
     // Creates and returns a new empty mutable `List<T>` backed by `Array<T>:List<T>`.

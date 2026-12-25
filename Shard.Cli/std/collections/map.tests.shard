@@ -1,9 +1,9 @@
-import stl/testing/expectations
+import std/testing/expectations
 
 use Expect
 
 // # File shard analysis
-// Built-in test suite for `Map<K, V>` (`HashMap<K, V>:Map<K, V>` and `library Map`), co-located in `stl/collections` as `map.tests.shard`.
+// Built-in test suite for `Map<K, V>` (`HashMap<K, V>:Map<K, V>` and `library Map`), co-located in `std/collections` as `map.tests.shard`.
 // Exercises key Shard mechanics: construction-time `uses Hash<K>, Eq<K>` injection via local `use Hash<string> { ... }` (forcing hash collisions and negative hashes), call-site `with Eq<V>` on `containsValue`, `[]` indexing compound assignment (`m["count"] += 3`), `ShardOption<V>` for nullable keys and values (`Map<string, int?>`, `Map<string?, int>`), and ambient `Display<Map<K, V>>`.
 
 // # Description

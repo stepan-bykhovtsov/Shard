@@ -1,8 +1,8 @@
-﻿import stl/*
+﻿import std/*
 
 // # File shard analysis
 // Utility library module for the `json-parser` example containing string escaping and numeric formatting helpers in `library StringManip`.
-// Showcases stateless `library` grouping, local helper functions inside a function body (`isUnicode`, `escapeUnicode`), `Map` subscript indexing (`escapes['\n'] = "\\n"`), safe `getOrNull(...) ?: fallback`, and passing formatting configuration via `with SerializationOptions opt`. (Note: in larger production modules, targeted imports like `import stl/collections` and `import stl/string` are preferred over wildcard `import stl/*`.)
+// Showcases stateless `library` grouping, local helper functions inside a function body (`isUnicode`, `escapeUnicode`), `Map` subscript indexing (`escapes['\n'] = "\\n"`), safe `getOrNull(...) ?: fallback`, and passing formatting configuration via `with SerializationOptions opt`. (Note: in larger production modules, targeted imports like `import std/collections` and `import std/string` are preferred over wildcard `import std/*`.)
 
 // # Description
 // Stateless string and number formatting utility library for the `json-parser` example.

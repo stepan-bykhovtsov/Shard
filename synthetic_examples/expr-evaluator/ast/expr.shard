@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import eval
 
 // # File shard analysis
@@ -110,7 +110,7 @@ NumberLit:Expr(double value) {
     // # Description
     // Formats `NumberLit:Expr` using `String::fromDouble(value)`.
     // # Shard analysis
-    // Delegates formatting to `stl/string`'s compiler-intrinsic `String::fromDouble`.
+    // Delegates formatting to `std/string`'s compiler-intrinsic `String::fromDouble`.
     fun format() -> string = String::fromDouble(value)
     // # Description
     // Evaluates `NumberLit:Expr` directly to its stored `double value` without reading `VariableStore`.

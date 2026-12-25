@@ -1,12 +1,12 @@
-import stl/collections
-import stl/string
-import stl/system
+import std/collections
+import std/string
+import std/system
 import domain
 import parser
 import validator
 
 // # File shard analysis
-// Composition root for `config-validator` in the root namespace, wiring `stl/system`, `domain`, `parser`, and `validator`.
+// Composition root for `config-validator` in the root namespace, wiring `std/system`, `domain`, `parser`, and `validator`.
 // Demonstrates Shard's lexical dependency injection (`use sys.console`, `use audit`, `use parser`), scoped secret-masking policies (`use Redacted:SecretMasker()` vs `use Plain:SecretMasker()`), lexical `select` format switching (`SummaryBox:OutputFormat` vs `EnvLines:OutputFormat`), structural `Display`/`Encode` rendering (including a scoped `Encode<AppConfig>` masking override), and graceful `or` handling of layered `ConfigError` failures.
 
 // # Description

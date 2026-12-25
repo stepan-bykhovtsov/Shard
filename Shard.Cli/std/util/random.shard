@@ -1,7 +1,7 @@
-﻿import stl/system/clock
+﻿import std/system/clock
 
 // # File shard analysis
-// Defines the stateful `Random` capability and two named implementations (`Seeded:Random` and `Clocked:Random`) in `stl/util`.
+// Defines the stateful `Random` capability and two named implementations (`Seeded:Random` and `Clocked:Random`) in `std/util`.
 // Showcases two-dimensional mutability (`mut fun nextIntBetween`), constructor-time capability capture (`Clocked:Random uses Clock`), and zero-boilerplate implementation delegation (`by Seeded:Random(Clock.now())`).
 
 // # Description

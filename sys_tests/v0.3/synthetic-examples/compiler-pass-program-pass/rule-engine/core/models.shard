@@ -1,4 +1,4 @@
-import stl/collections
+import std/collections
 
 // # File shard analysis
 // Core domain models and layered error hierarchies for the `rule-engine` project in namespace `core`.

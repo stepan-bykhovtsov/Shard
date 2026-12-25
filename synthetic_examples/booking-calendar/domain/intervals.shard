@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 
 // # File shard analysis
 // Provides pure interval arithmetic, business-hours validation, `HH:MM` time formatting, and `Ord`-based chronological sorting in namespace `domain` (referencing sibling `TimeSlot`, `Reservation`, and `SlotError` without `import`).

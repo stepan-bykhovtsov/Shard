@@ -6,12 +6,12 @@
 
 ## 1. Справочник по языку Shard (`shard-v0.2`)
 
-Если нужна дополнительная глубина по конкретной теме, читай исходники учебника и STL:
+Если нужна дополнительная глубина по конкретной теме, читай исходники учебника и STD:
 - [docs/guides/cheatsheet/8_Idioms.md](../docs/guides/cheatsheet/8_Idioms.md)
 - [docs/guides/book/](../docs/guides/book/README.md)
 - [docs/language/standard-capabilities.md](../docs/language/standard-capabilities.md)
 - Эталонный проект: [examples/order-engine/](../examples/order-engine/main.shard)
-- STL: [Shard.Cli/stl/](../Shard.Cli/stl/)
+- STD: [Shard.Cli/std/](../Shard.Cli/std/)
 
 ### 1.1 Базовые типы, переменные и выражения
 - Примитивы: `int` (32-bit), `double`, `bool` (`true`/`false`), `char` (`'a'`, `'\n'`, `'\t'`, `'\\'`, `'\''`), `string`, `void`.
@@ -114,21 +114,21 @@
 - Операторы: `==`/`!=` используют `Eq<T>`; `===`/`!==` проверяют ссылочную идентичность без `Eq<T>` (запрещены на примитивах).
 - Композитные capabilities (`Console : ConsoleInput, ConsoleOutput`): чтобы заменить `ConsoleOutput` поверх активного `Console`, сначала сделай `revoke Console`.
 
-### 1.6 Стандартная библиотека (STL)
-- `import stl/system`: `System` (`sys.console`, `sys.clock`), `Console` (`ConsoleInput.readLine()`, `ConsoleOutput.writeLine(string)`), `Clock` (`now() -> int`).
-- `import stl/util`: `Random` (`mut fun nextIntBetween(int from, int to) -> int`), `Seeded:Random(int)`, `Clocked:Random uses Clock`.
-- `import stl/collections`:
+### 1.6 Стандартная библиотека (STD)
+- `import std/system`: `System` (`sys.console`, `sys.clock`), `Console` (`ConsoleInput.readLine()`, `ConsoleOutput.writeLine(string)`), `Clock` (`now() -> int`).
+- `import std/util`: `Random` (`mut fun nextIntBetween(int from, int to) -> int`), `Seeded:Random(int)`, `Clocked:Random uses Clock`.
+- `import std/collections`:
   - `Iterator<T>`, `Iterable<T>`, `Sized`, `Collection<T>`, `Indexed<T, K>`, `Eq<T>`, `Hash<T>`, `Ord<T>`, `Display<T>`.
   - `List<T>` (`List::empty<T>()`, `List::orderedEq<T>()`, `[1, 2, 3]`; `size`, `isEmpty`, `get`, `getOrNull`, `first`, `last`, `slice`, `contains`, `add`, `set`, `removeAt`, `clear`, `insertBefore`). **Нет `.sort()` — пиши внешнюю `fun sortList<T>(mut List<T>) with Ord<T>`!**
   - `Map<K, V>` (`Map::empty<K, V>()`, `Map::of<K, V>([MapEntry<K, V>::{ key = ..., value = ... }])`, `Map::eq<K, V>()`; `get`, `getOrNull`, `containsKey`, `containsValue`, `set`, `put`, `remove`, `clear`, `keys`, `values`, `m[k] = v`, `m[k] += 1`).
   - `Set<T>` (`Set::empty<T>()`, `Set::of([...])`, `Set::eq<T>()`; `add`, `remove`, `clear`, `contains`).
   - Не используй `RawArray<T>` в прикладном коде — только `List<T>`!
-- `import stl/string`:
+- `import std/string`:
   - `library String`: `empty`, `charRepeated`, `fromChar`, `fromChars`, `fromInt`, `fromDouble`, `fromBool`, `parseInt -> int?`, `parseDouble -> double?`, `parseBool -> bool?`, `join(sep, List<string>)`, `concat(List<string>)`, `isNullOrEmpty`, `isNullOrBlank`, `compare`, `equalsIgnoreCase`.
   - Методы `string`: `length()`, `isEmpty()`, `isBlank()`, `charAt(i)` / `s[i]`, `charAtOrNull(i) -> char?`, `toChars() -> mut List<char>`, `contains`, `startsWith`, `endsWith`, `indexOf -> int?`, `indexOfFrom -> int?`, `lastIndexOf -> int?`, `substringFrom`, `substring(start, len)`, `toLower`, `toUpper`, `trim`, `trimStart`, `trimEnd`, `padLeft`, `padRight`, `replace`, `remove`, `insert`, `split -> mut List<string>`, `splitChar(char) -> mut List<string>`, `splitLines -> mut List<string>`.
   - `StringBuilder` (`StringBuilder::empty()`, `StringBuilder::fromString(s)`, `append(string)`, `append(char)`, `compile() -> string`).
-- `import stl/reflection`: `Compiler` (`getMyArgumentName`, `getMyArgumentExpression`, `getTypeName<T>`), `Encode<T>`, `Decode<T>`, `Encoder`, `Decoder`, `DecodeError`.
-- `import stl/testing/expectations` + top-level `use Expect`:
+- `import std/reflection`: `Compiler` (`getMyArgumentName`, `getMyArgumentExpression`, `getTypeName<T>`), `Encode<T>`, `Decode<T>`, `Encoder`, `Decoder`, `DecodeError`.
+- `import std/testing/expectations` + top-level `use Expect`:
   - `expect(x).toBe / toNotBe / toRef / toNotRef`
   - `bool`: `toBeTrue / toBeFalse`
   - `string`: `toHaveLength / toBeEmpty / toNotBeEmpty`
@@ -141,7 +141,7 @@
 
 ### 1.7 Модули, `import` и тестирование (`*.tests.shard`)
 - **Папка = `namespace`.** Все файлы в одной папке (включая `*.tests.shard`) видят объявления друг друга без `import`.
-- Все `import` строго вверху файла. Используй точечные импорты (`import stl/collections`, `import domain`, `import services`).
+- Все `import` строго вверху файла. Используй точечные импорты (`import std/collections`, `import domain`, `import services`).
 - **Лимит файлов в папке:** не более 5–6 (максимум 10) `.shard`-файлов в одной директории.
 - **Изоляция `test` (`immut`-граница):** вложенный `test` видит все внешние `var` и `mut`-объекты/capabilities из родительского `test` **только как read-only**! Read-only фикстуры и `Clock` можно ставить в родительском `test`, а `mut`-состояния (`InMemory:...`, `Seeded:Random`, `mut val` коллекции) создавай внутри каждого листового `test`.
 - Стандарт именования тестов: родитель называет модуль/тип (`"Cache"`), лист использует префикс (`"Ttl:Cache.get: expires entry after ttl seconds"`).
@@ -152,7 +152,7 @@
 
 Каждый `.shard`-файл в `synthetic_examples/<project>/` **ОБЯЗАН** быть размечен по контракту [docs/ml/README.md](../docs/ml/README.md) и парсера [ml/src/shard_ml/parsers/shard_annotations.py](../ml/src/shard_ml/parsers/shard_annotations.py):
 
-1. **Язык аннотаций — английский** (соответствует `sys_tests/`, `Shard.Cli/stl/`, `examples/` и шаблонам `prompt_templates.py`).
+1. **Язык аннотаций — английский** (соответствует `sys_tests/`, `Shard.Cli/std/`, `examples/` и шаблонам `prompt_templates.py`).
 2. **В начале каждого файла** (сразу после `import` / top-level `use`, с пустой строкой перед первым объявлением) добавляй блок:
    ```shard
    // # File shard analysis
@@ -186,9 +186,9 @@ dotnet run --no-build --project Shard.Cli -- --test ..\synthetic_examples\<proje
 
 ## 4. Политика «Без костылей» (Эскалация в `LANG_REQUIRMENTS.md`)
 
-**Категорически запрещено** писать уродливые костыли (магические sentinel-числа вместо нормальной фичи, ручную эмуляцию отсутствующей конструкции языка через 100 строк хаков, обход багов компилятора грязными трюками), если задача естественно требует отсутствующей возможности языка или STL!
+**Категорически запрещено** писать уродливые костыли (магические sentinel-числа вместо нормальной фичи, ручную эмуляцию отсутствующей конструкции языка через 100 строк хаков, обход багов компилятора грязными трюками), если задача естественно требует отсутствующей возможности языка или STD!
 
-Если в процессе реализации ты столкнулся с тем, что **без костылей задача не реализуется** (например, не хватает конструкции языка, метода STL, поддержки компилятора или есть баг компилятора):
+Если в процессе реализации ты столкнулся с тем, что **без костылей задача не реализуется** (например, не хватает конструкции языка, метода STD, поддержки компилятора или есть баг компилятора):
 1. **Немедленно остановись** (не пытайся дотянуть костылями).
 2. Подробно отчитайся координатору в формате:
    - `STATUS: BLOCKED_BY_LANG_GAP`
@@ -229,7 +229,7 @@ dotnet run --no-build --project Shard.Cli -- --test ..\synthetic_examples\<proje
 5. **`rate-limiter`** *(FROZEN / удалён — см. `LR-003` в [`LANG_REQUIRMENTS.md`](LANG_REQUIRMENTS.md))* — Ограничители частоты запросов (Fixed Window и Token Bucket через `interface RateLimiter` + `uses Clock`, декоратор аудита с `by next`, симуляция трафика с детерминированным `Clock` в тестах).
 6. **`state-machine`** *(FROZEN / удалён — см. `LR-004` в [`LANG_REQUIRMENTS.md`](LANG_REQUIRMENTS.md))* — Движок конечного автомата (переходы состояний заказа/тикета, `TransitionError`, таблица правил на `Map`, аудит-лог переходов, валидация достижимости).
 7. **`graph-pathfinder`** *(ACCEPTED — 9 файлов, 25/25 тестов)* — Поиск кратчайших путей и топологическая сортировка взвешенного графа (`Graph`, `Edge`, `PathResult`, Dijkstra / BFS, детекция циклов через `GraphError.CycleDetected`).
-8. **`markdown-toc`** *(ACCEPTED — 8 файлов, 26/26 тестов)* — Парсер заголовков Markdown и генератор оглавления (slug-нормализация на `stl/string`, дедупликация якорей через `Map<string, int>`, `library interface SlugStyle` + `select`).
+8. **`markdown-toc`** *(ACCEPTED — 8 файлов, 26/26 тестов)* — Парсер заголовков Markdown и генератор оглавления (slug-нормализация на `std/string`, дедупликация якорей через `Map<string, int>`, `library interface SlugStyle` + `select`).
 9. **`config-validator`** *(ACCEPTED — 9 файлов, 25/25 тестов)* — Парсер и валидатор `.ini`/`.env`-подобной конфигурации с типизированной схемой, обязательными/опциональными полями (`T?`), накопителем ошибок `ConfigError` и `Encode`/`Decode`.
 10. **`csv-analytics`** *(ACCEPTED — 9 файлов, 24/24 тестов)* — Парсер CSV (с экранированием кавычек) и агрегатор табличных метрик (группировка через `Map<string, List<SalesRecord>>`, `Ord<GroupSummary>` сортировка, форматирование сводной таблицы через `StringBuilder`).
 11. **`booking-calendar`** *(ACCEPTED — 10 файлов, 37/37 тестов)* — Движок бронирования переговорных комнат и временных интервалов (поиск пересечений, `Ord<Reservation>`, `BookingError`, `RoomCatalog` + `Audited:BookingService` декоратор с `by next` и `Clock`).

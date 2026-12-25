@@ -1,4 +1,4 @@
-import stl/system
+import std/system
 import domain
 import parser
 import renderer

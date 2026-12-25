@@ -1,11 +1,11 @@
 # Семантический анализ и система типов (`Shard.Compiler/Semantics/`)
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · Семантика · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · Семантика · [CodeGen](codegen-csharp.md) · [CLI и STD](cli-and-std.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
 ## 1. Таблица символов и представления типов
 
 - [`ModulePathHelper.cs`](../../Shard.Compiler/Semantics/Symbols/ModulePathHelper.cs) & [`UnitImportScope.cs`](../../Shard.Compiler/Semantics/Symbols/UnitImportScope.cs):
-  - Папка файла задаёт его namespace (`stl/collections/list.shard` -> namespace `stl/collections`, модульный путь `stl/collections/list`, каноническое имя `ns#Name`).
+  - Папка файла задаёт его namespace (`std/collections/list.shard` -> namespace `std/collections`, модульный путь `std/collections/list`, каноническое имя `ns#Name`).
   - `ModuleRegistry` и `UnitImportScope` обеспечивают взаимную видимость файлов одного namespace без `import`, разрешают все формы `import` (`ns`, `ns/*`, `ns {a, b}`, `ns/file`, `as alias`), `#`-квалификацию, top-level директивы `use <Library>` / `use <Impl>:<LibraryInterface>` (область действия — текущий файл) и диагностируют неоднозначность при конфликте имён.
 - [`ISymbolTable.cs`](../../Shard.Compiler/Semantics/Symbols/ISymbolTable.cs) & [`SymbolTable.cs`](../../Shard.Compiler/Semantics/Symbols/SymbolTable.cs):
   - Хранит глобальные словари по каноническим ключам (`ns#Name` для не-корневых модулей): `Interfaces`, `Libraries`, `DataTypes`, `Functions`, `Implementations`, `Errors`, а также `Tests` (`RegisteredTest`).

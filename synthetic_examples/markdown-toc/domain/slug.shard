@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 
 // # File shard analysis
 // Implements character classification helpers, the selectable `library interface SlugStyle` with `GitHub:SlugStyle` and `AsciiCompact:SlugStyle`, and stateless duplicate-anchor tracking in `library SlugDeduplicator`.

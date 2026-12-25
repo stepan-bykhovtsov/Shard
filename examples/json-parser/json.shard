@@ -1,5 +1,5 @@
-﻿import stl/collections
-import stl/string
+﻿import std/collections
+import std/string
 
 // # File shard analysis
 // Implements the JSON DOM model (`SerializationOptions`, `JsonValue`, `JsonLiteral`, `JsonObject`, `JsonArray`), default/base implementations (`Base:JsonValue`, `Base:JsonLiteral`, `String`/`Null`/`Number`/`Bool:JsonLiteral`, `Default:JsonObject`, `Default:JsonArray`), and the `library Json` factories and recursive-descent parser.

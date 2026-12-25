@@ -1,6 +1,6 @@
 // # File shard analysis
-// Defines Shard's compile-time structural serialization and deserialization protocol (`Encode<T>`, `Decode<T>`, `Encoder`, `Decoder`, and `DecodeError`) in `stl/reflection`.
-// Rather than using runtime reflection, the compiler auto-synthesizes ambient `Encode<T>` and `Decode<T>` capabilities for primitives, `data` types (including nested, recursive, and generic models), `T?`, and STL collections (`List`, `Set`, `Map`, `Iterable`).
+// Defines Shard's compile-time structural serialization and deserialization protocol (`Encode<T>`, `Decode<T>`, `Encoder`, `Decoder`, and `DecodeError`) in `std/reflection`.
+// Rather than using runtime reflection, the compiler auto-synthesizes ambient `Encode<T>` and `Decode<T>` capabilities for primitives, `data` types (including nested, recursive, and generic models), `T?`, and STD collections (`List`, `Set`, `Map`, `Iterable`).
 // Format backends (such as JSON) only implement `Encoder`/`Decoder` and their scoped child interfaces (`Struct*`, `Seq*`, `Map*`), while every decoding failure flows explicitly through `T or DecodeError`.
 
 // # Description

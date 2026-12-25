@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Implements Shard's unique-element collection: `interface Set<T>`, its open-addressing hash-table implementation `Hash<T>:Set<T>`, and its companion `library Set` in `stl/collections`.
+// Implements Shard's unique-element collection: `interface Set<T>`, its open-addressing hash-table implementation `Hash<T>:Set<T>`, and its companion `library Set` in `std/collections`.
 // Highlights Shard's `uses` vs `with` architectural rule: `Hash<T>:Set<T> uses Hash<T>, Eq<T>` locks hashing and equality invariants at construction time so bucket placement can never be corrupted by a later lexical `use Eq<T> { ... }` override in a different scope.
 
 // # Description
@@ -203,7 +203,7 @@ Hash<T>:Set<T> uses Hash<T>, Eq<T> {
 // # Description
 // Companion factory and equality-policy library for `Set<T>`, providing `empty<T>()`, `of<T>(...)`, and `eq<T>()`.
 // # Shard
-// Coexists with `interface Set<T>` in `stl/collections`; propagates `with Hash<T>, Eq<T>` into `Hash<T>:Set<T>()` construction and follows Shard's "return `mut`" convention.
+// Coexists with `interface Set<T>` in `std/collections`; propagates `with Hash<T>, Eq<T>` into `Hash<T>:Set<T>()` construction and follows Shard's "return `mut`" convention.
 library Set {
     // # Description
     // Creates and returns a new empty mutable `Set<T>` backed by `Hash<T>:Set<T>`, requiring `Hash<T>` and `Eq<T>` capabilities.
@@ -214,7 +214,7 @@ library Set {
     // # Description
     // Creates and returns a new mutable `Set<T>` populated with all unique elements from `RawArray<T> items`.
     // # Shard
-    // Accepts `RawArray<T>` inside STL so array literals (`Set::of(["a", "b"])`) construct sets directly without an intermediate `List<T>` allocation; returns `mut Set<T>`.
+    // Accepts `RawArray<T>` inside STD so array literals (`Set::of(["a", "b"])`) construct sets directly without an intermediate `List<T>` allocation; returns `mut Set<T>`.
     fun of<T>(RawArray<T> items) with Hash<T>, Eq<T> -> mut Set<T> {
         mut val result = Set::empty<T>()
         for (item in items) {

@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Defines the split console I/O capabilities (`ConsoleInput`, `ConsoleOutput`) and their composite `Console` interface in `stl/system`.
+// Defines the split console I/O capabilities (`ConsoleInput`, `ConsoleOutput`) and their composite `Console` interface in `std/system`.
 // Splitting read and write contracts lets functions request the narrowest capability (`with ConsoleOutput` instead of `with Console`), while `use sys.console` satisfies all three simultaneously.
 // Remember: when a composite `Console` is active in the capability container, you cannot partially `revoke ConsoleOutput` or overwrite `ConsoleOutput` alone—you must `revoke Console` first.
 

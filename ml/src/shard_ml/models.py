@@ -166,10 +166,10 @@ class SysTestProject:
 
 @dataclass(frozen=True)
 class CorpusFileRecord:
-    """Metadata index entry for a `.shard` file loaded from `examples/` or `Shard.Cli/stl/`."""
+    """Metadata index entry for a `.shard` file loaded from `examples/` or `Shard.Cli/std/`."""
 
     file_path: str
-    source_kind: str  # example | stl
+    source_kind: str  # example | std
     project_id: str
     namespace: str
     language_version: str

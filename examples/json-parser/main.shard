@@ -1,6 +1,6 @@
-﻿import stl/system
-import stl/collections
-import stl/reflection
+﻿import std/system
+import std/collections
+import std/reflection
 
 // # File shard analysis
 // Entry-point demo for the `json-parser` example project showcasing Shard's compile-time structural `Encode<T>` / `Decode<T>` capabilities in action.

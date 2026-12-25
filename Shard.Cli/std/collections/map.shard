@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Implements Shard's associative map collection: `data MapEntry<K, V>`, `interface Map<K, V>`, its open-addressing implementation `HashMap<K, V>:Map<K, V>`, and its companion `library Map` in `stl/collections`.
+// Implements Shard's associative map collection: `data MapEntry<K, V>`, `interface Map<K, V>`, its open-addressing implementation `HashMap<K, V>:Map<K, V>`, and its companion `library Map` in `std/collections`.
 // Demonstrates core Shard idioms together: immutable generic `data` records, `uses Hash<K>, Eq<K>` (key invariants locked at construction) vs `with Eq<V>` on `containsValue` (call-site policy), `ShardOption<V>` for generic `V?` in `getOrNull`/`put`/`remove`, the `[]` indexing protocol (`get` + `mut fun set`), and anonymous `Iterable`/`Iterator` views (`keys()`, `values()`).
 
 // # Description
@@ -358,7 +358,7 @@ HashMap<K, V>:Map<K, V> uses Hash<K>, Eq<K> {
 // # Description
 // Companion factory and equality-policy library for `Map<K, V>`, providing `empty<K, V>()`, `of<K, V>(...)`, and `eq<K, V>()`.
 // # Shard
-// Coexists with `interface Map<K, V>` in `stl/collections`; forwards `with Hash<K>, Eq<K>` into `HashMap` construction and follows Shard's "return `mut`" factory idiom.
+// Coexists with `interface Map<K, V>` in `std/collections`; forwards `with Hash<K>, Eq<K>` into `HashMap` construction and follows Shard's "return `mut`" factory idiom.
 library Map {
     // # Description
     // Creates and returns a new empty mutable `Map<K, V>` backed by `HashMap<K, V>:Map<K, V>`, requiring `Hash<K>` and `Eq<K>`.

@@ -2680,7 +2680,7 @@ internal sealed class IrMonomorphizer
         IrImplType im => SymbolTable.TryParseImplKey(im.ImplKey, out var k)
             ? ShardType.Impl(k.ImplName, k.IfaceName, typeArgs: im.TypeArgs.Count > 0 ? IrTypesToShardTypes(im.TypeArgs) : null)
             : ShardType.Named(im.ImplKey),
-        IrRawArrayType a => ShardType.Named("stl/collections#RawArray", typeArgs: [IrTypeToShardType(a.ElementType)]),
+        IrRawArrayType a => ShardType.Named("std/collections#RawArray", typeArgs: [IrTypeToShardType(a.ElementType)]),
         IrOptionType o => IrTypeToShardType(o.InnerType).WrapOptional(),
         IrResultType r => ShardType.ErrorUnion(IrTypeToShardType(r.ValueType), r.ErrorType.CanonicalKey),
         IrFunctionType f => new ShardType.FunctionType(IrTypesToShardTypes(f.ParamTypes), IrTypeToShardType(f.ReturnType)),
@@ -2790,7 +2790,7 @@ internal sealed class IrMonomorphizer
     }
 
     private string FindMapEntryKey() =>
-        _symbols.DataTypes.Keys.FirstOrDefault(k => ModulePathHelper.ShortName(k) == "MapEntry") ?? "stl/collections#MapEntry";
+        _symbols.DataTypes.Keys.FirstOrDefault(k => ModulePathHelper.ShortName(k) == "MapEntry") ?? "std/collections#MapEntry";
 
     private string BuildMethodSlotId(FunctionDecl method, IReadOnlyList<IrType> typeArgs)
     {

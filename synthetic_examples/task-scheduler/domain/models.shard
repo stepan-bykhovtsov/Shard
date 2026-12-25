@@ -1,4 +1,4 @@
-import stl/collections
+import std/collections
 
 // # File shard analysis
 // Defines the immutable domain data models (`TaskSpec`, `TaskExecution`, `ScheduleSummary`) for `task-scheduler` in namespace `domain`.

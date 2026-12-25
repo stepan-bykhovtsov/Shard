@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import cache
 import metrics
 import codec
 
 // # File shard analysis
-// Composition root for `kv-cache` in the root namespace, wiring `stl/system`, `cache`, `metrics`, and `codec` layers together.
+// Composition root for `kv-cache` in the root namespace, wiring `std/system`, `cache`, `metrics`, and `codec` layers together.
 // Demonstrates `Cache::create` error handling, `Ttl<string, string?>` wrapped in `Metered<string, string?>` (`LR-001` generic `by next`), `Some(null)` vs `None` differentiation (`LR-002`), deterministic `Manual:ManualClock` advancement for TTL expiration, and lexical `select Compact:FormatStyle` vs `select Detailed:FormatStyle` report rendering.
 
 // # Description

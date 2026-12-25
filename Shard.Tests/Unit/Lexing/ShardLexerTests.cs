@@ -279,10 +279,10 @@ public sealed class ShardLexerTests
     public void ImportWildcardAndHash_AreTokenizedWithoutSwallowingCodeAsBlockComment()
     {
         const string source = """
-            import stl/*
-            import stl/collections/* // recursive
+            import std/*
+            import std/collections/* // recursive
             import /* comment */ app/*
-            val x = stl/collections/list#Lists
+            val x = std/collections/list#Lists
             """;
 
         var tokens = CreateLexer(source).Tokenize();

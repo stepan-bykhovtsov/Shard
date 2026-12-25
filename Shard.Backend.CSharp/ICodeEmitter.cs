@@ -116,7 +116,7 @@ public interface IImplementationEmitter
 
 /// <summary>
 /// Emits runtime support classes (such as <c>__RuntimeConsole</c>, <c>__RuntimeClock</c>, <c>__RuntimeSystem</c>)
-/// when the corresponding STL interfaces are present in <paramref name="symbols"/>.
+/// when the corresponding STD interfaces are present in <paramref name="symbols"/>.
 /// </summary>
 public interface IRuntimeSupportEmitter
 {

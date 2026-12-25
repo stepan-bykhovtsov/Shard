@@ -481,16 +481,16 @@ public sealed class StatementAndDeclarationParserTests
     public void Parses_AllImportForms_And_NamespaceQualifiedTypesAndExpressions()
     {
         const string source = """
-            import stl
-            import stl/*
-            import stl/collections
-            import stl/collections/*
-            import stl/collections {list, set}
-            import stl/collections/list
-            import stl/collections/list as stdlist
+            import std
+            import std/*
+            import std/collections
+            import std/collections/*
+            import std/collections {list, set}
+            import std/collections/list
+            import std/collections/list as stdlist
 
-            fun demo(stdlist#List<int> xs) -> stl/collections/list#List<int>? {
-                val a = stl/collections/list#List::empty<int>()
+            fun demo(stdlist#List<int> xs) -> std/collections/list#List<int>? {
+                val a = std/collections/list#List::empty<int>()
                 val b = stdlist#List::empty<int>()
                 val c = stdlist#Array:List<int>()
                 val u = models/user#User::{ name = "Alice" }
@@ -502,25 +502,25 @@ public sealed class StatementAndDeclarationParserTests
         var unit = ParseUnit(source);
         Assert.NotNull(unit.Imports);
         Assert.Equal(7, unit.Imports!.Count);
-        Assert.Equal(new ImportDecl("stl"), unit.Imports[0]);
-        Assert.Equal(new ImportDecl("stl", IsWildcard: true), unit.Imports[1]);
-        Assert.Equal(new ImportDecl("stl/collections"), unit.Imports[2]);
-        Assert.Equal(new ImportDecl("stl/collections", IsWildcard: true), unit.Imports[3]);
-        Assert.Equal("stl/collections", unit.Imports[4].Path);
+        Assert.Equal(new ImportDecl("std"), unit.Imports[0]);
+        Assert.Equal(new ImportDecl("std", IsWildcard: true), unit.Imports[1]);
+        Assert.Equal(new ImportDecl("std/collections"), unit.Imports[2]);
+        Assert.Equal(new ImportDecl("std/collections", IsWildcard: true), unit.Imports[3]);
+        Assert.Equal("std/collections", unit.Imports[4].Path);
         Assert.Equal(["list", "set"], unit.Imports[4].SelectedFiles!.Select(f => f.FileName).ToArray());
-        Assert.Equal(new ImportDecl("stl/collections/list"), unit.Imports[5]);
-        Assert.Equal(new ImportDecl("stl/collections/list", Alias: "stdlist"), unit.Imports[6]);
+        Assert.Equal(new ImportDecl("std/collections/list"), unit.Imports[5]);
+        Assert.Equal(new ImportDecl("std/collections/list", Alias: "stdlist"), unit.Imports[6]);
 
         var fn = Assert.IsType<FunctionDecl>(Assert.Single(unit.Declarations));
         Assert.Equal("stdlist", fn.Parameters[0].Type.Namespace);
         Assert.Equal("List", fn.Parameters[0].Type.Name);
-        Assert.Equal("stl/collections/list", fn.ReturnType!.Namespace);
+        Assert.Equal("std/collections/list", fn.ReturnType!.Namespace);
 
         var stmts = Assert.IsType<BlockBody>(fn.Body).Block.Statements;
         var callA = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[0]).Initializer);
         var saA = Assert.IsType<StaticAccessExpr>(callA.Callee);
         var qA = Assert.IsType<QualifiedRefExpr>(saA.Target);
-        Assert.Equal("stl/collections/list", qA.Namespace);
+        Assert.Equal("std/collections/list", qA.Namespace);
         Assert.Equal("List", qA.Name);
 
         var callB = Assert.IsType<CallExpr>(Assert.IsType<VarDeclStmt>(stmts[1]).Initializer);
@@ -549,9 +549,9 @@ public sealed class StatementAndDeclarationParserTests
     {
         Assert.Throws<ParseException>(() => ParseUnit("""
             fun f() -> void { }
-            import stl/*
+            import std/*
             """));
 
-        Assert.Throws<ParseException>(() => ParseUnit("import stl/* as s\nfun f() -> void { }"));
+        Assert.Throws<ParseException>(() => ParseUnit("import std/* as s\nfun f() -> void { }"));
     }
 }

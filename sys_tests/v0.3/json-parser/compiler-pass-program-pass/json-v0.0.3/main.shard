@@ -1,6 +1,6 @@
-﻿import stl/system
-import stl/collections
-import stl/reflection
+﻿import std/system
+import std/collections
+import std/reflection
 
 data Address {
     string city

@@ -1,4 +1,4 @@
-import stl/collections
+import std/collections
 
 // # File shard analysis
 // Declares the core immutable domain records and layered error hierarchies for the `markdown-toc` project in namespace `domain`.

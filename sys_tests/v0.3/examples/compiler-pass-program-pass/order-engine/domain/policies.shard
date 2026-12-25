@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 
 // # File shard analysis
 // Houses pure domain formatting, stateless pricing strategies, value policies, and generic sorting for `OrderEngine` in namespace `domain` (seeing `Money` and `OrderReceipt` from sibling `models.shard` without `import`).

@@ -1,5 +1,5 @@
-import stl/collections
-import stl/testing/expectations
+import std/collections
+import std/testing/expectations
 import domain
 import parser
 

@@ -1,6 +1,6 @@
 # 5. Обработка ошибок: `error`, `T or E`, `or` и `panic`
 
-> [← Глава 4](4_Capabilities_Libraries_And_Modules.md) · [Оглавление](README.md) · [Следующая: Стандартная библиотека (STL) →](6_Standard_Library.md)
+> [← Глава 4](4_Capabilities_Libraries_And_Modules.md) · [Оглавление](README.md) · [Следующая: Стандартная библиотека (STD) →](6_Standard_Library.md)
 
 ## Объявление `error` и сигнатуры функций
 
@@ -85,4 +85,4 @@ val receipt = submitOrder(raw) or {
 
 ---
 
-> [← Глава 4](4_Capabilities_Libraries_And_Modules.md) · [Оглавление](README.md) · [Следующая: Стандартная библиотека (STL) →](6_Standard_Library.md)
+> [← Глава 4](4_Capabilities_Libraries_And_Modules.md) · [Оглавление](README.md) · [Следующая: Стандартная библиотека (STD) →](6_Standard_Library.md)

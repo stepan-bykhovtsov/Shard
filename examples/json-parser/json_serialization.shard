@@ -1,9 +1,9 @@
-﻿import stl/collections
-import stl/reflection
-import stl/string
+﻿import std/collections
+import std/reflection
+import std/string
 
 // # File shard analysis
-// Implements the JSON backend for Shard's compile-time structural codec (`stl/reflection/codec.shard`): `CompactOptions`/`PrettyOptions`, `JsonValueEncoder` (`Encoder` + `StructEncoder`/`SeqEncoder`/`MapEncoder`), `JsonValueDecoder` (`Decoder` + `StructDecoder`/`SeqDecoder`/`MapDecoder`), and the `library JsonSerializer` facade.
+// Implements the JSON backend for Shard's compile-time structural codec (`std/reflection/codec.shard`): `CompactOptions`/`PrettyOptions`, `JsonValueEncoder` (`Encoder` + `StructEncoder`/`SeqEncoder`/`MapEncoder`), `JsonValueDecoder` (`Decoder` + `StructDecoder`/`SeqDecoder`/`MapDecoder`), and the `library JsonSerializer` facade.
 // Demonstrates how implementing a single format's `Encoder` and `Decoder` automatically enables serialization and deserialization for any Shard `data` model, `T?`, `List`, `Set`, or `Map` without reflection, while surfacing every schema/type mismatch through `T or DecodeError`.
 
 // # Description
@@ -305,7 +305,7 @@ JsonMapDecoder:MapDecoder(JsonObject _obj, List<string> _keys) {
 // # Description
 // JSON `Decoder` implementation reading primitives, nulls, structs, sequences, and maps from a read-only `JsonValue _value` with typed `DecodeError` diagnostics.
 // # Shard
-// Implements the full `Decoder` protocol from `stl/reflection/codec.shard`: every type mismatch produces `DecodeError.UnexpectedType(expected, describeActual())` and every invalid value produces `DecodeError.InvalidValue(...)` instead of panicking.
+// Implements the full `Decoder` protocol from `std/reflection/codec.shard`: every type mismatch produces `DecodeError.UnexpectedType(expected, describeActual())` and every invalid value produces `DecodeError.InvalidValue(...)` instead of panicking.
 JsonValueDecoder:Decoder(JsonValue _value) {
     // # Description
     // Returns a human-readable JSON kind name (`"null"`, `"object"`, `"array"`, `"string"`, `"number"`, `"bool"`, or `"unknown"`) describing `_value` for error diagnostics.

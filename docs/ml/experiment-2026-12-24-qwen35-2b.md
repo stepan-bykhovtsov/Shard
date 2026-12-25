@@ -37,7 +37,7 @@
 | `sft_test` | 71 | 0 | 15,232 | 8,001 (52.5%) | 165 / 515 / 591 | 36 |
 
 - 6 отброшенных примеров (`> 4096`, все в `train`, тип `file_shard_explain`): `list.tests.shard` (4573), `map.tests.shard` (5924), `set.tests.shard` (4764), `expectations.shard` (8231), `booking-calendar/services.tests.shard` (4100), `ledger-accounting/services.tests.shard` (4543).
-- Дисбаланс в исходном датасете: `en = 4,538` (94%) / `ru = 291` (6%); `diagnostic_explain = 6`, `warning_explain = 1`; `val` на ~81% состоит из `stl` (`155/191`, `0` диагностик), `test` — на ~45% из `guide` (`32/71`) и ~17% из `sys_test` (`12/71`).
+- Дисбаланс в исходном датасете: `en = 4,538` (94%) / `ru = 291` (6%); `diagnostic_explain = 6`, `warning_explain = 1`; `val` на ~81% состоит из `std` (`155/191`, `0` диагностик), `test` — на ~45% из `guide` (`32/71`) и ~17% из `sys_test` (`12/71`).
 
 ---
 
@@ -67,7 +67,7 @@
 
 | # | Модель | Тип теста / промпт | Оценка | Наблюдения |
 |---|---|---|---|---|
-| 1 | `sft` (Colab) | `fun main` с `Console` capability (RU) | ✅ Хорошо | Чистый код (`fun main(System sys)`, `use sys.console`, `Console.writeLine`), стоп по `<|im_end|>`; пропустила `import stl/system`. |
+| 1 | `sft` (Colab) | `fun main` с `Console` capability (RU) | ✅ Хорошо | Чистый код (`fun main(System sys)`, `use sys.console`, `Console.writeLine`), стоп по `<|im_end|>`; пропустила `import std/system`. |
 | 2 | `sft` (LM Studio) | «Что такое Shard?» (RU, без спец. формата) | ❌ Галлюцинация | Смешала реальные факты (`C#`, `.NET 10`, `*.tests.shard`) с JavaScript (`main.js`, `.reports.shard`, `*.compiler.shard`). Причина: 1 косвенный пример в `train` и нет прямых обзорных Q&A. |
 | 3 | `sft` (LM Studio) | `Why do we use data type for User?` | **9/10** | Верно про неизменяемые `val`-поля и авто-синтез `Eq`, `Hash`, `Display` (лишний `Encode`). |
 | 4 | `sft` (LM Studio) | `What does use sys.clock line do?` | **8.5/10** | Верно про активацию capability и `Clocked:Random()`; прихватила соседнюю строку про `Console`. |

@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Defines Shard's foundational collection traits (`Iterator`, `Iterable`, `Sized`, `Collection`, `Indexed`) and core ambient value-policy interfaces (`Eq`, `Hash`, `Ord`, `Display`) in `stl/collections`.
+// Defines Shard's foundational collection traits (`Iterator`, `Iterable`, `Sized`, `Collection`, `Indexed`) and core ambient value-policy interfaces (`Eq`, `Hash`, `Ord`, `Display`) in `std/collections`.
 // Notice two deliberate architectural decisions:
 // 1. `Eq<T>`, `Hash<T>`, `Ord<T>`, and `Display<T>` are independent atomic interfaces (none inherits another), so any combination can be requested via `with` or `uses` without composite capability conflicts.
 // 2. `Collection<T>.contains` takes `with Eq<T>` at call time rather than forcing `uses Eq<T>` on every collection, enabling `List<Interface>` for types without equality and lexical `use Eq<T> { ... }` overrides at call sites.

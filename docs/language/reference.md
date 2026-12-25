@@ -22,7 +22,7 @@
 10. [Система ошибок (`T?`, `error`, `T or E`, `or`, `panic`)](#10-система-ошибок-t-error-t-or-e-or-panic)
 11. [Управляющие конструкции (`if`, `while`, `for`, `return`, `break`, `continue`)](#11-управляющие-конструкции-if-while-for-return-break-continue)
 12. [Пространства имён, модули и `import`](#12-пространства-имён-папка-как-namespace-модули-и-import)
-13. [Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)](#13-стандартная-библиотека-shardclistlshard)
+13. [Стандартная библиотека (`Shard.Cli/std/**/*.shard`)](#13-стандартная-библиотека-shardclistlshard)
 14. [Локальные функции](#14-локальные-функции)
 15. [Встроенная конструкция `test`](#15-встроенная-конструкция-test)
 16. [Конструкции на этапе парсинга / семантики (AST / Семантика)](#16-конструкции-на-этапе-парсинга--семантики-ast--семантика)
@@ -523,7 +523,7 @@ fun countChars(string s) -> int {
 
 ## 12. Пространства имён (папка как namespace), модули и `import`
 
-Физический относительный путь файла от корня проекта задаёт его `namespace`: файлы в корне проекта находятся в корневом namespace (`""`), а файл `stl/collections/list.shard` принадлежит namespace `stl/collections` (и модулю файла `stl/collections/list`).
+Физический относительный путь файла от корня проекта задаёт его `namespace`: файлы в корне проекта находятся в корневом namespace (`""`), а файл `std/collections/list.shard` принадлежит namespace `std/collections` (и модулю файла `std/collections/list`).
 
 - **Видимость в пределах одного namespace:** все файлы, лежащие в одной папке (одном namespace), автоматически видят объявления друг друга без `import`. Дублирование имён в одном namespace запрещено; разные namespace могут объявлять одноимённые символы независимо.
 - **Расположение `import`:** директивы `import` допускаются только в начале файла, до любых объявлений (`data`, `interface`, `error`, `library`, `fun`, `Impl:Iface`).
@@ -532,16 +532,16 @@ fun countChars(string s) -> int {
 ### Формы `import` и `#`-квалификация
 
 ```shard
-import stl                              // Только namespace stl (нерекурсивно)
-import stl/*                            // Рекурсивно stl и все вложенные namespaces
-import stl/collections                  // Весь namespace stl/collections
-import stl/collections/*                // stl/collections и все под-namespaces рекурсивно
-import stl/collections {list, set}      // Конкретные файлы list.shard, set.shard
-import stl/collections/list             // Один файл-модуль
-import stl/collections/list as stdlist  // Алиас: обращение через stdlist#...
+import std                              // Только namespace std (нерекурсивно)
+import std/*                            // Рекурсивно std и все вложенные namespaces
+import std/collections                  // Весь namespace std/collections
+import std/collections/*                // std/collections и все под-namespaces рекурсивно
+import std/collections {list, set}      // Конкретные файлы list.shard, set.shard
+import std/collections/list             // Один файл-модуль
+import std/collections/list as stdlist  // Алиас: обращение через stdlist#...
 
 // Прямое указание namespace/модуля или алиаса через `#` (в выражениях и типах):
-val list = stl/collections/list#List::empty<int>()
+val list = std/collections/list#List::empty<int>()
 val list2 = stdlist#List::empty<int>()
 fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 ```
@@ -550,11 +550,11 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 
 ---
 
-## 13. Стандартная библиотека (`Shard.Cli/stl/**/*.shard`)
+## 13. Стандартная библиотека (`Shard.Cli/std/**/*.shard`)
 
-Стандартная библиотека организована в пространстве имён `stl/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import stl/*`, `import stl/system/*` или `import stl/collections/list as stdlist`).
+Стандартная библиотека организована в пространстве имён `std/*`; пользовательские файлы подключают нужные модули явно через `import` (например `import std/*`, `import std/system/*` или `import std/collections/list as stdlist`).
 
-### Система и утилиты (`stl/system/`, `stl/util/`)
+### Система и утилиты (`std/system/`, `std/util/`)
 - `Clock` (`fun now() -> int`)
 - `ConsoleInput` (`fun readLine() -> string`), `ConsoleOutput` (`fun writeLine(string str) -> void`), `Console : ConsoleInput, ConsoleOutput`
 - `System` (`Console console`, `Clock clock`)
@@ -566,21 +566,21 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
 - **Чтение `target[key]`:** поддерживается для `RawArray<T>`, `string` (возвращает `char` через `get(int)`) и любых типов с методом `get(K) -> V` (включая `Indexed<T, K>`, `List<T>` и ограничения дженериков `<C: Indexed<...>>`).
 - **Запись и составное присваивание (`target[key] = val`, `+=`, `-=`, `++`, `--`):** поддерживаются для `mut RawArray<T>` и любых `mut`-объектов с 2-аргументным методом `mut fun set(K, V)` (для `+=`, `-=`, `++`, `--` требуется также `get`). Цель и индекс вычисляются ровно один раз; для `+=`/`-=`/`++`/`--` над nullable результатом `get` (например `T?`) выполняется unwrap с `panic("unexpected null")` при `null`.
 
-### Коллекции и стандартные полиморфные capabilities (`stl/collections/`)
-- **Массивы (`stl/collections/array.shard`):**
+### Коллекции и стандартные полиморфные capabilities (`std/collections/`)
+- **Массивы (`std/collections/array.shard`):**
   - `interface RawArray<T>`: `length() -> int`, `get(int index) -> T`, `mut fun set(int index, T value) -> void`
   - `library RawArray`: `alloc<T>(int size) -> mut RawArray<T?>`, `filled<T>(int size, T value) -> mut RawArray<T>`, `copy<T>(RawArray<T> src, int srcIndex, mut RawArray<T> dst, int dstIndex, int count) -> void`
   - Литералы списков и массивов: `[1, 2, 3]` по умолчанию имеет тип `mut List<T>`, а при ожидаемом типе `RawArray<T>` контекстно преобразуется в `mut RawArray<T>`. Пустой литерал `[]` выводится из ожидаемого типа (`mut List<T>` по умолчанию, либо `mut RawArray<T>` при ожидаемом `RawArray<T>`).
-- **Базовые интерфейсы (`stl/collections/collections.shard`):**
+- **Базовые интерфейсы (`std/collections/collections.shard`):**
   - `Iterator<T>` (`hasNext() -> bool`, `mut fun next() -> T`), `Iterable<T>` (`iterator() -> mut Iterator<T>`), `Sized` (`size()`, `isEmpty() -> bool`)
   - `Collection<T> : Iterable<T>, Sized` (`contains(T item) with Eq<T> -> bool`)
   - `Indexed<T, K>` (`get(K index) -> T`, `getOrNull(K index) -> T?`)
-  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`stl/reflection/compiler.shard`, см. [standard-capabilities.md](standard-capabilities.md)).
-- **Списки (`stl/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
+  - Атомарные ambient capabilities: `Eq<T>`, `Hash<T>`, `Ord<T>` (`compare(T? a, T? b) -> int`), `Display<T>`, а также `Compiler` (`std/reflection/compiler.shard`, см. [standard-capabilities.md](standard-capabilities.md)).
+- **Списки (`std/collections/list.shard`), множества (`set.shard`), словари (`map.shard`):**
   - `List<T> : Collection<T>, Indexed<T, int>` (`first() -> T?`, `last() -> T?`, `slice(int from, int to) -> List<T>`, `mut fun add(T)`, `mut fun set(int, T)`, `mut fun removeAt(int)`, `mut fun clear()`, `mut fun insertBefore(int, T)`), реализация `Array<T>:List<T>` и `library List` (`empty<T>() -> mut List<T>`, `orderedEq<T>()`)
   - `Set<T>` / `Hash<T>:Set<T>` / `library Set` (`empty<T>()`) и `Map<K, V>` / `HashMap<K, V>:Map<K, V>` / `library Map` (`empty<K, V>()`)
 
-### Строки (`stl/string/string.shard`)
+### Строки (`std/string/string.shard`)
 - **`library String`** (статические методы):
   - Создание: `empty() -> string`, `charRepeated(char c, int times) -> string`, `fromChar(char c) -> string`, `fromChars(List<char> chars) -> string`
   - Форматирование: `fromInt(int value) -> string`, `fromDouble(double value) -> string`, `fromBool(bool value) -> string`
@@ -595,11 +595,11 @@ fun make(stdlist#List<int> items, models/user#User owner) -> void { }
   - Преобразования: `toLower() -> string`, `toUpper() -> string`, `trim() -> string`, `trimStart() -> string`, `trimEnd() -> string`, `padLeft(int totalWidth, char paddingChar) -> string`, `padRight(int totalWidth, char paddingChar) -> string`, `replace(string oldValue, string newValue) -> string`, `remove(int startIndex, int count) -> string`, `insert(int startIndex, string value) -> string`
   - Разбиение: `split(string separator) -> mut List<string>`, `splitChar(char separator) -> mut List<string>`, `splitLines() -> mut List<string>`
 
-### Рефлексия и тестирование (`stl/reflection/`, `stl/testing/`)
-- `Compiler` (`stl/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).
-- `Encode<T>` / `Decode<T>` (`stl/reflection/codec.shard`) — compile-time синтезируемые структурные capabilities без `System.Reflection` (`Encoder`, `StructEncoder`, `SeqEncoder`, `MapEncoder`, `Decoder`, `StructDecoder`, `SeqDecoder`, `MapDecoder`, `error DecodeError`: `MissingField`, `UnexpectedType`, `InvalidValue`). Поддерживают примитивы, `T?`, `data` (в т. ч. вложенные, рекурсивные и generic), `List<T>`, `Set<T>`, `Map<K, V>` (и `Iterable<T>` для `Encode`), уважают `mut` vs read-only, работают через `or`, `use` и `revoke`.
-- `TestRunner` (`stl/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
-- `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`stl/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
+### Рефлексия и тестирование (`std/reflection/`, `std/testing/`)
+- `Compiler` (`std/reflection/compiler.shard`) — ambient capability для инспекции имён/текстов аргументов вызова (`getMyArgumentName`, `getMyArgumentExpression`) и имени типа (`getTypeName<T>() -> string`, без `System.Reflection`).
+- `Encode<T>` / `Decode<T>` (`std/reflection/codec.shard`) — compile-time синтезируемые структурные capabilities без `System.Reflection` (`Encoder`, `StructEncoder`, `SeqEncoder`, `MapEncoder`, `Decoder`, `StructDecoder`, `SeqDecoder`, `MapDecoder`, `error DecodeError`: `MissingField`, `UnexpectedType`, `InvalidValue`). Поддерживают примитивы, `T?`, `data` (в т. ч. вложенные, рекурсивные и generic), `List<T>`, `Set<T>`, `Map<K, V>` (и `Iterable<T>` для `Encode`), уважают `mut` vs read-only, работают через `or`, `use` и `revoke`.
+- `TestRunner` (`std/testing/test_runner.shard`) — встроенный раннер утверждений в блоках `test`.
+- `GeneralExpectation<T>`, `CollectionExpectation<V, T: Collection<V>>`, `library Expect` (`std/testing/expectations.shard`) — fluent-утверждения `expect(...)` / `expectCollection(...)` (`toBe`, `toContain`).
 
 ---
 

@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import ast
 import parser
 import eval
 
 // # File shard analysis
-// Composition root for `expr-evaluator` in the root namespace, importing `stl/collections`, `stl/system`, `ast`, `parser`, and `eval`.
+// Composition root for `expr-evaluator` in the root namespace, importing `std/collections`, `std/system`, `ast`, `parser`, and `eval`.
 // Demonstrates Shard's lexical DI and capability scoping: activating `sys.console` and a populated `VariableStore`, contrasting default exact `Eq<double>` evaluation with a block-scoped `use approxDoubleEq(0.001)` override (including automatic rollback on block exit), verifying exact-zero division safety under epsilon equality, and formatting invalid-input failures inline via `or { ...; continue }`.
 
 // # Description

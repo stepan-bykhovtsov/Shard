@@ -95,7 +95,7 @@ class DatasetConfig:
     guides: GuidesConfig
     sys_tests: SysTestsConfig
     examples: CorpusSourceConfig
-    stl: CorpusSourceConfig
+    std: CorpusSourceConfig
     synthetic_examples: CorpusSourceConfig
     annotations: AnnotationsConfig
     dedup: DedupConfig
@@ -136,7 +136,7 @@ def load_config(config_path: Path) -> DatasetConfig:
     guides_raw = raw["guides"]
     sys_tests_raw = raw["sys_tests"]
     examples_raw = raw.get("examples", {})
-    stl_raw = raw.get("stl", {})
+    std_raw = raw.get("std", {})
     synthetic_raw = raw.get("synthetic_examples", {})
     ann_raw = raw["annotations"]
     dedup_raw = raw["dedup"]
@@ -205,7 +205,7 @@ def load_config(config_path: Path) -> DatasetConfig:
             versions=tuple(str(v) for v in sys_tests_raw.get("versions", [])),
         ),
         examples=load_corpus_cfg(examples_raw, "examples"),
-        stl=load_corpus_cfg(stl_raw, "Shard.Cli/stl"),
+        std=load_corpus_cfg(std_raw, "Shard.Cli/std"),
         synthetic_examples=load_corpus_cfg(synthetic_raw, "synthetic_examples"),
         annotations=AnnotationsConfig(
             require_at_least_one_tag=bool(ann_raw.get("require_at_least_one_tag", True)),

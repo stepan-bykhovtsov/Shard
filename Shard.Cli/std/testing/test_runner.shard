@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Declares the `TestRunner` capability interface in `stl/testing`, which the compiler automatically injects as `mut TestRunner` at the root scope of every `test` block.
+// Declares the `TestRunner` capability interface in `std/testing`, which the compiler automatically injects as `mut TestRunner` at the root scope of every `test` block.
 // Any test helper or expectation matcher that records assertions declares `with mut TestRunner`, ensuring production functions cannot accidentally emit test assertions.
 
 // # Description

@@ -134,15 +134,15 @@ public sealed class AstPrinterTests
     public void Print_CoversImportsAndQualifiedNamespaceNodes()
     {
         const string source = """
-            import stl/*
-            import stl/collections {list, set}
-            import stl/collections/list as stdlist
+            import std/*
+            import std/collections {list, set}
+            import std/collections/list as stdlist
 
             use List
             use Fast:Math
 
             fun demo(stdlist#List<int> xs) -> void {
-                val ys = stl/collections/list#List::empty<int>()
+                val ys = std/collections/list#List::empty<int>()
             }
             """;
 
@@ -151,13 +151,13 @@ public sealed class AstPrinterTests
 
         string printed = new AstPrinter().Print(unit);
 
-        Assert.Contains("Import stl/*", printed);
-        Assert.Contains("Import stl/collections {list, set}", printed);
-        Assert.Contains("Import stl/collections/list as stdlist", printed);
+        Assert.Contains("Import std/*", printed);
+        Assert.Contains("Import std/collections {list, set}", printed);
+        Assert.Contains("Import std/collections/list as stdlist", printed);
         Assert.Contains("Use", printed);
         Assert.Contains("ImplRef Fast:Math", printed);
         Assert.Contains("Fun demo(stdlist#List<int> xs) -> void", printed);
-        Assert.Contains("QualifiedId(stl/collections/list#List)", printed);
+        Assert.Contains("QualifiedId(std/collections/list#List)", printed);
         Assert.DoesNotContain("[Unknown:", printed);
     }
 }

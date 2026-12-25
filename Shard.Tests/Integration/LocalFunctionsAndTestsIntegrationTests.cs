@@ -654,11 +654,11 @@ public sealed class LocalFunctionsAndTestsIntegrationTests
     }
 
     [Fact]
-    public void Cli_TestMode_RunsStlListTests_WithExpectationsAndTestRunner()
+    public void Cli_TestMode_RunsStdListTests_WithExpectationsAndTestRunner()
     {
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        int exitCode = ShardCliRunner.Run(["--test", "stl/collections/list.tests.shard"], stdout, stderr);
+        int exitCode = ShardCliRunner.Run(["--test", "std/collections/list.tests.shard"], stdout, stderr);
 
         Assert.Equal("", stderr.ToString());
         string outText = stdout.ToString().Replace("\r\n", "\n");

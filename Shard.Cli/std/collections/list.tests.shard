@@ -1,9 +1,9 @@
-﻿import stl/testing/expectations
+﻿import std/testing/expectations
 
 use Expect
 
 // # File shard analysis
-// Built-in test suite for `List<T>` (`Array<T>:List<T>` and `library List`), co-located in `stl/collections` as `list.tests.shard` so sibling declarations are visible without explicit `import`.
+// Built-in test suite for `List<T>` (`Array<T>:List<T>` and `library List`), co-located in `std/collections` as `list.tests.shard` so sibling declarations are visible without explicit `import`.
 // Demonstrates Shard's `*.tests.shard` conventions: top-level `use Expect` to expose overloaded `expect(...)` matchers, nested `test` isolation with `mut val` created in leaf tests (respecting the `immut` boundary), lexical `use List::orderedEq<int>()` / `use Eq<int> { ... }`, shorthand `test on(...)` table-driven assertions, and `ShardOption<T>` coverage for `List<int?>`, `List<string?>`, and generic `List<T?>`.
 
 // # Description

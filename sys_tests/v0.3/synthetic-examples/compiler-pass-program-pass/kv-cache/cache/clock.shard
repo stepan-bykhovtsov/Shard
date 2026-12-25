@@ -1,4 +1,4 @@
-import stl/system
+import std/system
 
 // # File shard analysis
 // Defines the deterministic `ManualClock` interface (extending `Clock`) and its mutable in-memory implementation `Manual:ManualClock` in namespace `cache`.

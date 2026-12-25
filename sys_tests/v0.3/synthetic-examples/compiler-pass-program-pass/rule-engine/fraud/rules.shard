@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import core
 
 // # File shard analysis
@@ -53,7 +53,7 @@ HighVelocity:Rule<Transaction>(int maxTxPerHour) {
 // # Description
 // Transaction rule matching when the normalized uppercase `subject.country` code belongs to `blockedCountries`.
 // # Shard analysis
-// Accepts an immutable read-only `Set<string>` rather than `mut Set<string>`, relying on Shard's ambient `Eq<string>` for `contains` and STL `string.trim().toUpper()` normalization.
+// Accepts an immutable read-only `Set<string>` rather than `mut Set<string>`, relying on Shard's ambient `Eq<string>` for `contains` and STD `string.trim().toUpper()` normalization.
 RiskyCountry:Rule<Transaction>(Set<string> blockedCountries) {
     // # Description
     // Returns `"risky-country"` as the logical rule name.
@@ -135,7 +135,7 @@ library FraudRuleSet {
     // # Description
     // Validates that `rules` is non-empty, every rule has a non-blank name, and no rule carries a negative `weight`, returning `rules` or a specific `RuleError`.
     // # Shard analysis
-    // Returns `List<WeightedRule> or RuleError` using early error returns with STL `String::isNullOrBlank` and preserving exact failing rule context in `RuleError.NegativeWeight`.
+    // Returns `List<WeightedRule> or RuleError` using early error returns with STD `String::isNullOrBlank` and preserving exact failing rule context in `RuleError.NegativeWeight`.
     fun validate(List<WeightedRule> rules) -> List<WeightedRule> or RuleError {
         if (rules.isEmpty()) return RuleError.EmptyRuleSet
         for (wr in rules) {

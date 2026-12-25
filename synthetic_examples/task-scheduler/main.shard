@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import domain
 import services
 import engine
 
 // # File shard analysis
-// Composition root for `task-scheduler` in the root namespace, importing layered namespaces (`domain`, `services`, `engine`) alongside targeted STL modules (`stl/collections`, `stl/system`).
+// Composition root for `task-scheduler` in the root namespace, importing layered namespaces (`domain`, `services`, `engine`) alongside targeted STD modules (`std/collections`, `std/system`).
 // Demonstrates Shard's compile-time DI wiring: `main(System sys)` activates `sys.console` and `sys.clock`, registers `InMemory:TaskStore` and `Memory:ExecutionLog`, wraps `Simulated:TaskExecutor` inside `Retrying:TaskExecutor`, activates local `Ord<TaskSpec>` and `Display<TaskExecution>` policies via `use`, and formats layered `ScheduleError` diagnostics via `TaskFmt::formatScheduleError`.
 
 // # Description

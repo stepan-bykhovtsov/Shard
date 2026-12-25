@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import domain
 
 // # File shard analysis
@@ -134,7 +134,7 @@ library BookingFmt {
     // # Description
     // Renders a complete multi-line schedule for `room` and its `reservations` using the chosen `ScheduleStyle` (`useAgenda`), emitting `"(no reservations)"` when empty.
     // # Shard analysis
-    // Uses `mut val sb = StringBuilder::empty()` from `stl/string` for incremental assembly and accepts read-only `List<Reservation>` so both `val` and `mut val` lists pass directly.
+    // Uses `mut val sb = StringBuilder::empty()` from `std/string` for incremental assembly and accepts read-only `List<Reservation>` so both `val` and `mut val` lists pass directly.
     fun formatRoomSchedule(Room room, List<Reservation> reservations, bool useAgenda) -> string {
         mut val sb = StringBuilder::empty()
         sb.append("[")

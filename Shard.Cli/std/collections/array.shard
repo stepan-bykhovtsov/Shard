@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Defines the low-level `RawArray<T>` fixed-size backing array handle and its compiler-intrinsic `library RawArray` utilities in `stl/collections`.
+// Defines the low-level `RawArray<T>` fixed-size backing array handle and its compiler-intrinsic `library RawArray` utilities in `std/collections`.
 // Idiomatic Shard application code should NOT use `RawArray<T>` directly—use `List<T>` instead; `RawArray<T>` exists solely as a zero-overhead low-level building block for collection implementors (`Array<T>:List<T>`, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`).
 
 // # Description
@@ -27,22 +27,22 @@ interface RawArray<T> {
 // # Description
 // Static companion library providing compiler-intrinsic allocation and bulk copy operations for `RawArray<T>` (`= "DONE BY COMPILER"` stubs).
 // # Shard
-// Coexists with `interface RawArray<T>` in `stl/collections`; because `library` cannot take type parameters (`library RawArray<T>` is forbidden), each factory method is parameterized individually (`alloc<T>`, `filled<T>`, `copy<T>`).
+// Coexists with `interface RawArray<T>` in `std/collections`; because `library` cannot take type parameters (`library RawArray<T>` is forbidden), each factory method is parameterized individually (`alloc<T>`, `filled<T>`, `copy<T>`).
 library RawArray {
     // # Description
-    // Compiler-intrinsic STL stub (`= "DONE BY COMPILER"`) allocating a new mutable `RawArray<T?>` of length `size` with all slots initialized to `null`/`None`.
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) allocating a new mutable `RawArray<T?>` of length `size` with all slots initialized to `null`/`None`.
     // # Shard
     // Returns `mut RawArray<T?>` where generic `T?` maps to `ShardOption<T>`, allowing backing storage inside `List<T>`/`Set<T>`/`Map<K, V>` to distinguish uninitialized `None` slots from stored `Some(null)` values when `T` itself is nullable.
     fun alloc<T>(int size) -> mut RawArray<T?> = "DONE BY COMPILER"
 
     // # Description
-    // Compiler-intrinsic STL stub (`= "DONE BY COMPILER"`) allocating a new mutable `RawArray<T>` of length `size` with every slot initialized to `value`.
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) allocating a new mutable `RawArray<T>` of length `size` with every slot initialized to `value`.
     // # Shard
     // Follows the "return `mut`" factory idiom (`-> mut RawArray<T>`) and avoids nullable slots when a concrete default value exists (e.g., `RawArray::filled<int>(8, 0)` for hash-table slot states).
     fun filled<T>(int size, T value) -> mut RawArray<T> = "DONE BY COMPILER"
 
     // # Description
-    // Compiler-intrinsic STL stub (`= "DONE BY COMPILER"`) copying `count` elements from `src` starting at `srcIndex` into mutable `dst` starting at `dstIndex`.
+    // Compiler-intrinsic STD stub (`= "DONE BY COMPILER"`) copying `count` elements from `src` starting at `srcIndex` into mutable `dst` starting at `dstIndex`.
     // # Shard
     // Expresses two-dimensional mutability cleanly in one signature: `src` is read-only `RawArray<T>` while `dst` is `mut RawArray<T>`.
     fun copy<T>(

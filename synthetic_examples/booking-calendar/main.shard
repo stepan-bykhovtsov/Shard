@@ -1,11 +1,11 @@
-import stl/collections
-import stl/system
+import std/collections
+import std/system
 import domain
 import services
 import reporting
 
 // # File shard analysis
-// Composition root for `booking-calendar`, living in the root namespace and importing the three layered namespaces (`domain`, `services`, `reporting`) alongside `stl/collections` and `stl/system`.
+// Composition root for `booking-calendar`, living in the root namespace and importing the three layered namespaces (`domain`, `services`, `reporting`) alongside `std/collections` and `std/system`.
 // Wires `RoomCatalog`, `NotificationSink` (coexisting safely with `RoomCatalog : Sized`), a deterministic minute-of-day `Clock` stub (since `sys.clock.now()` returns Unix seconds rather than minutes since midnight), and `Audited:BookingService(Default:BookingService())`, then demonstrates booking, graceful `or` error handling, cancellation, free-gap reporting, both lexical `select` schedule styles, and the notification log.
 
 // # Description

@@ -1,5 +1,5 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import csv
 
 // # File shard analysis
@@ -9,7 +9,7 @@ import csv
 // # Description
 // Read-only source of `SalesRecord` entries extending `Sized` with `allRecords()` and a descriptive `sourceName()`.
 // # Shard analysis
-// Extends STL `Sized` so implementations automatically work with `Expect`'s `SizedExpectation` matchers (`toBeEmpty`, `toHaveSize`) while separating data retrieval from formatting and aggregation.
+// Extends STD `Sized` so implementations automatically work with `Expect`'s `SizedExpectation` matchers (`toBeEmpty`, `toHaveSize`) while separating data retrieval from formatting and aggregation.
 interface RecordSource : Sized {
     // # Description
     // Returns all `SalesRecord` items currently exposed by this source as a read-only `List<SalesRecord>`.

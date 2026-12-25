@@ -207,21 +207,21 @@ public interface ISymbolTable
     };
     string? GetResolvedExprSymbol(Expr expr) => null;
     string? GetResolvedUsedLibraryKey(Expr expr) => null;
-    bool IsRawArrayName(string name) => name is "RawArray" or "stl/collections#RawArray";
-    bool IsRawArraysName(string name) => name is "RawArrays" or "stl/collections#RawArrays";
-    bool IsStringLibraryName(string name) => name is "String" or "stl/string#String";
+    bool IsRawArrayName(string name) => name is "RawArray" or "std/collections#RawArray";
+    bool IsRawArraysName(string name) => name is "RawArrays" or "std/collections#RawArrays";
+    bool IsStringLibraryName(string name) => name is "String" or "std/string#String";
     string? FindBuiltinInterfaceKey(string shortName)
     {
-        string collKey = $"stl/collections#{shortName}";
+        string collKey = $"std/collections#{shortName}";
         if (Interfaces.ContainsKey(collKey))
             return collKey;
-        string sysKey = $"stl/system#{shortName}";
+        string sysKey = $"std/system#{shortName}";
         if (Interfaces.ContainsKey(sysKey))
             return sysKey;
-        string reflectionKey = $"stl/reflection#{shortName}";
+        string reflectionKey = $"std/reflection#{shortName}";
         if (Interfaces.ContainsKey(reflectionKey))
             return reflectionKey;
-        string testKey = $"stl/testing#{shortName}";
+        string testKey = $"std/testing#{shortName}";
         if (Interfaces.ContainsKey(testKey))
             return testKey;
         return Interfaces.ContainsKey(shortName) ? shortName : null;

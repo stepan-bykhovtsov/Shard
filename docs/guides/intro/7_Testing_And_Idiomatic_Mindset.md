@@ -7,7 +7,7 @@
 Юнит-тесты в Shard живут рядом с кодом в файлах `*.tests.shard` (в той же папке-namespace, поэтому видят внутренние символы без `import`, но полностью игнорируются при обычном запуске программы).
 
 ```shard
-import stl/testing/expectations
+import std/testing/expectations
 
 use Expect
 

@@ -1,9 +1,9 @@
-import stl/collections
-import stl/string
+import std/collections
+import std/string
 import domain
 
 // # File shard analysis
-// Pure input-parsing module for `OrderEngine` in namespace `engine`, with targeted imports (`stl/collections`, `stl/string`, `domain`) and zero side-effect capabilities.
+// Pure input-parsing module for `OrderEngine` in namespace `engine`, with targeted imports (`std/collections`, `std/string`, `domain`) and zero side-effect capabilities.
 // Exemplifies Shard's `List`-first string API (`splitChar('|')`, `splitChar(',')`, `splitChar(':')`), combining nullable `String::parseInt(...) -> int?` with early error returns (`?: return ParseError...`), and widening `mut val items` into an immutable `OrderDraft`.
 
 // # Description

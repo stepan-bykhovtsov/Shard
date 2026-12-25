@@ -40,29 +40,29 @@ internal static class ShardTestHarness
             var dir = new DirectoryInfo(AppContext.BaseDirectory);
             while (dir is not null)
             {
-                var candidate = Path.Combine(dir.FullName, "Shard.Cli", "stl");
+                var candidate = Path.Combine(dir.FullName, "Shard.Cli", "std");
                 if (Directory.Exists(candidate))
                     return candidate;
                 dir = dir.Parent;
             }
-            throw new DirectoryNotFoundException("Could not locate Shard.Cli/stl directory.");
+            throw new DirectoryNotFoundException("Could not locate Shard.Cli/std directory.");
         }
     }
 
-    public static IReadOnlyList<string> LoadStlSources() =>
+    public static IReadOnlyList<string> LoadStdSources() =>
         Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
             .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .Select(p => StripTopLevelImports(File.ReadAllText(p)))
             .ToList();
 
-    public static IReadOnlyList<SourceFile> LoadStlSourceFiles()
+    public static IReadOnlyList<SourceFile> LoadStdSourceFiles()
     {
-        string stlRoot = Directory.GetParent(StlDirectory)!.FullName;
+        string stdRoot = Directory.GetParent(StlDirectory)!.FullName;
         return Directory.GetFiles(StlDirectory, "*.shard", SearchOption.AllDirectories)
             .Where(p => !p.EndsWith(".tests.shard", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
-            .Select(p => new SourceFile(Path.GetRelativePath(stlRoot, p).Replace('\\', '/'), File.ReadAllText(p)))
+            .Select(p => new SourceFile(Path.GetRelativePath(stdRoot, p).Replace('\\', '/'), File.ReadAllText(p)))
             .ToList();
     }
 
@@ -70,7 +70,7 @@ internal static class ShardTestHarness
     {
         var allFiles = new List<SourceFile>();
         if (includeStl)
-            allFiles.AddRange(LoadStlSourceFiles());
+            allFiles.AddRange(LoadStdSourceFiles());
         allFiles.AddRange(files);
         var output = Compiler.Compile(allFiles, options: options);
         return new CompilationResult(output.Units, output.Diagnostics, output.EmittedCode);
@@ -103,7 +103,7 @@ internal static class ShardTestHarness
     {
         var allSources = new List<string>();
         if (includeStl)
-            allSources.AddRange(LoadStlSources());
+            allSources.AddRange(LoadStdSources());
         allSources.AddRange(sources);
 
         var sourceFiles = allSources

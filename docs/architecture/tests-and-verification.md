@@ -1,6 +1,6 @@
 # Тестирование, верификация и CI
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen (C11)](codegen-c-design.md) · [CodeGen (C#)](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · Тесты
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen (C11)](codegen-c-design.md) · [CodeGen (C#)](codegen-csharp.md) · [CLI и STD](cli-and-std.md) · [IntelliJ](intellij-plugin.md) · Тесты
 
 ## 1. Набор тестов .NET (`Shard.Tests/`, xUnit)
 
@@ -8,7 +8,7 @@
 
 ### Тестовая обвязка
 - [`ShardTestHarness.cs`](../../Shard.Tests/Integration/ShardTestHarness.cs):
-  - `LoadStlSources()`: автоматически загружает STL из `Shard.Cli/stl/**/*.shard`, исключая `*.tests.shard` (либо с возможностью включения в тест-режиме).
+  - `LoadStdSources()`: автоматически загружает STD из `Shard.Cli/std/**/*.shard`, исключая `*.tests.shard` (либо с возможностью включения в тест-режиме).
   - `Compile` / `CompileSingle` / `CompileAndRunMain`: запускает полный пайплайн `ShardCompiler` (по умолчанию C11-бэкенд `CompileBackend.C`), затем компилирует сгенерированный C11 через GCC/Clang с флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm` и запускает бинарник (необработанная паника с кодом `101` и строкой `panic: <msg>` отображается на `ShardPanicException`).
   - **Строгий контроль предупреждений:** любое предупреждение C11 (`-Werror`) в сгенерированном коде вызывает исключение теста (для опционального C#-бэкенда сохранена проверка через Roslyn с Warnings=Errors).
   - Исполняет бинарник под перехватом `stdin`/`stdout`/`stderr`.
@@ -19,14 +19,14 @@
 | `Lexing/` | `ShardLexerTests.cs` | Ключевые слова, числа, `char`, интерполяция строк, операторы (`===`, `!==`, `!`, `?:`, `..`, `::`), комментарии |
 | `Parsing/` | `TokenStreamTests.cs`, `TypeRefParserTests.cs`, `ExpressionParserTests.cs`, `StatementAndDeclarationParserTests.cs` | Lookahead потока токенов, все типы (`T?`, `mut T`, `T or E`, `(A)->B`), приоритеты Pratt-парсера, `IfExpr`, `AnonImplExpr`, `SelectStmt`, `ForInStmt`, `!`, составная индексация |
 | `Semantics/` | `SymbolTableTests.cs`, `CapabilityContainerTests.cs`, `MutabilityModelTests.cs`, `NullSafetyAndSmartCastTests.cs`, `ErrorHandlingSemanticsTests.cs`, `SemanticAnalyzerUnitTests.cs` | Ключи `Impl:Interface` и `Lib:Interface`, `use`/`revoke`/композиты, `mut`/`inner`/`readonly`, `is [not] null` и smart-cast, `or`/`Error`, контекстные префиксы диагностик |
-| `CodeGen/` | `CSharpTypeMapperTests.cs`, `CaptureAnalyzerTests.cs`, `ErrorHandlingAndNullSafetyCodeGenTests.cs`, `CSharpCodeGenAndPipelineTests.cs` | Маппинг C#-имён, захват переменных/полей/capabilities, генерация `ShardOption`/`ShardResult`, сквозная интеграция с STL |
+| `CodeGen/` | `CSharpTypeMapperTests.cs`, `CaptureAnalyzerTests.cs`, `ErrorHandlingAndNullSafetyCodeGenTests.cs`, `CSharpCodeGenAndPipelineTests.cs` | Маппинг C#-имён, захват переменных/полей/capabilities, генерация `ShardOption`/`ShardResult`, сквозная интеграция с STD |
 | `Cli/` | `AstPrinterTests.cs`, `CliRunnerTests.cs`, `StandardCliTests.cs` | Вывод AST, обработка аргументов CLI, стандартные команды `build`/`run`/`run --artifact`, диагностики и паники |
 
 ### Интеграционные тесты (`Shard.Tests/Integration/`)
 - [`AstParsingIntegrationTests.cs`](../../Shard.Tests/Integration/AstParsingIntegrationTests.cs) — сложные конструкции парсинга (`Impl:Interface`, `library`, `for`, `return` в `?:`).
 - [`LanguageExamplesIntegrationTests.cs`](../../Shard.Tests/Integration/LanguageExamplesIntegrationTests.cs) — end-to-end выполнение программ (циклы, `use`/`revoke`, `Base:MathOps` / `Fast:MathOps` + `select`, `Random`, `String`, `RawArrays`, `data`, лямбды, `List`).
 - [`CapabilityPolicyAndOptionTests.cs`](../../Shard.Tests/Integration/CapabilityPolicyAndOptionTests.cs) — `Eq`/`Hash`/`Ord`/`Display`, `===`/`!==`, `ShardOption<T>.Some(null)`, анонимные `Iterator<T>`, `!` (null-unwrap), `target[key]` операторы, `Hash<T>:Set<T>`, `HashMap<K, V>:Map<K, V>`, `IfExpr`, `for-each`, `select`, запрет изменяемых членов в библиотеках.
-- [`LocalFunctionsAndTestsIntegrationTests.cs`](../../Shard.Tests/Integration/LocalFunctionsAndTestsIntegrationTests.cs) — локальные функции, лексический захват и встроенная конструкция `test` (включая `immut`-границу, `TestRunner`, `Expect`, `CompileMode.Test`, `Cli_TestMode_RunsStlListTests_WithExpectationsAndTestRunner` и изоляцию падений).
+- [`LocalFunctionsAndTestsIntegrationTests.cs`](../../Shard.Tests/Integration/LocalFunctionsAndTestsIntegrationTests.cs) — локальные функции, лексический захват и встроенная конструкция `test` (включая `immut`-границу, `TestRunner`, `Expect`, `CompileMode.Test`, `Cli_TestMode_RunsStdListTests_WithExpectationsAndTestRunner` и изоляцию падений).
 - [`NamespaceAndImportTests.cs`](../../Shard.Tests/Integration/NamespaceAndImportTests.cs) — пространства имён (папки), автоматическая видимость в одном namespace, все 7 форм `import`, алиасы (`as`), `#`-квалификация типов/функций/библиотек/реализаций и диагностика неоднозначности/дубликатов.
 - [`SemanticDiagnosticsIntegrationTests.cs`](../../Shard.Tests/Integration/SemanticDiagnosticsIntegrationTests.cs) — негативные сценарии: ошибки capabilities, невалидные `or`/`is`/`as`/индексации/дженерики/обращения к `library interface`.
 

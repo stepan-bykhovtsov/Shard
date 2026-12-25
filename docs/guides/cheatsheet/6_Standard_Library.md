@@ -1,12 +1,12 @@
-# 6. Стандартная библиотека (STL)
+# 6. Стандартная библиотека (STD)
 
 > [← Глава 5](5_Error_Handling.md) · [Оглавление](README.md) · [Следующая: Тестирование и CLI →](7_Testing_And_Cli.md)
 
-## Системные capabilities и утилиты (`stl/system`, `stl/util`)
+## Системные capabilities и утилиты (`std/system`, `std/util`)
 
 ```shard
-import stl/system
-import stl/util
+import std/system
+import std/util
 
 fun main(System sys) {
     use sys.console                             // Console : ConsoleInput, ConsoleOutput
@@ -20,10 +20,10 @@ fun main(System sys) {
 }
 ```
 
-## Коллекции (`stl/collections`)
+## Коллекции (`std/collections`)
 
 ```shard
-import stl/collections
+import std/collections
 
 // List<T> : Collection<T>, Indexed<T, int>
 mut val List<string> items = ["a", "b"]         // литерал по умолчанию: mut List<T>
@@ -60,10 +60,10 @@ for (v in scores.values()) { ... }
 - **Замечание по `RawArray<T>`:** `RawArray::alloc<T>(n)` / `RawArray::filled<T>(n, v)` / `RawArray::copy(...)` — низкоуровневый системный хендл для реализации структур данных вроде `Array<T>:List<T>`; в прикладном коде используйте `List<T>`.
 - **Сравнение коллекций:** в `List` и `Set` есть фабрики компараторов `List::orderedEq<T>()`, `Set::eq<T>()`, `Map::eq<K, V>()` (подключаются через `use List::orderedEq<int>()`).
 
-## Строки (`stl/string`)
+## Строки (`std/string`)
 
 ```shard
-import stl/string
+import std/string
 
 // Фабрики и статические утилиты library String
 val empty = String::empty()

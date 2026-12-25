@@ -1,7 +1,7 @@
-import stl/collections
-import stl/system
-import stl/util
-import stl/testing/expectations
+import std/collections
+import std/system
+import std/util
+import std/testing/expectations
 import domain
 import services
 

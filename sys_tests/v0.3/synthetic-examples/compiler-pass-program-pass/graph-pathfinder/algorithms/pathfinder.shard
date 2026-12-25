@@ -1,4 +1,4 @@
-import stl/collections
+import std/collections
 import graph
 
 // # File shard analysis

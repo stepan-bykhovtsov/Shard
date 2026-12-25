@@ -1,4 +1,4 @@
-import stl/system
+import std/system
 
 // # Description
 // Classic hello-world program.

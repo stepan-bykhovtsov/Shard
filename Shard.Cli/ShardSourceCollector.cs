@@ -5,24 +5,24 @@ using Shard.Compiler.Pipeline;
 namespace Shard.Cli;
 
 /// <summary>
-/// Discovers STL, target, and imported Shard source files for CLI execution.
+/// Discovers STD, target, and imported Shard source files for CLI execution.
 /// </summary>
 internal static class ShardSourceCollector
 {
     public static string ResolveBaseDir(string? workingDir)
     {
         string cwd = workingDir ?? Directory.GetCurrentDirectory();
-        if (Directory.Exists(Path.Combine(cwd, "stl")))
+        if (Directory.Exists(Path.Combine(cwd, "std")))
             return cwd;
 
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            if (Directory.Exists(Path.Combine(dir.FullName, "stl")))
+            if (Directory.Exists(Path.Combine(dir.FullName, "std")))
                 return dir.FullName;
 
             string cliDir = Path.Combine(dir.FullName, "Shard.Cli");
-            if (Directory.Exists(Path.Combine(cliDir, "stl")))
+            if (Directory.Exists(Path.Combine(cliDir, "std")))
                 return cliDir;
 
             dir = dir.Parent;
@@ -37,11 +37,11 @@ internal static class ShardSourceCollector
         bool includeTests,
         TextWriter stderr)
     {
-        string stlDir = Path.Combine(baseDir, "stl");
+        string stdDir = Path.Combine(baseDir, "std");
         string targetPath = Path.IsPathRooted(targetArg) ? targetArg : Path.Combine(baseDir, targetArg);
 
         var diskToLogical = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        AddDirectoryShardFiles(diskToLogical, baseDir, stlDir, SearchOption.AllDirectories, includeTests: false);
+        AddDirectoryShardFiles(diskToLogical, baseDir, stdDir, SearchOption.AllDirectories, includeTests: false);
 
         if (!TryAddTargetFiles(diskToLogical, baseDir, targetPath, includeTests))
         {
@@ -80,9 +80,9 @@ internal static class ShardSourceCollector
             return null;
         }
 
-        string stlDir = Path.Combine(baseDir, "stl");
+        string stdDir = Path.Combine(baseDir, "std");
         var diskToLogical = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        AddDirectoryShardFiles(diskToLogical, baseDir, stlDir, SearchOption.AllDirectories, includeTests: false);
+        AddDirectoryShardFiles(diskToLogical, baseDir, stdDir, SearchOption.AllDirectories, includeTests: false);
 
         string? fullExcluded = excludedDir is null ? null : Path.GetFullPath(excludedDir);
         int addedProjectFiles = AddDirectoryShardFiles(

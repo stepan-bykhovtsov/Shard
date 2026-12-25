@@ -1,4 +1,4 @@
-"""Loader and CPT chunker for Shard source corpora (`examples/` and `Shard.Cli/stl/`)."""
+"""Loader and CPT chunker for Shard source corpora (`examples/` and `Shard.Cli/std/`)."""
 
 from __future__ import annotations
 
@@ -44,10 +44,10 @@ def load_corpus_projects(
     include_test_files: bool = True,
     exclude_globs: Iterable[str] = (),
 ) -> list[SysTestProject]:
-    """Load `.shard` files from `examples/` or `Shard.Cli/stl/` grouped by top-level directory.
+    """Load `.shard` files from `examples/` or `Shard.Cli/std/` grouped by top-level directory.
 
     Reuses `SysTestProject` so annotation parsing, quality auditing, and SFT formatting
-    operate uniformly across `sys_tests`, `examples`, and `stl` without duplicating logic.
+    operate uniformly across `sys_tests`, `examples`, and `std` without duplicating logic.
     """
     resolved_repo = repo_root.resolve()
     root = (resolved_repo / source_root).resolve()
@@ -84,8 +84,8 @@ def load_corpus_projects(
     for unit_name in sorted(grouped_files.keys(), key=str.lower):
         proj_id = f"{source_kind}/{unit_name}"
         dir_rel = group_dirs[unit_name].relative_to(resolved_repo).as_posix()
-        # STL files are library-only (no `main`); examples may be runnable projects.
-        expect = "compile_pass" if source_kind == "stl" else "run"
+        # STD files are library-only (no `main`); examples may be runnable projects.
+        expect = "compile_pass" if source_kind == "std" else "run"
         projects.append(
             SysTestProject(
                 project_id=proj_id,
@@ -141,7 +141,7 @@ def build_code_cpt_chunks(
     max_chunk_chars: int = 3500,
     chars_per_token: float = 3.5,
 ) -> list[CptChunk]:
-    """Convert Shard source files from `examples/` or `stl/` into fenced CPT chunks."""
+    """Convert Shard source files from `examples/` or `std/` into fenced CPT chunks."""
     chunks: list[CptChunk] = []
     for proj in projects:
         for sf in proj.files:

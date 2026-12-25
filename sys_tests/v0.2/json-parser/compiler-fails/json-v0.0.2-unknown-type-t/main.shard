@@ -1,5 +1,5 @@
-﻿import stl/system
-import stl/collections
+﻿import std/system
+import std/collections
 
 data User {
     int id

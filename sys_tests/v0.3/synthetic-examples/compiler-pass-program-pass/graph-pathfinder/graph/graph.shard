@@ -1,4 +1,4 @@
-import stl/collections
+import std/collections
 
 // # File shard analysis
 // Implements the core graph abstractions in namespace `graph`: `WeightedGraph`, `GraphMetrics`, `Memory:GraphMetrics`, `Adjacency:WeightedGraph`, the `Instrumented:WeightedGraph` decorator, and companion `library Graph`.

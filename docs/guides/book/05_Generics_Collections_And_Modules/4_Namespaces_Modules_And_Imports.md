@@ -7,11 +7,11 @@
 ## Часть А. Быстрый старт и базовые механики
 
 ### Папка = `namespace`
-В **Shard** нет объявлений `package ...` или `namespace ... {}` внутри исходного кода. Пространство имён файла определяется **его физическим относительным путём от корня проекта** (или от корня `Shard.Cli/stl/` для стандартной библиотеки):
+В **Shard** нет объявлений `package ...` или `namespace ... {}` внутри исходного кода. Пространство имён файла определяется **его физическим относительным путём от корня проекта** (или от корня `Shard.Cli/std/` для стандартной библиотеки):
 
 - файлы в корне проекта (`main.shard`) принадлежат корневому namespace `""`;
 - файл `domain/models.shard` принадлежит namespace `domain` (и файловому модулю `domain/models`);
-- файл `Shard.Cli/stl/collections/list.shard` принадлежит namespace `stl/collections` (и файловому модулю `stl/collections/list`).
+- файл `Shard.Cli/std/collections/list.shard` принадлежит namespace `std/collections` (и файловому модулю `std/collections/list`).
 
 **Ключевое правило видимости:** все файлы, лежащие **в одной папке** (включая `*.tests.shard`), автоматически видят объявления друг друга **без `import`**. При этом дублировать одноимённые символы в одной папке нельзя, а в разных папках одноимённые символы сосуществуют независимо.
 
@@ -20,13 +20,13 @@
 
 | Форма | Что импортирует |
 |---|---|
-| `import stl` | Только файлы из папки `stl/` (нерекурсивно) |
-| `import stl/*` | `stl` и **все** вложенные подпапки рекурсивно |
-| `import stl/collections` | Все файлы в папке `stl/collections` |
-| `import stl/collections/*` | `stl/collections` и все подпапки рекурсивно |
-| `import stl/collections {list, set}` | Только конкретные файлы `list.shard` и `set.shard` |
-| `import stl/collections/list` | Только один файл-модуль `list.shard` |
-| `import stl/collections/list as stdlist` | Файл-модуль с псевдонимом `stdlist` (без замусоривания глобальной области) |
+| `import std` | Только файлы из папки `std/` (нерекурсивно) |
+| `import std/*` | `std` и **все** вложенные подпапки рекурсивно |
+| `import std/collections` | Все файлы в папке `std/collections` |
+| `import std/collections/*` | `std/collections` и все подпапки рекурсивно |
+| `import std/collections {list, set}` | Только конкретные файлы `list.shard` и `set.shard` |
+| `import std/collections/list` | Только один файл-модуль `list.shard` |
+| `import std/collections/list as stdlist` | Файл-модуль с псевдонимом `stdlist` (без замусоривания глобальной области) |
 | `import services {interfaces, decorators as dec}` | Выборочные файлы, в том числе с псевдонимом для отдельного файла |
 
 ### Разрешение конфликтов через `#`
@@ -60,26 +60,26 @@ fun mergeUsers(billing#User b, a#User u) -> string {
 > - **top-level `use Library`** (например, `use Expect` в начале тестового файла) раскрывает функции библиотеки внутри файла так, чтобы не писать префикс `Expect::` перед каждым `expect(...)`.
 
 ### Под капотом и тонкие углы
-1. **Точечные `import` против `import .../*`.** Хотя рекурсивный `import .../*` удобен в точке сборки `main.shard` или для подключения всей `stl/*`, в рабочих модулях предметной области идиоматично писать **точечные импорты** (`import domain`, `import services {interfaces}`): так по шапке файла сразу видно реальные зависимости модуля и нет риска случайного затенения имён при добавлении новой подпапки.
-2. **Алиас отключает неквалифицированный импорт.** Если вы написали `import stl/collections/list as stdlist`, символ `List` попадает только под квалификатор `stdlist#List`, не конфликтуя с вашим локальным `List`.
+1. **Точечные `import` против `import .../*`.** Хотя рекурсивный `import .../*` удобен в точке сборки `main.shard` или для подключения всей `std/*`, в рабочих модулях предметной области идиоматично писать **точечные импорты** (`import domain`, `import services {interfaces}`): так по шапке файла сразу видно реальные зависимости модуля и нет риска случайного затенения имён при добавлении новой подпапки.
+2. **Алиас отключает неквалифицированный импорт.** Если вы написали `import std/collections/list as stdlist`, символ `List` попадает только под квалификатор `stdlist#List`, не конфликтуя с вашим локальным `List`.
 3. **Точечный `import` для пакета — только если в нём есть `.shard`-файлы.** Попытка написать `import emptyDir/*` или указать несуществующий модуль приведёт к ошибке компиляции (`Unknown namespace or empty wildcard import`).
-4. **Относительный путь аргумента `Shard.Cli`.** Помните, что при запуске `dotnet run --project Shard.Cli -- ..\examples\order-engine\main.shard` корнем пользовательского проекта становится каталог `examples/order-engine/` (родитель `main.shard`), а `Shard.Cli/stl/` монтируется параллельно под корнем `stl/`. Поэтому импорты в `OrderEngine` выглядят так: `import stl/collections`, `import domain`, `import services`, `import engine`.
+4. **Относительный путь аргумента `Shard.Cli`.** Помните, что при запуске `dotnet run --project Shard.Cli -- ..\examples\order-engine\main.shard` корнем пользовательского проекта становится каталог `examples/order-engine/` (родитель `main.shard`), а `Shard.Cli/std/` монтируется параллельно под корнем `std/`. Поэтому импорты в `OrderEngine` выглядят так: `import std/collections`, `import domain`, `import services`, `import engine`.
 5. **Лимит файлов и связность папки.** В репозитории принята дисциплина держать в одной папке не более ~5–6 (максимум 10) тесно связанных файлов, поэтому деление на `domain/`, `services/`, `engine/` естественно ложится на границы `namespace`.
 
 ### Идиоматично vs Антипаттерн
 
 | Идиоматично ✓ | Антипаттерн ✗ |
 |---|---|
-| В рабочих файлах импортировать только нужные папки/файлы: `import domain`, `import stl/string` | В каждом файле проекта копировать `import stl/*` и `import app/*` |
+| В рабочих файлах импортировать только нужные папки/файлы: `import domain`, `import std/string` | В каждом файле проекта копировать `import std/*` и `import app/*` |
 | Держать файлы одного слоя в одной папке (`domain/models.shard`, `domain/errors.shard`, `domain/policies.shard`), не импортируя соседей | Пытаться писать `import domain/models` внутри `domain/policies.shard` |
 | При коллизии имён завести алиас `import legacy/pricing as legacy` и обращаться через `legacy#...` | Переименовывать доменные типы в `LegacyPricingOrderDiscountRule` ради обхода конфликта |
 
 ### В проекте `OrderEngine`
 Посмотрите на карту импортов в [`examples/order-engine/`](../../../../examples/order-engine/main.shard):
-- [`domain/models.shard`](../../../../examples/order-engine/domain/models.shard) импортирует только `stl/collections`; [`domain/errors.shard`](../../../../examples/order-engine/domain/errors.shard) вообще не имеет импортов; [`domain/policies.shard`](../../../../examples/order-engine/domain/policies.shard) напрямую использует `Money`, `OrderReceipt` из `models.shard` **без `import`**, так как оба лежат в папке `domain/`.
+- [`domain/models.shard`](../../../../examples/order-engine/domain/models.shard) импортирует только `std/collections`; [`domain/errors.shard`](../../../../examples/order-engine/domain/errors.shard) вообще не имеет импортов; [`domain/policies.shard`](../../../../examples/order-engine/domain/policies.shard) напрямую использует `Money`, `OrderReceipt` из `models.shard` **без `import`**, так как оба лежат в папке `domain/`.
 - [`services/decorators.shard`](../../../../examples/order-engine/services/decorators.shard) не импортирует `services/interfaces.shard` (они в одной папке `services/`), но явно импортирует `domain`.
-- [`engine/processor.shard`](../../../../examples/order-engine/engine/processor.shard) импортирует `stl/collections`, `stl/system`, `domain`, `services`, а функции `parseOrder` и `formatOrderError` берёт напрямую от соседей по папке `engine/`.
-- [`main.shard`](../../../../examples/order-engine/main.shard) выступает как composition root и импортирует все три слоя (`domain`, `services`, `engine`) и нужные модули `stl/*`.
+- [`engine/processor.shard`](../../../../examples/order-engine/engine/processor.shard) импортирует `std/collections`, `std/system`, `domain`, `services`, а функции `parseOrder` и `formatOrderError` берёт напрямую от соседей по папке `engine/`.
+- [`main.shard`](../../../../examples/order-engine/main.shard) выступает как composition root и импортирует все три слоя (`domain`, `services`, `engine`) и нужные модули `std/*`.
 
 ---
 
@@ -87,12 +87,12 @@ fun mergeUsers(billing#User b, a#User u) -> string {
 
 1. **Карта видимости.** В папке `billing/` лежат `models.shard`, `tax.shard` и `tax.tests.shard`. В папке `app/` лежит `main.shard`. Какие `import`-директивы нужны в `tax.shard`, а какие — в `main.shard`?
 2. **Коллизия символов.** В `v1/pricing.shard` и `v2/pricing.shard` есть функция `calculate(int cents) -> int`. Напишите файл `compare.shard`, который импортирует оба модуля без конфликта и вызывает обе версии функции.
-3. **Запрет импортов в середине файла.** Почему компилятор запрещает писать `import stl/string` после объявления `data User { ... }`?
+3. **Запрет импортов в середине файла.** Почему компилятор запрещает писать `import std/string` после объявления `data User { ... }`?
 
 <details>
 <summary>Показать решение и разбор</summary>
 
-1. `tax.shard` и `tax.tests.shard` лежат в той же папке `billing/`, поэтому видят объявления `models.shard` (и друг друга при `--test`) **автоматически без `import`**. Импорт понадобится только для внешних модулей (например, `import stl/collections`). В `app/main.shard` для доступа к биллингу нужен `import billing` (или `import billing {models, tax}`).
+1. `tax.shard` и `tax.tests.shard` лежат в той же папке `billing/`, поэтому видят объявления `models.shard` (и друг друга при `--test`) **автоматически без `import`**. Импорт понадобится только для внешних модулей (например, `import std/collections`). В `app/main.shard` для доступа к биллингу нужен `import billing` (или `import billing {models, tax}`).
 2. ```shard
    import v1/pricing as v1
    import v2/pricing as v2

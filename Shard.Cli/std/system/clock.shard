@@ -1,5 +1,5 @@
 ﻿// # File shard analysis
-// Defines the standard `Clock` system capability in namespace `stl/system`.
+// Defines the standard `Clock` system capability in namespace `std/system`.
 // In Shard, wall-clock time is never read from a hidden global singleton; callers must obtain a `Clock` from `System` (in `main`) or substitute a deterministic stub via `use Clock { ... }` in tests.
 
 // # Description

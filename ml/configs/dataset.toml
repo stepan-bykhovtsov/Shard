@@ -42,9 +42,9 @@ include_test_files = true
 include_in_cpt = true
 exclude_globs = []
 
-[stl]
+[std]
 enabled = true
-root = "Shard.Cli/stl"
+root = "Shard.Cli/std"
 language_version = "v0.2"
 include_test_files = true
 include_in_cpt = true

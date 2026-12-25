@@ -32,7 +32,7 @@ def _make_project(expect: str = "run") -> SysTestProject:
 
 class ShardAnnotationsTests(unittest.TestCase):
     def test_parses_nested_library_members_and_mut_fun(self) -> None:
-        source = """import stl/*
+        source = """import std/*
 
 // # Description
 // Util library for formatting

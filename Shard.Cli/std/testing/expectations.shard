@@ -1,5 +1,5 @@
-﻿import stl/collections
-import stl/reflection
+﻿import std/collections
+import std/reflection
 
 // # File shard analysis
 // Implements Shard's built-in fluent assertion library (`library Expect`, `library ExpectSupport`, and specialized `*Expectation` interfaces/implementations) in pure Shard without special compiler syntax.
@@ -410,7 +410,7 @@ library ExpectSupport {
     // # Description
     // Asserts that `actual` (`T : Iterable<V>`) and `expected` contain the exact same multiset of elements (including duplicates) in any order under `Eq<V>`.
     // # Shard
-    // Uses low-level `RawArray::filled<bool>` inside STL (`ExpectSupport`) as a fixed-size matched-index bitmap so duplicate elements are tracked accurately without requiring `Hash<V>`.
+    // Uses low-level `RawArray::filled<bool>` inside STD (`ExpectSupport`) as a fixed-size matched-index bitmap so duplicate elements are tracked accurately without requiring `Hash<V>`.
     fun assertContainsExactlyUnordered<V, T : Iterable<V>>(T actual, string actualExpr, Iterable<V> expected, string expectedExpr) with mut TestRunner, Display<V>, Display<T>, Eq<V> {
         val actualList = toList<V, T>(actual)
         val expectedList = toList<V, Iterable<V>>(expected)

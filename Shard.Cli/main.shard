@@ -1,7 +1,7 @@
-﻿import stl/system
-import stl/collections
-import stl/util
-import stl/string
+﻿import std/system
+import std/collections
+import std/util
+import std/string
 
 data User {
     string name
