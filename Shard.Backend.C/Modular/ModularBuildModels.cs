@@ -8,6 +8,16 @@ using Shard.Compiler.Semantics;
 
 namespace Shard.Backend.C.Modular;
 
+public sealed record PrebuiltDependencyInput(
+    string ModuleId,
+    SmetaManifest Manifest,
+    string ArchivePath);
+
+public sealed record ModularToolchainHooks(
+    Func<string, string, string, SmetaBuildMode, (bool Ok, string? Error)> CompileObject,
+    Func<string, IReadOnlyList<string>, (bool Ok, string? Error)> CreateArchive,
+    Func<IReadOnlyList<string>, string, SmetaBuildMode, (bool Ok, string? Error)> LinkExecutable);
+
 public sealed record ModularBuildOptions(
     string CacheDir,
     string OutputDir,
@@ -15,7 +25,16 @@ public sealed record ModularBuildOptions(
     bool HasStdPackage = true,
     string? TargetTriple = null,
     bool EmitArtifactsOnly = false,
-    string? SharedCacheDir = null);
+    string? SharedCacheDir = null,
+    string? PrebuiltRuntimeArchivePath = null,
+    string? PrebuiltRuntimeIncludeDir = null,
+    IReadOnlyList<PrebuiltDependencyInput>? PrebuiltDependencies = null,
+    IReadOnlyList<string>? ExtraLinkObjects = null,
+    ModularToolchainHooks? ToolchainHooks = null,
+    string? ExecutableFileName = null,
+    string? PackageArchiveOutputPath = null,
+    string? PackageSmetaOutputPath = null,
+    string? PackageModuleId = null);
 
 public sealed record ModuleBuildStats(
     string ModuleId,

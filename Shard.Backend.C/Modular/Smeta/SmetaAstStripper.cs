@@ -25,7 +25,7 @@ public static class SmetaAstStripper
     {
         TopLevelDecl result = decl switch
         {
-            FunctionDecl fn when !IsGeneric(fn) => fn with { Body = null },
+            FunctionDecl fn when !IsGeneric(fn) && !IsIntrinsic(fn) => fn with { Body = null },
             LibraryDecl lib => StripLibrary(lib),
             ImplementationDecl impl when !IsGeneric(impl) => StripImplementation(impl),
             _ => decl
@@ -41,7 +41,7 @@ public static class SmetaAstStripper
         {
             MemberDecl strippedMember = member switch
             {
-                MemberMethodDecl mm when !IsGeneric(mm.Method) =>
+                MemberMethodDecl mm when !IsGeneric(mm.Method) && !IsIntrinsic(mm.Method) =>
                     CopyLineReturn(mm, new MemberMethodDecl(CopyLineReturn(mm.Method, mm.Method with { Body = null }))),
                 MemberFieldDecl mf =>
                     CopyLineReturn(mf, new MemberFieldDecl(CopyLineReturn(mf.Field, mf.Field with { Initializer = null }))),
@@ -62,7 +62,7 @@ public static class SmetaAstStripper
         {
             MemberDecl strippedMember = member switch
             {
-                MemberMethodDecl mm when !IsGeneric(mm.Method) =>
+                MemberMethodDecl mm when !IsGeneric(mm.Method) && !IsIntrinsic(mm.Method) =>
                     CopyLineReturn(mm, new MemberMethodDecl(CopyLineReturn(mm.Method, mm.Method with { Body = null }))),
                 MemberFieldDecl mf when mf.Field.Initializer is not null =>
                     CopyLineReturn(mf, new MemberFieldDecl(CopyLineReturn(mf.Field, mf.Field with { Initializer = null }))),
@@ -75,6 +75,9 @@ public static class SmetaAstStripper
 
         return CopyLineReturn(impl, impl with { Members = members });
     }
+
+    public static bool IsIntrinsic(FunctionDecl fn) =>
+        fn.Body is ExpressionBody { Expression: StringLiteralExpr { Value: "DONE BY COMPILER" } };
 
     public static bool IsGeneric(FunctionDecl fn) => fn.TypeParams is { Count: > 0 };
     public static bool IsGeneric(ImplementationDecl impl) => impl.TypeParams is { Count: > 0 };

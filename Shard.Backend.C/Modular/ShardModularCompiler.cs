@@ -45,12 +45,22 @@ public sealed class ShardModularCompiler
         Directory.CreateDirectory(options.CacheDir);
         Directory.CreateDirectory(options.OutputDir);
 
-        // 0. Ensure libshard_rt.a + shard_rt.h are built & cached.
-        string rtCacheDir = Path.Combine(sharedCacheDir, "rt");
-        if (!CToolchainRunner.EnsureRuntimeBuilt(rtCacheDir, targetTriple, options.BuildMode, out string rtIncludeDir, out string rtArchivePath, out string? rtErr))
+        // 0. Ensure libshard_rt.a + shard_rt.h are built & cached (or use caller-supplied runtime cache).
+        string rtIncludeDir;
+        string rtArchivePath;
+        if (!string.IsNullOrEmpty(options.PrebuiltRuntimeArchivePath) && !string.IsNullOrEmpty(options.PrebuiltRuntimeIncludeDir))
         {
-            allDiagnostics.Add(MakeError($"[build] {rtErr}"));
-            return new ModularBuildResult(false, false, null, allDiagnostics, stats);
+            rtArchivePath = options.PrebuiltRuntimeArchivePath;
+            rtIncludeDir = options.PrebuiltRuntimeIncludeDir;
+        }
+        else
+        {
+            string rtCacheDir = Path.Combine(sharedCacheDir, "rt");
+            if (!CToolchainRunner.EnsureRuntimeBuilt(rtCacheDir, targetTriple, options.BuildMode, out rtIncludeDir, out rtArchivePath, out string? rtErr))
+            {
+                allDiagnostics.Add(MakeError($"[build] {rtErr}"));
+                return new ModularBuildResult(false, false, null, allDiagnostics, stats);
+            }
         }
 
         // 1. Build or reuse prebuilt std package (std.a + std.smeta).
@@ -71,6 +81,7 @@ public sealed class ShardModularCompiler
                 rtIncludeDir,
                 externalGreen,
                 archiveAsStaticLib: true,
+                options.ToolchainHooks,
                 allDiagnostics,
                 out var stdManifest,
                 out string? stdArtifactPath,
@@ -84,7 +95,60 @@ public sealed class ShardModularCompiler
             AddLocallyGreenNodes(externalGreen, stdManifest);
         }
 
-        // 2. Group project sources by namespace (directory) and build import dependency graph.
+        // 1b. Register prebuilt dependencies (.a + .smeta, zero .shard sources required).
+        var prebuiltIds = new List<string>();
+        if (options.PrebuiltDependencies is { Count: > 0 })
+        {
+            foreach (var prebuilt in options.PrebuiltDependencies)
+            {
+                manifestsById[prebuilt.ModuleId] = prebuilt.Manifest;
+                artifactPathsById[prebuilt.ModuleId] = prebuilt.ArchivePath;
+                prebuiltIds.Add(prebuilt.ModuleId);
+                AddLocallyGreenNodes(externalGreen, prebuilt.Manifest);
+            }
+        }
+
+        // 2. If packing a single library package (.a + .smeta), compile all its sources as one package unit.
+        if (!string.IsNullOrEmpty(options.PackageArchiveOutputPath) && !string.IsNullOrEmpty(options.PackageSmetaOutputPath))
+        {
+            string pkgId = string.IsNullOrEmpty(options.PackageModuleId) ? RootModuleId : options.PackageModuleId;
+            var pkgDeps = new List<SmetaManifest>();
+            if (hasStd && manifestsById.TryGetValue(StdModuleId, out var stdM))
+                pkgDeps.Add(stdM);
+            foreach (string pid in prebuiltIds)
+                pkgDeps.Add(manifestsById[pid]);
+
+            bool ok = BuildOrLoadPackage(
+                pkgId,
+                projectSources,
+                pkgDeps,
+                targetTriple,
+                options.BuildMode,
+                compileOptions,
+                Path.Combine(options.CacheDir, "pkg"),
+                rtIncludeDir,
+                externalGreen,
+                archiveAsStaticLib: true,
+                options.ToolchainHooks,
+                allDiagnostics,
+                out var pkgManifest,
+                out string? pkgArchivePath,
+                out var pkgStat,
+                extraArchiveObjects: options.ExtraLinkObjects);
+            if (!ok || pkgManifest is null || pkgArchivePath is null)
+                return new ModularBuildResult(false, false, null, allDiagnostics, stats, rtArchivePath);
+
+            stats.Add(pkgStat!);
+            Directory.CreateDirectory(Path.GetDirectoryName(options.PackageArchiveOutputPath)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(options.PackageSmetaOutputPath)!);
+            if (!string.Equals(Path.GetFullPath(pkgArchivePath), Path.GetFullPath(options.PackageArchiveOutputPath), StringComparison.OrdinalIgnoreCase))
+                File.Copy(pkgArchivePath, options.PackageArchiveOutputPath, overwrite: true);
+            SmetaSerializer.WriteToFile(options.PackageSmetaOutputPath, pkgManifest);
+            return new ModularBuildResult(true, false, null, allDiagnostics, stats, rtArchivePath);
+        }
+
+        // 2. Group project sources by namespace (directory), condense any mutually-importing
+        //    namespace SCCs within the same package into one compilation unit, and sort topologically.
         var moduleGroups = GroupByNamespace(projectSources);
         string modulesCacheDir = Path.Combine(options.CacheDir, "modules");
         Directory.CreateDirectory(modulesCacheDir);
@@ -96,9 +160,14 @@ public sealed class ShardModularCompiler
         foreach (string modId in moduleOrder)
         {
             var modSources = moduleGroups[modId];
-            var deps = directDepsByMod[modId]
-                .Where(manifestsById.ContainsKey)
-                .ToList();
+            var deps = new List<string>();
+            foreach (string pid in prebuiltIds)
+                deps.Add(pid);
+            foreach (string d in directDepsByMod[modId])
+            {
+                if (manifestsById.ContainsKey(d) && !deps.Contains(d))
+                    deps.Add(d);
+            }
             var depManifests = deps.Select(d => manifestsById[d]).ToList();
             bool depApiChanged = deps.Any(invalidatedApi.Contains);
 
@@ -113,6 +182,7 @@ public sealed class ShardModularCompiler
                 rtIncludeDir,
                 externalGreen,
                 archiveAsStaticLib: false,
+                options.ToolchainHooks,
                 allDiagnostics,
                 out var modManifest,
                 out string? modArtifactPath,
@@ -139,6 +209,11 @@ public sealed class ShardModularCompiler
         {
             orderedManifests.Add(manifestsById[StdModuleId]);
             linkInputs.Add(artifactPathsById[StdModuleId]);
+        }
+        foreach (string pid in prebuiltIds)
+        {
+            orderedManifests.Add(manifestsById[pid]);
+            linkInputs.Add(artifactPathsById[pid]);
         }
         foreach (string modId in moduleOrder)
         {
@@ -219,19 +294,35 @@ public sealed class ShardModularCompiler
         string linkOPath = Path.Combine(linkDir, "__shard_link.o");
         File.WriteAllText(linkCPath, linkUnitSource, Utf8NoBom);
 
-        if (!CToolchainRunner.CompileObject(linkCPath, linkOPath, rtIncludeDir, options.BuildMode, out string? linkCompileErr))
+        bool linkCompileOk;
+        string? linkCompileErr;
+        if (options.ToolchainHooks is { } hooks)
+            (linkCompileOk, linkCompileErr) = hooks.CompileObject(linkCPath, linkOPath, rtIncludeDir, options.BuildMode);
+        else
+            linkCompileOk = CToolchainRunner.CompileObject(linkCPath, linkOPath, rtIncludeDir, options.BuildMode, out linkCompileErr);
+        if (!linkCompileOk)
         {
             allDiagnostics.Add(MakeError($"[build] Link unit compilation failed: {linkCompileErr}"));
             return new ModularBuildResult(false, hasMain, null, allDiagnostics, stats, rtArchivePath, linkUnitSource);
         }
 
-        string exeName = OperatingSystem.IsWindows() ? "app.exe" : "app";
+        string exeName = !string.IsNullOrEmpty(options.ExecutableFileName)
+            ? options.ExecutableFileName
+            : (OperatingSystem.IsWindows() ? "app.exe" : "app");
         string exePath = Path.Combine(options.OutputDir, exeName);
         var allLinkObjects = new List<string> { linkOPath };
         allLinkObjects.AddRange(linkInputs);
+        if (options.ExtraLinkObjects is { Count: > 0 })
+            allLinkObjects.AddRange(options.ExtraLinkObjects);
         allLinkObjects.Add(rtArchivePath);
 
-        if (!CToolchainRunner.LinkExecutable(allLinkObjects, exePath, options.BuildMode, out string? linkErr))
+        bool linkOk;
+        string? linkErr;
+        if (options.ToolchainHooks is { } linkHooks)
+            (linkOk, linkErr) = linkHooks.LinkExecutable(allLinkObjects, exePath, options.BuildMode);
+        else
+            linkOk = CToolchainRunner.LinkExecutable(allLinkObjects, exePath, options.BuildMode, out linkErr);
+        if (!linkOk)
         {
             allDiagnostics.Add(MakeError($"[build] Linking failed: {linkErr}"));
             return new ModularBuildResult(false, hasMain, null, allDiagnostics, stats, rtArchivePath, linkUnitSource);
@@ -251,10 +342,12 @@ public sealed class ShardModularCompiler
         string rtIncludeDir,
         IReadOnlySet<string> externalLocallyGreenTypes,
         bool archiveAsStaticLib,
+        ModularToolchainHooks? toolchainHooks,
         List<Diagnostic> allDiagnostics,
         out SmetaManifest? manifest,
         out string? artifactPath,
-        out ModuleBuildStats? stat)
+        out ModuleBuildStats? stat,
+        IReadOnlyList<string>? extraArchiveObjects = null)
     {
         return BuildOrLoadPackage(
             moduleId,
@@ -267,12 +360,14 @@ public sealed class ShardModularCompiler
             rtIncludeDir,
             externalLocallyGreenTypes,
             archiveAsStaticLib,
+            toolchainHooks,
             allDiagnostics,
             out manifest,
             out artifactPath,
             out stat,
             forceRebuild: false,
-            out _);
+            out _,
+            extraArchiveObjects);
     }
 
     private bool BuildOrLoadPackage(
@@ -286,12 +381,14 @@ public sealed class ShardModularCompiler
         string rtIncludeDir,
         IReadOnlySet<string> externalLocallyGreenTypes,
         bool archiveAsStaticLib,
+        ModularToolchainHooks? toolchainHooks,
         List<Diagnostic> allDiagnostics,
         out SmetaManifest? manifest,
         out string? artifactPath,
         out ModuleBuildStats? stat,
         bool forceRebuild,
-        out bool apiChanged)
+        out bool apiChanged,
+        IReadOnlyList<string>? extraArchiveObjects = null)
     {
         manifest = null;
         artifactPath = null;
@@ -320,6 +417,11 @@ public sealed class ShardModularCompiler
 
         if (canReuse)
         {
+            if (previousManifest!.Warnings is { Count: > 0 })
+            {
+                foreach (var w in previousManifest.Warnings)
+                    allDiagnostics.Add(new Diagnostic(DiagnosticSeverity.Warning, w.Message, w.File, w.Line, w.Column, w.Code, w.RawMessage));
+            }
             manifest = previousManifest;
             artifactPath = finalArtifactPath;
             stat = new ModuleBuildStats(moduleId, Recompiled: false, EarlyCutoffHit: false, finalArtifactPath, smetaPath);
@@ -375,7 +477,13 @@ public sealed class ShardModularCompiler
         var emission = CModuleEmitter.Emit(moduleId, ir, symbols, declOwners, methodOwners, externalLocallyGreenTypes, moduleUnits);
         File.WriteAllText(cPath, emission.CSource, Utf8NoBom);
 
-        if (!CToolchainRunner.CompileObject(cPath, objPath, rtIncludeDir, buildMode, out string? ccErr))
+        bool ccOk;
+        string? ccErr;
+        if (toolchainHooks is not null)
+            (ccOk, ccErr) = toolchainHooks.CompileObject(cPath, objPath, rtIncludeDir, buildMode);
+        else
+            ccOk = CToolchainRunner.CompileObject(cPath, objPath, rtIncludeDir, buildMode, out ccErr);
+        if (!ccOk)
         {
             allDiagnostics.Add(MakeError($"[build] Module '{moduleId}' compilation failed: {ccErr}"));
             return false;
@@ -383,7 +491,16 @@ public sealed class ShardModularCompiler
 
         if (archiveAsStaticLib)
         {
-            if (!CToolchainRunner.CreateArchive(finalArtifactPath, [objPath], out string? arErr))
+            var objsToArchive = new List<string> { objPath };
+            if (extraArchiveObjects is { Count: > 0 })
+                objsToArchive.AddRange(extraArchiveObjects);
+            bool arOk;
+            string? arErr;
+            if (toolchainHooks is not null)
+                (arOk, arErr) = toolchainHooks.CreateArchive(finalArtifactPath, objsToArchive);
+            else
+                arOk = CToolchainRunner.CreateArchive(finalArtifactPath, objsToArchive, out arErr);
+            if (!arOk)
             {
                 allDiagnostics.Add(MakeError($"[build] Archiving '{moduleId}' failed: {arErr}"));
                 return false;
@@ -409,7 +526,11 @@ public sealed class ShardModularCompiler
             apiHash,
             depRefs);
 
-        var builtManifest = new SmetaManifest(header, strippedUnits, emission.Symbols, emission.TypeGraph, emission.LinkMetadata);
+        var savedWarnings = semDiags
+            .Where(d => d.Severity == DiagnosticSeverity.Warning)
+            .Select(d => new SmetaWarning(d.Message, d.RawMessage, d.File, d.Line, d.Column, d.Code))
+            .ToList();
+        var builtManifest = new SmetaManifest(header, strippedUnits, emission.Symbols, emission.TypeGraph, emission.LinkMetadata, savedWarnings);
         SmetaSerializer.WriteToFile(smetaPath, builtManifest);
 
         bool earlyCutoff = previousManifest is not null && SmetaHashBuilder.HashesEqual(previousManifest.Header.ApiHash, apiHash);
@@ -507,6 +628,56 @@ public sealed class ShardModularCompiler
             directDeps[modId] = deps.OrderBy(d => d, StringComparer.Ordinal).ToList();
         }
 
+        // Condense mutually-importing namespaces (e.g. ast <-> eval <-> parser inside one package)
+        // into single SCC compilation units so the module graph is always a strict DAG.
+        var sccs = ComputeModuleSccs(moduleGroups.Keys, directDeps);
+        if (sccs.Any(s => s.Count > 1))
+        {
+            var memberToGroup = new Dictionary<string, string>(StringComparer.Ordinal);
+            var condensedGroups = new Dictionary<string, List<SourceFile>>(StringComparer.Ordinal);
+            var condensedDeps = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+            foreach (var scc in sccs)
+            {
+                var sorted = scc.OrderBy(x => x, StringComparer.Ordinal).ToList();
+                string groupId = sorted.Count == 1 ? sorted[0] : string.Join("+", sorted);
+                var combinedFiles = new List<SourceFile>();
+                foreach (string member in sorted)
+                {
+                    memberToGroup[member] = groupId;
+                    combinedFiles.AddRange(moduleGroups[member]);
+                }
+                condensedGroups[groupId] = combinedFiles;
+            }
+
+            foreach (var scc in sccs)
+            {
+                string groupId = memberToGroup[scc[0]];
+                var merged = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string member in scc)
+                {
+                    foreach (string dep in directDeps[member])
+                    {
+                        if (dep == StdModuleId)
+                        {
+                            merged.Add(StdModuleId);
+                        }
+                        else if (memberToGroup.TryGetValue(dep, out string? targetGroup) && targetGroup != groupId)
+                        {
+                            merged.Add(targetGroup);
+                        }
+                    }
+                }
+                condensedDeps[groupId] = merged.OrderBy(x => x, StringComparer.Ordinal).ToList();
+            }
+
+            moduleGroups.Clear();
+            foreach (var (k, v) in condensedGroups)
+                moduleGroups[k] = v;
+            directDeps = condensedDeps;
+            knownIds = moduleGroups.Keys.ToHashSet(StringComparer.Ordinal);
+        }
+
         // Kahn's topological sort over project modules (excluding std, which is always built first).
         var inDegree = new Dictionary<string, int>(StringComparer.Ordinal);
         var dependents = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -551,6 +722,62 @@ public sealed class ShardModularCompiler
         }
 
         return (order, directDeps);
+    }
+
+    private static List<List<string>> ComputeModuleSccs(
+        IEnumerable<string> nodes,
+        Dictionary<string, List<string>> directDeps)
+    {
+        var nodeSet = nodes.ToHashSet(StringComparer.Ordinal);
+        int index = 0;
+        var indices = new Dictionary<string, int>(StringComparer.Ordinal);
+        var low = new Dictionary<string, int>(StringComparer.Ordinal);
+        var onStack = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<string>();
+        var result = new List<List<string>>();
+
+        void StrongConnect(string v)
+        {
+            indices[v] = low[v] = index++;
+            stack.Push(v);
+            onStack.Add(v);
+
+            if (directDeps.TryGetValue(v, out var deps))
+            {
+                foreach (string w in deps)
+                {
+                    if (!nodeSet.Contains(w)) continue;
+                    if (!indices.ContainsKey(w))
+                    {
+                        StrongConnect(w);
+                        if (low[w] < low[v]) low[v] = low[w];
+                    }
+                    else if (onStack.Contains(w) && indices[w] < low[v])
+                    {
+                        low[v] = indices[w];
+                    }
+                }
+            }
+
+            if (low[v] == indices[v])
+            {
+                var scc = new List<string>();
+                while (true)
+                {
+                    string w = stack.Pop();
+                    onStack.Remove(w);
+                    scc.Add(w);
+                    if (w == v) break;
+                }
+                result.Add(scc);
+            }
+        }
+
+        foreach (string n in nodeSet.OrderBy(x => x, StringComparer.Ordinal))
+            if (!indices.ContainsKey(n))
+                StrongConnect(n);
+
+        return result;
     }
 
     private static void AddResolvedImportDeps(

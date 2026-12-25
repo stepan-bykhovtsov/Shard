@@ -20,6 +20,7 @@
 mono_crash.*
 
 # Build results
+.shard/
 [Dd]ebug/
 [Dd]ebugPublic/
 [Rr]elease/

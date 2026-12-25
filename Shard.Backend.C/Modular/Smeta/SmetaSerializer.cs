@@ -210,6 +210,21 @@ public static class SmetaSerializer
         WriteStrings(w, lm.OwnedLibraryFields ?? []);
         w.Write(lm.UsesConcurrency);
         w.Write(lm.UsesUnwind);
+
+        var warnings = manifest.Warnings ?? [];
+        w.Write(warnings.Count);
+        foreach (var warn in warnings)
+        {
+            w.Write(warn.Message);
+            w.Write(warn.RawMessage is not null);
+            if (warn.RawMessage is not null) w.Write(warn.RawMessage);
+            w.Write(warn.File is not null);
+            if (warn.File is not null) w.Write(warn.File);
+            w.Write(warn.Line);
+            w.Write(warn.Column);
+            w.Write(warn.Code is not null);
+            if (warn.Code is not null) w.Write(warn.Code);
+        }
     }
 
     private static SmetaManifest Read(BinaryReader r)
@@ -305,6 +320,18 @@ public static class SmetaSerializer
         var libFields = ReadStrings(r);
         bool usesConc = r.ReadBoolean();
         bool usesUnwind = r.ReadBoolean();
+        int warnCount = r.ReadInt32();
+        var warnings = new List<SmetaWarning>(warnCount);
+        for (int i = 0; i < warnCount; i++)
+        {
+            string msg = r.ReadString();
+            string? raw = r.ReadBoolean() ? r.ReadString() : null;
+            string? file = r.ReadBoolean() ? r.ReadString() : null;
+            int line = r.ReadInt32();
+            int col = r.ReadInt32();
+            string? code = r.ReadBoolean() ? r.ReadString() : null;
+            warnings.Add(new SmetaWarning(msg, raw, file, line, col, code));
+        }
 
         return new SmetaManifest(
             header,
@@ -312,7 +339,8 @@ public static class SmetaSerializer
             syms,
             new SmetaTypeGraph(nodes, implEdges),
             new SmetaLinkMetadata(ownedIfaces, ownedImpls, initSym, reqs, ambients, reqShims, hasMain, mainReturnsInt,
-                vtables, dropTypes, traceTypes, libFields, usesConc, usesUnwind));
+                vtables, dropTypes, traceTypes, libFields, usesConc, usesUnwind),
+            warnings);
     }
 
     private static void WriteHash(BinaryWriter w, byte[] hash)

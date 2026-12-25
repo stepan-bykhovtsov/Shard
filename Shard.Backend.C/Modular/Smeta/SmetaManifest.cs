@@ -83,6 +83,14 @@ public sealed record SmetaLinkMetadata(
     bool UsesConcurrency = false,
     bool UsesUnwind = false);
 
+public sealed record SmetaWarning(
+    string Message,
+    string? RawMessage = null,
+    string? File = null,
+    int Line = 0,
+    int Column = 0,
+    string? Code = null);
+
 /// <summary>
 /// In-memory representation of a binary <c>.smeta</c> module manifest as defined in
 /// <c>docs/architecture/modular-compilation.md</c>.
@@ -92,10 +100,11 @@ public sealed record SmetaManifest(
     IReadOnlyList<CompilationUnit> StrippedUnits,
     IReadOnlyList<SmetaSymbolEntry> Symbols,
     SmetaTypeGraph TypeGraph,
-    SmetaLinkMetadata LinkMetadata)
+    SmetaLinkMetadata LinkMetadata,
+    IReadOnlyList<SmetaWarning>? Warnings = null)
 {
     public const string MagicBytes = "SHMT";
-    public const uint CurrentFormatVersion = 1u;
+    public const uint CurrentFormatVersion = 3u;
     public const uint CurrentAbiVersion = 1u;
 
     public static string CurrentCompilerVersion =>
