@@ -1,0 +1,18 @@
+[package]
+name = "shard-bucks"
+version = "0.1.0"
+kind = "app"
+src = "."
+entry = "main.shard"
+
+[profile.debug]
+opt = "O1"
+gc_sections = false
+strip = false
+lto = "none"
+
+[profile.release]
+opt = "O2"
+gc_sections = true
+strip = true
+lto = "none"
