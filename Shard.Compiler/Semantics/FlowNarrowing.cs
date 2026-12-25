@@ -43,6 +43,7 @@ internal static class FlowNarrowing
     private static bool IsExitingExpr(Expr expr, ISymbolTable symbols) =>
         expr is ReturnExpr
         || (expr is CallExpr { Callee: IdentifierExpr { Name: "panic" } })
+        || (expr is SelectExpr sel && sel.Arms.Count > 0 && sel.Arms.Any(a => a is SelectElseArm) && sel.Arms.All(a => (a.BodyStmt is not null && AlwaysExits(a.BodyStmt, symbols)) || (a.BodyExpr is not null && IsExitingExpr(a.BodyExpr, symbols))))
         || symbols.GetExprType(expr) is ShardType.NeverType;
 
     private static NarrowingSet Swap(NarrowingSet set) => new(set.WhenFalse, set.WhenTrue);

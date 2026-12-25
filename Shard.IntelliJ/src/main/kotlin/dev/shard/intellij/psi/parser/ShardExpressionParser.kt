@@ -269,6 +269,7 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             ShardTokenTypes.LBRACE -> parseLambdaExpr()
             ShardTokenTypes.KW_IF -> parseIfExpr()
             ShardTokenTypes.KW_MATCH -> parseMatchExpr()
+            ShardTokenTypes.KW_SELECT -> parseSelectExpr()
             ShardTokenTypes.DOT -> parseContextualVariantExpr()
             ShardTokenTypes.IDENTIFIER -> parseIdentifierOrImplExpr()
             else -> {
@@ -332,6 +333,87 @@ internal class ShardExpressionParser(private val session: ShardParserSession) {
             }
         }
         mark.done(ShardElementTypes.MATCH_EXPR)
+    }
+
+    private fun parseSelectExpr() {
+        val mark = ctx.mark()
+        ctx.expect(ShardTokenTypes.KW_SELECT, "Expected 'select'")
+        ctx.parseMemberBlock {
+            if (ctx.tokenType == ShardTokenTypes.COMMA || ctx.tokenType == ShardTokenTypes.SEMICOLON) {
+                ctx.advance()
+            } else {
+                parseSelectArm()
+                if (ctx.tokenType == ShardTokenTypes.COMMA || ctx.tokenType == ShardTokenTypes.SEMICOLON) {
+                    ctx.advance()
+                }
+            }
+        }
+        mark.done(ShardElementTypes.SELECT_EXPR)
+    }
+
+    private fun parseSelectArm() {
+        val mark = ctx.mark()
+        when {
+            ctx.tokenType == ShardTokenTypes.KW_ELSE -> ctx.advance()
+            ctx.tokenType == ShardTokenTypes.IDENTIFIER && ctx.builder.tokenText == "cancelled" && ctx.lookAhead(1) == ShardTokenTypes.ARROW -> {
+                ctx.advance()
+            }
+            ctx.tokenType == ShardTokenTypes.IDENTIFIER && ctx.builder.tokenText == "after" && ctx.lookAhead(1) == ShardTokenTypes.LPAREN -> {
+                ctx.advance()
+                ctx.parseDelimitedList(
+                    openToken = ShardTokenTypes.LPAREN,
+                    openError = "Expected '('",
+                    closeToken = ShardTokenTypes.RPAREN,
+                    closeError = "Expected ')'",
+                    itemError = "Expected duration expression",
+                    skipLeadingSeparators = ShardParserContext.COMMA_ONLY,
+                ) {
+                    parseExpr()
+                }
+            }
+            ctx.tokenType == ShardTokenTypes.KW_VAL || ctx.tokenType == ShardTokenTypes.KW_MUT -> {
+                if (ctx.tokenType == ShardTokenTypes.KW_MUT) ctx.advance()
+                val hasVal = ctx.tokenType == ShardTokenTypes.KW_VAL
+                if (hasVal) ctx.advance()
+                if (!(ctx.tokenType == ShardTokenTypes.IDENTIFIER && ctx.lookAhead(1) == ShardTokenTypes.EQUALS)) {
+                    types.parseTypeRef(allowOrUnion = false)
+                }
+                ctx.expect(ShardTokenTypes.IDENTIFIER, "Expected binding name in select receive arm")
+                ctx.expect(ShardTokenTypes.EQUALS, "Expected '=' in select receive arm")
+                parseExpr()
+            }
+            else -> parseExpr()
+        }
+        ctx.expect(ShardTokenTypes.ARROW, "Expected '->'")
+        val prevInMatchArm = inMatchArm
+        inMatchArm = true
+        try {
+            when (ctx.tokenType) {
+                ShardTokenTypes.KW_BREAK -> {
+                    val m = ctx.mark()
+                    ctx.advance()
+                    m.done(ShardElementTypes.BREAK_STMT)
+                }
+                ShardTokenTypes.KW_CONTINUE -> {
+                    val m = ctx.mark()
+                    ctx.advance()
+                    m.done(ShardElementTypes.CONTINUE_STMT)
+                }
+                ShardTokenTypes.KW_RETURN -> {
+                    val retMark = ctx.mark()
+                    ctx.advance()
+                    if (!ctx.isAtStatementTerminator() && ctx.tokenType != ShardTokenTypes.COMMA && ctx.tokenType != ShardTokenTypes.RBRACE) {
+                        parseExpr()
+                    }
+                    retMark.done(ShardElementTypes.RETURN_STMT)
+                }
+                ShardTokenTypes.LBRACE -> parseLambdaExpr()
+                else -> parseExpr()
+            }
+        } finally {
+            inMatchArm = prevInMatchArm
+        }
+        mark.done(ShardElementTypes.SELECT_ARM)
     }
 
     private var inMatchArm: Boolean = false

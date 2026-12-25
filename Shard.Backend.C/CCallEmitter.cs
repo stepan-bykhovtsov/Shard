@@ -14,6 +14,7 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
     public CExpressionEmitter ExprEmitter { get; set; } = null!;
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
     public CAdtEmitter AdtEmitter { get; set; } = null!;
+    public Concurrency.CConcurrencyEmitter ConcurrencyEmitter { get; set; } = null!;
 
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
@@ -283,6 +284,10 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         // Math::*
         if (shortTarget == "Math" && (Ir.FindLibrary(targetKey)?.IsIntrinsicOnly == true || !Symbols.Libraries.ContainsKey(targetKey) || IsMathIntrinsicLib(targetKey)))
             return CNumericEmitter.EmitMathStaticCall(call, sa.MemberName, preamble, scope, fnState, this, types, indent);
+
+        // Concurrency static intrinsics (Channel::*, Shared::*, Cancellation::*)
+        if (ConcurrencyEmitter.TryEmitStaticCall(call, sa, targetKey, preamble, scope, fnState, this, ExprEmitter, indent) is { } concRes)
+            return concRes;
 
         // Check selected library if target is a library interface
         string effectiveLibKey = targetKey;
@@ -1488,6 +1493,18 @@ internal sealed class CCallEmitter(CEmissionState state, CTypeEmitter types, CAm
         _ = fnState; _ = arrImpl;
         CEmissionState.AppendLine(preamble, indent, $"{listIface.MangledName} {tmp} = ({listIface.MangledName}){{ (void*){objTmp}, {vtExpr} }};");
         return new CExprResult(tmp, listIface, true);
+    }
+
+    public string? TryResolveCapabilityExpr(
+        string capKey,
+        IrInterfaceType ifaceType,
+        CEmitterScope scope,
+        StringBuilder preamble,
+        CFunctionState fnState,
+        int indent)
+    {
+        string expr = ResolveCapabilityExpr(capKey, ifaceType, scope, preamble, fnState, indent);
+        return expr == types.ZeroExpr(ifaceType) ? null : expr;
     }
 
     public string ResolveCapabilityExpr(

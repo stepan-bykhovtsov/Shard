@@ -202,6 +202,7 @@ internal sealed class CFunctionState
     public string? HiddenArgExprsVar { get; set; } = "sh_arg_exprs";
     public string? HiddenArgCountVar { get; set; } = "sh_arg_count";
     public bool IsStaticInit { get; set; }
+    public bool IsAsyncScopeLambda { get; set; }
     public string? CurrentFunctionName { get; set; }
 
     public int NextTempId() => TempCounter++;

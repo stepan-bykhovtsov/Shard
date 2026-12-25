@@ -32,8 +32,22 @@ public static class ErrorVarUsageAnalyzer
         ArrayLiteralExpr arr => arr.Elements.Any(UsesErrorVar),
         TypedObjectInitExpr init => init.Fields.Any(f => UsesErrorVar(f.Value)),
         IfExpr ifE => UsesErrorVar(ifE.Condition) || UsesErrorVar(ifE.ThenBranch) || UsesErrorVar(ifE.ElseBranch),
+        MatchExpr me => me.Scrutinees.Any(UsesErrorVar)
+            || me.Arms.Any(a => UsesErrorVar(a.Guard) || UsesErrorVar(a.Body)),
+        SelectExpr selE => selE.Arms.Any(SelectArmUsesErrorVar),
         _ => false
     };
+
+    private static bool SelectArmUsesErrorVar(SelectArm arm) =>
+        arm switch
+        {
+            SelectRecvArm r => UsesErrorVar(r.ChannelExpr),
+            SelectSendArm s => UsesErrorVar(s.ChannelExpr) || UsesErrorVar(s.ValueExpr),
+            SelectAfterArm a => UsesErrorVar(a.DurationExpr),
+            _ => false
+        }
+        || UsesErrorVar(arm.BodyExpr)
+        || (arm.BodyStmt is not null && StmtUsesErrorVar(arm.BodyStmt));
 
     private static bool StmtUsesErrorVar(Stmt stmt) => stmt switch
     {

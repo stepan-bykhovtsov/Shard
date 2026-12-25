@@ -13,7 +13,7 @@ internal static class AstExpressionPrinter
             case IdentifierExpr or QualifiedRefExpr or ErrorVarExpr or ThisExpr or IntLiteralExpr or DoubleLiteralExpr or CharLiteralExpr or BoolLiteralExpr or NullLiteralExpr or StringLiteralExpr:
                 PrintSimpleLiteralOrId(sb, expr, indent);
                 break;
-            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr or MatchExpr or ContextualVariantExpr:
+            case InterpolatedStringExpr or ArrayLiteralExpr or GenericRefExpr or ImplRefExpr or AnonImplExpr or BlockExpr or IfExpr or MatchExpr or SelectExpr or ContextualVariantExpr:
                 PrintAggregateOrRefExpr(sb, expr, indent);
                 break;
             case MemberAccessExpr or StaticAccessExpr or TypedObjectInitExpr or IndexExpr or CallExpr or LambdaExpr:
@@ -86,6 +86,43 @@ internal static class AstExpressionPrinter
             case ContextualVariantExpr cv:
                 AstFormatHelpers.Line(sb, indent, $"ContextualVariant .{cv.VariantName}");
                 break;
+            case SelectExpr selectExpr:
+                PrintSelectExpr(sb, selectExpr, indent);
+                break;
+        }
+    }
+
+    private static void PrintSelectExpr(StringBuilder sb, SelectExpr selectExpr, int indent)
+    {
+        AstFormatHelpers.Line(sb, indent, $"SelectExpr ({selectExpr.Arms.Count})");
+        foreach (var arm in selectExpr.Arms)
+        {
+            switch (arm)
+            {
+                case SelectRecvArm r:
+                    AstFormatHelpers.Line(sb, indent + 1, r.BindingName is null ? "Recv" : $"Recv {r.BindingName}");
+                    AstPrinter.PrintNode(sb, r.ChannelExpr, indent + 2);
+                    break;
+                case SelectSendArm s:
+                    AstFormatHelpers.Line(sb, indent + 1, "Send");
+                    AstPrinter.PrintNode(sb, s.ChannelExpr, indent + 2);
+                    AstPrinter.PrintNode(sb, s.ValueExpr, indent + 2);
+                    break;
+                case SelectAfterArm a:
+                    AstFormatHelpers.Line(sb, indent + 1, "After");
+                    AstPrinter.PrintNode(sb, a.DurationExpr, indent + 2);
+                    break;
+                case SelectCancelledArm:
+                    AstFormatHelpers.Line(sb, indent + 1, "Cancelled");
+                    break;
+                case SelectElseArm:
+                    AstFormatHelpers.Line(sb, indent + 1, "Else");
+                    break;
+            }
+            if (arm.BodyExpr is not null)
+                AstPrinter.PrintNode(sb, arm.BodyExpr, indent + 2);
+            else if (arm.BodyStmt is not null)
+                AstPrinter.PrintNode(sb, arm.BodyStmt, indent + 2);
         }
     }
 

@@ -500,8 +500,16 @@ public sealed class StatementAnalyzer : IStatementAnalyzer
         }
     }
 
-    private void AnalyzeExprStmt(ExprStmt exprStmt, SemanticScope scope, IDiagnosticSink diagnostics) =>
+    private void AnalyzeExprStmt(ExprStmt exprStmt, SemanticScope scope, IDiagnosticSink diagnostics)
+    {
+        if (exprStmt.Expression is SelectExpr selectExpr && _expressions is ExpressionTypeAnalyzer concrete)
+        {
+            var result = concrete.Selects.AnalyzeSelect(selectExpr, null, isStatement: true, scope, diagnostics);
+            (_symbols as SymbolTable)?.RecordExprType(selectExpr, result);
+            return;
+        }
         _expressions.AnalyzeShardType(exprStmt.Expression, scope, diagnostics);
+    }
 
     private void AnalyzeScopedStatement(Stmt stmt, SemanticScope scope, IDiagnosticSink diagnostics)
     {

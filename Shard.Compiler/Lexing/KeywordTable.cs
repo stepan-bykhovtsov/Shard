@@ -15,6 +15,7 @@ internal static class KeywordTable
         ["union"] = TokenKind.KwUnion,
         ["typealias"] = TokenKind.KwTypealias,
         ["match"] = TokenKind.KwMatch,
+        ["select"] = TokenKind.KwSelect,
         ["fun"] = TokenKind.KwFun,
         ["uses"] = TokenKind.KwUses,
         ["with"] = TokenKind.KwWith,

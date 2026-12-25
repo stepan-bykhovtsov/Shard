@@ -556,4 +556,23 @@ class ShardParserAndAnnotatorTest : BasePlatformTestCase() {
         val file = parseShard(code)
         assertNoPsiErrors(file)
     }
+
+    fun testParsesSelectStatementAndExpressionWithoutErrors() {
+        val code = """
+            fun worker(Channel<int> inbox, Channel<int> outbox) with Cancellation {
+                while (true) {
+                    select {
+                        val msg = inbox.recv() -> outbox.send(msg)
+                        outbox.send(42) -> 0
+                        after(Duration::seconds(5)) -> 1
+                        cancelled -> break
+                        else -> continue
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val file = parseShard(code)
+        assertNoPsiErrors(file)
+    }
 }

@@ -14,7 +14,9 @@ public static class ShardCRuntimeResources
         "shard_rt_unicode.c",
         "shard_rt_str.c",
         "shard_rt_io.c",
-        "shard_rt_num.c"
+        "shard_rt_num.c",
+        "shard_rt_fiber.c",
+        "shard_rt_conc.c"
     ];
 
     private static readonly Lazy<string> LazyHeader = new(() => LoadResource(HeaderFileName));
@@ -51,6 +53,18 @@ public static class ShardCRuntimeResources
 
         var sb = new StringBuilder(64 * 1024);
         sb.AppendLine("/* Bundled Shard C11 runtime (libshard_rt) */");
+        sb.AppendLine("#ifdef _WIN32");
+        sb.AppendLine("#ifndef _WIN32_WINNT");
+        sb.AppendLine("#define _WIN32_WINNT 0x0601");
+        sb.AppendLine("#endif");
+        sb.AppendLine("#ifndef WIN32_LEAN_AND_MEAN");
+        sb.AppendLine("#define WIN32_LEAN_AND_MEAN");
+        sb.AppendLine("#endif");
+        sb.AppendLine("#else");
+        sb.AppendLine("#ifndef _GNU_SOURCE");
+        sb.AppendLine("#define _GNU_SOURCE");
+        sb.AppendLine("#endif");
+        sb.AppendLine("#endif");
         foreach (string inc in includeLines)
             sb.AppendLine(inc);
         sb.AppendLine();

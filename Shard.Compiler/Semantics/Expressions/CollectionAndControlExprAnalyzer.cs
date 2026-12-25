@@ -39,15 +39,21 @@ internal sealed class CollectionAndControlExprAnalyzer(
         LambdaExpr lambda,
         ShardType? expectedType,
         SemanticScope scope,
-        IDiagnosticSink diagnostics)
+        IDiagnosticSink diagnostics,
+        ImmutBoundaryKind boundary = ImmutBoundaryKind.None)
     {
         var expectedFn = expectedType?.AsNonNullable() as ShardType.FunctionType;
         if (expectedFn is not null && lambda.Parameters.Count != expectedFn.ParamTypes.Count)
             diagnostics.Error($"Lambda expects {expectedFn.ParamTypes.Count} parameter(s), got {lambda.Parameters.Count}.");
 
-        var lambdaScope = scope.CreateChild();
+        var lambdaScope = boundary != ImmutBoundaryKind.None
+            ? scope.CreateSpawnBoundaryChild(boundary)
+            : scope.CreateChild();
         lambdaScope.IsInsideLoop = false;
-        lambdaScope.IsInsideTest = false;
+        if (boundary == ImmutBoundaryKind.None)
+            lambdaScope.IsInsideTest = false;
+        else if (boundary == ImmutBoundaryKind.ThreadSpawn)
+            lambdaScope.IsInsideTest = false;
         var paramTypes = BindLambdaParameters(lambda, expectedFn, lambdaScope, diagnostics);
 
         var expectedReturn = expectedFn?.ReturnType;

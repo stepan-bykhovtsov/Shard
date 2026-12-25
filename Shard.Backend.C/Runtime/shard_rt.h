@@ -360,6 +360,187 @@ ShardString* shard_display_bool(bool v);
 ShardString* shard_display_char(shard_char v);
 ShardString* shard_format_bool_opt(bool has_value, bool value);
 
+/* ============================================================================
+ * 5. Concurrency: Thread-Pinned Fibers, Cancellation, Channels, Shared, Threads
+ * ============================================================================ */
+
+typedef struct ShardPanicState {
+    bool unwind_enabled;
+    bool pending;
+    bool is_assertion;
+    ShardString* msg;
+} ShardPanicState;
+
+typedef struct ShardTestNode {
+    char* name;
+    char* location;
+    ShardString* own_error;
+    struct ShardTestNode** children;
+    size_t children_len;
+    size_t children_cap;
+} ShardTestNode;
+
+typedef struct ShardTestState {
+    ShardTestNode** roots;
+    size_t roots_len;
+    size_t roots_cap;
+    ShardTestNode** stack;
+    size_t stack_len;
+    size_t stack_cap;
+} ShardTestState;
+
+typedef struct ShardFiber ShardFiber;
+typedef struct ShardWorker ShardWorker;
+typedef struct ShardCancelNode ShardCancelNode;
+typedef struct ShardTask ShardTask;
+typedef struct ShardTaskScope ShardTaskScope;
+typedef struct ShardChannel ShardChannel;
+typedef struct ShardShared ShardShared;
+typedef struct ShardThreadHandle ShardThreadHandle;
+typedef struct ShardSelectState ShardSelectState;
+
+typedef void (*ShardValueDropFn)(void* slot);
+typedef void (*ShardValueCopyFn)(const void* src, void* dst, bool atomic_alloc);
+
+/* Per-fiber panic/test state accessors used by shard_rt_io.c */
+ShardPanicState* shard_current_panic_state(void);
+ShardTestState* shard_current_test_state(void);
+void shard_panic_state_clear(ShardPanicState* ps);
+
+/* Global runtime concurrency initialization & console/IO lock */
+void shard_conc_init(void);
+void shard_conc_io_lock(void);
+void shard_conc_io_unlock(void);
+void shard_conc_shutdown_thread(void);
+int64_t shard_monotonic_ms(void);
+int64_t shard_cpu_count(void);
+
+/* Worker & Fiber API */
+typedef struct ShardTimerEntry ShardTimerEntry;
+typedef void (*ShardTimerCb)(void* arg);
+
+typedef struct ShardCancelWaiter {
+    ShardCancelNode* node;
+    void (*cb)(void* arg);
+    void* arg;
+    struct ShardCancelWaiter* prev;
+    struct ShardCancelWaiter* next;
+} ShardCancelWaiter;
+
+ShardWorker* shard_worker_current(void);
+ShardFiber* shard_fiber_current(void);
+void shard_fiber_set_suspended(ShardFiber* f);
+uint64_t shard_worker_rand_u64(ShardWorker* w);
+void shard_worker_schedule(ShardWorker* w);
+ShardTimerEntry* shard_worker_add_timer(ShardWorker* w, int64_t deadline_ms, ShardTimerCb cb, void* arg);
+void shard_worker_cancel_timer(ShardWorker* w, ShardTimerEntry* e);
+void shard_cancel_register_waiter(ShardCancelNode* node, ShardCancelWaiter* w, void (*cb)(void*), void* arg);
+void shard_cancel_unregister_waiter(ShardCancelNode* node, ShardCancelWaiter* w);
+void shard_worker_yield(void);
+void shard_worker_wake_fiber(ShardFiber* fiber);
+bool shard_sleep_ms(int64_t duration_ms, ShardCancelNode* cap_cancel);
+void shard_fiber_mark_dead_and_switch(void);
+
+/* Cancellation API */
+ShardCancelNode* shard_cancel_root_node(void);
+ShardCancelNode* shard_cancel_node_new(ShardCancelNode* parent);
+ShardCancelNode* shard_cancel_node_retain(ShardCancelNode* node);
+void shard_cancel_node_release(ShardCancelNode* node);
+void shard_cancel_node_cancel(ShardCancelNode* node);
+bool shard_cancel_node_is_cancelled(const ShardCancelNode* node);
+bool shard_cancel_is_active(const ShardCancelNode* cap_cancel, const ShardCancelNode* task_cancel);
+ShardCancelNode* shard_cancel_with_timeout(int64_t timeout_ms, ShardCancelNode* parent);
+ShardCancelNode* shard_fiber_active_cancel(void);
+ShardCancelNode* shard_fiber_set_active_cancel(ShardCancelNode* node);
+
+/* Structured concurrency: Task & TaskScope */
+typedef void (*ShardTaskEntryFn)(void* closure_env, void* result_out);
+
+void shard_scope_init(ShardTaskScope* scope, ShardCancelNode* parent_cancel);
+void shard_scope_mark_early_return(void);
+void shard_scope_finish(ShardTaskScope* scope, bool force_cancel);
+ShardTask* shard_scope_spawn(
+    ShardTaskScope* scope,
+    size_t result_size,
+    void* closure_env,
+    ShardTaskEntryFn entry_fn,
+    ShardValueDropFn closure_drop,
+    ShardValueDropFn result_drop);
+void shard_task_await(ShardTask* task, void* result_out, ShardValueCopyFn result_copy);
+void shard_task_cancel(ShardTask* task);
+bool shard_task_is_done(const ShardTask* task);
+void shard_task_retain(ShardTask* task);
+void shard_task_release(ShardTask* task);
+
+/* Channels */
+ShardChannel* shard_channel_new(
+    int64_t capacity,
+    size_t elem_size,
+    ShardValueDropFn elem_drop,
+    ShardValueCopyFn elem_deep_copy);
+void shard_channel_mark_shared(ShardChannel* ch);
+bool shard_channel_is_shared(const ShardChannel* ch);
+void shard_channel_close(ShardChannel* ch);
+bool shard_channel_is_closed(ShardChannel* ch);
+/* Return codes for send/recv: 0 = ok, 1 = closed, 2 = cancelled */
+int32_t shard_channel_send(ShardChannel* ch, void* value_ptr, ShardCancelNode* cap_cancel);
+int32_t shard_channel_recv(ShardChannel* ch, void* out_ptr, ShardCancelNode* cap_cancel);
+bool shard_channel_try_send(ShardChannel* ch, void* value_ptr);
+bool shard_channel_try_recv(ShardChannel* ch, void* out_ptr);
+
+/* Select */
+#define SHARD_SELECT_RECV      1
+#define SHARD_SELECT_SEND      2
+#define SHARD_SELECT_AFTER     3
+#define SHARD_SELECT_CANCELLED 4
+#define SHARD_SELECT_ELSE      5
+
+typedef struct ShardSelectOp {
+    int32_t kind;
+    ShardChannel* chan;
+    void* value_ptr;
+    int64_t duration_ms;
+} ShardSelectOp;
+
+int32_t shard_select(ShardSelectOp* ops, int32_t count, ShardCancelNode* cap_cancel);
+
+/* Shared<T> */
+ShardShared* shard_shared_new(size_t value_size, const void* copied_value_ptr, ShardValueDropFn value_drop);
+const void* shard_shared_data(const ShardShared* shared);
+
+/* Threads */
+typedef void (*ShardThreadEntryFn)(void* closure_env, void* result_out);
+
+ShardThreadHandle* shard_thread_spawn(
+    size_t result_size,
+    void* copied_closure_env,
+    ShardThreadEntryFn entry_fn,
+    ShardValueDropFn closure_drop,
+    ShardValueDropFn result_drop,
+    ShardValueCopyFn result_deep_copy);
+/* Returns 0 = ok (result copied to out_ptr), 1 = panicked (*panic_msg_out retained) */
+int32_t shard_thread_join(ShardThreadHandle* handle, void* out_ptr, ShardString** panic_msg_out);
+
+/* Deep-copy memoization context */
+typedef struct ShardDeepCopyEntry {
+    const void* src;
+    void* dst;
+    uint8_t used;
+} ShardDeepCopyEntry;
+
+typedef struct ShardDeepCopyCtx {
+    ShardDeepCopyEntry* entries;
+    size_t cap;
+    size_t len;
+    bool atomic_alloc;
+} ShardDeepCopyCtx;
+
+void shard_deepcopy_init(ShardDeepCopyCtx* ctx, bool atomic_alloc);
+void shard_deepcopy_free(ShardDeepCopyCtx* ctx);
+void* shard_deepcopy_lookup(const ShardDeepCopyCtx* ctx, const void* src);
+void shard_deepcopy_insert(ShardDeepCopyCtx* ctx, const void* src, void* dst);
+ShardRcHeader* shard_deepcopy_alloc(size_t size, const ShardTypeInfo* info, bool atomic_alloc);
+
 #ifdef __cplusplus
 }
 #endif

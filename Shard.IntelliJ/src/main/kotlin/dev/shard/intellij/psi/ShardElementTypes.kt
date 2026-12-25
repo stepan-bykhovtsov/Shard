@@ -80,6 +80,8 @@ object ShardElementTypes {
     @JvmField val IF_EXPR = ShardElementType("IF_EXPR")
     @JvmField val MATCH_EXPR = ShardElementType("MATCH_EXPR")
     @JvmField val MATCH_ARM = ShardElementType("MATCH_ARM")
+    @JvmField val SELECT_EXPR = ShardElementType("SELECT_EXPR")
+    @JvmField val SELECT_ARM = ShardElementType("SELECT_ARM")
     @JvmField val PATTERN = ShardElementType("PATTERN")
     @JvmField val CONTEXTUAL_VARIANT_EXPR = ShardElementType("CONTEXTUAL_VARIANT_EXPR")
     @JvmField val PAREN_EXPR = ShardElementType("PAREN_EXPR")

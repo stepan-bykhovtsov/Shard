@@ -5,6 +5,14 @@ using Shard.Compiler.Semantics.Types;
 
 namespace Shard.Compiler.Semantics;
 
+public enum ImmutBoundaryKind
+{
+    None,
+    Test,
+    Spawn,
+    ThreadSpawn
+}
+
 /// <summary>
 /// Lexical semantic scope combining local variable types, visible member methods,
 /// flow-narrowed smart-cast types, enclosing function context, and an <see cref="ICapabilityContainer"/>.
@@ -22,7 +30,7 @@ public sealed class SemanticScope
     private readonly Dictionary<string, List<(FunctionDecl Decl, string CsName)>> _localFunctions = new();
     private readonly Dictionary<string, List<FunctionDecl>> _methodOverloads = new();
     private readonly bool _blockOuterVarNarrowing;
-    private readonly bool _isTestBoundary;
+    private readonly ImmutBoundaryKind _immutBoundary;
 
     public Dictionary<string, string> Locals { get; } = new();
     public Dictionary<string, FunctionDecl> Methods { get; }
@@ -35,6 +43,7 @@ public sealed class SemanticScope
     internal bool IsInsideMutableMethod { get; set; }
     internal bool IsInsideLoop { get; set; }
     internal bool IsInsideTest { get; set; }
+    internal bool IsInsideSpawnBoundary => _immutBoundary is ImmutBoundaryKind.Spawn or ImmutBoundaryKind.ThreadSpawn || (_parent?.IsInsideSpawnBoundary ?? false);
     internal UnitImportScope? UnitScope { get; set; }
 
     public SemanticScope(ICapabilityContainer capabilities)
@@ -47,12 +56,12 @@ public sealed class SemanticScope
     private SemanticScope(
         SemanticScope parent,
         bool blockOuterVarNarrowing = false,
-        bool isTestBoundary = false,
+        ImmutBoundaryKind immutBoundary = ImmutBoundaryKind.None,
         ICapabilityContainer? capabilities = null)
     {
         _parent = parent;
         _blockOuterVarNarrowing = blockOuterVarNarrowing;
-        _isTestBoundary = isTestBoundary;
+        _immutBoundary = immutBoundary;
         Methods = new(parent.Methods);
         foreach (var (name, list) in parent._methodOverloads)
             _methodOverloads[name] = new(list);
@@ -96,7 +105,7 @@ public sealed class SemanticScope
     internal SemanticScope CreateTestBoundaryChild() => new(
         this,
         blockOuterVarNarrowing: true,
-        isTestBoundary: true,
+        immutBoundary: ImmutBoundaryKind.Test,
         capabilities: Capabilities.ForkReadOnly())
     {
         CurrentFunctionReturnType = ShardType.Void,
@@ -104,6 +113,19 @@ public sealed class SemanticScope
         IsInsideLoop = false,
         IsInsideMutableMethod = false,
         IsInsideTest = true
+    };
+
+    internal SemanticScope CreateSpawnBoundaryChild(ImmutBoundaryKind kind) => new(
+        this,
+        blockOuterVarNarrowing: true,
+        immutBoundary: kind,
+        capabilities: Capabilities.ForkReadOnly())
+    {
+        CurrentFunctionReturnType = null,
+        ThisType = ThisType?.AsReadOnly(),
+        IsInsideLoop = false,
+        IsInsideMutableMethod = false,
+        IsInsideTest = kind == ImmutBoundaryKind.Spawn && IsInsideTest
     };
 
     internal void AddMethod(FunctionDecl method)
@@ -201,19 +223,22 @@ public sealed class SemanticScope
 
         return _parent.LookupLocalShardTypeCore(
             name,
-            crossedTestBoundary || _isTestBoundary,
+            crossedTestBoundary || _immutBoundary != ImmutBoundaryKind.None,
             crossedFunctionBoundary || _blockOuterVarNarrowing);
     }
 
-    internal bool IsOuterToTestBoundary(string name)
+    internal bool IsOuterToTestBoundary(string name) =>
+        GetOuterImmutBoundary(name) == ImmutBoundaryKind.Test;
+
+    internal ImmutBoundaryKind GetOuterImmutBoundary(string name)
     {
         if (_declaredTypes.ContainsKey(name) || Locals.ContainsKey(name))
-            return false;
+            return ImmutBoundaryKind.None;
 
-        if (_isTestBoundary)
-            return true;
+        if (_immutBoundary != ImmutBoundaryKind.None)
+            return _immutBoundary;
 
-        return _parent?.IsOuterToTestBoundary(name) ?? false;
+        return _parent?.GetOuterImmutBoundary(name) ?? ImmutBoundaryKind.None;
     }
 
     internal ShardType? LookupDeclaredShardType(string name)

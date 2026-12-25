@@ -380,6 +380,9 @@ public sealed class CSharpRuntimeSupportEmitter(ITypeMapper typeMapper) : IRunti
             {
                 "Console" => "new __RuntimeConsole()",
                 "Clock" => "new __RuntimeClock()",
+                "Async" => "null!",
+                "Threads" => "null!",
+                "Cancellation" => "null!",
                 _ => null
             };
             if (ctorExpr is not null)

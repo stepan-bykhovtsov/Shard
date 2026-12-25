@@ -17,6 +17,7 @@ internal sealed class CStatementEmitter(
 {
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
     public CMatchEmitter MatchEmitter { get; set; } = null!;
+    public Concurrency.CSelectEmitter SelectEmitter { get; set; } = null!;
 
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
@@ -600,6 +601,11 @@ internal sealed class CStatementEmitter(
 
     private void EmitExprStmt(StringBuilder sb, Expr expr, CEmitterScope scope, CFunctionState fnState, int indent)
     {
+        if (expr is SelectExpr selExpr)
+        {
+            SelectEmitter.EmitSelectStmt(selExpr, sb, scope, fnState, indent);
+            return;
+        }
         int tempStart = fnState.Cleanups.Count;
         var res = exprs.EmitExpr(expr, sb, scope, fnState, indent, IrType.Void);
         if (res.IsOwned && res.Type.ContainsRef && !string.IsNullOrEmpty(res.Code))
@@ -610,8 +616,10 @@ internal sealed class CStatementEmitter(
         types.PopAndEmitCleanupReleases(sb, fnState, tempStart, indent);
     }
 
-    public void EmitReturnStmt(StringBuilder sb, Expr? valueExpr, CEmitterScope scope, CFunctionState fnState, int indent)
+    public void EmitReturnStmt(StringBuilder sb, Expr? valueExpr, CEmitterScope scope, CFunctionState fnState, int indent, bool isExplicitReturn = true)
     {
+        if (isExplicitReturn && fnState.IsAsyncScopeLambda)
+            CEmissionState.AppendLine(sb, indent, "shard_scope_mark_early_return();");
         if (fnState.CurrentReturnType is IrVoidType)
         {
             if (valueExpr is not null)

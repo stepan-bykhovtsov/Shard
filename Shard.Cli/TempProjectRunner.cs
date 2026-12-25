@@ -314,6 +314,8 @@ internal static class TempProjectRunner
             args.Add(outputPath);
             args.Add(cPath);
             args.Add("-lm");
+            if (!OperatingSystem.IsWindows())
+                args.Add("-lpthread");
         }
 
         using var buildOut = new StringWriter();

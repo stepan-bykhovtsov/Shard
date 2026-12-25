@@ -682,7 +682,8 @@ internal sealed class CImplAndLambdaEmitter(
                 CurrentReturnType = lam.FunctionType.ReturnType,
                 CurrentResultErrorType = (lam.FunctionType.ReturnType as IrResultType)?.ErrorType,
                 UsesCompiler = lam.UsesCompiler,
-                UnwindEnabled = Ir.UsesUnwind
+                UnwindEnabled = Ir.UsesUnwind,
+                IsAsyncScopeLambda = Ir.AsyncScopeLambdas.Contains(lam.SourceExpr)
             };
             bool emittedTrailingReturn = false;
             for (int i = 0; i < lam.SourceExpr.Body.Count; i++)
@@ -692,7 +693,7 @@ internal sealed class CImplAndLambdaEmitter(
                     && stmt is ExprStmt tailExpr
                     && lam.FunctionType.ReturnType is not IrVoidType)
                 {
-                    stmts.EmitReturnStmt(sb, tailExpr.Expression, scope, fState, 1);
+                    stmts.EmitReturnStmt(sb, tailExpr.Expression, scope, fState, 1, isExplicitReturn: false);
                     emittedTrailingReturn = true;
                 }
                 else

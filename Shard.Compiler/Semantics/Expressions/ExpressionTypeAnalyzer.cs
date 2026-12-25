@@ -53,6 +53,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
     private readonly OperatorAndCastAnalyzer _operators;
     private readonly CollectionAndControlExprAnalyzer _collectionsAndControl;
     internal MatchAndPatternAnalyzer MatchAndPatterns { get; }
+    internal SelectExprAnalyzer Selects { get; }
 
     internal IStatementAnalyzer? Statements { get; set; }
     internal IImplementationAnalyzer? Implementations { get; set; }
@@ -69,10 +70,23 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
         _operators = new OperatorAndCastAnalyzer(symbols, this, _capabilities);
         _collectionsAndControl = new CollectionAndControlExprAnalyzer(symbols, this);
         MatchAndPatterns = new MatchAndPatternAnalyzer(symbols, this);
+        Selects = new SelectExprAnalyzer(symbols, this, _capabilities);
     }
 
     public string? Analyze(Expr expr, SemanticScope scope, IDiagnosticSink diagnostics) =>
         AnalyzeExpr(expr, scope, diagnostics).ToSymbolName();
+
+    internal ShardType AnalyzeLambdaWithBoundary(
+        LambdaExpr lambda,
+        ShardType? expectedType,
+        SemanticScope scope,
+        IDiagnosticSink diagnostics,
+        ImmutBoundaryKind boundary)
+    {
+        var result = _collectionsAndControl.AnalyzeLambdaWithExpected(lambda, expectedType, scope, diagnostics, boundary);
+        (_symbols as SymbolTable)?.RecordExprType(lambda, result);
+        return result;
+    }
 
     internal ShardType AnalyzeExpr(Expr expr, SemanticScope scope, IDiagnosticSink diagnostics) =>
         AnalyzeExprWithExpected(expr, null, scope, diagnostics);
@@ -101,6 +115,7 @@ public sealed class ExpressionTypeAnalyzer : IExpressionTypeAnalyzer
                 IfExpr ifExpr => _collectionsAndControl.AnalyzeIfExpr(ifExpr, expectedType, scope, diagnostics),
                 BlockExpr blockExpr => _collectionsAndControl.AnalyzeBlockExpr(blockExpr, expectedType, scope, diagnostics),
                 MatchExpr matchExpr => MatchAndPatterns.AnalyzeMatchExpr(matchExpr, expectedType, scope, diagnostics),
+                SelectExpr selectExpr => Selects.AnalyzeSelect(selectExpr, expectedType, isStatement: false, scope, diagnostics),
                 ContextualVariantExpr cv => MatchAndPatterns.AnalyzeContextualVariant(cv, expectedType, scope, diagnostics),
                 TypedObjectInitExpr init when init.TypeTarget is StaticAccessExpr => _staticAndObjectInit.AnalyzeTypedObjectInit(init, expectedType, scope, diagnostics),
                 _ when ExprAnalyzers.TryGetValue(expr.GetType(), out var handler) => handler(this, expr, scope, diagnostics),

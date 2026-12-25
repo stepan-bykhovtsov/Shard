@@ -32,7 +32,7 @@ internal static class ReturnValidator
             return ShardType.Never;
         }
 
-        var expectedForExpr = value is ContextualVariantExpr
+        var expectedForExpr = value is ContextualVariantExpr or CallExpr { Callee: MemberAccessExpr { MemberName: "scope" } }
             ? expectedReturn
             : (expectedReturn is ShardType.ErrorUnionType errUnion
                 ? errUnion.ValueType

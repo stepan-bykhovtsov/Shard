@@ -18,6 +18,7 @@ internal sealed class CExpressionEmitter(
     public CImplAndLambdaEmitter ImplEmitter { get; set; } = null!;
     public CAdtEmitter AdtEmitter { get; set; } = null!;
     public CMatchEmitter MatchEmitter { get; set; } = null!;
+    public Concurrency.CSelectEmitter SelectEmitter { get; set; } = null!;
 
     private IrProgram Ir => state.Ir;
     private ISymbolTable Symbols => state.Symbols;
@@ -101,6 +102,9 @@ internal sealed class CExpressionEmitter(
 
             case MatchExpr matchExpr:
                 return MatchEmitter.EmitMatchExpr(matchExpr, preamble, scope, fnState, indent, expectedType);
+
+            case SelectExpr selectExpr:
+                return SelectEmitter.EmitSelectExpr(selectExpr, preamble, scope, fnState, indent, expectedType);
 
             case ContextualVariantExpr cv:
                 return AdtEmitter.EmitContextualVariant(cv, preamble, scope, fnState, indent);

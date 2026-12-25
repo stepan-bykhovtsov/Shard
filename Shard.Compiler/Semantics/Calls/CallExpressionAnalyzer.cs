@@ -563,7 +563,9 @@ internal sealed class CallExpressionAnalyzer(
         {
             diagnostics.Error(scope.IsInsideTest
                 ? $"Cannot call 'mut fun {target.Name}' from 'test' block."
-                : $"Cannot call 'mut fun {target.Name}' from non-mut method.");
+                : scope.IsInsideSpawnBoundary
+                    ? $"Cannot call 'mut fun {target.Name}' from 'spawn' block."
+                    : $"Cannot call 'mut fun {target.Name}' from non-mut method.");
         }
     }
 

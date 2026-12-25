@@ -1,5 +1,6 @@
 using System.Text;
 using Shard.Backend.C.Adt;
+using Shard.Backend.C.Concurrency;
 using Shard.Backend.C.Runtime;
 using Shard.Backend.C.Ir;
 using Shard.Compiler.Pipeline;
@@ -46,17 +47,24 @@ public sealed class ShardCEmitter : IBackendEmitter
         var impls = new CImplAndLambdaEmitter(state, types, calls, exprs, stmts);
         var adt = new CAdtEmitter(state, types, ambients, calls) { ExprEmitter = exprs };
         var matches = new CMatchEmitter(state, types, calls, adt) { ExprEmitter = exprs };
+        var deepCopy = new CDeepCopyEmitter(state, types);
+        deepCopy.CollectClosure();
+        var concurrency = new CConcurrencyEmitter(state, types);
+        var selects = new CSelectEmitter(state, types, calls, exprs, stmts, concurrency);
 
         calls.ExprEmitter = exprs;
         calls.ImplEmitter = impls;
         calls.AdtEmitter = adt;
+        calls.ConcurrencyEmitter = concurrency;
         ambients.AdtEmitter = adt;
         exprs.StmtEmitter = stmts;
         exprs.ImplEmitter = impls;
         exprs.AdtEmitter = adt;
         exprs.MatchEmitter = matches;
+        exprs.SelectEmitter = selects;
         stmts.ImplEmitter = impls;
         stmts.MatchEmitter = matches;
+        stmts.SelectEmitter = selects;
 
         var header = new StringBuilder(128 * 1024);
         var bodies = new StringBuilder(128 * 1024);
@@ -76,6 +84,8 @@ public sealed class ShardCEmitter : IBackendEmitter
         // 7. Library static global variables + forward declarations
         EmitLibraryStaticFields(header, state, types);
         EmitRuntimeShimForwardDecls(header, ir, symbols, types);
+        deepCopy.EmitForwardDecls(header);
+        concurrency.EmitForwardDecls(header);
         ambients.EmitAllAmbientForwardDecls(header);
         impls.EmitImplForwardDecls(header);
         impls.EmitLambdaForwardDecls(header);
@@ -85,7 +95,9 @@ public sealed class ShardCEmitter : IBackendEmitter
 
         // 8-10. Emit ALL bodies into `bodies` buffer so every interned string literal is collected!
         adt.EmitEnumHelpers(bodies);
-        EmitRuntimeShims(bodies, ir, symbols, types);
+        deepCopy.EmitDefinitions(bodies);
+        concurrency.EmitShims(bodies);
+        EmitRuntimeShims(bodies, ir, symbols, types, concurrency);
         ambients.EmitAllAmbients(bodies);
         impls.EmitAllImpls(bodies);
         impls.EmitAllLambdas(bodies);
@@ -99,7 +111,7 @@ public sealed class ShardCEmitter : IBackendEmitter
 
         // 11. Entry point `int main(void)` (only when Test mode OR HasMain!)
         if (ir.Mode == CompileMode.Test || ir.HasMain)
-            EmitMain(bodies, ir, symbols, types, state, ambients);
+            EmitMain(bodies, ir, symbols, types, state, ambients, concurrency);
 
         // Assemble final C11 TU: header + interned string literals + hoisted helper forward decls + hoisted helpers + bodies
         var finalSb = new StringBuilder(header.Length + bodies.Length + 64 * 1024);
@@ -190,7 +202,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine();
     }
 
-    private static void EmitRuntimeShims(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types)
+    private static void EmitRuntimeShims(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CConcurrencyEmitter concurrency)
     {
         var conIn = FindInterface(ir, symbols, "ConsoleInput");
         var conOut = FindInterface(ir, symbols, "ConsoleOutput");
@@ -249,6 +261,12 @@ public sealed class ShardCEmitter : IBackendEmitter
                     sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_console; }}");
                 else if (shortT == "Clock" && clk is not null)
                     sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_clock; }}");
+                else if (shortT == "Async" && concurrency.FindConcurrencyInterface("Async") is not null)
+                    sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_async; }}");
+                else if (shortT == "Threads" && concurrency.FindConcurrencyInterface("Threads") is not null)
+                    sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_threads; }}");
+                else if (shortT == "Cancellation" && concurrency.FindConcurrencyInterface("Cancellation") is not null)
+                    sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return sh_rt_cancel_root; }}");
                 else
                     sb.AppendLine($"{types.CType(f.Type)} {gName}(void* self) {{ (void)self; return {types.ZeroExpr(f.Type)}; }}");
                 fMap[f.Name] = gName;
@@ -308,7 +326,7 @@ public sealed class ShardCEmitter : IBackendEmitter
         sb.AppendLine($"const {types.VTableTypeName(iface)} {vtName} = {{ {string.Join(", ", inits)} }};");
     }
 
-    private static void EmitMain(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CEmissionState state, CAmbientEmitter ambients)
+    private static void EmitMain(StringBuilder sb, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CEmissionState state, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
     {
         sb.AppendLine("int main(void) {");
         sb.AppendLine("    shard_io_init();");
@@ -325,15 +343,16 @@ public sealed class ShardCEmitter : IBackendEmitter
             sb.AppendLine("    int sh_code = shard_tests_report();");
             sb.AppendLine("    shard_cc_collect_now();");
             sb.AppendLine("    shard_cc_free_thread_state();");
+            sb.AppendLine("    shard_conc_shutdown_thread();");
             sb.AppendLine("    return sh_code;");
         }
         else if (ir.MainFunction is { } mainFn)
         {
             var args = new List<string>();
             foreach (var p in mainFn.Parameters)
-                args.Add(ResolveHostMainArg(p.Type, ir, symbols, types, ambients));
+                args.Add(ResolveHostMainArg(p.Type, ir, symbols, types, ambients, concurrency));
             foreach (var c in mainFn.CapParams)
-                args.Add(ResolveHostMainArg(c.InterfaceType, ir, symbols, types, ambients));
+                args.Add(ResolveHostMainArg(c.InterfaceType, ir, symbols, types, ambients, concurrency));
             if (mainFn.UsesCompiler)
             {
                 args.Add("NULL");
@@ -344,27 +363,51 @@ public sealed class ShardCEmitter : IBackendEmitter
             if (ir.MainReturnsInt)
             {
                 sb.AppendLine($"    int64_t sh_exit = {mainFn.MangledName}({string.Join(", ", args)});");
+                if (ir.UsesUnwind)
+                {
+                    sb.AppendLine("    if (shard_panic_is_pending()) {");
+                    sb.AppendLine("        ShardString* sh_pm = shard_panic_take_message();");
+                    sb.AppendLine("        fprintf(stderr, \"panic: %s\\n\", (sh_pm && sh_pm->bytes) ? sh_pm->bytes : \"panic\");");
+                    sb.AppendLine("        fflush(stderr);");
+                    sb.AppendLine("        shard_str_release(sh_pm);");
+                    sb.AppendLine("        sh_exit = 101;");
+                    sb.AppendLine("    }");
+                }
                 sb.AppendLine("    shard_cc_collect_now();");
                 sb.AppendLine("    shard_cc_free_thread_state();");
+                sb.AppendLine("    shard_conc_shutdown_thread();");
                 sb.AppendLine("    return (int)sh_exit;");
             }
             else
             {
                 sb.AppendLine($"    {mainFn.MangledName}({string.Join(", ", args)});");
+                sb.AppendLine("    int sh_exit = 0;");
+                if (ir.UsesUnwind)
+                {
+                    sb.AppendLine("    if (shard_panic_is_pending()) {");
+                    sb.AppendLine("        ShardString* sh_pm = shard_panic_take_message();");
+                    sb.AppendLine("        fprintf(stderr, \"panic: %s\\n\", (sh_pm && sh_pm->bytes) ? sh_pm->bytes : \"panic\");");
+                    sb.AppendLine("        fflush(stderr);");
+                    sb.AppendLine("        shard_str_release(sh_pm);");
+                    sb.AppendLine("        sh_exit = 101;");
+                    sb.AppendLine("    }");
+                }
                 sb.AppendLine("    shard_cc_collect_now();");
                 sb.AppendLine("    shard_cc_free_thread_state();");
-                sb.AppendLine("    return 0;");
+                sb.AppendLine("    shard_conc_shutdown_thread();");
+                sb.AppendLine("    return sh_exit;");
             }
         }
         else
         {
             sb.AppendLine("    shard_cc_free_thread_state();");
+            sb.AppendLine("    shard_conc_shutdown_thread();");
             sb.AppendLine("    return 0;");
         }
         sb.AppendLine("}");
     }
 
-    private static string ResolveHostMainArg(IrType type, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CAmbientEmitter ambients)
+    private static string ResolveHostMainArg(IrType type, IrProgram ir, ISymbolTable symbols, CTypeEmitter types, CAmbientEmitter ambients, CConcurrencyEmitter concurrency)
     {
         if (type is IrInterfaceType iface)
         {
@@ -379,6 +422,12 @@ public sealed class ShardCEmitter : IBackendEmitter
                 return $"(({iface.MangledName}){{ sh_rt_console.data, {types.GetInterfaceUpcastVTableExpr(IrTypeConverter.MakeInterface(conIn.CanonicalKey, []), iface, "sh_rt_console.vtable")} }})";
             if (shortName == "Clock" && FindInterface(ir, symbols, "Clock") is not null)
                 return "sh_rt_clock";
+            if (shortName == "Async" && concurrency.FindConcurrencyInterface("Async") is not null)
+                return "sh_rt_async";
+            if (shortName == "Threads" && concurrency.FindConcurrencyInterface("Threads") is not null)
+                return "sh_rt_threads";
+            if (shortName == "Cancellation" && concurrency.FindConcurrencyInterface("Cancellation") is not null)
+                return "sh_rt_cancel_root";
             if (ir.FindAmbient(iface.CanonicalKey) is { } amb)
                 return ambients.GetSingletonExpr(amb);
         }

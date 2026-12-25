@@ -135,6 +135,9 @@ internal sealed class IrMonomorphizer
             SeedBuiltinIfPresent("ConsoleInput");
             SeedBuiltinIfPresent("ConsoleOutput");
             SeedBuiltinIfPresent("Clock");
+            SeedBuiltinIfPresent("Async");
+            SeedBuiltinIfPresent("Threads");
+            SeedBuiltinIfPresent("Cancellation");
             return;
         }
 
@@ -387,6 +390,28 @@ internal sealed class IrMonomorphizer
         _program.InterfacesByMangled[irIface.MangledName] = irIface;
         _program.Interfaces.Add(irIface);
         _program.TypeNamesMap[irIface.MangledName] = irIface.DisplayName;
+
+        if (IsStdConcurrencyKey(baseKey) && typeArgs is [var concElem])
+        {
+            string concShort = ModulePathHelper.ShortName(baseKey);
+            if (concShort is "Channel" or "Shared" or "Task" or "ThreadHandle")
+            {
+                _program.UsesConcurrency = true;
+                RecordType(concElem, nextDepth);
+                _program.RegisterDeepCopyType(concElem);
+                if (concShort == "Channel")
+                {
+                    EnqueueConcurrencyError("ChannelError", nextDepth);
+                    RecordType(IrTypeConverter.MakeOption(concElem), nextDepth);
+                    EnqueueConcurrencyErrorResult(concElem, "ChannelError", nextDepth);
+                }
+                else if (concShort == "ThreadHandle")
+                {
+                    EnqueueConcurrencyError("ThreadError", nextDepth);
+                    EnqueueConcurrencyErrorResult(concElem, "ThreadError", nextDepth);
+                }
+            }
+        }
 
         _worklist.Enqueue(() => PopulateInterface(irIface, nextDepth));
         return irIface;
@@ -1200,7 +1225,10 @@ internal sealed class IrMonomorphizer
         for (int i = 0; i < tps.Count; i++)
             slotMap[tps[i].Name] = shardMethodArgs[i];
 
-        var parameters = BuildParams(methodDecl.Parameters, slotMap, nextDepth, defaultFunctionScoped: true);
+        bool isCapturingSpawnSlot = IsStdConcurrencyKey(irIface.BaseCanonicalKey)
+            && methodDecl.Name == "spawn"
+            && ModulePathHelper.ShortName(irIface.BaseCanonicalKey) is "TaskScope" or "Threads";
+        var parameters = BuildParams(methodDecl.Parameters, slotMap, nextDepth, defaultFunctionScoped: !isCapturingSpawnSlot);
         var caps = BuildCapParams(methodDecl.WithCapabilities, slotMap, nextDepth);
         var retType = IrTypeConverter.FromTypeRef(methodDecl.ReturnType, slotMap, _symbols, defaultFunctionScoped: false);
         RecordType(retType, nextDepth);
@@ -2275,6 +2303,9 @@ internal sealed class IrMonomorphizer
             case MatchExpr matchExpr:
                 WalkMatchExpr(matchExpr, ctx);
                 break;
+            case SelectExpr selectExpr:
+                WalkSelectExpr(selectExpr, ctx);
+                break;
             case ContextualVariantExpr cv:
                 if (cv.PositionalArgs is not null)
                     foreach (var a in cv.PositionalArgs) WalkExpr(a, ctx);
@@ -2503,6 +2534,15 @@ internal sealed class IrMonomorphizer
             return;
         }
 
+        // Concurrency library intrinsics: Channel::*, Shared::*, Cancellation::*
+        string saTargetKey = _symbols.GetResolvedExprSymbol(sa.Target) ?? (sa.Target as IdentifierExpr)?.Name ?? "";
+        string saShort = ModulePathHelper.ShortName(saTargetKey);
+        if (saShort is "Channel" or "Shared" or "Cancellation" && IsStdConcurrencyKey(saTargetKey))
+        {
+            HandleConcurrencyStaticCall(call, sa, saShort, ctx);
+            return;
+        }
+
         // Expect::expect(() -> void action) -> record lambda for scoped ActionExpectation (Open Question #1)
         if (sa.MemberName == "expect" && call.Arguments is [LambdaExpr actionLambda]
             && sa.Target is IdentifierExpr expectId
@@ -2597,6 +2637,90 @@ internal sealed class IrMonomorphizer
             _program.UsesUnwind = true;
             if (call.Arguments is [LambdaExpr panicLambda])
                 _program.RunCatchingPanicLambdas.Add(panicLambda);
+        }
+
+        // Concurrency interface calls (Async, TaskScope, Task, Threads, ThreadHandle, Channel, Shared, Cancellation)
+        if (targetIr is IrInterfaceType concIface && IsStdConcurrencyKey(concIface.BaseCanonicalKey))
+        {
+            _program.UsesConcurrency = true;
+            string concShort = ModulePathHelper.ShortName(concIface.BaseCanonicalKey);
+            if (concShort == "Async" && ma.MemberName == "scope")
+            {
+                _program.UsesUnwind = true;
+                _program.MarkDirectPanic(ctx.Owner);
+                SeedBuiltinIfPresent("TaskScope");
+                if (call.Arguments is [LambdaExpr scopeLambda])
+                    _program.AsyncScopeLambdas.Add(scopeLambda);
+            }
+            else if (concShort == "Async" && ma.MemberName == "sleep")
+            {
+                EnqueueConcurrencyError("CancelledError", ctx.Depth);
+            }
+            else if (concShort == "TaskScope" && ma.MemberName == "spawn")
+            {
+                _program.UsesUnwind = true;
+                _program.MarkDirectPanic(ctx.Owner);
+                if (call.Arguments is [LambdaExpr spawnLambda])
+                {
+                    _program.SpawnLambdas.Add(spawnLambda);
+                    _program.MarkEscaping(spawnLambda);
+                }
+                if (methodTypeArgs is [var taskElem])
+                {
+                    RecordType(taskElem, ctx.Depth);
+                    _program.RegisterDeepCopyType(taskElem);
+                    if (_symbols.FindBuiltinInterfaceKey("Task") is { } taskKey)
+                        EnqueueInterface(taskKey, [taskElem], ctx.Depth);
+                }
+            }
+            else if (concShort == "Threads" && ma.MemberName == "spawn")
+            {
+                _program.UsesUnwind = true;
+                _program.MarkDirectPanic(ctx.Owner);
+                EnqueueConcurrencyError("ThreadError", ctx.Depth);
+                if (call.Arguments is [LambdaExpr thrLambda])
+                {
+                    _program.ThreadSpawnLambdas.Add(thrLambda);
+                    _program.MarkEscaping(thrLambda);
+                }
+                if (methodTypeArgs is [var thrElem])
+                {
+                    RecordType(thrElem, ctx.Depth);
+                    _program.RegisterDeepCopyType(thrElem);
+                    if (_symbols.FindBuiltinInterfaceKey("ThreadHandle") is { } thKey)
+                        EnqueueInterface(thKey, [thrElem], ctx.Depth);
+                }
+            }
+            else if (concShort == "ThreadHandle" && ma.MemberName == "join")
+            {
+                EnqueueConcurrencyError("ThreadError", ctx.Depth);
+                if (concIface.TypeArgs is [var joinElem])
+                {
+                    RecordType(joinElem, ctx.Depth);
+                    _program.RegisterDeepCopyType(joinElem);
+                    EnqueueConcurrencyErrorResult(joinElem, "ThreadError", ctx.Depth);
+                }
+            }
+            else if (concShort == "Channel")
+            {
+                EnqueueConcurrencyError("ChannelError", ctx.Depth);
+                if (concIface.TypeArgs is [var chElem])
+                {
+                    RecordType(chElem, ctx.Depth);
+                    _program.RegisterDeepCopyType(chElem);
+                    RecordType(IrTypeConverter.MakeOption(chElem), ctx.Depth);
+                    EnqueueConcurrencyErrorResult(chElem, "ChannelError", ctx.Depth);
+                }
+            }
+            else if (concShort == "Shared" && concIface.TypeArgs is [var shElem])
+            {
+                RecordType(shElem, ctx.Depth);
+                _program.RegisterDeepCopyType(shElem);
+            }
+            else if (concShort == "Cancellation" && ma.MemberName == "check")
+            {
+                EnqueueConcurrencyError("CancelledError", ctx.Depth);
+            }
         }
 
         // Compiler capability instance call
@@ -3106,5 +3230,123 @@ internal sealed class IrMonomorphizer
             return false;
         return ModulePathHelper.ShortName(k.ImplName) == "Default"
             && ModulePathHelper.ShortName(k.IfaceName) == "ActionExpectation";
+    }
+
+    internal static bool IsStdConcurrencyKey(string key)
+    {
+        string ns = ModulePathHelper.SplitCanonicalName(key).Namespace;
+        return ns is "std/concurrency" or "";
+    }
+
+    private void EnqueueConcurrencyError(string shortName, DepthNode depth)
+    {
+        string? key = _symbols.Errors.Keys.FirstOrDefault(k => IsStdConcurrencyKey(k) && ModulePathHelper.ShortName(k) == shortName);
+        if (key is not null)
+            EnqueueError(key, depth);
+    }
+
+    private void EnqueueConcurrencyErrorResult(IrType valueType, string errorShortName, DepthNode depth)
+    {
+        string? errKey = _symbols.Errors.Keys.FirstOrDefault(k => IsStdConcurrencyKey(k) && ModulePathHelper.ShortName(k) == errorShortName);
+        if (errKey is null)
+            return;
+        EnqueueError(errKey, depth);
+        var valIr = valueType is IrVoidType ? IrType.Unit : valueType;
+        var resIr = IrTypeConverter.MakeResult(valIr, IrTypeConverter.MakeError(errKey, _symbols));
+        RecordType(resIr, depth);
+    }
+
+    private void HandleConcurrencyStaticCall(CallExpr call, StaticAccessExpr sa, string libShort, BodyContext ctx)
+    {
+        _program.UsesConcurrency = true;
+        var typeArgs = ResolveCallTypeArgs(call, sa.TypeArgs, ctx.TypeMap);
+        if (libShort == "Channel" && sa.MemberName is "bounded" or "unbounded")
+        {
+            EnqueueConcurrencyError("ChannelError", ctx.Depth);
+            if (typeArgs is [var elemIr])
+            {
+                RecordType(elemIr, ctx.Depth);
+                _program.RegisterDeepCopyType(elemIr);
+                RecordType(IrTypeConverter.MakeOption(elemIr), ctx.Depth);
+                EnqueueConcurrencyErrorResult(elemIr, "ChannelError", ctx.Depth);
+                if (_symbols.FindBuiltinInterfaceKey("Channel") is { } chKey)
+                    EnqueueInterface(chKey, [elemIr], ctx.Depth);
+            }
+        }
+        else if (libShort == "Shared" && sa.MemberName == "of")
+        {
+            IrType? elemIr = typeArgs is [var explicitElem]
+                ? explicitElem
+                : call.Arguments.Count == 1
+                    ? IrTypeConverter.FromShardType(ResolveExprShardType(call.Arguments[0], ctx), ctx.TypeMap, _symbols, defaultFunctionScoped: false)
+                    : null;
+            if (elemIr is not null)
+            {
+                RecordType(elemIr, ctx.Depth);
+                _program.RegisterDeepCopyType(elemIr);
+                if (_symbols.FindBuiltinInterfaceKey("Shared") is { } shKey)
+                    EnqueueInterface(shKey, [elemIr], ctx.Depth);
+            }
+        }
+        else if (libShort == "Cancellation" && sa.MemberName == "create")
+        {
+            SeedBuiltinIfPresent("Cancellation");
+            SeedBuiltinIfPresent("CancellationSource");
+            EnqueueConcurrencyError("CancelledError", ctx.Depth);
+            EnqueueConcurrencyErrorResult(IrType.Void, "CancelledError", ctx.Depth);
+        }
+        else if (libShort == "Cancellation" && sa.MemberName == "withTimeout")
+        {
+            SeedBuiltinIfPresent("Cancellation");
+            SeedBuiltinIfPresent("Async");
+            EnqueueConcurrencyError("CancelledError", ctx.Depth);
+            EnqueueConcurrencyErrorResult(IrType.Void, "CancelledError", ctx.Depth);
+        }
+    }
+
+    private void WalkSelectExpr(SelectExpr sel, BodyContext ctx)
+    {
+        _program.UsesConcurrency = true;
+        _program.UsesUnwind = true;
+        _program.MarkDirectPanic(ctx.Owner);
+        foreach (var arm in sel.Arms)
+        {
+            var armCtx = ctx with
+            {
+                Locals = new Dictionary<string, IrScopeLocal>(ctx.Locals, StringComparer.Ordinal),
+                LocalFunctions = new Dictionary<string, FunctionDecl>(ctx.LocalFunctions, StringComparer.Ordinal)
+            };
+            switch (arm)
+            {
+                case SelectRecvArm r:
+                    WalkExpr(r.ChannelExpr, ctx);
+                    var chanIr = IrTypeConverter.FromShardType(ResolveExprShardType(r.ChannelExpr, ctx), ctx.TypeMap, _symbols);
+                    if (chanIr is IrInterfaceType { TypeArgs: [var elemIr] })
+                    {
+                        RecordType(elemIr, ctx.Depth);
+                        _program.RegisterDeepCopyType(elemIr);
+                        if (r.BindingName is not null)
+                            armCtx.Locals[r.BindingName] = new IrScopeLocal(r.BindingName, elemIr, false, r.IsMutable, false, false);
+                    }
+                    break;
+                case SelectSendArm s:
+                    WalkExpr(s.ChannelExpr, ctx);
+                    WalkExpr(s.ValueExpr, ctx);
+                    var sendChanIr = IrTypeConverter.FromShardType(ResolveExprShardType(s.ChannelExpr, ctx), ctx.TypeMap, _symbols);
+                    if (sendChanIr is IrInterfaceType { TypeArgs: [var sElemIr] })
+                    {
+                        RecordType(sElemIr, ctx.Depth);
+                        _program.RegisterDeepCopyType(sElemIr);
+                    }
+                    break;
+                case SelectAfterArm a:
+                    WalkExpr(a.DurationExpr, ctx);
+                    break;
+            }
+            if (arm.BodyExpr is not null)
+                WalkExpr(arm.BodyExpr, armCtx);
+            if (arm.BodyStmt is not null)
+                WalkStmt(arm.BodyStmt, armCtx);
+        }
     }
 }

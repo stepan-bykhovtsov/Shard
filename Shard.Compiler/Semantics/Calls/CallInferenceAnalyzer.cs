@@ -1,5 +1,6 @@
 using Shard.Compiler.Ast;
 using Shard.Compiler.Semantics;
+using Shard.Compiler.Semantics.Capabilities;
 using Shard.Compiler.Semantics.Expressions;
 using Shard.Compiler.Semantics.Symbols;
 using Shard.Compiler.Semantics.Types;
@@ -23,7 +24,7 @@ internal sealed class CallInferenceAnalyzer(
         SemanticScope scope,
         IDiagnosticSink diagnostics)
     {
-        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr or MatchExpr or ContextualVariantExpr or IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr }))
+        if (expectedType is null && !call.Arguments.Any(a => a is LambdaExpr or ArrayLiteralExpr or CallExpr or IfExpr or BlockExpr or MatchExpr or SelectExpr or ContextualVariantExpr or IntLiteralExpr or UnaryExpr { Operator: "-", Operand: IntLiteralExpr }))
         {
             var eagerArgTypes = call.Arguments.Select(a => expressions.AnalyzeExpr(a, scope, diagnostics)).ToList();
             return calls.DispatchCall(call, eagerArgTypes, scope, diagnostics);
@@ -106,6 +107,7 @@ internal sealed class CallInferenceAnalyzer(
         if (typeParams is { Count: > 0 } && parameters is not null)
             InferRemainingTypeParamsFromPass1(call, typeParams, parameters, argTypes, ref inferredMap, scope);
 
+        var spawnBoundary = ConcurrencyValidator.DetectSpawnBoundary(call, info.MemberTargetType);
         var unresolvedSet = UnresolvedTypeParams(typeParams, inferredMap);
         for (int i = 0; i < call.Arguments.Count; i++)
         {
@@ -113,7 +115,16 @@ internal sealed class CallInferenceAnalyzer(
                 continue;
 
             var expectedParam = ResolveExpectedArgType(parameters, i, inferredMap, unresolvedSet);
-            argTypes[i] = expressions.AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            if (call.Arguments[i] is LambdaExpr spawnLambda && spawnBoundary != ImmutBoundaryKind.None)
+            {
+                argTypes[i] = expressions.AnalyzeLambdaWithBoundary(spawnLambda, expectedParam, scope, diagnostics, spawnBoundary);
+                if (spawnBoundary == ImmutBoundaryKind.ThreadSpawn)
+                    ConcurrencyValidator.ValidateThreadSpawnLambda(spawnLambda, scope, symbols, diagnostics);
+            }
+            else
+            {
+                argTypes[i] = expressions.AnalyzeExprWithExpected(call.Arguments[i], expectedParam, scope, diagnostics);
+            }
         }
 
         return calls.DispatchCall(call, [.. argTypes], scope, diagnostics);

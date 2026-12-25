@@ -694,7 +694,27 @@ test on([1, 2, 3])
 
 ---
 
-## 17. Конструкции на этапе парсинга / семантики (AST / Семантика)
+## 17. Многопоточность, файберы и `select` (`std/concurrency`)
+
+Реализована модель Thread-per-Core + Thread-Pinned Fibers без раскраски функций (`async`/`await`): подробная спецификация приведена в [concurrency-and-multithreading.md](../architecture/concurrency-and-multithreading.md).
+
+- **`Async.scope { s -> ... }` и `s.spawn { ... }`:** structured concurrency на файберах внутри одного OS-потока с переиспользованием `immut`-проекции из `test` (внешние `val` — zero-copy, внешние `var`/`mut` — read-only). Ранний `return` или `panic` отменяет соседние задачи скоупа и ожидает их завершения.
+- **`Threads.spawn { ... }` и `ThreadHandle<T>`:** изолированные OS-потоки со своим RC/CC/event loop; захват внешних `var`/`mut` и `Impl` с `inner` запрещён; данные передаются deep copy (`string`, `Shared<T>`, `Channel<T>` — zero-copy через атомарный RC). `join()` приостанавливает только текущий файбер.
+- **`Channel<T>` (`bounded`, `unbounded`), `Shared<T>` (`Shared::of`), `Cancellation` (`create`, `withTimeout`, корневой `SIGINT`/`SIGTERM` в `System.cancellation`).**
+- **Оператор `select`:** мультиожидание каналов, `after(Duration)`, `cancelled` и опционального `else` с псевдослучайным выбором (fairness):
+
+```shard
+select {
+    val msg = inbox.recv()      -> handle(msg)
+    outbox.send(nextItem)       -> onSent()
+    after(Duration::seconds(5)) -> sendHeartbeat()
+    cancelled                   -> break
+}
+```
+
+---
+
+## 18. Конструкции на этапе парсинга / семантики (AST / Семантика)
 
 Следующие конструкции уже разбираются парсером (и частично проверяются семантическим анализатором), но генератор C#-кода для них ещё не реализован:
 

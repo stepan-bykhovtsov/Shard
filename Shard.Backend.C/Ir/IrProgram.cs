@@ -380,6 +380,19 @@ public sealed class IrProgram
     internal readonly HashSet<object> EscapingNodes = new(ReferenceEqualityComparer.Instance);
     internal readonly HashSet<LambdaExpr> RunCatchingPanicLambdas = new(ReferenceEqualityComparer.Instance);
     internal readonly HashSet<LambdaExpr> ExpectActionLambdas = new(ReferenceEqualityComparer.Instance);
+    internal readonly HashSet<LambdaExpr> AsyncScopeLambdas = new(ReferenceEqualityComparer.Instance);
+    internal readonly HashSet<LambdaExpr> SpawnLambdas = new(ReferenceEqualityComparer.Instance);
+    internal readonly HashSet<LambdaExpr> ThreadSpawnLambdas = new(ReferenceEqualityComparer.Instance);
+    internal readonly HashSet<string> DeepCopyTypeKeys = new(StringComparer.Ordinal);
+    public List<IrType> DeepCopyTypes { get; } = [];
+
+    public bool UsesConcurrency { get; set; }
+
+    public void RegisterDeepCopyType(IrType type)
+    {
+        if (DeepCopyTypeKeys.Add(type.MangledName))
+            DeepCopyTypes.Add(type);
+    }
 
     public CompileMode Mode { get; init; } = CompileMode.Run;
     public List<IrInterfaceDecl> Interfaces { get; } = [];

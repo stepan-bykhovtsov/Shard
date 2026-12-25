@@ -237,6 +237,9 @@ public interface ISymbolTable
         string testKey = $"std/testing#{shortName}";
         if (Interfaces.ContainsKey(testKey))
             return testKey;
+        string concKey = $"std/concurrency#{shortName}";
+        if (Interfaces.ContainsKey(concKey))
+            return concKey;
         return Interfaces.ContainsKey(shortName) ? shortName : null;
     }
 

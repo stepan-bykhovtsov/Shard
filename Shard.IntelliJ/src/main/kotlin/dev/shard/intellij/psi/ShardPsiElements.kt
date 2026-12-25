@@ -140,6 +140,8 @@ fun createShardPsiElement(node: ASTNode): PsiElement = when (node.elementType) {
     ShardElementTypes.IF_EXPR -> ShardIfExpr(node)
     ShardElementTypes.MATCH_EXPR -> ShardMatchExpr(node)
     ShardElementTypes.MATCH_ARM -> ShardMatchArm(node)
+    ShardElementTypes.SELECT_EXPR -> ShardSelectExpr(node)
+    ShardElementTypes.SELECT_ARM -> ShardSelectArm(node)
     ShardElementTypes.PATTERN -> ShardPattern(node)
     ShardElementTypes.CONTEXTUAL_VARIANT_EXPR -> ShardContextualVariantExpr(node)
     ShardElementTypes.PAREN_EXPR -> ShardParenExpr(node)

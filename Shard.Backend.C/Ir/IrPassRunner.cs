@@ -132,7 +132,7 @@ public static class IrPassRunner
             || program.Lambdas.Any(l => l.UsesCompiler)
             || program.Tests.Any(t => t.UsesCompiler);
 
-        if (program.Mode == CompileMode.Test)
+        if (program.Mode == CompileMode.Test || program.UsesConcurrency)
             program.UsesUnwind = true;
     }
 

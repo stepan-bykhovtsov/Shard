@@ -57,3 +57,34 @@ public sealed record MatchArm(Pattern Pattern, Expr? Guard, Expr Body) : AstNode
 public sealed record ContextualVariantExpr(
     string VariantName,
     List<Expr>? PositionalArgs = null) : Expr;
+
+public abstract record SelectArm(Expr? BodyExpr, Stmt? BodyStmt) : AstNode;
+
+public sealed record SelectRecvArm(
+    string? BindingName,
+    bool IsMutable,
+    TypeRef? ExplicitType,
+    Expr ChannelExpr,
+    Expr? BodyExpr,
+    Stmt? BodyStmt) : SelectArm(BodyExpr, BodyStmt);
+
+public sealed record SelectSendArm(
+    Expr ChannelExpr,
+    Expr ValueExpr,
+    Expr? BodyExpr,
+    Stmt? BodyStmt) : SelectArm(BodyExpr, BodyStmt);
+
+public sealed record SelectAfterArm(
+    Expr DurationExpr,
+    Expr? BodyExpr,
+    Stmt? BodyStmt) : SelectArm(BodyExpr, BodyStmt);
+
+public sealed record SelectCancelledArm(
+    Expr? BodyExpr,
+    Stmt? BodyStmt) : SelectArm(BodyExpr, BodyStmt);
+
+public sealed record SelectElseArm(
+    Expr? BodyExpr,
+    Stmt? BodyStmt) : SelectArm(BodyExpr, BodyStmt);
+
+public sealed record SelectExpr(List<SelectArm> Arms) : Expr;

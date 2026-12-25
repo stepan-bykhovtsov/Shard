@@ -28,6 +28,7 @@ public enum TokenKind
     KwUnion,
     KwTypealias,
     KwMatch,
+    KwSelect,
     KwFun,
     KwUses,
     KwWith,

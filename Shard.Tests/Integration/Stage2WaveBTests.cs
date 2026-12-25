@@ -350,10 +350,9 @@ public sealed class Stage2WaveBTests
             union Event { Closed { int code } }
             """));
 
-        var selectAsIdentifier = ShardTestHarness.CompileSingle("""
+        Assert.Throws<Shard.Compiler.ParseException>(() => ShardTestHarness.CompileSingle("""
             fun pick(int select) -> int = select + 1
-            """);
-        Assert.DoesNotContain(selectAsIdentifier.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+            """));
     }
 
     [Fact]

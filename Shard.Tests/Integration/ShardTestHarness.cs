@@ -88,7 +88,7 @@ internal static class ShardTestHarness
         return AssertAndRunC11(result, standardInput);
     }
 
-    private static string StripTopLevelImports(string source)
+    internal static string StripTopLevelImports(string source)
     {
         var lines = source.Replace("\r\n", "\n").Split('\n');
         var kept = lines.SkipWhile(line =>
@@ -182,6 +182,8 @@ internal static class ShardTestHarness
         if (extraCompilerArgs is not null)
             args.AddRange(extraCompilerArgs);
         args.AddRange(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror", "-o", exePath, cPath, "-lm"]);
+        if (!OperatingSystem.IsWindows())
+            args.Add("-lpthread");
 
         var (exitCode, stdout, stderr) = RunNativeProcess(compilerExe, args, standardInput: null);
         if (exitCode != 0)

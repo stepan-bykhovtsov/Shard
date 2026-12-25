@@ -218,7 +218,8 @@ internal static class IrEscapeAnalyzer
             case LambdaExpr lambda:
                 if (escaping
                     && !program.RunCatchingPanicLambdas.Contains(lambda)
-                    && !program.ExpectActionLambdas.Contains(lambda))
+                    && !program.ExpectActionLambdas.Contains(lambda)
+                    && !program.AsyncScopeLambdas.Contains(lambda))
                 {
                     program.MarkEscaping(lambda);
                 }
@@ -332,6 +333,28 @@ internal static class IrEscapeAnalyzer
                     MarkSubExprEscaping(arm.Body, origins, program, symbols, escaping);
                 }
                 break;
+            case SelectExpr selectExpr:
+                foreach (var arm in selectExpr.Arms)
+                {
+                    switch (arm)
+                    {
+                        case SelectRecvArm r:
+                            MarkSubExprEscaping(r.ChannelExpr, origins, program, symbols, escaping: false);
+                            break;
+                        case SelectSendArm s:
+                            MarkSubExprEscaping(s.ChannelExpr, origins, program, symbols, escaping: false);
+                            MarkSubExprEscaping(s.ValueExpr, origins, program, symbols, escaping: true);
+                            break;
+                        case SelectAfterArm a:
+                            MarkSubExprEscaping(a.DurationExpr, origins, program, symbols, escaping: false);
+                            break;
+                    }
+                    if (arm.BodyExpr is not null)
+                        MarkSubExprEscaping(arm.BodyExpr, origins, program, symbols, escaping);
+                    if (arm.BodyStmt is not null)
+                        WalkStmtForEscapes(arm.BodyStmt, origins, program, symbols, skipReturnEscape: false);
+                }
+                break;
             case ContextualVariantExpr cv:
                 if (cv.PositionalArgs is not null)
                     foreach (var a in cv.PositionalArgs) MarkSubExprEscaping(a, origins, program, symbols, escaping: true);
@@ -435,8 +458,11 @@ internal static class IrEscapeAnalyzer
         foreach (var lambda in program.Lambdas)
         {
             bool forcedScoped = program.RunCatchingPanicLambdas.Contains(lambda.SourceExpr)
-                || program.ExpectActionLambdas.Contains(lambda.SourceExpr);
-            bool escapes = !forcedScoped && program.EscapingNodes.Contains(lambda.SourceExpr);
+                || program.ExpectActionLambdas.Contains(lambda.SourceExpr)
+                || program.AsyncScopeLambdas.Contains(lambda.SourceExpr);
+            bool forcedCapturing = program.SpawnLambdas.Contains(lambda.SourceExpr)
+                || program.ThreadSpawnLambdas.Contains(lambda.SourceExpr);
+            bool escapes = !forcedScoped && (forcedCapturing || program.EscapingNodes.Contains(lambda.SourceExpr));
             lambda.IsScoped = !escapes;
 
             if (lambda.FunctionType.IsScoped != lambda.IsScoped)
@@ -471,15 +497,17 @@ internal static class IrEscapeAnalyzer
             }
 
             var usedIds = new HashSet<string>(StringComparer.Ordinal);
+            var usedCaps = new HashSet<string>(StringComparer.Ordinal);
             var mutatedIds = new HashSet<string>(StringComparer.Ordinal);
             bool usesThis = false;
-            var scanner = new IdUsageScanner(symbols, usedIds, mutatedIds, () => usesThis = true);
+            var scanner = new IdUsageScanner(symbols, usedIds, usedCaps, mutatedIds, () => usesThis = true);
             foreach (var m in impl.Members)
                 scanner.ScanMember(m, ownMembers);
 
             PopulateCaptures(
                 impl.CapturedVars,
                 usedIds,
+                usedCaps,
                 mutatedIds,
                 usesThis,
                 ownMembers,
@@ -506,15 +534,17 @@ internal static class IrEscapeAnalyzer
 
             var excluded = new HashSet<string>(lambda.SourceExpr.Parameters, StringComparer.Ordinal);
             var usedIds = new HashSet<string>(StringComparer.Ordinal);
+            var usedCaps = new HashSet<string>(StringComparer.Ordinal);
             var mutatedIds = new HashSet<string>(StringComparer.Ordinal);
             bool usesThis = false;
-            var scanner = new IdUsageScanner(symbols, usedIds, mutatedIds, () => usesThis = true);
+            var scanner = new IdUsageScanner(symbols, usedIds, usedCaps, mutatedIds, () => usesThis = true);
             foreach (var s in lambda.SourceExpr.Body)
                 scanner.ScanStmt(s, excluded);
 
             PopulateCaptures(
                 lambda.CapturedVars,
                 usedIds,
+                usedCaps,
                 mutatedIds,
                 usesThis,
                 excluded,
@@ -537,6 +567,7 @@ internal static class IrEscapeAnalyzer
     private static void PopulateCaptures(
         List<IrCapturedVar> target,
         HashSet<string> usedIds,
+        HashSet<string> usedCaps,
         HashSet<string> mutatedIds,
         bool usesThis,
         HashSet<string> excluded,
@@ -591,6 +622,22 @@ internal static class IrEscapeAnalyzer
                     ByRef: isScoped && (local.IsVar || local.Type is IrStringCursorType)));
             }
             else if (FindMatchingCapability(outerCaps, id, symbols) is { } cap
+                && addedCaps.Add(cap.CapabilityKey))
+            {
+                target.Add(new IrCapturedVar(
+                    SourceName: cap.CapabilityKey,
+                    FieldName: $"cap_{IrMangler.MangleSegment(cap.CapabilityKey)}",
+                    Type: cap.InterfaceType,
+                    IsThisCapture: false,
+                    IsCapability: true,
+                    IsMutable: cap.IsMutable,
+                    ByRef: false));
+            }
+        }
+
+        foreach (var capId in usedCaps)
+        {
+            if (FindMatchingCapability(outerCaps, capId, symbols) is { } cap
                 && addedCaps.Add(cap.CapabilityKey))
             {
                 target.Add(new IrCapturedVar(
@@ -659,9 +706,64 @@ internal static class IrEscapeAnalyzer
     private sealed class IdUsageScanner(
         ISymbolTable symbols,
         HashSet<string> usedIds,
+        HashSet<string> usedCaps,
         HashSet<string> mutatedIds,
         Action onThis)
     {
+        private void AddCapabilityReqs(IReadOnlyList<CapabilityRequirement> reqs)
+        {
+            foreach (var req in reqs)
+                usedCaps.Add(symbols.ResolveTypeRefName(req.Type));
+        }
+
+        private void AddMemberCallCapabilities(string recvKey, string methodName, int argCount)
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            var queue = new Queue<string>();
+            queue.Enqueue(recvKey);
+            while (queue.Count > 0)
+            {
+                string key = queue.Dequeue();
+                if (!visited.Add(key))
+                    continue;
+                if (symbols.Interfaces.TryGetValue(key, out var ifaceDecl))
+                {
+                    foreach (var m in ifaceDecl.Members.OfType<MemberMethodDecl>())
+                    {
+                        if (m.Method.Name == methodName && m.Method.Parameters.Count == argCount)
+                            AddCapabilityReqs(m.Method.WithCapabilities);
+                    }
+                    foreach (var baseRef in ifaceDecl.BaseInterfaces)
+                        queue.Enqueue(symbols.ResolveTypeRefName(baseRef));
+                }
+                else if (symbols.Implementations.TryGetValue(key, out var implDecl))
+                {
+                    foreach (var m in implDecl.Members.OfType<MemberMethodDecl>())
+                    {
+                        if (m.Method.Name == methodName && m.Method.Parameters.Count == argCount)
+                            AddCapabilityReqs(m.Method.WithCapabilities);
+                    }
+                }
+            }
+        }
+
+        private void AddImplCtorCapabilities(ImplRefExpr implRef)
+        {
+            string implName = symbols.GetResolvedExprSymbol(implRef) ?? implRef.ImplName;
+            string ifaceName = symbols.ResolveTypeRefName(implRef.InterfaceType);
+            string implKey = symbols.Implementations.ContainsKey(implName) || implName.Contains(':')
+                ? implName
+                : SymbolTable.ImplKey(implName, ifaceName);
+            if (!symbols.Implementations.TryGetValue(implKey, out var implDecl))
+            {
+                implDecl = symbols.Implementations.FirstOrDefault(kv =>
+                    SymbolTable.TryParseImplKey(kv.Key, out var p)
+                    && ModulePathHelper.ShortName(p.ImplName) == ModulePathHelper.ShortName(implName)
+                    && ModulePathHelper.ShortName(p.IfaceName) == ModulePathHelper.ShortName(ifaceName)).Value;
+            }
+            if (implDecl is not null)
+                AddCapabilityReqs(implDecl.UsesDependencies);
+        }
         public void ScanMember(MemberDecl member, HashSet<string> excluded)
         {
             switch (member)
@@ -872,6 +974,24 @@ internal static class IrEscapeAnalyzer
                     ScanExpr(ie.ElseBranch, excluded);
                     break;
                 case CallExpr call:
+                    if (symbols.GetResolvedCallTarget(call) is { } resolvedFn)
+                        AddCapabilityReqs(resolvedFn.WithCapabilities);
+                    else if (call.Callee is MemberAccessExpr ma
+                        && symbols.GetExprType(ma.Target)?.AsNonNullable().ToSymbolName() is { } recvKey)
+                        AddMemberCallCapabilities(recvKey, ma.MemberName, call.Arguments.Count);
+                    if (call.Callee is ImplRefExpr implRef)
+                        AddImplCtorCapabilities(implRef);
+                    if (call.Callee is StaticAccessExpr staticSa)
+                    {
+                        string targetName = symbols.GetResolvedExprSymbol(staticSa.Target)
+                            ?? (staticSa.Target as IdentifierExpr)?.Name
+                            ?? "";
+                        if (ModulePathHelper.ShortName(targetName) == "Cancellation"
+                            && staticSa.MemberName is "create" or "withTimeout")
+                        {
+                            usedCaps.Add(symbols.FindBuiltinInterfaceKey("Cancellation") ?? "Cancellation");
+                        }
+                    }
                     ScanExpr(call.Callee, excluded);
                     foreach (var arg in call.Arguments)
                         ScanExpr(arg, excluded);
@@ -901,6 +1021,42 @@ internal static class IrEscapeAnalyzer
                 case AnonImplExpr anon:
                     foreach (var m in anon.Members)
                         ScanMember(m, excluded);
+                    break;
+                case MatchExpr me:
+                    foreach (var scr in me.Scrutinees)
+                        ScanExpr(scr, excluded);
+                    foreach (var arm in me.Arms)
+                    {
+                        if (arm.Guard is not null)
+                            ScanExpr(arm.Guard, excluded);
+                        ScanExpr(arm.Body, excluded);
+                    }
+                    break;
+                case SelectExpr sel:
+                    if (sel.Arms.Any(a => a is SelectCancelledArm or SelectRecvArm or SelectSendArm))
+                        usedCaps.Add(symbols.FindBuiltinInterfaceKey("Cancellation") ?? "Cancellation");
+                    foreach (var arm in sel.Arms)
+                    {
+                        var armEx = new HashSet<string>(excluded, StringComparer.Ordinal);
+                        switch (arm)
+                        {
+                            case SelectRecvArm r:
+                                ScanExpr(r.ChannelExpr, excluded);
+                                if (r.BindingName is not null) armEx.Add(r.BindingName);
+                                break;
+                            case SelectSendArm s:
+                                ScanExpr(s.ChannelExpr, excluded);
+                                ScanExpr(s.ValueExpr, excluded);
+                                break;
+                            case SelectAfterArm a:
+                                ScanExpr(a.DurationExpr, excluded);
+                                break;
+                        }
+                        if (arm.BodyExpr is not null)
+                            ScanExpr(arm.BodyExpr, armEx);
+                        if (arm.BodyStmt is not null)
+                            ScanStmt(arm.BodyStmt, armEx);
+                    }
                     break;
             }
         }

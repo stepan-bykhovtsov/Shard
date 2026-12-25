@@ -60,6 +60,7 @@ object ShardTokenTypes {
     @JvmField val KW_UNION = ShardTokenType("KW_UNION")
     @JvmField val KW_TYPEALIAS = ShardTokenType("KW_TYPEALIAS")
     @JvmField val KW_MATCH = ShardTokenType("KW_MATCH")
+    @JvmField val KW_SELECT = ShardTokenType("KW_SELECT")
 
     @JvmField val LBRACE = ShardTokenType("LBRACE")
     @JvmField val RBRACE = ShardTokenType("RBRACE")
@@ -140,6 +141,7 @@ object ShardTokenTypes {
         "union" to KW_UNION,
         "typealias" to KW_TYPEALIAS,
         "match" to KW_MATCH,
+        "select" to KW_SELECT,
     )
 
     val PRIMITIVE_TYPES: Set<String> = setOf(
