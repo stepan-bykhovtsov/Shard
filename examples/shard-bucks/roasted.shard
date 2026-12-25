@@ -1,0 +1,53 @@
+﻿import std/concurrency
+
+// Тяжёлая CPU-«обжарка» чанками: регулярно проверяет закрытие канала, чтобы не вешать shutdown
+fun burnCpu(int totalRounds, Channel<RoastBatch> beansOut) -> int? {
+    val chunkSize = 250000
+    var int acc = 1
+    var int done = 0
+
+    while (done < totalRounds) {
+        if (beansOut.isClosed()) return null
+        val limit = if (done + chunkSize < totalRounds) done + chunkSize else totalRounds
+        for (i = done + 1..limit) {
+            acc = (acc * 31 + i) % 1000000007
+        }
+        done = limit
+    }
+    return acc
+}
+
+// Запускает OS-поток обжарки. Если overheatAt > 0 — намеренно паникует на этой партии.
+fun startRoaster(
+    int workerId,
+    Shared<Menu> sharedMenu,
+    Channel<RoastBatch> beansOut,
+    int overheatAt
+) with Threads -> ThreadHandle<int> {
+    return Threads.spawn {
+        mut val localCancel = Cancellation::create()
+        use localCancel.token()
+
+        val menu = sharedMenu.get() // zero-copy read-only доступ с другого ядра
+        var int produced = 0
+
+        for (batch = 1..6) {
+            if (beansOut.isClosed()) break
+            if (overheatAt > 0 && batch == overheatAt) {
+                panic("Roaster #{workerId} overheated on batch #{batch}!")
+            }
+
+            val hash = burnCpu(2500000 + menu.maxWaitMillis, beansOut)
+            if (hash is null) break
+
+            beansOut.send(RoastBatch::{
+                workerId = workerId,
+                batchNo = batch,
+                checksum = hash
+            }) or { break }
+
+            produced++
+        }
+        produced
+    }
+}

@@ -1,0 +1,240 @@
+﻿import std/collections
+import std/concurrency
+import std/system
+import std/util
+
+// Все match по enum и error — без `else`: добавление нового варианта сразу проверится компилятором
+fun drinkName(DrinkKind kind) -> string = match (kind) {
+    .Espresso -> "Espresso"
+    .Latte    -> "Latte"
+    .Matcha   -> "Matcha"
+}
+
+fun defaultDrinkPrice(DrinkKind kind) -> int = match (kind) {
+    .Espresso -> 4
+    .Latte    -> 5
+    .Matcha   -> 6
+}
+
+fun formatBrewError(BrewError err) -> string = match (err) {
+    .OutOfBeans -> "Out of beans"
+    .MilkBurned -> "Milk burned (cancelled sibling shot!)"
+    .TimedOut   -> "Customer timed out"
+    .Shutdown   -> "Shift closed"
+}
+
+// Файбер 1 внутри заказа: ждём партию зёрен из OS-потока ростера и варим шот
+fun pullShot(Channel<RoastBatch> beans, Channel<KitchenEvent> events)
+with Async, Cancellation -> string or BrewError {
+
+    val batch = beans.recv() or {
+        return match (error) {
+            .Closed    -> BrewError.OutOfBeans
+            .Cancelled -> BrewError.TimedOut
+        }
+    }
+
+    events.send(KitchenEvent.RoastArrived(batch.workerId, batch.batchNo)) or {
+        return BrewError.TimedOut
+    }
+
+    Async.sleep(Duration::millis(90)) or { return BrewError.TimedOut }
+    return "shot(r{batch.workerId}/b{batch.batchNo})"
+}
+
+// Файбер 2 внутри заказа: взбиваем молоко (каждый 7-й заказ фейлится и отменяет pullShot)
+fun steamMilk(int orderId) with Async, Cancellation -> string or BrewError {
+    Async.sleep(Duration::millis(140)) or { return BrewError.TimedOut }
+    if (orderId % 7 == 0) {
+        return BrewError.MilkBurned
+    }
+    return "steamed-milk"
+}
+
+// Вложенный Async.scope + вложенный таймаут заказа с честным различением Shutdown vs TimedOut
+fun brewOrder(
+    Order order,
+    Channel<RoastBatch> beans,
+    Channel<KitchenEvent> events,
+    int timeoutMs
+) with Async, Cancellation shiftCancel -> string or BrewError {
+
+    use Cancellation::withTimeout(Duration::millis(timeoutMs))
+
+    return Async.scope<string or BrewError> { s ->
+        val shotTask = s.spawn { pullShot(beans, events) }
+        val milkTask = s.spawn { steamMilk(order.id) }
+
+        val milk = milkTask.await() or { return error } // при MilkBurned отменяет shotTask
+        val shot = shotTask.await() or { return error }
+        "{shot} + {milk}"
+    } or {
+        if (shiftCancel.isCancelled()) return BrewError.Shutdown
+        return error
+    }
+}
+
+// Файбер-генератор клиентов: использует Clock capability и DrinkKind::values()
+fun runCustomerGenerator(Channel<Order> orders) with Async, Clock, Cancellation {
+    val List<string> names = ["Alice", "Bob", "Charlie", "Dave", "Eve", "Frank", "Grace"]
+    val drinks = DrinkKind::values()
+    mut val rng = Clocked:Random()
+    var int orderId = 1
+
+    while (!Cancellation.isCancelled()) {
+        val name = names[rng.nextIntBetween(0, names.size() - 1)]
+        val drink = drinks[rng.nextIntBetween(0, drinks.size() - 1)]
+        val order = Order::{ id = orderId, customer = name, drink = drink }
+        orderId++
+
+        orders.send(order) or { break }
+        Async.sleep(Duration::millis(rng.nextIntBetween(90, 170))) or { break }
+    }
+}
+
+// Файбер-бариста
+fun runBarista(
+    int baristaId,
+    Shared<Menu> sharedMenu,
+    Channel<Order> orders,
+    Channel<RoastBatch> beans,
+    Channel<KitchenEvent> events
+) with Async, Cancellation {
+    val menu = sharedMenu.get()
+
+    while (!Cancellation.isCancelled()) {
+        val order = orders.recv() or { break }
+
+        val brewed = brewOrder(order, beans, events, menu.maxWaitMillis) or {
+            if (error is BrewError.Shutdown) {
+                break // закрытие смены — не портим метрики отказов
+            }
+            events.send(KitchenEvent.Dropped(order.id, order.customer, order.drink, error)) or { break }
+            continue
+        }
+
+        val price = menu.prices.getOrNull(order.drink)
+        ?: panic("Menu invariant broken: missing price for {drinkName(order.drink)}")
+
+        events.send(KitchenEvent.Served(
+            order.id,
+            order.customer,
+            order.drink,
+            baristaId,
+            brewed,
+            price
+        )) or { break }
+    }
+}
+
+// Файбер-табло на `select`: события + тикер 500мс + drain буфера при закрытии смены
+fun runDashboard(Channel<KitchenEvent> events, Channel<int> ticks) with ConsoleOutput, Cancellation {
+    var int served = 0
+    var int dropped = 0
+    var int revenue = 0
+
+    fun handleEvent(KitchenEvent ev) {
+        match (ev) {
+            .Served(id, customer, drink, baristaId, details, price) -> {
+                served++
+                revenue += price
+                ConsoleOutput.writeLine("[OK]   #{id} {customer} [{drinkName(drink)} by B{baristaId}: {details}] (+${price})")
+            }
+            .Dropped(id, customer, drink, reason) -> {
+                dropped++
+                ConsoleOutput.writeLine("[DROP] #{id} {customer} [{drinkName(drink)}]: {formatBrewError(reason)}")
+            }
+            .RoastArrived(wid, batchNo) -> {
+                ConsoleOutput.writeLine("[BEAN] Roaster #{wid} delivered batch #{batchNo}")
+            }
+        }
+    }
+
+    while (true) {
+        select {
+            val ev = events.recv() -> handleEvent(ev)
+            ticks.recv() -> {
+                ConsoleOutput.writeLine("--- Stats: served={served}, dropped={dropped}, revenue=${revenue} ---")
+            }
+            cancelled -> {
+                // Дочитываем всё, что уже успело прилететь в буфер до закрытия смены
+                while (true) {
+                    val pending = events.tryRecv()
+                    if (pending is null) break
+                    handleEvent(pending)
+                }
+                ConsoleOutput.writeLine("=== Shift closed! Final: served={served}, dropped={dropped}, revenue=${revenue} ===")
+                break
+            }
+        }
+    }
+}
+
+fun buildMenu() -> Menu {
+    mut val prices = Map::empty<DrinkKind, int>()
+    for (kind in DrinkKind::values()) {
+        prices[kind] = defaultDrinkPrice(kind)
+    }
+    return Menu::{ prices = prices, maxWaitMillis = 350 }
+}
+
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+    use sys.async
+    use sys.threads
+    use sys.cancellation
+
+    Console.writeLine("=== Opening ShardBucks on {Threads.cpuCount()} CPU cores ===")
+
+    val sharedMenu = Shared::of(buildMenu())
+    val beans = Channel::bounded<RoastBatch>(16)
+    val orders = Channel::bounded<Order>(32)
+    val events = Channel::bounded<KitchenEvent>(64)
+    val ticks = Channel::bounded<int>(1)
+
+    // 1. Запускаем 2 настоящих OS-потока обжарки (Roaster #2 перегреется на 3-й партии)
+    val roaster1 = startRoaster(1, sharedMenu, beans, 0)
+    val roaster2 = startRoaster(2, sharedMenu, beans, 3)
+
+    // 2. Открываем 3-секундную смену файберов
+    {
+        use Cancellation::withTimeout(Duration::seconds(3))
+
+        Async.scope { s ->
+        s.spawn { runDashboard(events, ticks) }
+        s.spawn { runCustomerGenerator(orders) }
+        s.spawn { runBarista(1, sharedMenu, orders, beans, events) }
+        s.spawn { runBarista(2, sharedMenu, orders, beans, events) }
+        s.spawn {
+            while (!Cancellation.isCancelled()) {
+                Async.sleep(Duration::millis(500)) or { break }
+                ticks.trySend(1) // coalescing-тикер: лишние тики осознанно дропаем
+            }
+        }
+    }
+    }
+
+    // 3. Смена закрыта — закрываем каналы (останавливая ростеры) и забираем результаты OS-потоков
+    beans.close()
+    orders.close()
+    events.close()
+    ticks.close()
+
+    val r1Batches = roaster1.join() or {
+        match (error) {
+            .Panicked(msg) -> Console.writeLine("[ALERT] Roaster #1 panicked: {msg}")
+        }
+        0
+    }
+    Console.writeLine("[INFO]  Roaster #1 finished: {r1Batches} batches")
+
+    val r2Batches = roaster2.join() or {
+        match (error) {
+            .Panicked(msg) -> Console.writeLine("[ALERT] Caught Roaster #2 panic: {msg}")
+        }
+        0
+    }
+    Console.writeLine("[INFO]  Roaster #2 finished: {r2Batches} batches")
+    Console.writeLine("=== ShardBucks shutdown complete ===")
+}

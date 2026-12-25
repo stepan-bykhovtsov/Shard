@@ -305,7 +305,10 @@ internal static class TempProjectRunner
         if (release)
         {
             args.Add("-O3");
-            args.Add("-O3");
+            args.Add("-ffunction-sections");
+            args.Add("-fdata-sections");
+            args.Add("-Wl,--gc-sections");
+            args.Add("-s");
             args.Add("-DNDEBUG");
         }
         else if (!isLibrary)
