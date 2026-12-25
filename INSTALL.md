@@ -2,6 +2,7 @@
 
 Этот релиз содержит:
 - **`shard_win64.zip`** — Native AOT сборку `shard.exe`, стандартную библиотеку `std/` и предсобранный кэш `cache/` (`libshard_rt` + `std` для профилей `debug`, `release`, `test`).
+- **`shard_alpine_x64.tar.gz`** — Native AOT сборку `shard` для Alpine Linux (musl x64 / Docker) вместе с `std/` и предсобранным кэшем `cache/`.
 - **`updatePlugins.xml`** — конфигурацию пользовательского репозитория плагинов для IDE JetBrains (IntelliJ IDEA, Rider и др.).
 - **`Shard.IntelliJ-<version>.zip`** — архив плагина **Shard Language** (на него ссылается `updatePlugins.xml`).
 
@@ -50,7 +51,26 @@ shard --help
 
 ---
 
-## 2. Установка плагина для JetBrains (IntelliJ IDEA / Rider)
+## 2. Использование в Docker (Alpine Linux x64)
+
+```dockerfile
+FROM alpine:3.21 AS shard-build
+ARG SHARD_TAG=pr-1
+RUN apk add --no-cache curl tar gcc musl-dev binutils \
+    && mkdir -p /opt/shard \
+    && curl -fsSL "https://github.com/<owner>/<repo>/releases/download/${SHARD_TAG}/shard_alpine_x64.tar.gz" \
+       | tar -xz -C /opt/shard
+ENV SHARD_HOME=/opt/shard
+ENV PATH="/opt/shard:${PATH}"
+
+WORKDIR /app
+COPY . .
+RUN shard build --release
+```
+
+---
+
+## 3. Установка плагина для JetBrains (IntelliJ IDEA / Rider)
 
 > JetBrains использует XML-формат **`updatePlugins.xml`** (не YAML) для пользовательских репозиториев плагинов.
 

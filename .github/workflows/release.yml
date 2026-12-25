@@ -68,6 +68,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Setup MSYS2 MinGW-w64 UCRT GCC
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -99,12 +100,22 @@ jobs:
       - name: Prebuild std and runtime cache into SHARD_HOME
         shell: pwsh
         env:
-          SHARD_CC: C:\msys64\ucrt64\bin\gcc.exe
-          SHARD_AR: C:\msys64\ucrt64\bin\ar.exe
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: |
+          $mingwBin = Join-Path $env:MSYS2_LOCATION 'ucrt64\bin'
+          $gcc = Join-Path $mingwBin 'gcc.exe'
+          $ar = Join-Path $mingwBin 'ar.exe'
+          if (-not (Test-Path $gcc)) {
+            throw "gcc.exe not found at '$gcc' (MSYS2_LOCATION='$env:MSYS2_LOCATION')."
+          }
+          if (-not (Test-Path $ar)) {
+            throw "ar.exe not found at '$ar' (MSYS2_LOCATION='$env:MSYS2_LOCATION')."
+          }
           $root = (Resolve-Path dist/shard_win64).Path
           $env:SHARD_HOME = $root
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $env:SHARD_CC = $gcc
+          $env:SHARD_AR = $ar
+          $env:PATH = "$mingwBin;$env:PATH"
           & "$root\shard.exe" prebuild-std --all-profiles
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path "$root\cache")) {
@@ -129,6 +140,45 @@ jobs:
         with:
           name: shard_win64
           path: dist/shard_win64.zip
+          if-no-files-found: error
+
+  build-alpine-x64:
+    name: Build shard_alpine_x64.tar.gz (Native AOT musl + prebuilt std)
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.meta.outputs.target_sha }}
+
+      - name: Build Native AOT shard and prebuilt std cache in Alpine
+        shell: bash
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:10.0-alpine sh -euxc '
+            apk add --no-cache clang build-base zlib-dev zlib-static tar
+            dotnet publish Shard.Cli/Shard.Cli.csproj \
+              -c Release \
+              -r linux-musl-x64 \
+              -p:PublishAot=true \
+              -p:StripSymbols=true \
+              -o dist/shard_alpine_x64
+            rm -f dist/shard_alpine_x64/*.dbg dist/shard_alpine_x64/*.pdb dist/shard_alpine_x64/main.shard
+            cp -r Shard.Cli/std dist/shard_alpine_x64/std
+            cp INSTALL.md dist/shard_alpine_x64/INSTALL.md
+            chmod +x dist/shard_alpine_x64/shard
+            SHARD_HOME=/src/dist/shard_alpine_x64 SHARD_CC=/usr/bin/gcc SHARD_AR=/usr/bin/ar \
+              /src/dist/shard_alpine_x64/shard prebuild-std --all-profiles
+            test -d /src/dist/shard_alpine_x64/cache
+            SHARD_HOME=/src/dist/shard_alpine_x64 /src/dist/shard_alpine_x64/shard --help
+            tar -C dist/shard_alpine_x64 -czf dist/shard_alpine_x64.tar.gz .
+          '
+
+      - name: Upload shard_alpine_x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard_alpine_x64
+          path: dist/shard_alpine_x64.tar.gz
           if-no-files-found: error
 
   build-jetbrains-plugin:
@@ -198,7 +248,7 @@ jobs:
 
   publish-release:
     name: Create/Update GitHub Release
-    needs: [meta, build-win64, build-jetbrains-plugin]
+    needs: [meta, build-win64, build-alpine-x64, build-jetbrains-plugin]
     if: ${{ needs.meta.outputs.can_publish == 'true' }}
     runs-on: ubuntu-latest
     steps:
@@ -213,6 +263,12 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: shard_win64
+          path: release-assets
+
+      - name: Download shard_alpine_x64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: shard_alpine_x64
           path: release-assets
 
       - name: Download jetbrains-plugin artifact
@@ -237,6 +293,7 @@ jobs:
 
           ### Assets
           - **\`shard_win64.zip\`** — Native AOT \`shard.exe\`, \`std/\`, prebuilt \`cache/\` (\`debug\`, \`release\`, \`test\`), and \`INSTALL.md\`.
+          - **\`shard_alpine_x64.tar.gz\`** — Alpine Linux (musl x64) Native AOT \`shard\`, \`std/\`, prebuilt \`cache/\` (\`debug\`, \`release\`, \`test\`), and \`INSTALL.md\` (for Docker).
           - **\`updatePlugins.xml\`** — JetBrains custom plugin repository URL:
             \`${PLUGIN_XML_URL}\`
           - **\`Shard.IntelliJ-${PLUGIN_VER}.zip\`** — JetBrains plugin archive (\`dev.shard.lang\`).
