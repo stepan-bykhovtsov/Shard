@@ -1,0 +1,93 @@
+import stl/collections
+import stl/string
+import stl/testing/expectations
+import core
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `ruleHitDisplay()` and `library DecisionFmt` (`formatDecision`, `formatTrace`, `formatRuleError`, `formatError`) in `reporting/formatter.tests.shard`.
+// Exercises formatted `APPROVE`, `REVIEW`, and `BLOCK` reports, empty and populated execution traces, and every `EvalError`/`RuleError` variant without needing `import reporting`.
+
+// # Description
+// Test group verifying `ruleHitDisplay()` and `DecisionFmt::formatDecision` across `APPROVE`, `REVIEW`, and `BLOCK` verdicts.
+// # Shard analysis
+// Uses explicit `List<RuleHit>` annotations when constructing `RuleHit::{ ... }` fixtures to match Shard's immutable list element typing.
+test "DecisionFmt" {
+    test "ruleHitDisplay: renders HIT with weight and reason and MISS with +0" {
+        use ruleHitDisplay()
+        val hit = RuleHit::{ ruleName = "high-amount", matched = true, weight = 35, reason = "amount >= 1000.0" }
+        val miss = RuleHit::{ ruleName = "risky-country", matched = false, weight = 0, reason = "blocked country" }
+
+        expect(Display<RuleHit>.display(hit)).toBe("[HIT  +35] high-amount (amount >= 1000.0)")
+        expect(Display<RuleHit>.display(miss)).toBe("[MISS +0] risky-country")
+    }
+
+    test "DecisionFmt.formatDecision: renders APPROVE, REVIEW, and BLOCK summaries" {
+        val List<RuleHit> approveHits = [
+            RuleHit::{ ruleName = "high-amount", matched = false, weight = 0, reason = "amount >= 1000.0" }
+        ]
+        val approve = EvaluationDecision::{
+            subjectId = "TX-1",
+            verdict = "APPROVE",
+            totalScore = 0,
+            hits = approveHits,
+            evaluatedAt = 100
+        }
+        val approveText = DecisionFmt::formatDecision(approve)
+        expect(approveText.contains("Decision [TX-1] => APPROVE (score=0, matched=0/1, ts=100)")).toBeTrue()
+        expect(approveText.contains("[MISS +0] high-amount")).toBeTrue()
+
+        val List<RuleHit> reviewHits = [
+            RuleHit::{ ruleName = "high-amount", matched = true, weight = 35, reason = "amount >= 1000.0" },
+            RuleHit::{ ruleName = "new-account", matched = false, weight = 0, reason = "age < 30" }
+        ]
+        val review = EvaluationDecision::{
+            subjectId = "TX-2",
+            verdict = "REVIEW",
+            totalScore = 35,
+            hits = reviewHits,
+            evaluatedAt = 200
+        }
+        val reviewText = DecisionFmt::formatDecision(review)
+        expect(reviewText.contains("Decision [TX-2] => REVIEW (score=35, matched=1/2, ts=200)")).toBeTrue()
+        expect(reviewText.contains("[HIT  +35] high-amount (amount >= 1000.0)")).toBeTrue()
+
+        val List<RuleHit> blockHits = [
+            RuleHit::{ ruleName = "risky-country", matched = true, weight = 40, reason = "blocked" },
+            RuleHit::{ ruleName = "high-amount", matched = true, weight = 35, reason = "amount >= 1000.0" }
+        ]
+        val block = EvaluationDecision::{
+            subjectId = "TX-3",
+            verdict = "BLOCK",
+            totalScore = 75,
+            hits = blockHits,
+            evaluatedAt = 300
+        }
+        val blockText = DecisionFmt::formatDecision(block)
+        expect(blockText.contains("Decision [TX-3] => BLOCK (score=75, matched=2/2, ts=300)")).toBeTrue()
+    }
+
+    test "DecisionFmt.formatTrace: handles empty and populated trace entry lists" {
+        val List<string> empty = List::empty<string>()
+        expect(DecisionFmt::formatTrace(empty)).toBe("(no trace entries)")
+
+        val List<string> entries = ["high-amount -> HIT", "risky-country -> MISS"]
+        val expected = "  1. high-amount -> HIT\n  2. risky-country -> MISS"
+        expect(DecisionFmt::formatTrace(entries)).toBe(expected)
+    }
+
+    test "DecisionFmt.formatError: formats InvalidTransaction and all wrapped RuleError causes" {
+        val badTx = EvalError.InvalidTransaction("amount must be positive")
+        expect(DecisionFmt::formatError(badTx)).toBe("INVALID_TRANSACTION: amount must be positive")
+
+        val emptyName = EvalError.RuleSetupFailed(RuleError.EmptyRuleName)
+        expect(DecisionFmt::formatError(emptyName)).toBe("RULE_SETUP_FAILED: empty rule name")
+
+        val negWeight = EvalError.RuleSetupFailed(RuleError.NegativeWeight("high-amount", -5))
+        expect(DecisionFmt::formatError(negWeight)).toBe("RULE_SETUP_FAILED: negative weight -5 for rule 'high-amount'")
+
+        val emptySet = EvalError.RuleSetupFailed(RuleError.EmptyRuleSet)
+        expect(DecisionFmt::formatError(emptySet)).toBe("RULE_SETUP_FAILED: rule set must not be empty")
+    }
+}

@@ -1,0 +1,36 @@
+// # File shard analysis
+// Declares the layered domain error hierarchy for `ledger-accounting` in namespace `domain` with no imports.
+// Separates low-level account faults (`AccountError`) and journal-posting invariant faults (`PostingError`) from the service-boundary wrapper (`LedgerError`), enabling one-line `or LedgerError.*(error)` translation across layers.
+
+// # Description
+// Closed error union for chart-of-accounts failures: `DuplicateCode(code)`, `UnknownAccount(code)`, `FrozenAccount(code)`, and `InvalidKind(kind)`.
+// # Shard analysis
+// Uses Shard's discriminated `error` union with typed string payloads so account validation functions return `void or AccountError` without throwing exceptions or losing the offending code or kind.
+error AccountError {
+    DuplicateCode(string code)
+    UnknownAccount(string code)
+    FrozenAccount(string code)
+    InvalidKind(string kind)
+}
+
+// # Description
+// Closed error union for double-entry journal posting failures: `EmptyEntry`, `NegativeAmount`, `BothSidesSet`, `UnbalancedEntry`, and `CurrencyMismatch`.
+// # Shard analysis
+// Models every posting invariant violation as a distinct variant carrying exact diagnostic fields (`entryId`, `accountCode`, `debit`/`credit`, or expected/actual currency) for structured inspection via `is`.
+error PostingError {
+    EmptyEntry(string entryId)
+    NegativeAmount(string accountCode, double amount)
+    BothSidesSet(string accountCode, double debit, double credit)
+    UnbalancedEntry(string entryId, double totalDebit, double totalCredit)
+    CurrencyMismatch(string entryId, string expectedCurrency, string actualCurrency)
+}
+
+// # Description
+// Top-level ledger error union composing `AccountIssue(AccountError cause)`, `PostingIssue(PostingError cause)`, and `EntryNotFound(string entryId)`.
+// # Shard analysis
+// Exemplifies Shard's layered error design: lower validators emit narrow unions while `Ledger` methods wrap them inline with `or LedgerError.AccountIssue(error)` and `or LedgerError.PostingIssue(error)`. Consumers narrow nested causes by copying `val cause = err.cause` into a local variable first.
+error LedgerError {
+    AccountIssue(AccountError cause)
+    PostingIssue(PostingError cause)
+    EntryNotFound(string entryId)
+}

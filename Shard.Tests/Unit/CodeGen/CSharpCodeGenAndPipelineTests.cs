@@ -54,10 +54,18 @@ public sealed class CSharpCodeGenAndPipelineTests
         Assert.True(bad.HasErrors);
         Assert.Null(bad.EmittedCode);
 
-        var good = compiler.Compile([new SourceFile("ok.shard", "fun id(int x) -> int = x")]);
-        Assert.False(good.HasErrors);
-        Assert.NotNull(good.EmittedCode);
-        Assert.Contains("public static int id(int x)", good.EmittedCode);
+        var goodC = compiler.Compile([new SourceFile("ok.shard", "fun id(int x) -> int = x")]);
+        Assert.False(goodC.HasErrors);
+        Assert.NotNull(goodC.EmittedCode);
+        Assert.Contains("#include", goodC.EmittedCode);
+        Assert.DoesNotContain("public static int id(int x)", goodC.EmittedCode);
+
+        var goodCs = compiler.Compile(
+            [new SourceFile("ok.shard", "fun id(int x) -> int = x")],
+            options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
+        Assert.False(goodCs.HasErrors);
+        Assert.NotNull(goodCs.EmittedCode);
+        Assert.Contains("public static int id(int x)", goodCs.EmittedCode);
     }
 
     [Fact]
@@ -158,7 +166,7 @@ public sealed class CSharpCodeGenAndPipelineTests
             """;
 
         var sources = stlFiles.Append(new SourceFile("program.shard", program)).ToList();
-        var output = new ShardCompiler().Compile(sources);
+        var output = new ShardCompiler().Compile(sources, options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
         Assert.False(output.HasErrors);
         Assert.NotNull(output.EmittedCode);
 

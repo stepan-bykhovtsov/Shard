@@ -420,9 +420,9 @@ public sealed class StructuralCodecTests
 
         var result = ShardTestHarness.CompileProject(filesWithoutCompiler, includeStl: false);
         Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        Assert.NotNull(result.EmittedCSharp);
-        Assert.DoesNotContain("System.Reflection", result.EmittedCSharp);
-        Assert.DoesNotContain("Activator.CreateInstance", result.EmittedCSharp);
-        Assert.DoesNotContain("MakeGenericMethod", result.EmittedCSharp);
+        Assert.NotNull(result.EmittedCode);
+        Assert.DoesNotContain("System.Reflection", result.EmittedCode);
+        Assert.DoesNotContain("Activator.CreateInstance", result.EmittedCode);
+        Assert.DoesNotContain("MakeGenericMethod", result.EmittedCode);
     }
 }

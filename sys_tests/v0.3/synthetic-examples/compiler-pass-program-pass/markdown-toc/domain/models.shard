@@ -1,0 +1,74 @@
+import stl/collections
+
+// # File shard analysis
+// Declares the core immutable domain records and layered error hierarchies for the `markdown-toc` project in namespace `domain`.
+// Demonstrates Shard's pure `data` modeling (no methods, PascalCase names, field defaults, explicit `List<T>` types) and two-tier `error` unions (`ParseError` wrapped by `TocError.ParseFailed`).
+
+// # Description
+// Immutable record representing a single extracted ATX Markdown heading with its nesting `level` (`1`..`6`), cleaned `title` text, and 1-based `lineNumber`.
+// # Shard analysis
+// Modeled as a pure `data` type with default immutable `val` fields and no methods; constructed via `Heading::{ level = ..., title = ..., lineNumber = ... }` and automatically eligible for structural `Eq`, `Hash`, and `Display`.
+data Heading {
+    int level
+    string title
+    int lineNumber
+}
+
+// # Description
+// Immutable record holding the complete result of scanning a Markdown document: extracted `headings`, count of `skippedCodeLines` inside fenced blocks, and `totalLines` processed.
+// # Shard analysis
+// Uses read-only `List<Heading>` on the `data` boundary so callers cannot mutate the parsed heading collection through a `ParsedMarkdown` snapshot.
+data ParsedMarkdown {
+    List<Heading> headings
+    int skippedCodeLines
+    int totalLines
+}
+
+// # Description
+// Immutable Table-of-Contents entry enriching a `Heading` with its deduplicated anchor `slug`, alongside `level`, `title`, and 1-based `lineNumber`.
+// # Shard analysis
+// Pure `data` record separate from `Heading` so raw parsing stays decoupled from slug normalization and duplicate-anchor tracking.
+data TocEntry {
+    int level
+    string title
+    string slug
+    int lineNumber
+}
+
+// # Description
+// Immutable configuration record controlling Table-of-Contents filtering and formatting: inclusive `minLevel` (default `1`), inclusive `maxLevel` (default `6`), and `includeLineNumbers` flag (default `false`).
+// # Shard analysis
+// Uses Shard `data` field defaults so callers can write `TocOptions::{}` for defaults or override only selected fields like `TocOptions::{ minLevel = 2, maxLevel = 3 }`.
+data TocOptions {
+    int minLevel = 1
+    int maxLevel = 6
+    bool includeLineNumbers = false
+}
+
+// # Description
+// Immutable generated Table-of-Contents document containing filtered `entries`, the number of `skippedCodeLines` ignored inside code fences, and `totalLines` from the source Markdown.
+// # Shard analysis
+// Keeps `entries` typed as read-only `List<TocEntry>` so rendering functions accept `TocDocument` safely without copying.
+data TocDocument {
+    List<TocEntry> entries
+    int skippedCodeLines
+    int totalLines
+}
+
+// # Description
+// Tagged error union for syntactic failures encountered while scanning Markdown lines: `UnclosedCodeFence(int openLine)` and `InvalidHeadingLevel(int lineNumber, int level)`.
+// # Shard analysis
+// Models expected, distinguishable parser failures as a typed `error` union returned via `-> ParsedMarkdown or ParseError` rather than panics or sentinel values.
+error ParseError {
+    UnclosedCodeFence(int openLine)
+    InvalidHeadingLevel(int lineNumber, int level)
+}
+
+// # Description
+// Higher-level error union for Table-of-Contents generation: `InvalidDepthRange(int minLevel, int maxLevel)` for invalid `TocOptions` bounds and `ParseFailed(ParseError cause)` wrapping lower-level scan errors.
+// # Shard analysis
+// Exemplifies layered error wrapping in Shard: `TocGenerator::generate` lifts `ParseError` into `TocError` cleanly using `or TocError.ParseFailed(error)`.
+error TocError {
+    InvalidDepthRange(int minLevel, int maxLevel)
+    ParseFailed(ParseError cause)
+}

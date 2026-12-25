@@ -1,0 +1,247 @@
+import stl/collections
+import stl/system
+import stl/testing/expectations
+import core
+
+use Expect
+
+// # File shard analysis
+// Unit tests for fraud rules, composite `AllOf`/`Not` rules, `DecisionPolicy` (`Strict` vs `Balanced`), `RiskEngine` validation/error wrapping, deterministic `Clock` timestamps, and traced rule evaluation in `fraud/fraud.tests.shard`.
+// Demonstrates Shard's `val err = error` / `val cause = err.cause` narrowing idiom, inline `use Clock { fun now() -> int = ... }` fakes, and creating `mut` collectors inside each leaf `test`.
+
+// # Description
+// Helper constructing a clean baseline `Transaction` with customizable fields via test-local overrides.
+// # Shard analysis
+// Returns an immutable `Transaction` record so test assertions remain isolated and readable.
+fun cleanTx() -> Transaction = Transaction::{
+    id = "TX-BASE",
+    accountId = "ACC-1",
+    amount = 50.0,
+    country = "US",
+    accountAgeDays = 365,
+    velocityLastHour = 1,
+    isVerifiedDevice = true
+}
+
+// # Description
+// Helper constructing a high-risk `Transaction` that triggers every rule in `FraudRuleSet::defaultRules()`.
+// # Shard analysis
+// Separates test fixture creation from assertion blocks while preserving pure `data` immutability.
+fun burstFraudTx() -> Transaction = Transaction::{
+    id = "TX-FRAUD",
+    accountId = "ACC-99",
+    amount = 2500.0,
+    country = "  xx ",
+    accountAgeDays = 3,
+    velocityLastHour = 10,
+    isVerifiedDevice = false
+}
+
+// # Description
+// Test group checking each atomic `Rule<Transaction>` implementation and a composite `AllOf` + `Not` rule expression.
+// # Shard analysis
+// Exercises concrete `Rule<Transaction>` predicates alongside `core` combinators without duplicating rule-matching logic.
+test "FraudRules" {
+    test "HighAmount: matches at or above threshold" {
+        val rule = HighAmount:Rule<Transaction>(1000.0)
+        val low = cleanTx()
+        val exact = Transaction::{ id = "T2", accountId = "A", amount = 1000.0, country = "US", accountAgeDays = 10, velocityLastHour = 1, isVerifiedDevice = true }
+
+        expect(rule.name()).toBe("high-amount")
+        expect(rule.evaluate(low)).toBeFalse()
+        expect(rule.evaluate(exact)).toBeTrue()
+    }
+
+    test "HighVelocity: matches only when velocity exceeds limit" {
+        val rule = HighVelocity:Rule<Transaction>(5)
+        val atLimit = Transaction::{ id = "T1", accountId = "A", amount = 10.0, country = "US", accountAgeDays = 100, velocityLastHour = 5, isVerifiedDevice = true }
+        val overLimit = Transaction::{ id = "T2", accountId = "A", amount = 10.0, country = "US", accountAgeDays = 100, velocityLastHour = 6, isVerifiedDevice = true }
+
+        expect(rule.evaluate(atLimit)).toBeFalse()
+        expect(rule.evaluate(overLimit)).toBeTrue()
+    }
+
+    test "RiskyCountry: normalizes whitespace and casing before lookup" {
+        val blocked = Set::of<string>(["KP", "IR", "XX"])
+        val rule = RiskyCountry:Rule<Transaction>(blocked)
+
+        expect(rule.evaluate(cleanTx())).toBeFalse()
+        expect(rule.evaluate(burstFraudTx())).toBeTrue()
+    }
+
+    test "NewAccount and UnverifiedDevice: match young accounts and unverified devices" {
+        val ageRule = NewAccount:Rule<Transaction>(30)
+        val deviceRule = UnverifiedDevice:Rule<Transaction>()
+
+        expect(ageRule.evaluate(cleanTx())).toBeFalse()
+        expect(ageRule.evaluate(burstFraudTx())).toBeTrue()
+        expect(deviceRule.evaluate(cleanTx())).toBeFalse()
+        expect(deviceRule.evaluate(burstFraudTx())).toBeTrue()
+    }
+
+    test "Composite: AllOf with Not matches only verified high-value transactions" {
+        val List<Rule<Transaction>> parts = [
+            HighAmount:Rule<Transaction>(1000.0),
+            Not<Transaction>:Rule<Transaction>("verified-device", UnverifiedDevice:Rule<Transaction>())
+        ]
+        val rule = AllOf<Transaction>:Rule<Transaction>("large-verified-check", parts)
+        val largeVerified = Transaction::{ id = "T1", accountId = "A", amount = 1500.0, country = "US", accountAgeDays = 200, velocityLastHour = 1, isVerifiedDevice = true }
+
+        expect(rule.evaluate(largeVerified)).toBeTrue()
+        expect(rule.evaluate(burstFraudTx())).toBeFalse()
+        expect(rule.evaluate(cleanTx())).toBeFalse()
+    }
+}
+
+// # Description
+// Test group comparing `Strict:DecisionPolicy` vs `Balanced:DecisionPolicy`, checking deterministic `Clock` timestamps, and verifying error wrapping and traced evaluation.
+// # Shard analysis
+// Installs an anonymous `use Clock { fun now() -> int = 1700000000 }` inside leaf tests and copies `val err = error` / `val cause = err.cause` before `is` narrowing.
+test "RiskEngine" {
+    test "DecisionPolicy: Strict reviews borderline score 35 while Balanced approves it" {
+        use Clock { fun now() -> int = 1700000100 }
+        val engine = RiskEngine::buildDefault() or {
+            expect(false).toBeTrue()
+            return
+        }
+        val borderline = Transaction::{
+            id = "TX-BORDER",
+            accountId = "ACC-2",
+            amount = 1200.0,
+            country = "DE",
+            accountAgeDays = 100,
+            velocityLastHour = 2,
+            isVerifiedDevice = true
+        }
+
+        select Strict:DecisionPolicy
+        val strictDecision = engine.evaluate(borderline, { int s -> DecisionPolicy::decide(s) }) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(strictDecision.totalScore).toBe(35)
+        expect(strictDecision.verdict).toBe("REVIEW")
+        expect(strictDecision.evaluatedAt).toBe(1700000100)
+
+        {
+            select Balanced:DecisionPolicy
+            val balancedDecision = engine.evaluate(borderline, { int s -> DecisionPolicy::decide(s) }) or {
+                expect(false).toBeTrue()
+                return
+            }
+            expect(balancedDecision.totalScore).toBe(35)
+            expect(balancedDecision.verdict).toBe("APPROVE")
+            expect(balancedDecision.evaluatedAt).toBe(1700000100)
+        }
+    }
+
+    test "RiskEngine.evaluate: scores clean transaction 0 and burst fraud 150 with BLOCK" {
+        use Clock { fun now() -> int = 1700000200 }
+        val engine = RiskEngine::buildDefault() or {
+            expect(false).toBeTrue()
+            return
+        }
+
+        select Balanced:DecisionPolicy
+        val cleanDec = engine.evaluate(cleanTx(), { int s -> DecisionPolicy::decide(s) }) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(cleanDec.totalScore).toBe(0)
+        expect(cleanDec.verdict).toBe("APPROVE")
+        expect(cleanDec.hits).toHaveSize(6)
+
+        val fraudDec = engine.evaluate(burstFraudTx(), { int s -> DecisionPolicy::decide(s) }) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(fraudDec.totalScore).toBe(150)
+        expect(fraudDec.verdict).toBe("BLOCK")
+
+        var int sumWeights = 0
+        for (h in fraudDec.hits) {
+            sumWeights += h.weight
+        }
+        expect(sumWeights).toBe(fraudDec.totalScore)
+    }
+
+    test "RiskEngine.evaluate: rejects negative transaction amount with InvalidTransaction" {
+        use Clock { fun now() -> int = 1700000300 }
+        val engine = RiskEngine::buildDefault() or {
+            expect(false).toBeTrue()
+            return
+        }
+        val badTx = Transaction::{
+            id = "TX-BAD",
+            accountId = "ACC-3",
+            amount = -25.0,
+            country = "US",
+            accountAgeDays = 10,
+            velocityLastHour = 1,
+            isVerifiedDevice = true
+        }
+
+        select Strict:DecisionPolicy
+        val decision = engine.evaluate(badTx, { int s -> DecisionPolicy::decide(s) }) or {
+            val err = error
+            expect(err is EvalError.InvalidTransaction).toBeTrue()
+            if (err is EvalError.InvalidTransaction) {
+                expect(err.reason).toBe("transaction amount must be positive")
+            }
+            return
+        }
+        expect(decision.subjectId).toBe("should-not-reach")
+    }
+
+    test "RiskEngine.build: wraps NegativeWeight RuleError inside RuleSetupFailed" {
+        use Clock { fun now() -> int = 1700000400 }
+        val List<WeightedRule> badRules = [
+            WeightedRule::{
+                rule = HighAmount:Rule<Transaction>(500.0),
+                weight = -10,
+                reason = "invalid negative weight"
+            }
+        ]
+
+        val _engine = RiskEngine::build(badRules) or {
+            val err = error
+            expect(err is EvalError.RuleSetupFailed).toBeTrue()
+            if (err is EvalError.RuleSetupFailed) {
+                val cause = err.cause
+                expect(cause is RuleError.NegativeWeight).toBeTrue()
+                if (cause is RuleError.NegativeWeight) {
+                    expect(cause.ruleName).toBe("high-amount")
+                    expect(cause.weight).toBe(-10)
+                }
+            }
+            return
+        }
+        expect(false).toBeTrue()
+    }
+
+    test "FraudRuleSet.wrapTraced: records every rule evaluation via Traced<Transaction>" {
+        use Clock { fun now() -> int = 1700000500 }
+        mut val trace = Memory:TraceCollector()
+        use trace
+
+        val baseRules = FraudRuleSet::defaultRules() or {
+            expect(false).toBeTrue()
+            return
+        }
+        val tracedRules = FraudRuleSet::wrapTraced(baseRules)
+
+        select Strict:DecisionPolicy
+        val decision = RiskEngine::evaluateSuite(tracedRules, burstFraudTx(), { int s -> DecisionPolicy::decide(s) }) or {
+            expect(false).toBeTrue()
+            return
+        }
+
+        expect(decision.totalScore).toBe(150)
+        expect(decision.evaluatedAt).toBe(1700000500)
+        val entries = trace.entries()
+        expect(entries).toHaveSize(6)
+        expect(entries[0]).toBe("high-amount -> HIT")
+        expect(entries[2]).toBe("risky-country -> HIT")
+        expect(entries[5]).toBe("new-account-unverified-burst -> HIT")
+    }
+}

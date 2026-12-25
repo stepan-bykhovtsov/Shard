@@ -1,9 +1,16 @@
 # Архитектурная спецификация целевого C11-бэкенда
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen (C#)](codegen-csharp.md) · CodeGen (C, проект) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C11, по умолчанию) · [CodeGen (C#, `--backend csharp`)](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
-> **Статус:** проект / утверждённая концепция целевого бэкенда (не реализовано).
-> Текущая рабочая реализация кодогенерации описана в [codegen-csharp.md](codegen-csharp.md) (C# / `.NET 10`). Этот документ фиксирует архитектурные решения для переезда на компиляцию в **C11**.
+> **Статус:** **реализовано и используется по умолчанию** (`CompileBackend.C` в `ShardCompiler`, `Shard.Cli`, `ShardTestHarness`).
+> Опциональный C#-бэкенд (`--backend csharp` / `CompileBackend.CSharp`, описан в [codegen-csharp.md](codegen-csharp.md)) сохранён для проверки паритета.
+>
+> **Модули реализации:**
+> - **Backend IR (`Shard.Compiler/CodeGen/Ir/`):** `IrMangler.cs`, `IrTypes.cs`, `IrProgram.cs`, `IrMonomorphizer.cs`, `IrEscapeAnalyzer.cs`, `IrCyclicAnalyzer.cs`, `IrPassRunner.cs`.
+> - **C11-эмиттер (`Shard.Compiler/CodeGen/C/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`.
+> - **Встроенный рантайм (`Shard.Compiler/CodeGen/C/Runtime/`, embedded resources):** `shard_rt.h`, `shard_rt_mem.c`, `shard_rt_unicode.c` (сгенерированные таблицы Unicode 16.0.0), `shard_rt_str.c`, `shard_rt_io.c`, `ShardCRuntimeResources.cs`.
+>
+> **За рамками первой фазы (будущие этапы языка):** синтаксис и семантика многопоточности (`spawn`, `Channel<T>`, `Shared<T>`), явные целочисленные типы `int8..int64` / `uint8..uint64` во фронтенде (сейчас `int` = `int64_t` с wrapping-арифметикой и проверками `/ 0`, `% 0`, `MIN / -1`), и пользовательский синтаксис `weak`-ссылок (примитивы `shard_weak_*` в `libshard_rt` уже реализованы).
 
 ## 1. Цели и базовые принципы
 
@@ -198,9 +205,9 @@ stateDiagram-v2
 
 ---
 
-## 10. Открытые вопросы к началу реализации
+## 10. Статус открытых вопросов
 
-1. **`Expect` / `ActionExpectation` ([expectations.shard](../../Shard.Cli/stl/testing/expectations.shard#L236-L267)):** разрешить `scoped`-объекты с `scoped`-полями (как non-escaping struct, чтобы `expect { x += 1 }.toPanic()` работал с нулём аллокаций) либо адаптировать API `ActionExpectation`.
-2. **Явные числовые преобразования:** политика переполнения при явном сужающем касте (wrapping vs `panic`).
-3. **Порог полиморфной рекурсии:** выбор лимита глубины мономорфизации и формата диагностики.
-4. **Сборка `libshard_rt` и CI:** способ вендоринга `utf8proc` и выбор C11-тулчейна по умолчанию (Clang / GCC / `zig cc` / MSVC).
+1. **`Expect` / `ActionExpectation` ([expectations.shard](../../Shard.Cli/stl/testing/expectations.shard#L236-L267)):** **решено.** Поле `Default:ActionExpectation.action` помечается как `IsScopedField = true` (`scoped` fat pointer на живой стековый фрейм вызывающей функции), а сама оболочка `Default:ActionExpectation` выделяется на RC-куче (`GREEN`, освобождается в конце инструкции), поэтому возврат из `Expect::expect(...)` не даёт висячий указатель.
+2. **Явные числовые преобразования (`int8..uint64`):** отложено до добавления соответствующих типов в лексер/семантику; сейчас `int` фиксирован как `int64_t` с wrapping-арифметикой через беззнаковые касты и явными проверками `/ 0`, `% 0`, `MIN / -1`.
+3. **Порог полиморфной рекурсии:** **решено.** В `IrMonomorphizer` задан лимит `MaxMonomorphizationDepth = 32` с генерацией диагностики компилятора при превышении.
+4. **Unicode и C11-тулчейн:** **решено.** Вместо внешнего `utf8proc` в `libshard_rt` встроены компактные таблицы Unicode 16.0.0 (`shard_rt_unicode.c`, 185 `lower`-диапазонов, 198 `upper`-диапазонов, 8 `ws`-диапазонов). Выбор компилятора: переменная окружения `SHARD_CC` либо автоопределение `gcc` / `clang` / `cc` / `C:\msys64\ucrt64\bin\gcc.exe` со строгими флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm`.

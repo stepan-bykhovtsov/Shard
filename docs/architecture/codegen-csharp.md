@@ -1,10 +1,10 @@
 # Генерация C# кода и рантайм (`Shard.Compiler/CodeGen/`)
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C#) · [CodeGen (C, проект)](codegen-c-design.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · CodeGen (C#, опционально) · [CodeGen (C11, по умолчанию)](codegen-c-design.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
 Весь код компилируется в единый C#-файл в пространстве имён `ShardApp;` с директивами `#nullable enable` и `#pragma warning disable CS0162`.
 
-> Проект целевого C11-бэкенда (не реализовано) описан в [codegen-c-design.md](codegen-c-design.md).
+> Бэкендом по умолчанию теперь является C11 ([codegen-c-design.md](codegen-c-design.md)); C#-эмиттер оставлен опциональным (`--backend csharp` / `CompileBackend.CSharp`) для проверки паритета.
 
 ## 1. Главный оркестратор (`ShardCSharpEmitter`)
 

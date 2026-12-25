@@ -1,15 +1,15 @@
-﻿Parsed user: Alice (id=1, city=Berlin, friends=3)
+Parsed user: Alice (id=1, city=Berlin, friends=3)
 {
+    "id": 1,
     "friendIds": [
         2,
         3,
         42
     ],
-    "id": 1,
-    "age": 30,
     "address": {
-        "street": null,
-        "city": "Berlin"
+        "city": "Berlin",
+        "street": null
     },
+    "age": 30,
     "name": "Alice"
 }

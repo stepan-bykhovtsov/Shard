@@ -1,0 +1,48 @@
+import stl/collections
+
+// # File shard analysis
+// Defines the immutable domain models (`Edge`, `PathResult`, `GraphStats`) and closed error union (`GraphError`) for the `graph` namespace.
+// Uses pure method-free `data` records with PascalCase names (avoiding Roslyn `CS8981`) and a single domain `error` union mixing payload-free and payload-carrying variants.
+
+// # Description
+// Immutable directed weighted edge record connecting `from` to `to` with base `distance` and optional `trafficFactor` multiplier (default `1.0`).
+// # Shard analysis
+// Pure `data` record with immutable `val` fields by default and a field default value (`double trafficFactor = 1.0`). Auto-synthesizes structural `Eq<Edge>`, `Hash<Edge>`, and `Display<Edge>`, and is constructed with `Edge::{ from = ..., to = ..., distance = ... }`.
+data Edge {
+    string from
+    string to
+    double distance
+    double trafficFactor = 1.0
+}
+
+// # Description
+// Immutable shortest-path query outcome holding the ordered `nodes` sequence, accumulated `totalCost`, and integer edge count `hops`.
+// # Shard analysis
+// Pure `data` type without methods; stores a read-only `List<string>` snapshot so callers cannot mutate path results after algorithm completion.
+data PathResult {
+    List<string> nodes
+    double totalCost
+    int hops
+}
+
+// # Description
+// Summary statistics snapshot for a graph reporting `nodeCount`, `edgeCount`, and whether a directed cycle exists (`hasCycle`).
+// # Shard analysis
+// Immutable `data` value object returned by `Pathfinder::stats` so structural inspection stays decoupled from graph mutation state.
+data GraphStats {
+    int nodeCount
+    int edgeCount
+    bool hasCycle
+}
+
+// # Description
+// Closed error family for graph construction and traversal failures: `EmptyNodeId`, `NegativeWeight`, `UnknownNode`, `Unreachable`, and `CycleDetected`.
+// # Shard analysis
+// Models all expected graph failures as typed `error` variants returned via `T or GraphError` and `void or GraphError` instead of exceptions; `CycleDetected` carries a `List<string>` payload of nodes left unresolved by Kahn's algorithm.
+error GraphError {
+    EmptyNodeId
+    NegativeWeight(string from, string to, double weight)
+    UnknownNode(string node)
+    Unreachable(string start, string goal)
+    CycleDetected(List<string> remainingNodes)
+}

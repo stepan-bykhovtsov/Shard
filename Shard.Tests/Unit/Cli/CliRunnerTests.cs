@@ -79,6 +79,28 @@ public sealed class CliRunnerTests : IDisposable
         int exitCode = ShardCliRunner.Run([shardFile], stdout, stderr, _tempDir);
 
         Assert.Equal(0, exitCode);
+        Assert.Contains("--- Сгенерированный C ---", stdout.ToString());
+        Assert.Contains("int main(", stdout.ToString());
+        Assert.False(Directory.Exists(Path.Combine(_tempDir, "build")));
+    }
+
+    [Fact]
+    public void Run_WithCSharpBackendFlag_PrintsGeneratedCSharpAndExecutes()
+    {
+        string shardFile = Path.Combine(_tempDir, "ok_cs.shard");
+        File.WriteAllText(shardFile, """
+            fun main() -> void {
+                val x = 2 + 3
+            }
+            """);
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        int exitCode = ShardCliRunner.Run(["--backend", "csharp", shardFile], stdout, stderr, _tempDir);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("--- Сгенерированный C# ---", stdout.ToString());
         Assert.Contains("public static void main()", stdout.ToString());
         Assert.False(Directory.Exists(Path.Combine(_tempDir, "build")));
     }

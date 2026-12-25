@@ -1,0 +1,235 @@
+import stl/collections
+import stl/string
+import csv
+
+// # File shard analysis
+// Implements table rendering strategies (`library interface TableStyle`, `library AsciiTable:TableStyle`, `library MarkdownTable:TableStyle`) and report/error formatting (`library ReportFmt`) in namespace `reporting`.
+// Demonstrates Shard's static library polymorphism (`library interface` + `by AsciiTable:TableStyle` static delegation + local lexical `select`), `StringBuilder` cell/table construction, and `val cause = err.cause` narrowing for layered `AnalyticsError` diagnostics.
+
+// # Description
+// Static library interface defining stateless table-rendering strategies for formatted summary tables.
+// # Shard analysis
+// Modeled as a `library interface` rather than a runtime `interface` because table layout strategies are pure and stateless; callers bind a strategy lexically via `select AsciiTable:TableStyle` or `select MarkdownTable:TableStyle`.
+library interface TableStyle {
+    // # Description
+    // Returns the short identifier name of the selected table rendering style (`"ascii"` or `"markdown"`).
+    // # Shard analysis
+    // Pure static member invoked via `TableStyle::styleName()` inside the lexical block holding `select`.
+    fun styleName() -> string
+    // # Description
+    // Formats a single table row by padding each cell in `cells` to its corresponding width in `widths` and wrapping columns with pipe delimiters.
+    // # Shard analysis
+    // Shared contract delegated from `MarkdownTable:TableStyle` to `AsciiTable:TableStyle` via `by AsciiTable:TableStyle`.
+    fun formatRow(List<string> cells, List<int> widths) -> string
+    // # Description
+    // Renders a complete table string from column `headers`, data `rows`, and precomputed column `widths`.
+    // # Shard analysis
+    // Stateless strategy entry point selected lexically by `select`, receiving precomputed read-only `List` snapshots.
+    fun renderTable(List<string> headers, List<List<string>> rows, List<int> widths) -> string
+}
+
+// # Description
+// ASCII boxed table style implementing `TableStyle` with `+---+` horizontal borders and padded `| cell |` rows.
+// # Shard analysis
+// Uses composite `Lib:LibraryInterface` syntax (`library AsciiTable:TableStyle`) and pure local `StringBuilder` assembly.
+library AsciiTable:TableStyle {
+    // # Description
+    // Returns `"ascii"` as the identifier of `AsciiTable:TableStyle`.
+    // # Shard analysis
+    // Pure expression-body static member of `library AsciiTable:TableStyle`.
+    fun styleName() -> string = "ascii"
+
+    // # Description
+    // Builds a horizontal ASCII border line (`+------+----+`) matching each column width in `widths`.
+    // # Shard analysis
+    // Internal helper on `AsciiTable:TableStyle` using `StringBuilder` and `String::charRepeated('-', w + 2)` to keep border formatting concise.
+    fun formatBorder(List<int> widths) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append('+')
+        for (w in widths) {
+            sb.append(String::charRepeated('-', w + 2))
+            sb.append('+')
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats `cells` into a pipe-delimited row (`| col1 | col2 |`), right-padding every cell to the matching width in `widths`.
+    // # Shard analysis
+    // Uses `StringBuilder` and `string.padRight(w, ' ')`; also reused by `MarkdownTable:TableStyle` through static `by` delegation.
+    fun formatRow(List<string> cells, List<int> widths) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append('|')
+        for (var int i = 0; i < widths.size(); i++) {
+            val raw = if (i < cells.size()) cells[i] else ""
+            sb.append(' ')
+            sb.append(raw.padRight(widths[i], ' '))
+            sb.append(" |")
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Renders a full bordered ASCII table with top border, header row, header divider, data rows, and bottom border.
+    // # Shard analysis
+    // Builds output line-by-line via a single local `mut val StringBuilder` instead of repeated string concatenation in loops.
+    fun renderTable(List<string> headers, List<List<string>> rows, List<int> widths) -> string {
+        val border = formatBorder(widths)
+        mut val sb = StringBuilder::empty()
+        sb.append(border)
+        sb.append('\n')
+        sb.append(formatRow(headers, widths))
+        sb.append('\n')
+        sb.append(border)
+        for (row in rows) {
+            sb.append('\n')
+            sb.append(formatRow(row, widths))
+        }
+        sb.append('\n')
+        sb.append(border)
+        return sb.compile()
+    }
+}
+
+// # Description
+// Markdown table style implementing `TableStyle` with pipe-delimited rows and a dashed header separator (`| --- | --- |`), delegating row padding to `AsciiTable:TableStyle`.
+// # Shard analysis
+// Demonstrates static library delegation (`by AsciiTable:TableStyle`): overrides `styleName()` and `renderTable(...)` while reusing `formatRow(...)` verbatim with zero duplication.
+library MarkdownTable:TableStyle {
+    by AsciiTable:TableStyle
+
+    // # Description
+    // Returns `"markdown"` as the identifier of `MarkdownTable:TableStyle`.
+    // # Shard analysis
+    // Overrides `TableStyle.styleName()` while `by AsciiTable:TableStyle` supplies `formatRow`.
+    fun styleName() -> string = "markdown"
+
+    // # Description
+    // Builds a Markdown separator row (`| ------ | ---- |`) matching each column width in `widths`.
+    // # Shard analysis
+    // Uses `StringBuilder` and `String::charRepeated('-', w)` to produce valid aligned Markdown header dividers.
+    fun formatDivider(List<int> widths) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append('|')
+        for (w in widths) {
+            sb.append(' ')
+            sb.append(String::charRepeated('-', w))
+            sb.append(" |")
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Renders a Markdown table containing the header row, separator row, and all data rows with no outer ASCII borders.
+    // # Shard analysis
+    // Calls `formatRow` inherited via `by AsciiTable:TableStyle` alongside `formatDivider` inside a single `StringBuilder`.
+    fun renderTable(List<string> headers, List<List<string>> rows, List<int> widths) -> string {
+        mut val sb = StringBuilder::empty()
+        sb.append(AsciiTable:TableStyle::formatRow(headers, widths))
+        sb.append('\n')
+        sb.append(formatDivider(widths))
+        for (row in rows) {
+            sb.append('\n')
+            sb.append(AsciiTable:TableStyle::formatRow(row, widths))
+        }
+        return sb.compile()
+    }
+}
+
+// # Description
+// Stateless report and diagnostic formatting library rendering `GroupSummary` tables (in ASCII or Markdown style) and human-readable `CsvError` / `AnalyticsError` messages.
+// # Shard analysis
+// Keeps presentation logic separate from `data` records and aggregates; applies lexical `select` right at the `TableStyle::renderTable` call site because `select` does not propagate down the call stack.
+library ReportFmt {
+    // # Description
+    // Computes the maximum display width for each column across `headers` and `rows` (minimum width `3` for Markdown separator dashes).
+    // # Shard analysis
+    // Uses `mut val List<int>` initialized from `headers` and widens to read-only `List<int>` on return.
+    fun computeColumnWidths(List<string> headers, List<List<string>> rows) -> List<int> {
+        mut val List<int> widths = List::empty<int>()
+        for (h in headers) {
+            val w = if (h.length() < 3) 3 else h.length()
+            widths.add(w)
+        }
+        for (row in rows) {
+            for (var int i = 0; i < widths.size(); i++) {
+                if (i < row.size() && row[i].length() > widths[i]) {
+                    widths[i] = row[i].length()
+                }
+            }
+        }
+        return widths
+    }
+
+    // # Description
+    // Converts a list of `GroupSummary` records into string cell rows matching the standard 7-column summary schema.
+    // # Shard analysis
+    // Formats `int` counts and `double` monetary metrics via string interpolation (keeping all `double` values untouched, with zero `double -> int` conversions).
+    fun toSummaryRows(List<GroupSummary> summaries) -> List<List<string>> {
+        mut val List<List<string>> rows = List::empty<List<string>>()
+        for (s in summaries) {
+            rows.add([
+                s.groupKey,
+                "{s.orderCount}",
+                "{s.totalUnits}",
+                "{s.totalRevenue}",
+                "{s.avgOrderValue}",
+                "{s.minOrderValue}",
+                "{s.maxOrderValue}"
+            ])
+        }
+        return rows
+    }
+
+    // # Description
+    // Formats `summaries` under `title` as either a Markdown table (`asMarkdown == true`) or a boxed ASCII table (`asMarkdown == false`).
+    // # Shard analysis
+    // Demonstrates Shard's block-scoped `select` dispatch: selects `MarkdownTable:TableStyle` or `AsciiTable:TableStyle` immediately before calling `TableStyle::styleName()` and `TableStyle::renderTable(...)`.
+    fun formatSummaries(string title, List<GroupSummary> summaries, bool asMarkdown) -> string {
+        val headers = ["Group", "Orders", "Units", "Revenue", "Avg", "Min", "Max"]
+        val rows = toSummaryRows(summaries)
+        val widths = computeColumnWidths(headers, rows)
+
+        if (asMarkdown) {
+            select MarkdownTable:TableStyle
+            return "{title} [{TableStyle::styleName()}]\n{TableStyle::renderTable(headers, rows, widths)}"
+        }
+        select AsciiTable:TableStyle
+        return "{title} [{TableStyle::styleName()}]\n{TableStyle::renderTable(headers, rows, widths)}"
+    }
+
+    // # Description
+    // Formats any `CsvError` variant (`EmptyInput`, `UnclosedQuote`, or `ColumnMismatch`) into a diagnostic string.
+    // # Shard analysis
+    // Uses `is`-variant narrowing on the local `err` parameter to access variant payload fields safely.
+    fun formatCsvError(CsvError err) -> string {
+        if (err is CsvError.EmptyInput) {
+            return "CSV_ERROR: input is empty"
+        }
+        if (err is CsvError.UnclosedQuote) {
+            return "CSV_ERROR: unclosed quote on row {err.rowNumber}"
+        }
+        if (err is CsvError.ColumnMismatch) {
+            return "CSV_ERROR: row {err.rowNumber} has {err.actual} columns, expected {err.expected}"
+        }
+        return "CSV_ERROR: unknown"
+    }
+
+    // # Description
+    // Formats any `AnalyticsError` variant (`CsvFailed`, `MissingColumn`, or `InvalidRowField`) into a diagnostic string, delegating nested `CsvError` values to `formatCsvError`.
+    // # Shard analysis
+    // Copies `val cause = err.cause` after narrowing `err is AnalyticsError.CsvFailed` before passing it onward, following Shard's local-identifier narrowing convention.
+    fun formatAnalyticsError(AnalyticsError err) -> string {
+        if (err is AnalyticsError.CsvFailed) {
+            val cause = err.cause
+            return "ANALYTICS_ERROR: {formatCsvError(cause)}"
+        }
+        if (err is AnalyticsError.MissingColumn) {
+            return "ANALYTICS_ERROR: missing column '{err.name}'"
+        }
+        if (err is AnalyticsError.InvalidRowField) {
+            return "ANALYTICS_ERROR: invalid field '{err.field}' value '{err.raw}' on row {err.rowNumber}"
+        }
+        return "ANALYTICS_ERROR: unknown"
+    }
+}

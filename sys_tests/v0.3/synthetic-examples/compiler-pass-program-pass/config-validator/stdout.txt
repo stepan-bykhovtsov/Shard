@@ -1,0 +1,51 @@
+=== Schema Validation (Valid Config) ===
+VALID (7 fields checked, 0 issues)
+
+=== Masked Summary (Redacted:SecretMasker + SummaryBox) ===
++-- App Config: billing-api # primary --+
+| endpoint: https://0.0.0.0:8443
+| tls:      true
+| timeout:  15.5s
+| api_key:  ***
+| retries:  3
++------------------------------+
+
+=== Masked Env (Redacted:SecretMasker + EnvLines) ===
+APP_NAME=billing-api # primary
+SERVER_HOST=0.0.0.0
+SERVER_PORT=8443
+SERVER_TLS_ENABLED=true
+SERVER_TIMEOUT_SECONDS=15.5
+AUTH_API_KEY=***
+RETRY_MAX_RETRIES=3
+
+=== Plain Env (Plain:SecretMasker + EnvLines) ===
+APP_NAME=billing-api # primary
+SERVER_HOST=0.0.0.0
+SERVER_PORT=8443
+SERVER_TLS_ENABLED=true
+SERVER_TIMEOUT_SECONDS=15.5
+AUTH_API_KEY=sk_live_demo_secret_9876
+RETRY_MAX_RETRIES=3
+
+=== Display & Structural Encode ===
+Display: AppConfig::{ appName=billing-api # primary, host=0.0.0.0, port=8443, tlsEnabled=true, timeoutSeconds=15.5, apiKey=sk_live_demo_secret_9876, maxRetries=3 }
+Encode (default): AppConfig { appName = "billing-api # primary", host = "0.0.0.0", port = 8443, tlsEnabled = true, timeoutSeconds = 15.5, apiKey = "sk_live_demo_secret_9876", maxRetries = 3 }
+Encode (redacted): AppConfig { appName = "billing-api # primary", host = "0.0.0.0", port = 8443, tlsEnabled = true, timeoutSeconds = 15.5, apiKey = "***", maxRetries = 3 }
+
+=== Schema Validation (Multi-Issue Config) ===
+INVALID (7 fields checked, 6 issues)
+  - app.name: missing required field
+  - server.host: missing required field
+  - server.port: must be between 1 and 65535, got 70000
+  - server.tls_enabled: invalid bool "maybe"
+  - server.timeout_seconds: must be in (0.0, 300.0], got -1
+  - retry.max_retries: must be between 0 and 10, got 20
+
+=== Invalid Configs (Layered ConfigError) ===
+REJECTED -> CONFIG_ERROR -> SCHEMA[app.name]: missing required field
+REJECTED -> CONFIG_ERROR -> SYNTAX[line 3]: invalid or unclosed [section] header
+REJECTED -> CONFIG_ERROR -> SYNTAX[line 4]: unclosed quote or trailing characters
+
+=== Parse Audit Summary ===
+parser=ini, parses=4, failures=2, totalEntries=22, lastFailedLine=4

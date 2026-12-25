@@ -198,10 +198,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        var result = ShardTestHarness.Compile([clockSrc, consoleSrc, systemSrc, source], includeStl: false);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
-        string output = ShardTestHarness.ExecuteAssemblyMain(asm);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, systemSrc, source], includeStl: false);
         Assert.Equal(
             "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\n",
             output);
@@ -309,10 +306,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        var result = ShardTestHarness.Compile([clockSrc, consoleSrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
-        string output = ShardTestHarness.ExecuteAssemblyMain(asm);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
         Assert.Equal("true\n42\n7\n42\ntrue\nfalse\ntrue\nfalse\ntrue\nhello\nfallback\ntrue\n123\ntrue\ntrue\n", output);
     }
 
@@ -352,10 +346,7 @@ public sealed class CapabilityPolicyAndOptionTests
             }
             """;
 
-        var result = ShardTestHarness.Compile([clockSrc, consoleSrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
-        Assert.DoesNotContain(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
-        var asm = ShardTestHarness.CompileCSharpToAssembly(result.EmittedCSharp!);
-        string output = ShardTestHarness.ExecuteAssemblyMain(asm);
+        string output = ShardTestHarness.CompileAndRun([clockSrc, consoleSrc, systemSrc, arraySrc, collectionsSrc, source], includeStl: false);
         Assert.Equal("10\n20\n", output);
     }
 

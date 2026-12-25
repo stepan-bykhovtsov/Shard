@@ -1,0 +1,105 @@
+import stl/collections
+import stl/system
+import core
+import fraud
+import reporting
+
+// # File shard analysis
+// Composition root for the `rule-engine` project in the root namespace, importing `core`, `fraud`, and `reporting` alongside `stl/collections` and `stl/system`.
+// Wires `sys.console`, `sys.clock`, and `Memory:TraceCollector`, wraps the validated fraud suite via `FraudRuleSet::wrapTraced` (exercising generic `Traced<Transaction>:Rule<Transaction>` with `by next`), evaluates four diverse transactions under both `select Strict:DecisionPolicy` and `select Balanced:DecisionPolicy`, handles invalid input via `or { ...; continue }`, and prints formatted audit reports and rule-execution traces.
+
+// # Description
+// Entry point evaluating four sample transactions (clean low-value, borderline medium-risk, high-risk fraud burst, and invalid negative amount) under both `Strict:DecisionPolicy` and `Balanced:DecisionPolicy` and printing formatted decision reports plus rule traces.
+// # Shard analysis
+// Keeps `main(System sys)` focused on capability assembly and policy selection; uses a local `runPolicyBatch` function capturing `ConsoleOutput` cleanly so both `select` blocks remain concise and pass `{ int s -> DecisionPolicy::decide(s) }` lexically from their respective `select` scopes.
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+
+    val List<Transaction> transactions = [
+        Transaction::{
+            id = "TX-1001",
+            accountId = "ACC-10",
+            amount = 49.99,
+            country = "US",
+            accountAgeDays = 420,
+            velocityLastHour = 1,
+            isVerifiedDevice = true
+        },
+        Transaction::{
+            id = "TX-1002",
+            accountId = "ACC-22",
+            amount = 1250.0,
+            country = "DE",
+            accountAgeDays = 120,
+            velocityLastHour = 2,
+            isVerifiedDevice = true
+        },
+        Transaction::{
+            id = "TX-1003",
+            accountId = "ACC-99",
+            amount = 2800.0,
+            country = "XX",
+            accountAgeDays = 5,
+            velocityLastHour = 12,
+            isVerifiedDevice = false
+        },
+        Transaction::{
+            id = "TX-1004",
+            accountId = "ACC-07",
+            amount = -15.0,
+            country = "US",
+            accountAgeDays = 200,
+            velocityLastHour = 1,
+            isVerifiedDevice = true
+        }
+    ]
+
+    val baseRules = FraudRuleSet::defaultRules() or {
+        Console.writeLine(DecisionFmt::formatError(EvalError.RuleSetupFailed(error)))
+        return
+    }
+
+    fun runPolicyBatch(string policyName, int reviewAt, int blockAt, (int) -> string decide) {
+        mut val trace = Memory:TraceCollector()
+        use trace
+        val tracedRules = FraudRuleSet::wrapTraced(baseRules)
+        val engine = RiskEngine::build(tracedRules) or {
+            Console.writeLine(DecisionFmt::formatError(error))
+            return
+        }
+
+        Console.writeLine("=== Policy: {policyName} (review>={reviewAt}, block>={blockAt}) ===")
+        for (tx in transactions) {
+            val decision = engine.evaluate(tx, decide) or {
+                Console.writeLine("REJECTED [{tx.id}] -> {DecisionFmt::formatError(error)}")
+                continue
+            }
+            Console.writeLine(DecisionFmt::formatDecision(decision))
+        }
+        Console.writeLine("Trace ({policyName}):")
+        Console.writeLine(DecisionFmt::formatTrace(trace.entries()))
+    }
+
+    {
+        select Strict:DecisionPolicy
+        runPolicyBatch(
+            DecisionPolicy::policyName(),
+            DecisionPolicy::reviewThreshold(),
+            DecisionPolicy::blockThreshold(),
+            { int score -> DecisionPolicy::decide(score) }
+        )
+    }
+
+    Console.writeLine("")
+
+    {
+        select Balanced:DecisionPolicy
+        runPolicyBatch(
+            DecisionPolicy::policyName(),
+            DecisionPolicy::reviewThreshold(),
+            DecisionPolicy::blockThreshold(),
+            { int score -> DecisionPolicy::decide(score) }
+        )
+    }
+}

@@ -1,0 +1,168 @@
+import stl/collections
+import stl/string
+import csv
+
+// # File shard analysis
+// Implements tabular grouping, statistical aggregation (`count`, `sum`, `avg`, `min`, `max`), external generic sorting via `Ord<T>`, and configurable floating-point tolerance equality (`Eq<double>`) in `analytics`.
+// Demonstrates Shard's core policy idioms: `Map<string, List<SalesRecord>>` bucketing, keeping monetary math in `double` (zero `double -> int` conversions), external `sortList<T>(mut List<T>) with Ord<T>` instead of `List.sort()`, anonymous `Ord<GroupSummary>` / `Eq<double>` factories, and `with Eq<double>` user-policy dispatch.
+
+// # Description
+// Sorts a mutable `List<T>` in place according to the active `Ord<T>` capability using nested swap comparisons.
+// # Shard analysis
+// Idiomatic Shard replacement for a built-in `.sort()` method: declares `mut List<T>` for explicit in-place mutation, `with Ord<T>` for caller-selectable ordering, and reads/writes elements via `items[i]`.
+fun sortList<T>(mut List<T> items) with Ord<T> {
+    val n = items.size()
+    for (var int i = 0; i < n; i++) {
+        for (var int j = i + 1; j < n; j++) {
+            if (Ord<T>.compare(items[i], items[j]) > 0) {
+                val tmp = items[i]
+                items[i] = items[j]
+                items[j] = tmp
+            }
+        }
+    }
+}
+
+// # Description
+// Stateless analytics library providing `SalesRecord` grouping, `GroupSummary` aggregation, summary sorting, `Ord<GroupSummary>` comparators, and epsilon-tolerant `double` comparison policies.
+// # Shard analysis
+// Pure `library` encapsulating reusable analytics transformations without hidden mutable state; policy factories return anonymous `Ord<GroupSummary>` and `Eq<double>` implementations that callers activate lexically with `use`.
+library SalesAnalytics {
+    // # Description
+    // Groups `records` into a read-only `Map<string, List<SalesRecord>>` keyed by the result of `keySelector(rec)`.
+    // # Shard analysis
+    // Accumulates into `Map<string, mut List<SalesRecord>>` locally and copies each bucket into a read-only `Map<string, List<SalesRecord>>` so returned groups cannot be mutated through the result map.
+    fun groupByKey(List<SalesRecord> records, (SalesRecord) -> string keySelector) -> Map<string, List<SalesRecord>> {
+        mut val Map<string, mut List<SalesRecord>> buckets = Map::empty<string, mut List<SalesRecord>>()
+        for (rec in records) {
+            val key = keySelector(rec)
+            mut val existing = buckets.getOrNull(key)
+            if (existing is not null) {
+                existing.add(rec)
+            } else {
+                mut val List<SalesRecord> fresh = List::empty<SalesRecord>()
+                fresh.add(rec)
+                buckets[key] = fresh
+            }
+        }
+
+        mut val Map<string, List<SalesRecord>> result = Map::empty<string, List<SalesRecord>>()
+        for (entry in buckets) {
+            result[entry.key] = entry.value
+        }
+        return result
+    }
+
+    // # Description
+    // Groups `records` into a `Map<string, List<SalesRecord>>` keyed by each record's `region`.
+    // # Shard analysis
+    // Delegates to `groupByKey` with a concise typed-inference lambda `{ r -> r.region }`.
+    fun groupByRegion(List<SalesRecord> records) -> Map<string, List<SalesRecord>> =
+        groupByKey(records, { r -> r.region })
+
+    // # Description
+    // Groups `records` into a `Map<string, List<SalesRecord>>` keyed by each record's `category`.
+    // # Shard analysis
+    // Reuses `groupByKey` with lambda `{ r -> r.category }`, keeping grouping logic DRY.
+    fun groupByCategory(List<SalesRecord> records) -> Map<string, List<SalesRecord>> =
+        groupByKey(records, { r -> r.category })
+
+    // # Description
+    // Computes a `GroupSummary` (`orderCount`, `totalUnits`, `totalRevenue`, `avgOrderValue`, `minOrderValue`, `maxOrderValue`) for every non-empty group in `groups`, returning a mutable `List<GroupSummary>`.
+    // # Shard analysis
+    // Follows Shard's "return `mut`" convention (`-> mut List<GroupSummary>`) so callers can pass the result straight into `sortSummaries(...)`; performs all revenue math in `double` with no `double -> int` narrowing and skips empty buckets safely without panicking.
+    fun summarizeGroups(Map<string, List<SalesRecord>> groups) -> mut List<GroupSummary> {
+        mut val List<GroupSummary> summaries = List::empty<GroupSummary>()
+        for (entry in groups) {
+            val items = entry.value
+            if (items.isEmpty()) {
+                continue
+            }
+
+            val orderCount = items.size()
+            var int totalUnits = 0
+            var double totalRevenue = 0.0
+            val firstValue = items[0].unitPrice * items[0].quantity
+            var double minValue = firstValue
+            var double maxValue = firstValue
+
+            for (rec in items) {
+                val orderValue = rec.unitPrice * rec.quantity
+                totalUnits += rec.quantity
+                totalRevenue += orderValue
+                if (orderValue < minValue) {
+                    minValue = orderValue
+                }
+                if (orderValue > maxValue) {
+                    maxValue = orderValue
+                }
+            }
+
+            summaries.add(GroupSummary::{
+                groupKey = entry.key,
+                orderCount = orderCount,
+                totalUnits = totalUnits,
+                totalRevenue = totalRevenue,
+                avgOrderValue = totalRevenue / orderCount,
+                minOrderValue = minValue,
+                maxOrderValue = maxValue
+            })
+        }
+        return summaries
+    }
+
+    // # Description
+    // Sorts `mut List<GroupSummary> summaries` in place using the caller's active `Ord<GroupSummary>` capability.
+    // # Shard analysis
+    // Thin domain-typed wrapper forwarding `with Ord<GroupSummary>` into generic `sortList<GroupSummary>(summaries)`.
+    fun sortSummaries(mut List<GroupSummary> summaries) with Ord<GroupSummary> {
+        sortList<GroupSummary>(summaries)
+    }
+
+    // # Description
+    // Returns an `Ord<GroupSummary>` ordering groups by descending `totalRevenue`, breaking ties by ascending `groupKey` (with `null` values sorting first).
+    // # Shard analysis
+    // Uses anonymous `Ord<GroupSummary> { ... }` with consecutive `is null` early returns to flow-narrow nullable `GroupSummary?` parameters before reading fields.
+    fun ordByRevenueDesc() -> Ord<GroupSummary> = Ord<GroupSummary> {
+        fun compare(GroupSummary? a, GroupSummary? b) -> int {
+            if (a is null && b is null) return 0
+            if (a is null) return -1
+            if (b is null) return 1
+            if (a.totalRevenue > b.totalRevenue) return -1
+            if (a.totalRevenue < b.totalRevenue) return 1
+            return String::compare(a.groupKey, b.groupKey)
+        }
+    }
+
+    // # Description
+    // Returns an `Ord<GroupSummary>` ordering groups lexicographically by ascending `groupKey` (with `null` values sorting first).
+    // # Shard analysis
+    // Anonymous `Ord<GroupSummary>` policy delegating key ordering to `String::compare` after flow-narrowing nullable parameters.
+    fun ordByKeyAsc() -> Ord<GroupSummary> = Ord<GroupSummary> {
+        fun compare(GroupSummary? a, GroupSummary? b) -> int {
+            if (a is null && b is null) return 0
+            if (a is null) return -1
+            if (b is null) return 1
+            return String::compare(a.groupKey, b.groupKey)
+        }
+    }
+
+    // # Description
+    // Constructs an `Eq<double>` policy treating two `double` values as equal when their absolute difference is at most `eps`.
+    // # Shard analysis
+    // User-configurable policy factory returning an anonymous `Eq<double> { ... }` that captures `eps` lexically; callers activate it locally via `use SalesAnalytics::approxDoubleEq(0.01)` with automatic rollback at block exit.
+    fun approxDoubleEq(double eps) -> Eq<double> = Eq<double> {
+        fun eq(double a, double b) -> bool {
+            val diff = a - b
+            val absDiff = if (diff < 0.0) -diff else diff
+            return absDiff <= eps
+        }
+    }
+
+    // # Description
+    // Returns `true` when `a.totalRevenue` and `b.totalRevenue` match under the active `Eq<double>` capability.
+    // # Shard analysis
+    // Exemplifies Shard's rule for exposing `with Eq<double>`: because revenue comparison tolerance is a caller-configurable domain policy (not an internal invariant), `==` intentionally dispatches through `with Eq<double>`.
+    fun hasMatchingRevenue(GroupSummary a, GroupSummary b) with Eq<double> -> bool =
+        a.totalRevenue == b.totalRevenue
+}

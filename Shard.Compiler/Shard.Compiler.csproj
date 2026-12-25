@@ -7,4 +7,9 @@
         <RootNamespace>Shard.Compiler</RootNamespace>
     </PropertyGroup>
 
+    <ItemGroup>
+        <EmbeddedResource Include="CodeGen\C\Runtime\*.h" />
+        <EmbeddedResource Include="CodeGen\C\Runtime\*.c" />
+    </ItemGroup>
+
 </Project>

@@ -1,0 +1,193 @@
+import stl/collections
+import stl/string
+
+// # File shard analysis
+// Provides pure interval arithmetic, business-hours validation, `HH:MM` time formatting, and `Ord`-based chronological sorting in namespace `domain` (referencing sibling `TimeSlot`, `Reservation`, and `SlotError` without `import`).
+// Contrasts Shard's stateless `library` modules (`SlotMath`, `ReservationOrder`) with external generic sorting (`sortList<T>(mut List<T>) with Ord<T>`), because Shard intentionally omits `List.sort()` and does not auto-synthesize `Ord<T>` for `data` types.
+
+// # Description
+// Sorts a mutable `List<T>` in place in ascending order according to the active `Ord<T>` capability using nested-loop element swaps.
+// # Shard analysis
+// Idiomatic Shard replacement for `List.sort()`: signals mutation honestly via `mut List<T>`, requests the ordering policy via `with Ord<T>`, and reads/writes elements through the `[]` indexing protocol (`get` + `mut fun set`).
+fun sortList<T>(mut List<T> items) with Ord<T> {
+    val n = items.size()
+    for (var int i = 0; i < n; i++) {
+        for (var int j = i + 1; j < n; j++) {
+            if (Ord<T>.compare(items[i], items[j]) > 0) {
+                val tmp = items[i]
+                items[i] = items[j]
+                items[j] = tmp
+            }
+        }
+    }
+}
+
+// # Description
+// Stateless utility library implementing half-open `TimeSlot` validation, overlap checks, duration calculation, `HH:MM` formatting, interval ordering, and free-gap detection.
+// # Shard analysis
+// Modeled as a pure `library` (not an `interface` or `data` methods) because all interval operations are deterministic and stateless with no runtime swapping needed.
+library SlotMath {
+    // # Description
+    // Returns the opening minute of daily business hours (`480`, corresponding to `08:00`).
+    // # Shard analysis
+    // Pure static expression-body accessor replacing mutable global constants, keeping `library SlotMath` strictly immutable.
+    fun businessStart() -> int = 480
+
+    // # Description
+    // Returns the closing minute of daily business hours (`1200`, corresponding to `20:00`).
+    // # Shard analysis
+    // Pure static expression-body accessor paired with `businessStart()` inside `validate(TimeSlot)`.
+    fun businessEnd() -> int = 1200
+
+    // # Description
+    // Validates that `slot` has non-negative bounds, positive length (`endMinute > startMinute`), and falls within `[08:00, 20:00]`, returning `SlotError` on the first violated rule.
+    // # Shard analysis
+    // Uses `-> void or SlotError` where falling off the end of the function returns success (`Ok`) cleanly without dummy return values.
+    fun validate(TimeSlot slot) -> void or SlotError {
+        if (slot.startMinute < 0) {
+            return SlotError.NegativeTime(slot.startMinute)
+        }
+        if (slot.endMinute < 0) {
+            return SlotError.NegativeTime(slot.endMinute)
+        }
+        if (slot.endMinute <= slot.startMinute) {
+            return SlotError.EmptyOrReversed(slot.startMinute, slot.endMinute)
+        }
+        if (slot.startMinute < businessStart() || slot.endMinute > businessEnd()) {
+            return SlotError.OutsideBusinessHours(slot.startMinute, slot.endMinute)
+        }
+    }
+
+    // # Description
+    // Returns `true` if half-open intervals `[a.startMinute, a.endMinute)` and `[b.startMinute, b.endMinute)` share at least one minute, or `false` if disjoint, adjacent, or empty/reversed.
+    // # Shard analysis
+    // Guards non-empty bounds (`startMinute < endMinute`) before comparing endpoints so empty intervals never report spurious overlaps with enclosing slots.
+    fun overlaps(TimeSlot a, TimeSlot b) -> bool {
+        if (a.startMinute >= a.endMinute || b.startMinute >= b.endMinute) {
+            return false
+        }
+        return a.startMinute < b.endMinute && b.startMinute < a.endMinute
+    }
+
+    // # Description
+    // Returns the non-negative length of `slot` in minutes (`endMinute - startMinute`), or `0` if `endMinute <= startMinute`.
+    // # Shard analysis
+    // Uses Shard's `if`-expression to guarantee a non-negative integer result in a single expression body.
+    fun duration(TimeSlot slot) -> int =
+        if (slot.endMinute <= slot.startMinute) 0 else slot.endMinute - slot.startMinute
+
+    // # Description
+    // Formats a non-negative minute-of-day value as zero-padded `"HH:MM"` using integer division and remainder (e.g., `570` -> `"09:30"`), panicking if `minute < 0`.
+    // # Shard analysis
+    // Follows Shard's failure triad by using `panic(...)` for a violated programmer precondition (`minute < 0`), while `if`-expressions and string interpolation build the formatted text with immutable `val` bindings.
+    fun formatMinute(int minute) -> string {
+        if (minute < 0) {
+            panic("formatMinute requires a non-negative minute, got {minute}")
+        }
+        val hours = minute / 60
+        val mins = minute % 60
+        val hPad = if (hours < 10) "0" else ""
+        val mPad = if (mins < 10) "0" else ""
+        return "{hPad}{hours}:{mPad}{mins}"
+    }
+
+    // # Description
+    // Formats a `TimeSlot` as `"HH:MM-HH:MM"` by delegating both endpoints to `formatMinute`.
+    // # Shard analysis
+    // Composes string interpolation directly with static sibling calls inside `library SlotMath`.
+    fun formatSlot(TimeSlot slot) -> string =
+        "{formatMinute(slot.startMinute)}-{formatMinute(slot.endMinute)}"
+
+    // # Description
+    // Returns an `Ord<TimeSlot>` comparator ordering intervals by ascending `startMinute`, then ascending `endMinute`, with `null` values sorted first.
+    // # Shard analysis
+    // Supplies ordering explicitly via an anonymous `Ord<TimeSlot> { ... }` capability because `data TimeSlot` has no synthesized `Ord`; sequential `is null` early returns flow-narrow both parameters safely.
+    fun byStartAsc() -> Ord<TimeSlot> = Ord<TimeSlot> {
+        fun compare(TimeSlot? a, TimeSlot? b) -> int {
+            if (a is null && b is null) return 0
+            if (a is null) return -1
+            if (b is null) return 1
+            if (a.startMinute < b.startMinute) return -1
+            if (a.startMinute > b.startMinute) return 1
+            if (a.endMinute < b.endMinute) return -1
+            if (a.endMinute > b.endMinute) return 1
+            return 0
+        }
+    }
+
+    // # Description
+    // Computes all unbooked half-open gaps within `[dayStart, dayEnd)` given a read-only `List<TimeSlot> booked`, handling unsorted, overlapping, or out-of-window intervals and returning an empty list when `dayEnd <= dayStart`.
+    // # Shard analysis
+    // Accepts read-only `List<TimeSlot>` and returns `mut List<TimeSlot>` ("return `mut`"), copies inputs to avoid mutating caller state, activates `use byStartAsc()` lexically for `sortList<TimeSlot>`, and explicitly types `mut val List<TimeSlot>` collections.
+    fun findFreeGaps(List<TimeSlot> booked, int dayStart, int dayEnd) -> mut List<TimeSlot> {
+        mut val List<TimeSlot> gaps = List::empty<TimeSlot>()
+        if (dayEnd <= dayStart) {
+            return gaps
+        }
+
+        mut val List<TimeSlot> sorted = List::empty<TimeSlot>()
+        for (slot in booked) {
+            if (slot.endMinute > slot.startMinute) {
+                sorted.add(slot)
+            }
+        }
+
+        use byStartAsc()
+        sortList<TimeSlot>(sorted)
+
+        var int cursor = dayStart
+        for (slot in sorted) {
+            if (slot.endMinute <= cursor) {
+                continue
+            }
+            if (slot.startMinute >= dayEnd) {
+                break
+            }
+            if (slot.startMinute > cursor) {
+                gaps.add(TimeSlot::{ startMinute = cursor, endMinute = slot.startMinute })
+            }
+            if (slot.endMinute > cursor) {
+                cursor = slot.endMinute
+            }
+            if (cursor >= dayEnd) {
+                return gaps
+            }
+        }
+
+        if (cursor < dayEnd) {
+            gaps.add(TimeSlot::{ startMinute = cursor, endMinute = dayEnd })
+        }
+        return gaps
+    }
+}
+
+// # Description
+// Stateless library providing chronological `Ord<Reservation>` policy construction and in-place reservation sorting.
+// # Shard analysis
+// Pairs a capability factory (`byStartAsc`) with an external sorting entry point (`sortReservations`) decoupled from `List<T>`, letting callers substitute alternative orderings via lexical `use Ord<Reservation>`.
+library ReservationOrder {
+    // # Description
+    // Returns an `Ord<Reservation>` comparator ordering reservations by ascending `slot.startMinute`, then `slot.endMinute`, then lexicographical `id` (with `null` sorted first).
+    // # Shard analysis
+    // Uses an anonymous `Ord<Reservation> { ... }` implementation relying on `is null` flow-narrowing and `String::compare` for deterministic tie-breaking.
+    fun byStartAsc() -> Ord<Reservation> = Ord<Reservation> {
+        fun compare(Reservation? a, Reservation? b) -> int {
+            if (a is null && b is null) return 0
+            if (a is null) return -1
+            if (b is null) return 1
+            if (a.slot.startMinute < b.slot.startMinute) return -1
+            if (a.slot.startMinute > b.slot.startMinute) return 1
+            if (a.slot.endMinute < b.slot.endMinute) return -1
+            if (a.slot.endMinute > b.slot.endMinute) return 1
+            return String::compare(a.id, b.id)
+        }
+    }
+
+    // # Description
+    // Sorts `mut List<Reservation> items` in place using the caller's active `Ord<Reservation>` capability.
+    // # Shard analysis
+    // Delegates to generic `sortList<Reservation>(items)` while requiring `with Ord<Reservation>` so ordering remains explicitly injectable at each call site.
+    fun sortReservations(mut List<Reservation> items) with Ord<Reservation> {
+        sortList<Reservation>(items)
+    }
+}

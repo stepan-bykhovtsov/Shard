@@ -1,0 +1,118 @@
+import stl/collections
+import stl/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `CsvParser` in `csv/csv.tests.shard`, co-located inside namespace `csv` so `CsvParser`, `CsvTable`, and `CsvError` are visible without `import`.
+// Demonstrates Shard's nested `test` grouping, `or { fail(...) }` test-safe error unwrapping, copying `val err = error` before `is` flow-narrowing inside `or { ... }`, and `ListExpectation.toEqual` assertions without needing `use List::orderedEq`.
+
+// # Description
+// Test suite covering `CsvParser::parse` and `CsvParser::parseLine` for plain records, quoted commas, doubled quotes, empty trailing fields, custom delimiters, multiline quoted fields, and every `CsvError` variant.
+// # Shard analysis
+// Uses `test "Module"` parent grouping with prefixed leaf names (`"CsvParser.<fn>: <scenario>"`), capturing `val err = error` inside `or { ... }` blocks because `error` cannot be smart-cast directly in Shard.
+test "CsvParser" {
+    test "CsvParser.parse: parses plain header and data rows" {
+        val raw = "region,category,product\nNorth,Books,Atlas\nSouth,Toys,Blocks"
+        val table = CsvParser::parse(raw, ',') or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(table.headers).toEqual(["region", "category", "product"])
+        expect(table.rows).toHaveSize(2)
+        expect(table.rows[0]).toEqual(["North", "Books", "Atlas"])
+        expect(table.rows[1]).toEqual(["South", "Toys", "Blocks"])
+    }
+
+    test "CsvParser.parseLine: unescapes quoted commas and doubled quotes" {
+        val line = "North,\"Books, Maps\",\"Guide \"\"Pro\"\" Edition\",\"\"\"\""
+        val fields = CsvParser::parseLine(line, ',', 2) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(fields).toEqual(["North", "Books, Maps", "Guide \"Pro\" Edition", "\""])
+    }
+
+    test "CsvParser.parseLine: preserves empty trailing and empty quoted fields" {
+        val line = "a,\"\",c,"
+        val fields = CsvParser::parseLine(line, ',', 1) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(fields).toEqual(["a", "", "c", ""])
+    }
+
+    test "CsvParser.parse: supports custom semicolon delimiter" {
+        val raw = "region;product;note\nWest;\"Pen; Blue\";ok\nEast;Pad;\"\""
+        val table = CsvParser::parse(raw, ';') or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(table.headers).toEqual(["region", "product", "note"])
+        expect(table.rows[0]).toEqual(["West", "Pen; Blue", "ok"])
+        expect(table.rows[1]).toEqual(["East", "Pad", ""])
+    }
+
+    test "CsvParser.parse: preserves newline inside quoted field and handles CRLF" {
+        val raw = "id,note\r\n1,\"line1\nline2\"\r\n2,done\r\n"
+        val table = CsvParser::parse(raw, ',') or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(table.rows).toHaveSize(2)
+        expect(table.rows[0]).toEqual(["1", "line1\nline2"])
+        expect(table.rows[1]).toEqual(["2", "done"])
+    }
+
+    test "CsvParser.parse: returns EmptyInput for blank string" {
+        var bool gotEmpty = false
+        val _ = CsvParser::parse("   \r\n\t  ", ',') or {
+            val err = error
+            if (err is CsvError.EmptyInput) {
+                gotEmpty = true
+            }
+            CsvTable::{ headers = List::empty<string>(), rows = List::empty<List<string>>() }
+        }
+
+        expect(gotEmpty).toBeTrue()
+    }
+
+    test "CsvParser.parse: returns UnclosedQuote with starting row number" {
+        var int failedRow = -1
+        val raw = "a,b\n1,ok\n2,\"unterminated"
+        val _ = CsvParser::parse(raw, ',') or {
+            val err = error
+            if (err is CsvError.UnclosedQuote) {
+                failedRow = err.rowNumber
+            }
+            CsvTable::{ headers = List::empty<string>(), rows = List::empty<List<string>>() }
+        }
+
+        expect(failedRow).toBe(3)
+    }
+
+    test "CsvParser.parse: returns ColumnMismatch with expected and actual counts" {
+        var int badRow = -1
+        var int expectedCols = -1
+        var int actualCols = -1
+        val raw = "a,b,c\n1,2,3\n4,5"
+        val _ = CsvParser::parse(raw, ',') or {
+            val err = error
+            if (err is CsvError.ColumnMismatch) {
+                badRow = err.rowNumber
+                expectedCols = err.expected
+                actualCols = err.actual
+            }
+            CsvTable::{ headers = List::empty<string>(), rows = List::empty<List<string>>() }
+        }
+
+        expect(badRow).toBe(3)
+        expect(expectedCols).toBe(3)
+        expect(actualCols).toBe(2)
+    }
+}

@@ -10,7 +10,9 @@ public sealed class ErrorHandlingAndNullSafetyCodeGenTests
 {
     private static string CompileToCSharp(string source)
     {
-        var output = new ShardCompiler().Compile([new SourceFile("test.shard", source)]);
+        var output = new ShardCompiler().Compile(
+            [new SourceFile("test.shard", source)],
+            options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
         Assert.False(output.HasErrors, string.Join(Environment.NewLine, output.Diagnostics.Select(d => d.Message)));
         Assert.NotNull(output.EmittedCode);
         return output.EmittedCode!;

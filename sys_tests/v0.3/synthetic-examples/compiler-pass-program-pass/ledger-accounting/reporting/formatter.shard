@@ -1,0 +1,203 @@
+import stl/collections
+import stl/string
+import domain
+import services
+
+// # File shard analysis
+// Implements stateless trial-balance styling (`library interface ReportStyle`, `Compact:ReportStyle`, `Detailed:ReportStyle`) and diagnostic formatting (`library LedgerFmt`) in namespace `reporting`.
+// Demonstrates Shard's lexical `select` dispatch on `library interface`, static delegation (`by Compact:ReportStyle`), incremental rendering with `StringBuilder`, call-site `with Eq<Money>` forwarding in `reconcileAndFormat`, and two-step nested error narrowing (`val cause = err.cause`).
+
+// # Description
+// Static library interface defining interchangeable stateless layouts for rendering trial balance tables.
+// # Shard analysis
+// Modeled as a `library interface` (rather than an instance `interface`) because report styles hold no mutable state and are chosen lexically within the rendering block via `select Compact:ReportStyle` or `select Detailed:ReportStyle`.
+library interface ReportStyle {
+    // # Description
+    // Returns the display identifier name of the selected report style.
+    // # Shard analysis
+    // Pure immutable static member invoked as `ReportStyle::styleName()` inside a `select` scope.
+    fun styleName() -> string
+    // # Description
+    // Returns the column header line matching this style's row layout.
+    // # Shard analysis
+    // Stateless static method keeping header alignment coupled directly with `formatRow`.
+    fun formatHeader() -> string
+    // # Description
+    // Formats a single `TrialBalanceRow` into one table line according to the selected style.
+    // # Shard analysis
+    // Accepts read-only `TrialBalanceRow` and uses `string.padRight` for deterministic ASCII column layout.
+    fun formatRow(TrialBalanceRow row) -> string
+    // # Description
+    // Formats the summary footer showing aggregate `totalDebit` and `totalCredit` values across the trial balance.
+    // # Shard analysis
+    // Shared across styles via `by Compact:ReportStyle` delegation inside `Detailed:ReportStyle`.
+    fun formatFooter(double totalDebit, double totalCredit) -> string
+}
+
+// # Description
+// Concise `ReportStyle` implementation printing code, kind, and net balance on compact pipe-delimited lines.
+// # Shard analysis
+// Uses composite `library Impl:LibraryInterface` syntax (`library Compact:ReportStyle`); all members are pure and immutable.
+library Compact:ReportStyle {
+    // # Description
+    // Returns `"compact"` as the style identifier of `Compact:ReportStyle`.
+    // # Shard analysis
+    // Expression-body static method fulfilling `ReportStyle.styleName()`.
+    fun styleName() -> string = "compact"
+    // # Description
+    // Returns the compact header line `"CODE | KIND | NET"`.
+    // # Shard analysis
+    // Pure constant-returning static member for compact trial balance output.
+    fun formatHeader() -> string = "CODE | KIND | NET"
+    // # Description
+    // Formats `row` concisely as `"<code> | <kind> | <netBalance>"`.
+    // # Shard analysis
+    // Uses Shard string interpolation directly over read-only fields of `row`.
+    fun formatRow(TrialBalanceRow row) -> string = "{row.accountCode} | {row.kind} | {row.netBalance}"
+    // # Description
+    // Formats trial balance totals as `"TOTALS: debit=<totalDebit>, credit=<totalCredit>"`.
+    // # Shard analysis
+    // Implemented once on `Compact:ReportStyle` and reused verbatim by `Detailed:ReportStyle` via `by Compact:ReportStyle`.
+    fun formatFooter(double totalDebit, double totalCredit) -> string =
+        "TOTALS: debit={totalDebit}, credit={totalCredit}"
+}
+
+// # Description
+// Rich multi-column `ReportStyle` implementation displaying code, padded account name, kind, debit total, credit total, and net balance, delegating `formatFooter` to `Compact:ReportStyle`.
+// # Shard analysis
+// Showcases static library delegation (`by Compact:ReportStyle`): overrides `styleName`, `formatHeader`, and `formatRow` while inheriting `formatFooter` without boilerplate.
+library Detailed:ReportStyle {
+    by Compact:ReportStyle
+    // # Description
+    // Returns `"detailed"` as the style identifier of `Detailed:ReportStyle`.
+    // # Shard analysis
+    // Overrides `Compact:ReportStyle.styleName()` under `by Compact:ReportStyle`.
+    fun styleName() -> string = "detailed"
+    // # Description
+    // Returns the aligned multi-column header string for detailed trial balance tables.
+    // # Shard analysis
+    // Pure static method overriding `Compact:ReportStyle.formatHeader()`.
+    fun formatHeader() -> string = "CODE   NAME               KIND        DEBIT              CREDIT             NET"
+    // # Description
+    // Formats `row` into aligned columns separated by spaces using `padRight` on `accountCode`, `accountName`, `kind`, `totalDebit`, and `totalCredit`.
+    // # Shard analysis
+    // Uses immutable `val` bindings and `string.padRight(width, ' ')` from `stl/string` with explicit inter-column spacing so long floating-point strings never collide.
+    fun formatRow(TrialBalanceRow row) -> string {
+        val codeCol = row.accountCode.padRight(6, ' ')
+        val nameCol = row.accountName.padRight(18, ' ')
+        val kindCol = row.kind.padRight(11, ' ')
+        val debitCol = "{row.totalDebit}".padRight(18, ' ')
+        val creditCol = "{row.totalCredit}".padRight(18, ' ')
+        return "{codeCol} {nameCol} {kindCol} {debitCol} {creditCol} {row.netBalance}"
+    }
+}
+
+// # Description
+// Stateless formatting library converting trial balance rows, reconciliation reports, and layered `LedgerError` values into human-readable text using `StringBuilder`.
+// # Shard analysis
+// Keeps presentation logic outside `data` models and services; binds `select` lexically inside `formatTrialBalance` because Shard's `select` does not propagate dynamically across function calls.
+library LedgerFmt {
+    // # Description
+    // Renders `rows` into a multi-line trial balance table using `Detailed:ReportStyle` when `detailed` is `true` or `Compact:ReportStyle` otherwise, including aggregate debit/credit footer totals.
+    // # Shard analysis
+    // Demonstrates both `StringBuilder` accumulation (`mut val sb = StringBuilder::empty()`) and Shard's lexical `select` rule: each branch calls `ReportStyle::*` directly inside the block where `select` is active.
+    fun formatTrialBalance(List<TrialBalanceRow> rows, bool detailed) -> string {
+        mut val sb = StringBuilder::empty()
+        var double totalDebit = 0.0
+        var double totalCredit = 0.0
+        for (row in rows) {
+            totalDebit += row.totalDebit
+            totalCredit += row.totalCredit
+        }
+
+        if (detailed) {
+            select Detailed:ReportStyle
+            sb.append("=== Trial Balance [{ReportStyle::styleName()}] ===\n")
+            sb.append(ReportStyle::formatHeader())
+            sb.append("\n")
+            for (row in rows) {
+                sb.append(ReportStyle::formatRow(row))
+                sb.append("\n")
+            }
+            sb.append(ReportStyle::formatFooter(totalDebit, totalCredit))
+        } else {
+            select Compact:ReportStyle
+            sb.append("=== Trial Balance [{ReportStyle::styleName()}] ===\n")
+            sb.append(ReportStyle::formatHeader())
+            sb.append("\n")
+            for (row in rows) {
+                sb.append(ReportStyle::formatRow(row))
+                sb.append("\n")
+            }
+            sb.append(ReportStyle::formatFooter(totalDebit, totalCredit))
+        }
+        return sb.compile()
+    }
+
+    // # Description
+    // Formats a `ReconciliationReport` into a single-line status summary showing account code, match status, policy name, expected, actual, and difference amounts.
+    // # Shard analysis
+    // Uses Shard's `if` expression (`val status = if (report.matched) "MATCHED" else "MISMATCH"`) and delegates money text to `MoneyMath::formatMoney`.
+    fun formatReconciliation(ReconciliationReport report) -> string {
+        val status = if (report.matched) "MATCHED" else "MISMATCH"
+        val exp = MoneyMath::formatMoney(report.expected)
+        val act = MoneyMath::formatMoney(report.actual)
+        val diff = MoneyMath::formatMoney(report.difference)
+        return "[{status}] ({report.policyName}) account={report.accountCode} expected={exp} actual={act} diff={diff}"
+    }
+
+    // # Description
+    // Reconciles `accountCode` against `expected` on `ledger` using the caller's active `Eq<Money>` capability and returns either the formatted `ReconciliationReport` or formatted `LedgerError`.
+    // # Shard analysis
+    // Propagates `with Eq<Money>` transparently from caller to `ledger.reconcile(...)` and formats errors inline via `or { return LedgerFmt::formatError(error) }`.
+    fun reconcileAndFormat(Ledger ledger, string accountCode, Money expected, string policyName) with Eq<Money> -> string {
+        val report = ledger.reconcile(accountCode, expected, policyName) or {
+            return LedgerFmt::formatError(error)
+        }
+        return LedgerFmt::formatReconciliation(report)
+    }
+
+    // # Description
+    // Formats any layered `LedgerError` (`AccountIssue`, `PostingIssue`, or `EntryNotFound`) into a prefixed single-line diagnostic string detailing the inner cause.
+    // # Shard analysis
+    // Respects Shard's flow-narrowing rule for nested error fields by copying `val cause = err.cause` into a local identifier before matching variants with `is`.
+    fun formatError(LedgerError err) -> string {
+        if (err is LedgerError.AccountIssue) {
+            val cause = err.cause
+            if (cause is AccountError.DuplicateCode) {
+                return "ACCOUNT_ERROR: duplicate account code '{cause.code}'"
+            }
+            if (cause is AccountError.UnknownAccount) {
+                return "ACCOUNT_ERROR: unknown account '{cause.code}'"
+            }
+            if (cause is AccountError.FrozenAccount) {
+                return "ACCOUNT_ERROR: account '{cause.code}' is frozen"
+            }
+            if (cause is AccountError.InvalidKind) {
+                return "ACCOUNT_ERROR: invalid account kind '{cause.kind}'"
+            }
+        }
+        if (err is LedgerError.PostingIssue) {
+            val cause = err.cause
+            if (cause is PostingError.EmptyEntry) {
+                return "POSTING_ERROR: entry '{cause.entryId}' has no lines"
+            }
+            if (cause is PostingError.NegativeAmount) {
+                return "POSTING_ERROR: negative amount {cause.amount} on account '{cause.accountCode}'"
+            }
+            if (cause is PostingError.BothSidesSet) {
+                return "POSTING_ERROR: account '{cause.accountCode}' has both debit {cause.debit} and credit {cause.credit}"
+            }
+            if (cause is PostingError.UnbalancedEntry) {
+                return "POSTING_ERROR: entry '{cause.entryId}' unbalanced (debit={cause.totalDebit}, credit={cause.totalCredit})"
+            }
+            if (cause is PostingError.CurrencyMismatch) {
+                return "POSTING_ERROR: entry '{cause.entryId}' currency '{cause.actualCurrency}' does not match '{cause.expectedCurrency}'"
+            }
+        }
+        if (err is LedgerError.EntryNotFound) {
+            return "LEDGER_ERROR: entry '{err.entryId}' not found"
+        }
+        return "LEDGER_ERROR: unknown"
+    }
+}

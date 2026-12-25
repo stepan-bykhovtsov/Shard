@@ -1,0 +1,70 @@
+import stl/collections
+import stl/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Unit tests for the `domain` namespace of `OrderEngine`, co-located as `domain/domain.tests.shard` so `Money`, `OrderReceipt`, `MoneyFmt`, `DiscountRule`, and `sortList` are directly visible without `import`.
+// Demonstrates Shard's prefixed test naming standard (`"Type.member: scenario"`), lexical `select` for `library interface`, explicit list-element typing (`mut val List<OrderReceipt> receipts = [...]`) to avoid `mut List<mut OrderReceipt>`, and block-scoped `use Eq<Money>` rollback verification.
+
+// # Description
+// Test group verifying `Standard:DiscountRule` preserves full subtotals and `Vip:DiscountRule` applies a 10% discount while delegating `ruleName()` to `Standard:DiscountRule`.
+// # Shard
+// Exercises lexical `select Standard:DiscountRule` and `select Vip:DiscountRule` scoped independently inside sibling leaf `test` blocks.
+test "DiscountRule" {
+    test "DiscountRule: Standard keeps full subtotal" {
+        select Standard:DiscountRule
+        expect(DiscountRule::ruleName()).toBe("standard")
+        expect(DiscountRule::apply(1000)).toBe(1000)
+    }
+
+    test "DiscountRule: Vip applies 10 percent discount and delegates ruleName" {
+        select Vip:DiscountRule
+        expect(DiscountRule::ruleName()).toBe("standard")
+        expect(DiscountRule::apply(1000)).toBe(900)
+    }
+}
+
+// # Description
+// Test group verifying `MoneyFmt::format` zero-pads single-digit cents and appends the default `"USD"` currency from `Money`.
+// # Shard
+// Constructs `Money::{ cents = 1205 }` omitting `currency` to exercise `data` field defaults alongside `library MoneyFmt::format`.
+test "MoneyFmt" {
+    test "MoneyFmt.format: pads single digit cents" {
+        val price = Money::{ cents = 1205 }
+        expect(MoneyFmt::format(price)).toBe("12.05 USD")
+    }
+}
+
+// # Description
+// Test group verifying `sortList<OrderReceipt>` with `receiptOrdByTotal()` and lexical rollback of `moneyToleranceEq(5)` on `Money` equality (`==`).
+// # Shard
+// Highlights two key Shard subtleties: (1) annotating `mut val List<OrderReceipt> receipts = [ OrderReceipt::{ ... } ]` explicitly so element constructors widen from `mut OrderReceipt` to `OrderReceipt` (preventing invariant `mut List<mut OrderReceipt>` mismatch), and (2) verifying `{ use moneyToleranceEq(5); ... }` automatically rolls back `Eq<Money>` upon exiting the block.
+test "OrderPolicies" {
+    test "OrderPolicies.sortList: sorts OrderReceipt using Ord policy" {
+        use receiptOrdByTotal()
+        mut val List<OrderReceipt> receipts = [
+            OrderReceipt::{ orderId = "ORD-2", createdAt = 10, totalCents = 2500, transactionId = "tx-2" },
+            OrderReceipt::{ orderId = "ORD-1", createdAt = 11, totalCents = 900, transactionId = "tx-1" }
+        ]
+
+        sortList<OrderReceipt>(receipts)
+
+        expect(receipts[0].orderId).toBe("ORD-1")
+        expect(receipts[1].orderId).toBe("ORD-2")
+    }
+
+    test "OrderPolicies.moneyToleranceEq: allows configurable tolerance in block" {
+        val a = Money::{ cents = 1000 }
+        val b = Money::{ cents = 1002 }
+
+        expect(a == b).toBeFalse()
+
+        {
+            use moneyToleranceEq(5)
+            expect(a == b).toBeTrue()
+        }
+
+        expect(a == b).toBeFalse()
+    }
+}

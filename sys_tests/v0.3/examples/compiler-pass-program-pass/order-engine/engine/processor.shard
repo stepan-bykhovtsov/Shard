@@ -1,0 +1,47 @@
+import stl/collections
+import stl/system
+import domain
+import services
+
+// # File shard analysis
+// Core order-processing pipeline for `OrderEngine` in namespace `engine` (calling sibling `parseOrder` directly without `import`).
+// Contrasts Shard's two strategy mechanisms side-by-side: local lexical `select` for stateless `library interface DiscountRule` in `computeFinalTotal`, versus compile-time DI `with mut Inventory, mut PaymentGateway, mut AuditLog, Clock` and linear `or OrderError.<Variant>(error)` boundary wrapping in `submitOrder`.
+
+// # Description
+// Computes the final order total in cents from `subtotalCents` by selecting `Vip:DiscountRule` when `isVip` is `true` or `Standard:DiscountRule` otherwise.
+// # Shard
+// Demonstrates lexical `select` on a `library interface`: `select Vip:DiscountRule` binds `DiscountRule::apply(...)` statically within the `if` block (and never leaks down the call stack into other functions).
+fun computeFinalTotal(bool isVip, int subtotalCents) -> int {
+    if (isVip) {
+        select Vip:DiscountRule
+        return DiscountRule::apply(subtotalCents)
+    }
+    select Standard:DiscountRule
+    return DiscountRule::apply(subtotalCents)
+}
+
+// # Description
+// End-to-end order submission pipeline: parses `rawOrder`, reserves each line item in `Inventory`, applies the discount rule, charges `PaymentGateway`, timestamps via `Clock`, records an `AuditLog` entry, and returns an `OrderReceipt` or a layered `OrderError`.
+// # Shard
+// Flagship idiomatic Shard function: takes operation data (`string rawOrder`) as an argument and business/system services via `with mut Inventory, mut PaymentGateway, mut AuditLog, Clock` (completely decoupled from concrete `Sandbox`/`InMemory`/`Memory` implementations). Each layer failure translates inline in one readable line (`or OrderError.InvalidInput(error)`, `or OrderError.OutOfStock(error)`, `or OrderError.PaymentFailed(error)`), keeping the happy path linear and leaving only `var int subtotal` mutable.
+fun submitOrder(string rawOrder) with mut Inventory, mut PaymentGateway, mut AuditLog, Clock -> OrderReceipt or OrderError {
+    val draft = parseOrder(rawOrder) or OrderError.InvalidInput(error)
+
+    var int subtotal = 0
+    for (item in draft.items) {
+        Inventory.reserve(item.sku, item.quantity) or OrderError.OutOfStock(error)
+        subtotal += item.quantity * item.unitPrice.cents
+    }
+
+    val total = computeFinalTotal(draft.isVip, subtotal)
+    val tx = PaymentGateway.charge(draft.orderId, total) or OrderError.PaymentFailed(error)
+    val ts = Clock.now()
+
+    AuditLog.record("order-ok:{draft.orderId}:{total}")
+    return OrderReceipt::{
+        orderId = draft.orderId,
+        createdAt = ts,
+        totalCents = total,
+        transactionId = tx
+    }
+}

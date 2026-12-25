@@ -1,0 +1,106 @@
+import stl/collections
+import stl/system
+import domain
+import services
+import engine
+
+// # File shard analysis
+// Composition root for `task-scheduler` in the root namespace, importing layered namespaces (`domain`, `services`, `engine`) alongside targeted STL modules (`stl/collections`, `stl/system`).
+// Demonstrates Shard's compile-time DI wiring: `main(System sys)` activates `sys.console` and `sys.clock`, registers `InMemory:TaskStore` and `Memory:ExecutionLog`, wraps `Simulated:TaskExecutor` inside `Retrying:TaskExecutor`, activates local `Ord<TaskSpec>` and `Display<TaskExecution>` policies via `use`, and formats layered `ScheduleError` diagnostics via `TaskFmt::formatScheduleError`.
+
+// # Description
+// Helper that runs a secondary failure demonstration against its own `TaskStore`, `TaskExecutor`, and `ExecutionLog`, printing the formatted `ScheduleError` and resulting `ScheduleSummary`.
+// # Shard analysis
+// Keeps capability wiring isolated inside a dedicated lexical scope (`with Console, Clock`) so each demo scenario instantiates clean `mut val` services without overwriting bindings in `main`.
+fun runFailureDemo(string label, List<TaskSpec> specs, Set<string> fatalTasks) with Console, Clock {
+    mut val store = InMemory:TaskStore()
+    for (spec in specs) {
+        store.register(spec)
+    }
+    mut val log = Memory:ExecutionLog()
+    use store
+    use log
+    mut val base = Simulated:TaskExecutor(Map::empty<string, int>(), fatalTasks)
+    mut val retrying = Retrying:TaskExecutor(base)
+    use retrying
+
+    Console.writeLine("=== {label} ===")
+    runSchedule(true) or {
+        val summary = summarizeSchedule(specs.size(), 0, 1)
+        Console.writeLine("FAILED -> {TaskFmt::formatScheduleError(error)}")
+        Console.writeLine("Summary: {TaskFmt::formatSummary(summary)}")
+        return
+    }
+}
+
+// # Description
+// Entry point of `task-scheduler`: wires system and business capabilities, displays sorted planned tasks, runs a successful deadline-first schedule with retry recovery, demonstrates fatal and cyclic error handling, and prints the execution log.
+// # Shard analysis
+// Idiomatic Shard composition root: keeps `main(System sys)` focused on `use` assembly and output rendering; enforces dependency order (`use log` before `use Retrying:TaskExecutor(...)`), uses `mut val` for stateful services whose bindings do not reassign, and activates `taskOrdByPriorityAndDeadline()` / `taskExecutionDisplay()` lexically for sorting and rendering.
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+
+    val start = Clock.now()
+
+    mut val store = InMemory:TaskStore()
+    store.register(TaskSpec::{ id = "fetch-data", priority = 8, deadline = start + 60, dependsOn = [], maxRetries = 2 })
+    store.register(TaskSpec::{ id = "lint-schema", priority = 5, deadline = start + 30, dependsOn = [] })
+    store.register(TaskSpec::{ id = "compile", priority = 7, deadline = start + 90, dependsOn = ["fetch-data", "lint-schema"] })
+    store.register(TaskSpec::{ id = "run-tests", priority = 9, deadline = start + 120, dependsOn = ["compile"] })
+    store.register(TaskSpec::{ id = "archive", priority = 5, deadline = start + 15, dependsOn = ["fetch-data"] })
+
+    mut val List<TaskSpec> sortedSpecs = List::empty<TaskSpec>()
+    for (spec in store.all()) {
+        sortedSpecs.add(spec)
+    }
+    use taskOrdByPriorityAndDeadline()
+    sortList<TaskSpec>(sortedSpecs)
+
+    Console.writeLine("=== Planned Tasks (sorted by priority desc, deadline asc) ===")
+    for (spec in sortedSpecs) {
+        Console.writeLine("  {TaskFmt::formatSpec(spec)}")
+    }
+
+    mut val log = Memory:ExecutionLog()
+    mut val transient = Map::empty<string, int>()
+    transient.put("fetch-data", 1)
+
+    use store
+    use log
+    mut val baseExecutor = Simulated:TaskExecutor(transient, Set::empty<string>())
+    mut val executor = Retrying:TaskExecutor(baseExecutor)
+    use executor
+
+    Console.writeLine("=== Executing DeadlineFirst Schedule ===")
+    val executions = runSchedule(true) or {
+        Console.writeLine("FAILED -> {TaskFmt::formatScheduleError(error)}")
+        return
+    }
+
+    use taskExecutionDisplay()
+    for (exec in executions) {
+        Console.writeLine("  {Display<TaskExecution>.display(exec)}")
+    }
+    val summary = summarizeSchedule(store.all().size(), executions.size(), 0)
+    Console.writeLine("Summary: {TaskFmt::formatSummary(summary)}")
+
+    Console.writeLine("=== Execution Log ===")
+    for (entry in log.entries()) {
+        Console.writeLine("  {entry}")
+    }
+
+    mut val fatal = Set::empty<string>()
+    fatal.add("deploy")
+    val List<TaskSpec> fatalPlan = [
+        TaskSpec::{ id = "deploy", priority = 10, deadline = start + 60, dependsOn = [], maxRetries = 3 },
+        TaskSpec::{ id = "notify", priority = 1, deadline = start + 120, dependsOn = ["deploy"] }
+    ]
+    runFailureDemo("Fatal Task Demo", fatalPlan, fatal)
+
+    val List<TaskSpec> cyclicPlan = [
+        TaskSpec::{ id = "step-a", priority = 5, deadline = start + 60, dependsOn = ["step-b"] },
+        TaskSpec::{ id = "step-b", priority = 5, deadline = start + 60, dependsOn = ["step-a"] }
+    ]
+    runFailureDemo("Cyclic Plan Demo", cyclicPlan, Set::empty<string>())
+}

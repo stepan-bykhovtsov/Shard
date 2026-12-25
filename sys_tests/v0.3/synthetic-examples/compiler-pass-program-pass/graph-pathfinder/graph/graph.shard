@@ -1,0 +1,310 @@
+import stl/collections
+
+// # File shard analysis
+// Implements the core graph abstractions in namespace `graph`: `WeightedGraph`, `GraphMetrics`, `Memory:GraphMetrics`, `Adjacency:WeightedGraph`, the `Instrumented:WeightedGraph` decorator, and companion `library Graph`.
+// Showcases two-dimensional mutability (`fun` queries vs `mut fun` mutations), short composite implementation names (`Impl:Interface`), `by next` delegation, `inner uses mut GraphMetrics` for observably pure telemetry on read-only queries, explicit generic field types (`mut val Map<...>`), and "return `mut`" factories.
+
+// # Description
+// Directed weighted graph interface extending `Sized` with node/edge queries and validated mutation operations.
+// # Shard analysis
+// Separates read-only inspection methods (`nodes`, `containsNode`, `outgoing`, `edgeCount`, plus inherited `size`/`isEmpty`) from `mut fun` mutators (`addNode`, `addEdge`) that report validation failures explicitly via `void or GraphError`.
+interface WeightedGraph : Sized {
+    // # Description
+    // Returns a read-only snapshot list of all node identifiers currently in the graph.
+    // # Shard analysis
+    // Returns read-only `List<string>` so callers cannot mutate the graph's internal node ordering list through a query reference.
+    fun nodes() -> List<string>
+    // # Description
+    // Returns `true` if a node with identifier `id` exists in the graph, or `false` otherwise.
+    // # Shard analysis
+    // Pure read-only `fun` query with no external capability requirements.
+    fun containsNode(string id) -> bool
+    // # Description
+    // Returns a read-only list of all outgoing `Edge` records originating from node `id`, or an empty list if `id` is absent.
+    // # Shard analysis
+    // Returns a snapshot `List<Edge>` rather than exposing internal mutable adjacency lists.
+    fun outgoing(string id) -> List<Edge>
+    // # Description
+    // Returns the total number of directed edges stored in the graph.
+    // # Shard analysis
+    // Read-only `fun` complementing `Sized.size()` (which counts nodes).
+    fun edgeCount() -> int
+    // # Description
+    // Adds node `id` if not already present (idempotent for duplicates), returning `GraphError.EmptyNodeId` if `id` is empty or whitespace-only.
+    // # Shard analysis
+    // Marked `mut fun` and returns `void or GraphError`, where reaching the end or bare `return` signals success without throwing exceptions.
+    mut fun addNode(string id) -> void or GraphError
+    // # Description
+    // Validates endpoints and non-negative `distance`/`trafficFactor`, auto-registers missing endpoint nodes, and appends a directed `Edge` from `from` to `to`.
+    // # Shard analysis
+    // Returns `void or GraphError` (`EmptyNodeId` for blank ids, `NegativeWeight` for negative distance or traffic factor) instead of panicking on bad graph input.
+    mut fun addEdge(string from, string to, double distance, double trafficFactor) -> void or GraphError
+}
+
+// # Description
+// Telemetry capability interface recording graph node insertions, edge insertions, and read query counts.
+// # Shard analysis
+// Designed as an ambient capability injected via `inner uses mut GraphMetrics` into the `Instrumented:WeightedGraph` leaf decorator so queries remain read-only for callers.
+interface GraphMetrics {
+    // # Description
+    // Increments the count of newly inserted unique nodes by one.
+    // # Shard analysis
+    // Marked `mut fun` so only holders of `mut GraphMetrics` can alter telemetry counters.
+    mut fun recordNodeAdded()
+    // # Description
+    // Increments the count of successfully inserted edges by one.
+    // # Shard analysis
+    // Explicitly mutable telemetry hook paired with `recordNodeAdded` and `recordQuery`.
+    mut fun recordEdgeAdded()
+    // # Description
+    // Increments the count of executed graph read queries by one.
+    // # Shard analysis
+    // Mutating telemetry method invoked through `inner uses mut GraphMetrics` inside read-only decorator queries.
+    mut fun recordQuery()
+    // # Description
+    // Returns the total number of newly added unique nodes recorded so far.
+    // # Shard analysis
+    // Read-only `fun` accessor allowing callers holding an immutable `GraphMetrics` view to inspect stats.
+    fun nodesAdded() -> int
+    // # Description
+    // Returns the total number of edges added recorded so far.
+    // # Shard analysis
+    // Read-only `fun` accessor keeping telemetry inspection side-effect free.
+    fun edgesAdded() -> int
+    // # Description
+    // Returns the total number of graph query calls recorded so far.
+    // # Shard analysis
+    // Read-only `fun` accessor matching Shard's query/command separation.
+    fun queries() -> int
+}
+
+// # Description
+// In-memory counter implementation of `GraphMetrics` storing integer tallies for node additions, edge additions, and queries.
+// # Shard analysis
+// Uses short composite name `Memory:GraphMetrics` and `var int` fields (never `mut var int`, since `mut` is forbidden on primitives in Shard).
+Memory:GraphMetrics {
+    var int _nodesAdded = 0
+    var int _edgesAdded = 0
+    var int _queries = 0
+
+    // # Description
+    // Increments `_nodesAdded` by one inside `Memory:GraphMetrics`.
+    // # Shard analysis
+    // Marked `mut fun` because it reassigns the primitive `var int` field `_nodesAdded`.
+    mut fun recordNodeAdded() {
+        _nodesAdded++
+    }
+
+    // # Description
+    // Increments `_edgesAdded` by one inside `Memory:GraphMetrics`.
+    // # Shard analysis
+    // Uses `mut fun` to mutate `_edgesAdded` in place.
+    mut fun recordEdgeAdded() {
+        _edgesAdded++
+    }
+
+    // # Description
+    // Increments `_queries` by one inside `Memory:GraphMetrics`.
+    // # Shard analysis
+    // Uses `mut fun` to mutate `_queries` in place.
+    mut fun recordQuery() {
+        _queries++
+    }
+
+    // # Description
+    // Returns the accumulated `_nodesAdded` count from `Memory:GraphMetrics`.
+    // # Shard analysis
+    // Expression-body read-only getter.
+    fun nodesAdded() -> int = _nodesAdded
+
+    // # Description
+    // Returns the accumulated `_edgesAdded` count from `Memory:GraphMetrics`.
+    // # Shard analysis
+    // Expression-body read-only getter.
+    fun edgesAdded() -> int = _edgesAdded
+
+    // # Description
+    // Returns the accumulated `_queries` count from `Memory:GraphMetrics`.
+    // # Shard analysis
+    // Expression-body read-only getter.
+    fun queries() -> int = _queries
+}
+
+// # Description
+// Adjacency-list implementation of `WeightedGraph` backed by a `Map<string, mut List<Edge>>` and an insertion-ordered node list.
+// # Shard analysis
+// Declares explicit generic field types (`mut val Map<string, mut List<Edge>>` and `mut val List<string>`) required for generic factory initializers inside `Impl:Interface`, and uses ambient `Hash<string>`/`Eq<string>` for internal map lookup.
+Adjacency:WeightedGraph {
+    mut val Map<string, mut List<Edge>> _adjacency = Map::empty<string, mut List<Edge>>()
+    mut val List<string> _nodeOrder = List::empty<string>()
+    var int _edgeCount = 0
+
+    // # Description
+    // Returns the number of distinct nodes stored in `Adjacency:WeightedGraph`.
+    // # Shard analysis
+    // Expression-body implementation of `Sized.size()`.
+    fun size() -> int = _nodeOrder.size()
+
+    // # Description
+    // Returns `true` when `Adjacency:WeightedGraph` contains zero nodes, or `false` otherwise.
+    // # Shard analysis
+    // Relies on internal ambient `Eq<int>` (`_nodeOrder.size() == 0`) rather than exposing `with Eq<int>` on the graph interface.
+    fun isEmpty() -> bool = _nodeOrder.size() == 0
+
+    // # Description
+    // Returns a fresh read-only `List<string>` copy of `_nodeOrder` preserving insertion order.
+    // # Shard analysis
+    // Slices the internal list to return an independent snapshot, protecting `_nodeOrder` from external mutation.
+    fun nodes() -> List<string> = _nodeOrder.slice(0, _nodeOrder.size())
+
+    // # Description
+    // Checks whether `id` is registered as a key in `_adjacency`.
+    // # Shard analysis
+    // Delegates directly to `Map.containsKey`, which uses the `Hash<string>`/`Eq<string>` captured at map construction.
+    fun containsNode(string id) -> bool = _adjacency.containsKey(id)
+
+    // # Description
+    // Returns a fresh read-only `List<Edge>` snapshot of outgoing edges for `id`, or an empty list when `id` is unknown.
+    // # Shard analysis
+    // Uses `getOrNull` and `if (edges is null)` early return instead of panicking on absent nodes or forcing `!` unwrapping.
+    fun outgoing(string id) -> List<Edge> {
+        val edges = _adjacency.getOrNull(id)
+        if (edges is null) return List::empty<Edge>()
+        return edges.slice(0, edges.size())
+    }
+
+    // # Description
+    // Returns the total count of directed edges stored in `Adjacency:WeightedGraph`.
+    // # Shard analysis
+    // Expression-body read-only getter returning `_edgeCount`.
+    fun edgeCount() -> int = _edgeCount
+
+    // # Description
+    // Validates that `id` is non-blank and inserts an empty adjacency list if `id` is not yet registered.
+    // # Shard analysis
+    // Uses `id.trim().isEmpty()` to reject empty or whitespace-only node identifiers with `GraphError.EmptyNodeId`; duplicate nodes are idempotent no-ops.
+    mut fun addNode(string id) -> void or GraphError {
+        if (id.trim().isEmpty()) return GraphError.EmptyNodeId
+        if (_adjacency.containsKey(id)) return
+        mut val emptyEdges = List::empty<Edge>()
+        _adjacency.set(id, emptyEdges)
+        _nodeOrder.add(id)
+    }
+
+    // # Description
+    // Validates endpoint IDs and non-negative `distance` and `trafficFactor`, ensures both endpoints exist, and appends a new `Edge` to `from`'s adjacency list.
+    // # Shard analysis
+    // Propagates `addNode` validation errors cleanly via `or error` and unwraps the newly guaranteed map entry via `?: panic("...")` to enforce the internal graph invariant.
+    mut fun addEdge(string from, string to, double distance, double trafficFactor) -> void or GraphError {
+        if (from.trim().isEmpty() || to.trim().isEmpty()) return GraphError.EmptyNodeId
+        if (distance < 0.0) return GraphError.NegativeWeight(from, to, distance)
+        if (trafficFactor < 0.0) return GraphError.NegativeWeight(from, to, trafficFactor)
+
+        addNode(from) or error
+        addNode(to) or error
+
+        mut val bucket = _adjacency.getOrNull(from) ?: panic("Source node bucket missing after addNode")
+        val edge = Edge::{
+            from = from,
+            to = to,
+            distance = distance,
+            trafficFactor = trafficFactor
+        }
+        bucket.add(edge)
+        _edgeCount++
+    }
+}
+
+// # Description
+// Decorator implementation of `WeightedGraph` wrapping `mut WeightedGraph next` to record node additions, edge additions, and read queries in `GraphMetrics`.
+// # Shard analysis
+// Idiomatic Shard leaf decorator: combines `by next` (delegating `size()` and `isEmpty()` automatically) with `inner uses mut GraphMetrics` so read-only query methods (`nodes`, `containsNode`, `outgoing`, `edgeCount`) can record telemetry without breaking read-only `WeightedGraph` contracts.
+Instrumented:WeightedGraph(mut WeightedGraph next) inner uses mut GraphMetrics {
+    by next
+
+    // # Description
+    // Increments the query counter and delegates `nodes()` to the wrapped graph.
+    // # Shard analysis
+    // Invokes `GraphMetrics.recordQuery()` inside a read-only `fun` via `inner uses mut GraphMetrics`, keeping telemetry transparent to graph consumers.
+    fun nodes() -> List<string> {
+        GraphMetrics.recordQuery()
+        return next.nodes()
+    }
+
+    // # Description
+    // Increments the query counter and delegates `containsNode(id)` to the wrapped graph.
+    // # Shard analysis
+    // Preserves the read-only `WeightedGraph.containsNode` signature while updating the leaf metrics sink through `inner`.
+    fun containsNode(string id) -> bool {
+        GraphMetrics.recordQuery()
+        return next.containsNode(id)
+    }
+
+    // # Description
+    // Increments the query counter and delegates `outgoing(id)` to the wrapped graph.
+    // # Shard analysis
+    // Records each adjacency lookup transparently without exposing mutation rights to callers.
+    fun outgoing(string id) -> List<Edge> {
+        GraphMetrics.recordQuery()
+        return next.outgoing(id)
+    }
+
+    // # Description
+    // Increments the query counter and delegates `edgeCount()` to the wrapped graph.
+    // # Shard analysis
+    // Observably pure read-only wrapper delegating directly to `next.edgeCount()`.
+    fun edgeCount() -> int {
+        GraphMetrics.recordQuery()
+        return next.edgeCount()
+    }
+
+    // # Description
+    // Delegates `addNode(id)` to `next`, propagating any `GraphError` and recording a node addition only when `next.size()` actually increased.
+    // # Shard analysis
+    // Compares `before` and `next.size()` so idempotent duplicate `addNode` calls do not over-count unique insertions.
+    mut fun addNode(string id) -> void or GraphError {
+        val before = next.size()
+        next.addNode(id) or error
+        if (next.size() > before) {
+            GraphMetrics.recordNodeAdded()
+        }
+    }
+
+    // # Description
+    // Delegates `addEdge(...)` to `next`, propagating any `GraphError`, recording any newly auto-created endpoint nodes, and recording the inserted edge.
+    // # Shard analysis
+    // Uses a half-open `for (var int i = 0; i < addedNodes; i++)` loop instead of an inclusive range so zero auto-created nodes perform zero iterations.
+    mut fun addEdge(string from, string to, double distance, double trafficFactor) -> void or GraphError {
+        val beforeNodes = next.size()
+        next.addEdge(from, to, distance, trafficFactor) or error
+        val addedNodes = next.size() - beforeNodes
+        for (var int i = 0; i < addedNodes; i++) {
+            GraphMetrics.recordNodeAdded()
+        }
+        GraphMetrics.recordEdgeAdded()
+    }
+}
+
+// # Description
+// Stateless factory library constructing mutable `WeightedGraph` instances from scratch or from a list of `Edge` records.
+// # Shard analysis
+// Pure companion `library Graph` following Shard's "return `mut`" convention so callers choose between mutable construction (`mut val`) and frozen snapshots (`val`).
+library Graph {
+    // # Description
+    // Creates and returns a new empty mutable `WeightedGraph` backed by `Adjacency:WeightedGraph`.
+    // # Shard analysis
+    // Expression-body factory returning `mut WeightedGraph` directly.
+    fun empty() -> mut WeightedGraph = Adjacency:WeightedGraph()
+
+    // # Description
+    // Creates a mutable `WeightedGraph` populated with every `Edge` in `edges`, failing immediately on the first invalid edge.
+    // # Shard analysis
+    // Accepts read-only `List<Edge>` and propagates `GraphError` per edge using `or error`.
+    fun fromEdges(List<Edge> edges) -> mut WeightedGraph or GraphError {
+        mut val g = Graph::empty()
+        for (edge in edges) {
+            g.addEdge(edge.from, edge.to, edge.distance, edge.trafficFactor) or error
+        }
+        return g
+    }
+}

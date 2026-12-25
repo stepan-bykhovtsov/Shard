@@ -1,0 +1,87 @@
+import stl/collections
+import stl/system
+import ast
+import parser
+import eval
+
+// # File shard analysis
+// Composition root for `expr-evaluator` in the root namespace, importing `stl/collections`, `stl/system`, `ast`, `parser`, and `eval`.
+// Demonstrates Shard's lexical DI and capability scoping: activating `sys.console` and a populated `VariableStore`, contrasting default exact `Eq<double>` evaluation with a block-scoped `use approxDoubleEq(0.001)` override (including automatic rollback on block exit), verifying exact-zero division safety under epsilon equality, and formatting invalid-input failures inline via `or { ...; continue }`.
+
+// # Description
+// Entry point of the `expr-evaluator` sample application: binds sample variables, evaluates valid expressions under both exact and epsilon `Eq<double>` policies, verifies scoped rollback, and prints formatted `CalcError` diagnostics for malformed inputs.
+// # Shard analysis
+// Idiomatic composition root accepting `System sys` rather than touching global state: registers `use sys.console` and `use env`, confines `use approxDoubleEq(0.001)` to its own `{ ... }` lexical block, and uses `or { Console.writeLine(...); continue }` so errors never abort the batch.
+fun main(System sys) {
+    use sys.console
+
+    mut val env = VariableStore::empty()
+    env.define("x", 10.0)
+    env.define("y", 3.0)
+    env.define("pi", 3.14159)
+    env.define("a", 0.1)
+    env.define("b", 0.2)
+    use env
+
+    val validExpressions = [
+        "2 + 3 * 4",
+        "(x - y) * 2 + -5",
+        "x / 4 >= 2.5",
+        "a + b == 0.3",
+        "pi == 3.141"
+    ]
+
+    Console.writeLine("=== Exact Eq<double> ===")
+    for (src in validExpressions) {
+        val report = evaluateWithReport(src, false) or {
+            Console.writeLine("ERROR -> {formatCalcError(error)}")
+            continue
+        }
+        Console.writeLine(CalcFmt::formatReport(report))
+    }
+
+    Console.writeLine("=== Approx Eq<double> (eps = 0.001) ===")
+    {
+        use approxDoubleEq(0.001)
+        val approxExpressions = [
+            "a + b == 0.3",
+            "a + b != 0.3",
+            "pi == 3.141",
+            "pi == 3.15",
+            "1.0 / 0.0005"
+        ]
+        for (src in approxExpressions) {
+            val report = evaluateWithReport(src, true) or {
+                Console.writeLine("ERROR -> {formatCalcError(error)}")
+                continue
+            }
+            Console.writeLine(CalcFmt::formatReport(report))
+        }
+    }
+
+    val rolledBack = evaluateExpression("pi == 3.141") or {
+        Console.writeLine("ERROR -> {formatCalcError(error)}")
+        return
+    }
+    Console.writeLine("=== After exiting approx block ===")
+    Console.writeLine("pi == 3.141 -> {rolledBack}")
+
+    Console.writeLine("=== Invalid Expressions ===")
+    val invalidExpressions = [
+        "2 + @ 3",
+        "1.2.3 + 4",
+        "3. + 1",
+        "(1 + 2",
+        "1 + * 2",
+        "",
+        "unknownVar * 2",
+        "10 / (x - 10)"
+    ]
+    for (src in invalidExpressions) {
+        val value = evaluateExpression(src) or {
+            Console.writeLine("REJECTED [{src}] -> {formatCalcError(error)}")
+            continue
+        }
+        Console.writeLine("UNEXPECTED [{src}] = {value}")
+    }
+}

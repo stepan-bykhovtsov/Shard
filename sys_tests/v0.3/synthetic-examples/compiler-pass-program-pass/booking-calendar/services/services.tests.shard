@@ -1,0 +1,354 @@
+import stl/collections
+import stl/system
+import stl/testing/expectations
+import domain
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `services/` (`InMemory:RoomCatalog`, `Default:BookingService`, `Audited:BookingService`, `InMemory:NotificationSink`), co-located in `services/services.tests.shard`.
+// Demonstrates Shard's testing architecture: instantiating `mut` stores and services inside each leaf `test` to obey the `immut` boundary, installing deterministic `use Clock { ... }` stubs, verifying `RoomCatalog` and `NotificationSink` coexist in one `use` scope, inspecting errors via `val err = error`, and testing `Audited:BookingService` with an anonymous `inner` spy mock.
+
+// # Description
+// Test group verifying `InMemory:RoomCatalog` registers unique rooms in order, rejects duplicate IDs with `RoomError.DuplicateRoom`, handles missing lookups as `null`, and tracks `Sized` metrics.
+// # Shard analysis
+// Creates fresh `mut val InMemory:RoomCatalog()` instances inside each leaf `test` and uses `val err = error` inside `or { ... }` to smart-cast `RoomError.DuplicateRoom`.
+test "RoomCatalog" {
+    test "InMemory:RoomCatalog.register: stores rooms in order and rejects duplicates" {
+        mut val catalog = InMemory:RoomCatalog()
+        expect(catalog.isEmpty()).toBeTrue()
+
+        val r1 = Room::{ id = "R-101", name = "Atlas", capacity = 8 }
+        val r2 = Room::{ id = "R-102", name = "Orion", capacity = 4, hasVideo = false }
+        catalog.register(r1) or panic("unexpected register failure")
+        catalog.register(r2) or panic("unexpected register failure")
+
+        expect(catalog).toHaveSize(2)
+        expect(catalog.findById("R-101")).toBeSome(r1)
+        expect(catalog.findById("R-999")).toBeNull()
+
+        val listed = catalog.listAll()
+        expect(listed[0].id).toBe("R-101")
+        expect(listed[1].id).toBe("R-102")
+
+        var string dupId = ""
+        catalog.register(r1) or {
+            val err = error
+            if (err is RoomError.DuplicateRoom) {
+                dupId = err.id
+            }
+            expect(dupId).toBe("R-101")
+            return
+        }
+        panic("expected DuplicateRoom")
+    }
+}
+
+// # Description
+// Test group verifying `Default:BookingService` handles happy-path booking, adjacent non-conflicting slots, chronological listing, `TimeConflict`, `CapacityExceeded`, `UnknownRoom`, `InPast` cutoff, cancellation with slot reuse, free gaps, and summaries.
+// # Shard analysis
+// Activates deterministic read-only `use Clock { fun now() -> int = 510 }` in the parent `test` (safe across the `immut` boundary because `Clock` has no `mut fun`), while allocating fresh `mut val` catalog/service instances inside each leaf `test`.
+test "Default:BookingService" {
+    use Clock {
+        fun now() -> int = 510
+    }
+
+    test "Default:BookingService.book: books valid slots and lists chronologically" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        val b2 = service.book("B-2", "R-101", "Mia", TimeSlot::{ startMinute = 600, endMinute = 660 }, 4, null) or panic("book B-2 failed")
+        val b1 = service.book("B-1", "R-101", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 6, "Sprint") or panic("book B-1 failed")
+
+        expect(b1.createdAt).toBe(510)
+        expect(b2.notes).toBeNull()
+        expect(service.findById("B-1")).toBeSome(b1)
+        expect(service.findById("MISSING")).toBeNull()
+
+        val ordered = service.listForRoom("R-101")
+        expect(ordered).toHaveSize(2)
+        expect(ordered[0].id).toBe("B-1")
+        expect(ordered[1].id).toBe("B-2")
+    }
+
+    test "Default:BookingService.book: returns TimeConflict on overlapping interval" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        service.book("B-1", "R-101", "Ada", TimeSlot::{ startMinute = 540, endMinute = 630 }, 3, null) or panic("initial book failed")
+
+        var string conflictRoom = ""
+        var string conflictExisting = ""
+        service.book("B-2", "R-101", "Leo", TimeSlot::{ startMinute = 600, endMinute = 660 }, 2, null) or {
+            val err = error
+            if (err is BookingError.TimeConflict) {
+                conflictRoom = err.roomId
+                conflictExisting = err.existingId
+            }
+            expect(conflictRoom).toBe("R-101")
+            expect(conflictExisting).toBe("B-1")
+            return
+        }
+        panic("expected TimeConflict")
+    }
+
+    test "Default:BookingService.book: rejects CapacityExceeded" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-102", name = "Orion", capacity = 4, hasVideo = false }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        var bool sawCap = false
+        val _ = service.book("B-1", "R-102", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 6, null) or {
+            val err = error
+            if (err is BookingError.RoomIssue) {
+                val cause = err.cause
+                if (cause is RoomError.CapacityExceeded) {
+                    sawCap = cause.requested == 6 && cause.capacity == 4
+                }
+            }
+            expect(sawCap).toBeTrue()
+            return
+        }
+        panic("expected CapacityExceeded")
+    }
+
+    test "Default:BookingService.book: rejects UnknownRoom" {
+        mut val catalog = InMemory:RoomCatalog()
+        use catalog
+        mut val service = Default:BookingService()
+
+        var bool sawUnknown = false
+        val _ = service.book("B-2", "R-404", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 2, null) or {
+            val err = error
+            if (err is BookingError.RoomIssue) {
+                val cause = err.cause
+                if (cause is RoomError.UnknownRoom) {
+                    sawUnknown = cause.id == "R-404"
+                }
+            }
+            expect(sawUnknown).toBeTrue()
+            return
+        }
+        panic("expected UnknownRoom")
+    }
+
+    test "Default:BookingService.book: rejects InvalidSlot outside business hours" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-102", name = "Orion", capacity = 4, hasVideo = false }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        var bool sawHours = false
+        val _ = service.book("B-3", "R-102", "Ada", TimeSlot::{ startMinute = 1150, endMinute = 1230 }, 2, null) or {
+            val err = error
+            if (err is BookingError.InvalidSlot) {
+                val cause = err.cause
+                if (cause is SlotError.OutsideBusinessHours) {
+                    sawHours = true
+                }
+            }
+            expect(sawHours).toBeTrue()
+            return
+        }
+        panic("expected OutsideBusinessHours")
+    }
+
+    test "Default:BookingService.book: rejects slot starting before Clock.now" {
+        use Clock {
+            fun now() -> int = 600
+        }
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        var bool sawPast = false
+        val _ = service.book("B-OLD", "R-101", "Ada", TimeSlot::{ startMinute = 599, endMinute = 660 }, 2, null) or {
+            val err = error
+            if (err is BookingError.InPast) {
+                sawPast = err.slotStart == 599 && err.currentMinute == 600
+            }
+            expect(sawPast).toBeTrue()
+            return
+        }
+        panic("expected InPast")
+    }
+
+    test "Default:BookingService.book: accepts slot starting exactly at Clock.now" {
+        use Clock {
+            fun now() -> int = 600
+        }
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        val exact = service.book("B-NOW", "R-101", "Ada", TimeSlot::{ startMinute = 600, endMinute = 660 }, 2, null) or panic("slot at now should succeed")
+        expect(exact.createdAt).toBe(600)
+    }
+
+    test "Default:BookingService.cancel: frees slot for reuse and reports BookingNotFound" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        service.book("B-1", "R-101", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 3, null) or panic("book failed")
+        val cancelled = service.cancel("B-1") or panic("cancel failed")
+        expect(cancelled.id).toBe("B-1")
+        expect(service.findById("B-1")).toBeNull()
+
+        val rebooked = service.book("B-2", "R-101", "Eli", TimeSlot::{ startMinute = 540, endMinute = 600 }, 2, null) or panic("rebook failed")
+        expect(rebooked.id).toBe("B-2")
+
+        var string missingId = ""
+        service.cancel("B-MISSING") or {
+            val err = error
+            if (err is BookingError.BookingNotFound) {
+                missingId = err.id
+            }
+            expect(missingId).toBe("B-MISSING")
+            return
+        }
+        panic("expected BookingNotFound")
+    }
+
+    test "Default:BookingService.freeSlotsForRoom and summarizeRoom: report gaps and clipped totals" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        use catalog
+        mut val service = Default:BookingService()
+
+        service.book("B-1", "R-101", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 3, null) or panic("book B-1 failed")
+        service.book("B-2", "R-101", "Mia", TimeSlot::{ startMinute = 660, endMinute = 780 }, 4, null) or panic("book B-2 failed")
+
+        val gaps = service.freeSlotsForRoom("R-101", 480, 720) or panic("gaps failed")
+        expect(gaps).toHaveSize(2)
+        expect(gaps[0]).toBe(TimeSlot::{ startMinute = 480, endMinute = 540 })
+        expect(gaps[1]).toBe(TimeSlot::{ startMinute = 600, endMinute = 660 })
+
+        val summary = service.summarizeRoom("R-101", 480, 720) or panic("summary failed")
+        expect(summary.totalBookings).toBe(2)
+        expect(summary.bookedMinutes).toBe(120)
+        expect(summary.freeMinutes).toBe(120)
+
+        var bool sawInvalidWindow = false
+        val _ = service.summarizeRoom("R-101", 720, 480) or {
+            val err = error
+            if (err is BookingError.InvalidSlot) {
+                val cause = err.cause
+                if (cause is SlotError.EmptyOrReversed) {
+                    sawInvalidWindow = true
+                }
+            }
+            expect(sawInvalidWindow).toBeTrue()
+            return
+        }
+        panic("expected EmptyOrReversed")
+    }
+}
+
+// # Description
+// Test group verifying `Audited:BookingService` coexists with `RoomCatalog` and `NotificationSink`, logs success and failure notifications without panicking on negative slots, delegates queries via `by next`, and works over an anonymous spy mock.
+// # Shard analysis
+// Demonstrates minimal-radius `inner` inside a leaf anonymous `BookingService` spy and proves `RoomCatalog : Sized` and `NotificationSink` coexist in the same `use` scope cleanly.
+test "Audited:BookingService" {
+    use Clock {
+        fun now() -> int = 510
+    }
+
+    test "Audited:BookingService: logs successful booking and cancellation over Default" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        mut val sink = InMemory:NotificationSink()
+
+        use catalog
+        use sink
+
+        mut val audited = Audited:BookingService(Default:BookingService())
+        val booked = audited.book("B-1", "R-101", "Ada", TimeSlot::{ startMinute = 540, endMinute = 600 }, 4, "Review") or panic("book failed")
+        expect(audited.findById("B-1")).toBeSome(booked)
+        expect(audited.listForRoom("R-101")).toHaveSize(1)
+
+        audited.cancel("B-1") or panic("cancel failed")
+        expect(sink.count()).toBe(2)
+        val logs = sink.messages()
+        expect(logs[0].startsWith("[08:30] BOOKED B-1")).toBeTrue()
+        expect(logs[1].startsWith("[08:30] CANCELLED B-1")).toBeTrue()
+    }
+
+    test "Audited:BookingService: logs negative-time booking failure without panicking" {
+        mut val catalog = InMemory:RoomCatalog()
+        catalog.register(Room::{ id = "R-101", name = "Atlas", capacity = 8 }) or panic("register failed")
+        mut val sink = InMemory:NotificationSink()
+
+        use catalog
+        use sink
+
+        mut val audited = Audited:BookingService(Default:BookingService())
+        var bool sawNegative = false
+        val _ = audited.book("B-BAD", "R-101", "Ada", TimeSlot::{ startMinute = -10, endMinute = 60 }, 2, null) or {
+            val err = error
+            if (err is BookingError.InvalidSlot) {
+                sawNegative = true
+            }
+            expect(sawNegative).toBeTrue()
+            expect(sink.count()).toBe(1)
+            expect(sink.messages()[0].contains("negative-time")).toBeTrue()
+            return
+        }
+        panic("expected InvalidSlot")
+    }
+
+    test "Audited:BookingService: logs missing cancellation failure" {
+        mut val catalog = InMemory:RoomCatalog()
+        mut val sink = InMemory:NotificationSink()
+
+        use catalog
+        use sink
+
+        mut val audited = Audited:BookingService(Default:BookingService())
+        var bool sawMissing = false
+        val _ = audited.cancel("B-NO") or {
+            val err = error
+            if (err is BookingError.BookingNotFound) {
+                sawMissing = true
+            }
+            expect(sawMissing).toBeTrue()
+            expect(sink.count()).toBe(1)
+            expect(sink.messages()[0].contains("not-found")).toBeTrue()
+            return
+        }
+        panic("expected BookingNotFound")
+    }
+
+    test "Audited:BookingService: delegates queries and tracks calls on anonymous spy" {
+        mut val sink = InMemory:NotificationSink()
+        use sink
+
+        mut val spy = BookingService {
+            inner var int bookCalls = 0
+            mut fun book(string id, string roomId, string organizer, TimeSlot slot, int attendees, string? notes) -> Reservation or BookingError {
+                bookCalls++
+                return Reservation::{ id = id, roomId = roomId, organizer = organizer, slot = slot, attendees = attendees, createdAt = 510, notes = notes }
+            }
+            mut fun cancel(string id) -> Reservation or BookingError = BookingError.BookingNotFound(id)
+            fun findById(string id) -> Reservation? = null
+            fun listForRoom(string roomId) -> List<Reservation> = List::empty<Reservation>()
+            fun freeSlotsForRoom(string roomId, int dayStart, int dayEnd) -> List<TimeSlot> or BookingError = List::empty<TimeSlot>()
+            fun summarizeRoom(string roomId, int dayStart, int dayEnd) -> BookingSummary or BookingError =
+                BookingSummary::{ roomId = roomId, totalBookings = bookCalls, bookedMinutes = 0, freeMinutes = dayEnd - dayStart }
+        }
+
+        mut val audited = Audited:BookingService(spy)
+        audited.book("S-1", "R-101", "Spy", TimeSlot::{ startMinute = 540, endMinute = 600 }, 1, null) or panic("spy book failed")
+        val summary = audited.summarizeRoom("R-101", 480, 600) or panic("spy summary failed")
+        expect(summary.totalBookings).toBe(1)
+        expect(sink.count()).toBe(1)
+    }
+}

@@ -1,0 +1,132 @@
+import stl/collections
+import stl/system
+import domain
+import services
+import reporting
+
+// # File shard analysis
+// Composition root for the `ledger-accounting` application in the root namespace, importing `domain`, `services`, and `reporting` plus minimal STL modules (`stl/collections`, `stl/system`).
+// Demonstrates Shard's compile-time DI wiring: activates `sys.console` and `sys.clock`, injects `InMemory:AccountBook` and `InMemory:AuditTrail`, wraps `DoubleEntry:Ledger("USD")` inside `Audited:Ledger`, handles a rejected unbalanced entry gracefully via `or`, reconciles Sales Revenue under exact vs scoped `use MoneyMath::approxEq(0.01)` equality, sorts rows via `use trialBalanceOrdByCode()`, and prints trial balances in both `Compact:ReportStyle` and `Detailed:ReportStyle`.
+
+// # Description
+// Application entry point that initializes a chart of accounts, posts balanced and reversing entries, demonstrates graceful rejection of an unbalanced entry, reconciles Sales Revenue under exact and tolerance policies, and prints compact and detailed trial balances alongside the audit trail.
+// # Shard analysis
+// Keeps `main(System sys)` strictly focused on capability wiring (`use`) and scenario orchestration rather than domain math; dependency order matters (`use book` before constructing `DoubleEntry:Ledger("USD")`, `use audit` before constructing `Audited:Ledger`).
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+
+    mut val book = InMemory:AccountBook()
+    mut val audit = InMemory:AuditTrail()
+    use book
+    use audit
+    mut val ledger = Audited:Ledger(DoubleEntry:Ledger("USD"))
+
+    val cash = ledger.openAccount("1000", "Cash", "ASSET") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+    val payable = ledger.openAccount("2000", "Accounts Payable", "LIABILITY") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+    val equity = ledger.openAccount("3000", "Owner Equity", "EQUITY") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+    val revenue = ledger.openAccount("4000", "Sales Revenue", "REVENUE") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+    val rentExp = ledger.openAccount("5000", "Rent Expense", "EXPENSE") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+
+    mut val List<PostingLine> funding = [
+        PostingLine::{ accountCode = cash.code, debit = 1000.0, credit = 0.0, memo = "Initial deposit" },
+        PostingLine::{ accountCode = equity.code, debit = 0.0, credit = 1000.0, memo = "Owner capital" }
+    ]
+    val je1 = ledger.postEntry("JE-001", "Initial capital contribution", funding, "USD") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+
+    mut val List<PostingLine> saleA = [
+        PostingLine::{ accountCode = cash.code, debit = 250.1, credit = 0.0, memo = "Retail sale A" },
+        PostingLine::{ accountCode = revenue.code, debit = 0.0, credit = 250.1, memo = "Retail sale A" }
+    ]
+    val je2 = ledger.postEntry("JE-002", "Cash sale A", saleA, "USD") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+
+    mut val List<PostingLine> saleB = [
+        PostingLine::{ accountCode = cash.code, debit = 149.2, credit = 0.0, memo = "Retail sale B" },
+        PostingLine::{ accountCode = revenue.code, debit = 0.0, credit = 149.2, memo = "Retail sale B" }
+    ]
+    val je3 = ledger.postEntry("JE-003", "Cash sale B", saleB, "USD") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+
+    mut val List<PostingLine> rent = [
+        PostingLine::{ accountCode = rentExp.code, debit = 300.0, credit = 0.0, memo = "Monthly rent" },
+        PostingLine::{ accountCode = payable.code, debit = 0.0, credit = 300.0, memo = "Rent payable" }
+    ]
+    val je4 = ledger.postEntry("JE-004", "Accrued office rent", rent, "USD") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+
+    mut val List<PostingLine> duplicateCharge = [
+        PostingLine::{ accountCode = rentExp.code, debit = 50.0, credit = 0.0, memo = "Duplicate bill" },
+        PostingLine::{ accountCode = payable.code, debit = 0.0, credit = 50.0, memo = "Duplicate bill" }
+    ]
+    val je5 = ledger.postEntry("JE-005", "Accidental duplicate expense", duplicateCharge, "USD") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+    val je5r = ledger.reverseEntry(je5.entryId, "JE-005R") or {
+        Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+        return
+    }
+
+    Console.writeLine("=== Posted Entries ===")
+    Console.writeLine("  {je1.entryId}, {je2.entryId}, {je3.entryId}, {je4.entryId}, {je5.entryId}, {je5r.entryId} (reverses {je5r.reversesEntryId ?: ""})")
+
+    mut val List<PostingLine> unbalanced = [
+        PostingLine::{ accountCode = cash.code, debit = 100.0, credit = 0.0, memo = "Partial cash" },
+        PostingLine::{ accountCode = revenue.code, debit = 0.0, credit = 95.0, memo = "Short revenue" }
+    ]
+    fun postDraft(string entryId, string description, List<PostingLine> lines) -> JournalEntry? {
+        return ledger.postEntry(entryId, description, lines, "USD") or {
+            Console.writeLine("REJECTED -> {LedgerFmt::formatError(error)}")
+            return null
+        }
+    }
+
+    val _ = postDraft("JE-BAD", "Unbalanced draft", unbalanced)
+
+    val expectedRevenue = Money::{ amount = 399.3, currency = "USD" }
+    Console.writeLine("")
+    Console.writeLine("=== Reconciliation ===")
+    Console.writeLine(LedgerFmt::reconcileAndFormat(ledger, revenue.code, expectedRevenue, "exact"))
+    use MoneyMath::approxEq(0.01)
+    Console.writeLine(LedgerFmt::reconcileAndFormat(ledger, revenue.code, expectedRevenue, "tolerance-0.01"))
+
+    mut val rows = ledger.trialBalance()
+    use trialBalanceOrdByCode()
+    sortRows(rows)
+
+    Console.writeLine("")
+    Console.writeLine(LedgerFmt::formatTrialBalance(rows, false))
+    Console.writeLine("")
+    Console.writeLine(LedgerFmt::formatTrialBalance(rows, true))
+
+    Console.writeLine("")
+    Console.writeLine("=== Audit Trail ({audit.size()} events) ===")
+    for (event in audit.events()) {
+        Console.writeLine("  {event}")
+    }
+}

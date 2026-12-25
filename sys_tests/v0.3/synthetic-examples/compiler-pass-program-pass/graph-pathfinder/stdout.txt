@@ -1,0 +1,22 @@
+=== City Transit Network ===
+Stats   : nodes=6, edges=7, cycle=no
+Dijkstra (distance) [compact]: central -> expressway -> airport (cost=10, hops=2)
+Dijkstra (traffic)  [compact]: central -> midtown -> harbor -> airport (cost=12.4, hops=3)
+BFS (min hops)      [compact]: central -> airport (cost=25, hops=1)
+Route [detailed]
+  Start : central
+  Goal  : airport
+  Hops  : 3
+  Cost  : 12.4
+  Path  :
+    [0] central
+    [1] midtown
+    [2] harbor
+    [3] airport
+Reachable from midtown: {airport, campus, harbor, midtown}
+Metrics : nodesAdded=6, edgesAdded=7, queries=37
+=== Service Dependency DAG ===
+Startup order: database -> auth -> cache -> catalog -> gateway
+=== Cyclic Dependency Check ===
+Stats   : nodes=4, edges=4, cycle=yes
+Handled : CYCLE_DETECTED: unresolved nodes [audit, auth, billing]

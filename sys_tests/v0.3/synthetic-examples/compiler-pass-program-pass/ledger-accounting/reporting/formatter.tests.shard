@@ -1,0 +1,98 @@
+import stl/collections
+import stl/system
+import stl/testing/expectations
+import domain
+import services
+
+use Expect
+
+// # File shard analysis
+// Co-located unit tests for `reporting/` (`Compact:ReportStyle`, `Detailed:ReportStyle`, and `LedgerFmt`) in namespace `reporting`.
+// Verifies lexical `select` switching between compact and detailed report styles, static `by Compact:ReportStyle` delegation, `reconcileAndFormat` under exact vs tolerance `with Eq<Money>`, and diagnostic formatting of every layered `LedgerError` variant.
+
+// # Description
+// Test group verifying both `Compact:ReportStyle` and `Detailed:ReportStyle` directly via `select` and through `LedgerFmt::formatTrialBalance`.
+// # Shard analysis
+// Creates immutable `List<TrialBalanceRow>` fixtures in the parent `test` block (safe across the `immut` boundary because tests only read `rows`) and switches report styles strictly lexically with `select`.
+test "ReportStyle and trial balance formatting" {
+    val List<TrialBalanceRow> rows = [
+        TrialBalanceRow::{ accountCode = "1000", accountName = "Cash", kind = "ASSET", totalDebit = 100.0, totalCredit = 20.0, netBalance = 80.0 },
+        TrialBalanceRow::{ accountCode = "4000", accountName = "Sales", kind = "REVENUE", totalDebit = 0.0, totalCredit = 80.0, netBalance = 80.0 }
+    ]
+
+    test "Compact:ReportStyle: formats compact header, row, and footer via select" {
+        select Compact:ReportStyle
+        expect(ReportStyle::styleName()).toBe("compact")
+        expect(ReportStyle::formatHeader()).toBe("CODE | KIND | NET")
+        expect(ReportStyle::formatRow(rows[0])).toBe("1000 | ASSET | 80")
+        expect(ReportStyle::formatFooter(100.0, 100.0)).toBe("TOTALS: debit=100, credit=100")
+    }
+
+    test "Detailed:ReportStyle: formats padded columns and inherits footer via by Compact:ReportStyle" {
+        select Detailed:ReportStyle
+        expect(ReportStyle::styleName()).toBe("detailed")
+        expect(ReportStyle::formatHeader().startsWith("CODE   NAME")).toBeTrue()
+        expect(ReportStyle::formatRow(rows[0]).contains("Cash")).toBeTrue()
+        expect(ReportStyle::formatFooter(100.0, 100.0)).toBe("TOTALS: debit=100, credit=100")
+    }
+
+    test "LedgerFmt.formatTrialBalance: renders both compact and detailed tables" {
+        val compact = LedgerFmt::formatTrialBalance(rows, false)
+        val detailed = LedgerFmt::formatTrialBalance(rows, true)
+        expect(compact.contains("=== Trial Balance [compact] ===")).toBeTrue()
+        expect(compact.contains("1000 | ASSET | 80")).toBeTrue()
+        expect(detailed.contains("=== Trial Balance [detailed] ===")).toBeTrue()
+        expect(detailed.contains("Cash")).toBeTrue()
+        expect(detailed.contains("TOTALS: debit=100, credit=100")).toBeTrue()
+    }
+}
+
+// # Description
+// Test group verifying `LedgerFmt::reconcileAndFormat` under exact vs tolerance `Eq<Money>` policies and `LedgerFmt::formatError` across all layered error variants.
+// # Shard analysis
+// Allocates mutable `InMemory:AccountBook` and `DoubleEntry:Ledger` inside leaf tests to obey the `immut` boundary, toggling `Eq<Money>` lexically via `use MoneyMath::approxEq(0.01)`.
+test "Reconciliation and error formatting" {
+    use Clock {
+        fun now() -> int = 1700001000
+    }
+
+    test "LedgerFmt.reconcileAndFormat: reflects exact mismatch vs tolerance match" {
+        mut val book = InMemory:AccountBook()
+        use book
+        mut val ledger = DoubleEntry:Ledger("USD")
+        val openCash = ledger.openAccount("1000", "Cash", "ASSET") or panic("open cash")
+        val openSales = ledger.openAccount("4000", "Sales", "REVENUE") or panic("open sales")
+        mut val List<PostingLine> a = [
+            PostingLine::{ accountCode = openCash.code, debit = 0.1, credit = 0.0 },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 0.1 }
+        ]
+        mut val List<PostingLine> b = [
+            PostingLine::{ accountCode = openCash.code, debit = 0.2, credit = 0.0 },
+            PostingLine::{ accountCode = openSales.code, debit = 0.0, credit = 0.2 }
+        ]
+        val entry1 = ledger.postEntry("JE-1", "A", a, "USD") or panic("post A")
+        val entry2 = ledger.postEntry("JE-2", "B", b, "USD") or panic("post B")
+        expect(entry1.entryId).toBe("JE-1")
+        expect(entry2.entryId).toBe("JE-2")
+
+        val exactText = LedgerFmt::reconcileAndFormat(ledger, "1000", Money::{ amount = 0.3 }, "exact")
+        expect(exactText.startsWith("[MISMATCH] (exact)")).toBeTrue()
+
+        use MoneyMath::approxEq(0.01)
+        val tolText = LedgerFmt::reconcileAndFormat(ledger, "1000", Money::{ amount = 0.3 }, "tol-0.01")
+        expect(tolText.startsWith("[MATCHED] (tol-0.01)")).toBeTrue()
+    }
+
+    test "LedgerFmt.formatError: formats account, posting, and entry errors" {
+        expect(LedgerFmt::formatError(LedgerError.AccountIssue(AccountError.DuplicateCode("1000")))).toBe("ACCOUNT_ERROR: duplicate account code '1000'")
+        expect(LedgerFmt::formatError(LedgerError.AccountIssue(AccountError.UnknownAccount("9999")))).toBe("ACCOUNT_ERROR: unknown account '9999'")
+        expect(LedgerFmt::formatError(LedgerError.AccountIssue(AccountError.FrozenAccount("1000")))).toBe("ACCOUNT_ERROR: account '1000' is frozen")
+        expect(LedgerFmt::formatError(LedgerError.AccountIssue(AccountError.InvalidKind("BAD")))).toBe("ACCOUNT_ERROR: invalid account kind 'BAD'")
+        expect(LedgerFmt::formatError(LedgerError.PostingIssue(PostingError.EmptyEntry("JE-0")))).toBe("POSTING_ERROR: entry 'JE-0' has no lines")
+        expect(LedgerFmt::formatError(LedgerError.PostingIssue(PostingError.NegativeAmount("1000", -5.0)))).toBe("POSTING_ERROR: negative amount -5 on account '1000'")
+        expect(LedgerFmt::formatError(LedgerError.PostingIssue(PostingError.BothSidesSet("1000", 1.0, 2.0)))).toBe("POSTING_ERROR: account '1000' has both debit 1 and credit 2")
+        expect(LedgerFmt::formatError(LedgerError.PostingIssue(PostingError.UnbalancedEntry("JE-1", 10.0, 8.0)))).toBe("POSTING_ERROR: entry 'JE-1' unbalanced (debit=10, credit=8)")
+        expect(LedgerFmt::formatError(LedgerError.PostingIssue(PostingError.CurrencyMismatch("JE-2", "USD", "EUR")))).toBe("POSTING_ERROR: entry 'JE-2' currency 'EUR' does not match 'USD'")
+        expect(LedgerFmt::formatError(LedgerError.EntryNotFound("JE-404"))).toBe("LEDGER_ERROR: entry 'JE-404' not found")
+    }
+}

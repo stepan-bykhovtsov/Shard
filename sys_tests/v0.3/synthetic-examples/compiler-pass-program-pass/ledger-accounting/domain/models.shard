@@ -1,0 +1,75 @@
+import stl/collections
+
+// # File shard analysis
+// Defines the immutable value and snapshot records for the double-entry accounting domain in namespace `domain`.
+// Keeps all `data` types free of methods (logic lives in `library MoneyMath`, services, and reporting) and uses PascalCase type names so generated C# types never trigger Roslyn CS8981.
+
+// # Description
+// Immutable monetary amount pairing a floating-point `amount` with an ISO currency code `currency` defaulting to `"USD"`.
+// # Shard analysis
+// Modeled as a pure `data` record with a default field value (`string currency = "USD"`). Shard auto-synthesizes structural `Eq<Money>`, `Hash<Money>`, and `Display<Money>`, while tolerance-based comparisons override `Eq<Money>` lexically via `use MoneyMath::approxEq(...)`.
+data Money {
+    double amount
+    string currency = "USD"
+}
+
+// # Description
+// Immutable chart-of-accounts entry storing the unique account `code`, display `name`, accounting `kind` (`"ASSET"`, `"LIABILITY"`, `"EQUITY"`, `"REVENUE"`, or `"EXPENSE"`), and `isActive` flag defaulting to `true`.
+// # Shard analysis
+// Represents account lifecycle immutably without setters; freezing an account produces a new `Account` value with `isActive = false` that replaces the previous record in `AccountBook`.
+data Account {
+    string code
+    string name
+    string kind
+    bool isActive = true
+}
+
+// # Description
+// Immutable single line of a journal entry referencing `accountCode`, carrying non-negative `debit` and `credit` amounts and an optional `memo` defaulting to `""`.
+// # Shard analysis
+// Enforces separation of data and invariants: `PostingLine` is a passive `data` record, while non-negativity and single-sidedness (`debit` XOR `credit`) are validated by `DoubleEntry:Ledger`.
+data PostingLine {
+    string accountCode
+    double debit
+    double credit
+    string memo = ""
+}
+
+// # Description
+// Immutable multi-line accounting journal entry with unique `entryId`, integer `timestamp`, `currency`, `description`, read-only `List<PostingLine> lines`, and optional `reversesEntryId` defaulting to `null`.
+// # Shard analysis
+// Combines a read-only `List<PostingLine>` field with a nullable reference `string? reversesEntryId = null`, expressing absence via Shard's null-safe type system instead of an empty-string sentinel.
+data JournalEntry {
+    string entryId
+    int timestamp
+    string currency
+    string description
+    List<PostingLine> lines
+    string? reversesEntryId = null
+}
+
+// # Description
+// Immutable trial balance summary row for one account, holding `accountCode`, `accountName`, `kind`, accumulated `totalDebit` and `totalCredit`, and sign-normalized `netBalance`.
+// # Shard analysis
+// Pure projection `data` record computed by `Ledger.trialBalance()`. Because Shard does not auto-synthesize `Ord<T>` for `data` types, sorting uses explicit `Ord<TrialBalanceRow>` factory policies in `policies.shard`.
+data TrialBalanceRow {
+    string accountCode
+    string accountName
+    string kind
+    double totalDebit
+    double totalCredit
+    double netBalance
+}
+
+// # Description
+// Immutable result of reconciling an account's calculated balance against an expected `Money` statement balance, recording `accountCode`, `expected`, `actual`, signed `difference`, `matched` outcome, and `policyName`.
+// # Shard analysis
+// Captures the outcome of a `with Eq<Money>` comparison as plain immutable values so callers can format or inspect reconciliation discrepancies after leaving the scoped `use` block.
+data ReconciliationReport {
+    string accountCode
+    Money expected
+    Money actual
+    Money difference
+    bool matched
+    string policyName
+}

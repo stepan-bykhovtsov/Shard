@@ -1,0 +1,45 @@
+import stl/collections
+
+// # File shard analysis
+// Pure domain data models for `OrderEngine` in the `domain` folder namespace.
+// Every type here is a `PascalCase` `data` record with zero `var` fields and zero methods: Shard keeps data carriers pure and transparent, automatically synthesizing structural `Eq`, `Hash`, and `Display` while moving formatting, ordering, and business logic into `policies.shard` and `engine/`.
+
+// # Description
+// Immutable monetary value storing an integer amount in `cents` and a `currency` code defaulting to `"USD"`.
+// # Shard
+// Uses Shard's `data` default-value syntax (`string currency = "USD"`) so callers can write `Money::{ cents = 1500 }`, while keeping `cents` mandatory and both fields immutable (`val` by default).
+data Money {
+    int cents
+    string currency = "USD"
+}
+
+// # Description
+// Immutable order line item pairing a product `sku`, integer `quantity`, and `Money unitPrice`.
+// # Shard
+// Pure `data` record with immutable fields and no methods; sibling files in `domain/` reference `Money` and `LineItem` directly without `import`.
+data LineItem {
+    string sku
+    int quantity
+    Money unitPrice
+}
+
+// # Description
+// Immutable parsed order draft containing `orderId`, `isVip` tier flag, and a read-only `List<LineItem> items`.
+// # Shard
+// Stores `List<LineItem>` (read-only list of read-only items), guaranteeing downstream processors cannot accidentally mutate parsed order drafts.
+data OrderDraft {
+    string orderId
+    bool isVip
+    List<LineItem> items
+}
+
+// # Description
+// Immutable confirmation receipt for a processed order recording `orderId`, timestamp `createdAt`, charged `totalCents`, and `transactionId`.
+// # Shard
+// Gets structural `Eq<OrderReceipt>`, `Hash<OrderReceipt>`, and `Display<OrderReceipt>` automatically, while custom sorting (`Ord<OrderReceipt>`) and human formatting (`Display<OrderReceipt>`) are supplied externally via capability factories (`receiptOrdByTotal()`, `receiptDisplay()`).
+data OrderReceipt {
+    string orderId
+    int createdAt
+    int totalCents
+    string transactionId
+}

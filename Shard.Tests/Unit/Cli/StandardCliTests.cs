@@ -158,4 +158,40 @@ public sealed class StandardCliTests : IDisposable
         Assert.Equal(0, exitCode);
         Assert.True(File.Exists(Path.Combine(outDir, "shard-artifact.json")));
     }
+
+    [Fact]
+    public void BuildAndRunArtifact_WithCSharpBackend_Works_And_InvalidBackendReturnsUsageError()
+    {
+        string projDir = Path.Combine(_tempDir, "cs-proj");
+        string outDir = Path.Combine(_tempDir, "cs-out");
+        Directory.CreateDirectory(projDir);
+        File.WriteAllText(Path.Combine(projDir, "main.shard"), """
+            import stl/system
+
+            fun main(System sys) -> void {
+                use sys.console
+                Console.writeLine("cs-ok")
+            }
+            """);
+
+        using var buildOut = new StringWriter();
+        using var buildErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["build", projDir, "--backend", "csharp", "-o", outDir], buildOut, buildErr, _tempDir));
+        Assert.Contains("\"dotnet-csharp\"", File.ReadAllText(Path.Combine(outDir, "shard-artifact.json")));
+
+        using var runOut = new StringWriter();
+        using var runErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["run", "--artifact", outDir], TextReader.Null, runOut, runErr, _tempDir));
+        Assert.Equal("cs-ok", runOut.ToString().TrimEnd('\r', '\n'));
+
+        using var badOut = new StringWriter();
+        using var badErr = new StringWriter();
+        Assert.Equal(2, ShardCliRunner.Run(["build", projDir, "--backend", "wasm"], badOut, badErr, _tempDir));
+        Assert.Contains("error[E_USAGE]:", badErr.ToString());
+
+        using var badOut2 = new StringWriter();
+        using var badErr2 = new StringWriter();
+        Assert.Equal(2, ShardCliRunner.Run(["run", "--artifact", outDir, "--backend", "c"], badOut2, badErr2, _tempDir));
+        Assert.Contains("error[E_USAGE]:", badErr2.ToString());
+    }
 }

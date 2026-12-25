@@ -1,0 +1,5 @@
+{
+  "expect": "run",
+  "stdoutMode": "ignore",
+  "description": "Synthetic example project: ledger-accounting (non-deterministic stdout order)"
+}

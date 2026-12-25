@@ -33,20 +33,20 @@ internal static class StandardCliDispatcher
     private static int PrintUsage(TextWriter stdout)
     {
         stdout.WriteLine("Usage:");
-        stdout.WriteLine("  shard build <project-dir> [-o|--out <output-dir>]");
-        stdout.WriteLine("  shard run <project-dir>");
+        stdout.WriteLine("  shard build <project-dir> [-o|--out <output-dir>] [--backend c|csharp]");
+        stdout.WriteLine("  shard run <project-dir> [--backend c|csharp]");
         stdout.WriteLine("  shard run --artifact <output-dir>");
         stdout.WriteLine();
         stdout.WriteLine("Legacy modes:");
-        stdout.WriteLine("  shard [file-or-dir]");
+        stdout.WriteLine("  shard [file-or-dir] [--backend c|csharp]");
         stdout.WriteLine("  shard --ast [file-or-dir]");
-        stdout.WriteLine("  shard --test [file-or-dir]");
+        stdout.WriteLine("  shard --test [file-or-dir] [--backend c|csharp]");
         return ExitOk;
     }
 
     private static int HandleBuild(string[] args, string baseDir, string cwd, TextWriter stderr)
     {
-        if (!TryParseBuildArgs(args, out string? projectArg, out string? outputArg, out string? usageError))
+        if (!TryParseBuildArgs(args, out string? projectArg, out string? outputArg, out CompileBackend backend, out string? usageError))
         {
             stderr.WriteLine(DiagnosticFormatter.FormatError(DiagnosticFormatter.UsageErrorCode, null, usageError!));
             return ExitUsage;
@@ -57,7 +57,7 @@ internal static class StandardCliDispatcher
             ? ResolvePath(cwd, outputArg)
             : Path.Combine(projectDir, "build");
 
-        return BuildProject(baseDir, projectDir, outputDir, stderr);
+        return BuildProject(baseDir, projectDir, outputDir, backend, stderr);
     }
 
     private static int HandleRun(
@@ -68,7 +68,7 @@ internal static class StandardCliDispatcher
         TextWriter stdout,
         TextWriter stderr)
     {
-        if (!TryParseRunArgs(args, out string? projectArg, out string? artifactArg, out string? usageError))
+        if (!TryParseRunArgs(args, out string? projectArg, out string? artifactArg, out CompileBackend backend, out string? usageError))
         {
             stderr.WriteLine(DiagnosticFormatter.FormatError(DiagnosticFormatter.UsageErrorCode, null, usageError!));
             return ExitUsage;
@@ -84,7 +84,7 @@ internal static class StandardCliDispatcher
         string tempArtifactDir = Path.Combine(Path.GetTempPath(), "shard-cli-artifact", Guid.NewGuid().ToString("N"));
         try
         {
-            int buildExit = BuildProject(baseDir, projectDir, tempArtifactDir, stderr);
+            int buildExit = BuildProject(baseDir, projectDir, tempArtifactDir, backend, stderr);
             if (buildExit != ExitOk)
                 return buildExit;
 
@@ -96,7 +96,7 @@ internal static class StandardCliDispatcher
         }
     }
 
-    private static int BuildProject(string baseDir, string projectDir, string outputDir, TextWriter stderr)
+    private static int BuildProject(string baseDir, string projectDir, string outputDir, CompileBackend backend, TextWriter stderr)
     {
         var sources = ShardSourceCollector.CollectProject(
             baseDir,
@@ -115,7 +115,7 @@ internal static class StandardCliDispatcher
         CompilationOutput result;
         try
         {
-            result = compiler.Compile(sources);
+            result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Run, backend));
         }
         catch (ParseException ex)
         {
@@ -139,17 +139,66 @@ internal static class StandardCliDispatcher
         bool hasEntryPoint = mainFn is not null;
         bool entryReturnsInt = mainFn?.ReturnType?.Name == "int";
 
-        return TempProjectRunner.BuildArtifact(result.EmittedCode, hasEntryPoint, entryReturnsInt, outputDir, stderr);
+        return backend == CompileBackend.CSharp
+            ? TempProjectRunner.BuildArtifact(result.EmittedCode, hasEntryPoint, entryReturnsInt, outputDir, stderr)
+            : TempProjectRunner.BuildArtifactC(result.EmittedCode, hasEntryPoint, outputDir, stderr);
+    }
+
+    internal static bool IsBackendOption(string arg) =>
+        arg == "--backend" || arg.StartsWith("--backend=", StringComparison.Ordinal);
+
+    internal static bool TryParseBackendOption(
+        string[] args,
+        ref int index,
+        out CompileBackend backend,
+        out string? error)
+    {
+        backend = CompileBackend.C;
+        error = null;
+        string arg = args[index];
+        string value;
+
+        if (arg == "--backend")
+        {
+            if (index + 1 >= args.Length)
+            {
+                error = "Option '--backend' requires a value ('c' or 'csharp').";
+                return false;
+            }
+
+            value = args[++index];
+        }
+        else
+        {
+            value = arg["--backend=".Length..];
+        }
+
+        if (string.Equals(value, "c", StringComparison.OrdinalIgnoreCase))
+        {
+            backend = CompileBackend.C;
+            return true;
+        }
+
+        if (string.Equals(value, "csharp", StringComparison.OrdinalIgnoreCase))
+        {
+            backend = CompileBackend.CSharp;
+            return true;
+        }
+
+        error = $"Invalid backend '{value}'. Expected 'c' or 'csharp'.";
+        return false;
     }
 
     private static bool TryParseBuildArgs(
         string[] args,
         out string? projectArg,
         out string? outputArg,
+        out CompileBackend backend,
         out string? error)
     {
         projectArg = null;
         outputArg = null;
+        backend = CompileBackend.C;
         error = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -164,6 +213,13 @@ internal static class StandardCliDispatcher
                 }
 
                 outputArg = args[++i];
+                continue;
+            }
+
+            if (IsBackendOption(arg))
+            {
+                if (!TryParseBackendOption(args, ref i, out backend, out error))
+                    return false;
                 continue;
             }
 
@@ -195,10 +251,13 @@ internal static class StandardCliDispatcher
         string[] args,
         out string? projectArg,
         out string? artifactArg,
+        out CompileBackend backend,
         out string? error)
     {
         projectArg = null;
         artifactArg = null;
+        backend = CompileBackend.C;
+        bool hasBackend = false;
         error = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -213,6 +272,14 @@ internal static class StandardCliDispatcher
                 }
 
                 artifactArg = args[++i];
+                continue;
+            }
+
+            if (IsBackendOption(arg))
+            {
+                if (!TryParseBackendOption(args, ref i, out backend, out error))
+                    return false;
+                hasBackend = true;
                 continue;
             }
 
@@ -234,6 +301,12 @@ internal static class StandardCliDispatcher
         if (projectArg is not null && artifactArg is not null)
         {
             error = "Cannot specify both <project-dir> and --artifact for 'run'.";
+            return false;
+        }
+
+        if (hasBackend && artifactArg is not null)
+        {
+            error = "Cannot specify both --backend and --artifact for 'run'.";
             return false;
         }
 

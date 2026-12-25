@@ -1,0 +1,111 @@
+import stl/collections
+import stl/system
+import cache
+import metrics
+import codec
+
+// # File shard analysis
+// Composition root for `kv-cache` in the root namespace, wiring `stl/system`, `cache`, `metrics`, and `codec` layers together.
+// Demonstrates `Cache::create` error handling, `Ttl<string, string?>` wrapped in `Metered<string, string?>` (`LR-001` generic `by next`), `Some(null)` vs `None` differentiation (`LR-002`), deterministic `Manual:ManualClock` advancement for TTL expiration, and lexical `select Compact:FormatStyle` vs `select Detailed:FormatStyle` report rendering.
+
+// # Description
+// Renders a cache snapshot, telemetry snapshot, and eviction history using the compact single-line `Compact:FormatStyle`.
+// # Shard analysis
+// Isolates `select Compact:FormatStyle` inside its own lexical block because Shard's `select` applies only to the enclosing block and does not propagate dynamically to callees.
+fun printCompactReport(CacheSnapshot snap, MetricsSnapshot metricsSnap, List<EvictionRecord<string>> evictions) with ConsoleOutput {
+    select Compact:FormatStyle
+    ConsoleOutput.writeLine("=== Report ({FormatStyle::styleName()}) ===")
+    ConsoleOutput.writeLine(FormatStyle::formatCacheSnapshot(snap))
+    ConsoleOutput.writeLine(FormatStyle::formatMetricsSnapshot(metricsSnap))
+    for (record in evictions) {
+        ConsoleOutput.writeLine("  {FormatStyle::formatEviction(record)}")
+    }
+}
+
+// # Description
+// Renders a cache snapshot, telemetry snapshot, and eviction history using the multi-line labeled `Detailed:FormatStyle`.
+// # Shard analysis
+// Keeps the effect signature minimal (`with ConsoleOutput` rather than full `Console`) and binds `select Detailed:FormatStyle` lexically within the function body.
+fun printDetailedReport(CacheSnapshot snap, MetricsSnapshot metricsSnap, List<EvictionRecord<string>> evictions) with ConsoleOutput {
+    select Detailed:FormatStyle
+    ConsoleOutput.writeLine("=== Report ({FormatStyle::styleName()}) ===")
+    ConsoleOutput.writeLine(FormatStyle::formatCacheSnapshot(snap))
+    ConsoleOutput.writeLine(FormatStyle::formatMetricsSnapshot(metricsSnap))
+    ConsoleOutput.writeLine("Eviction History:")
+    ConsoleOutput.writeLine(CacheFmt::formatEvictionList(evictions))
+}
+
+// # Description
+// Entry point of `kv-cache`: demonstrates invalid capacity/TTL handling, `Metered<string, string?>` wrapping `Ttl<string, string?>`, cached `null` (`Some(null)`) vs missing (`None`), LRU eviction, TTL expiration, and dual `FormatStyle` output.
+// # Shard analysis
+// Anchors a mutable `Manual:ManualClock` at `sys.clock.now()` and explicitly runs `revoke Clock` before `use demoClock` (composite capability replacement rule), activates `sys.console` and `Memory:CacheMetrics` via `use`, uses distinct local names (no repeated `_`), and unwraps nested optional lookups explicitly with `is null` and `?:`.
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+
+    val startTime = Clock.now()
+    revoke Clock
+    mut val demoClock = Manual:ManualClock(startTime)
+    use demoClock
+
+    ConsoleOutput.writeLine("=== kv-cache Demo ===")
+    val rejectedCap = Cache::create<string, string?>(0) or {
+        ConsoleOutput.writeLine("Rejected invalid capacity -> {CacheFmt::formatError(error)}")
+        Ttl<string, string?>:Cache<string, string?>(1)
+    }
+    ConsoleOutput.writeLine("Fallback cache capacity = {rejectedCap.capacity()}")
+
+    mut val rawCache = Cache::create<string, string?>(3) or {
+        ConsoleOutput.writeLine("Unexpected error -> {CacheFmt::formatError(error)}")
+        return
+    }
+    mut val stats = Memory:CacheMetrics()
+    use stats
+    mut val cache = Metered<string, string?>:Cache<string, string?>(rawCache)
+
+    val p1 = cache.put("user:1", "alice", 20) or panic("put user:1 failed")
+    val p2 = cache.put("user:2", null, 60) or panic("put user:2 failed")
+    val p3 = cache.put("user:3", "carol", 60) or panic("put user:3 failed")
+    ConsoleOutput.writeLine("Initial puts overwrote existing? user:1={p1 is not null}, user:2={p2 is not null}, user:3={p3 is not null}")
+
+    val badTtl = cache.put("user:bad", "ignored", 0) or {
+        ConsoleOutput.writeLine("Rejected invalid TTL -> {CacheFmt::formatError(error)}")
+        null
+    }
+    ConsoleOutput.writeLine("Invalid TTL returned null fallback? {badTtl is null}")
+
+    val peekNull = cache.peek("user:2")
+    val peekMissing = cache.peek("user:missing")
+    ConsoleOutput.writeLine("peek(user:2)       = {CacheFmt::formatLookup(peekNull)} (isNull={peekNull is null})")
+    ConsoleOutput.writeLine("peek(user:missing) = {CacheFmt::formatLookup(peekMissing)} (isNull={peekMissing is null})")
+
+    val unwrappedNull = peekNull ?: "fallback"
+    val unwrappedMissing = peekMissing ?: "fallback"
+    ConsoleOutput.writeLine("unwrap(user:2)       is null? {unwrappedNull is null}")
+    ConsoleOutput.writeLine("unwrap(user:missing) = {unwrappedMissing}")
+
+    val hitNull = cache.get("user:2")
+    ConsoleOutput.writeLine("get(user:2)        = {CacheFmt::formatLookup(hitNull)}")
+    val overwritten = cache.put("user:1", "alice-v2", 20) or panic("overwrite user:1 failed")
+    ConsoleOutput.writeLine("overwrite(user:1) prev = {CacheFmt::formatLookup(overwritten)}")
+    val evictedInsert = cache.put("user:4", "dave", 60) or panic("put user:4 failed")
+    ConsoleOutput.writeLine("insert(user:4) prev    = {CacheFmt::formatLookup(evictedInsert)}")
+    ConsoleOutput.writeLine("get(user:3 after eviction) = {CacheFmt::formatLookup(cache.get("user:3"))}")
+
+    demoClock.advance(25)
+    val purged = cache.purgeExpired()
+    ConsoleOutput.writeLine("After +25s purgeExpired() removed {purged} entry(ies)")
+
+    val missingUser = Cache::getOrError<string, string?>(cache, "user:1") or {
+        ConsoleOutput.writeLine("getOrError(user:1) -> {CacheFmt::formatError(error)}")
+        null
+    }
+    ConsoleOutput.writeLine("getOrError(user:1) fallback is null? {missingUser is null}")
+
+    val cacheSnap = cache.snapshot()
+    val metricSnap = stats.snapshot()
+    val evictions = cache.evictionHistory()
+
+    printCompactReport(cacheSnap, metricSnap, evictions)
+    printDetailedReport(cacheSnap, metricSnap, evictions)
+}

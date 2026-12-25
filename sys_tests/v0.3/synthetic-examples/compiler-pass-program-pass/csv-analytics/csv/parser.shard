@@ -1,0 +1,148 @@
+import stl/collections
+import stl/string
+
+// # File shard analysis
+// Implements an RFC-4180-style CSV parser as stateless `library CsvParser` in namespace `csv`, sharing sibling `CsvTable` and `CsvError` without `import`.
+// Demonstrates Shard's `StringBuilder` incremental accumulation, `charAtOrNull` nullable lookahead, explicit `mut val` local buffers widened to read-only `List<string>` / `CsvTable` on return, and `T or E` error propagation via `or error`.
+
+// # Description
+// Stateless RFC-4180-style CSV parsing library supporting quoted fields, escaped doubled quotes (`""`), embedded delimiters and newlines inside quotes, trailing empty fields, and custom delimiters.
+// # Shard analysis
+// Modeled as a pure `library` (no mutable state or `mut fun`) because CSV parsing is deterministic and side-effect free; all mutation stays strictly inside local `mut val` buffers and `var` loop counters.
+library CsvParser {
+    // # Description
+    // Parses a single logical CSV record `line` using `delimiter` and 1-based `rowNumber`, returning `List<string>` of unescaped fields or `CsvError.UnclosedQuote(rowNumber)`.
+    // # Shard analysis
+    // Returns `List<string> or CsvError` using local `mut val` `StringBuilder` and `List<string>` accumulators that widen implicitly to read-only `List<string>` on return, while `charAtOrNull(i + 1)` handles end-of-line peek safely via `char?`.
+    fun parseLine(string line, char delimiter, int rowNumber) -> List<string> or CsvError {
+        mut val fields = List::empty<string>()
+        mut var current = StringBuilder::empty()
+        var bool inQuotes = false
+        val len = line.length()
+
+        for (var int i = 0; i < len; i++) {
+            val ch = line.charAt(i)
+            if (inQuotes) {
+                if (ch == '"') {
+                    val nextCh = line.charAtOrNull(i + 1)
+                    if (nextCh is not null && nextCh == '"') {
+                        current.append('"')
+                        i++
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    current.append(ch)
+                }
+            } else {
+                if (ch == '"') {
+                    inQuotes = true
+                } else if (ch == delimiter) {
+                    fields.add(current.compile())
+                    current = StringBuilder::empty()
+                } else {
+                    current.append(ch)
+                }
+            }
+        }
+
+        if (inQuotes) {
+            return CsvError.UnclosedQuote(rowNumber)
+        }
+
+        fields.add(current.compile())
+        return fields
+    }
+
+    // # Description
+    // Parses a full CSV document `input` using `delimiter`, returning a `CsvTable` (first non-empty row as `headers`, remaining rows validated for column count) or `CsvError` (`EmptyInput`, `UnclosedQuote`, or `ColumnMismatch`).
+    // # Shard analysis
+    // Uses a quote-aware logical-row scanner with a local `flushRow()` helper that reuses `parseLine` and propagates failures via `or error`; explicitly types `mut val List<List<string>> rows` and widens cleanly into immutable `CsvTable::{ ... }`.
+    fun parse(string input, char delimiter) -> CsvTable or CsvError {
+        if (input.isBlank()) {
+            return CsvError.EmptyInput
+        }
+
+        var List<string> headers = List::empty<string>()
+        mut val List<List<string>> rows = List::empty<List<string>>()
+        var bool hasHeaders = false
+        var int expectedCols = 0
+
+        mut var rowBuf = StringBuilder::empty()
+        var bool inQuotes = false
+        var bool hasContent = false
+        var int lineNumber = 1
+        var int rowStart = 1
+        val len = input.length()
+
+        fun flushRow(string rawRow, int rowNum) -> void or CsvError {
+            val parsed = parseLine(rawRow, delimiter, rowNum) or error
+            if (!hasHeaders) {
+                headers = parsed
+                expectedCols = parsed.size()
+                hasHeaders = true
+                return
+            }
+            if (parsed.size() != expectedCols) {
+                return CsvError.ColumnMismatch(rowNum, expectedCols, parsed.size())
+            }
+            rows.add(parsed)
+        }
+
+        for (var int i = 0; i < len; i++) {
+            val ch = input.charAt(i)
+            if (inQuotes) {
+                rowBuf.append(ch)
+                hasContent = true
+                if (ch == '"') {
+                    val nextCh = input.charAtOrNull(i + 1)
+                    if (nextCh is not null && nextCh == '"') {
+                        rowBuf.append('"')
+                        i++
+                    } else {
+                        inQuotes = false
+                    }
+                } else if (ch == '\n') {
+                    lineNumber++
+                }
+            } else {
+                if (ch == '\r') {
+                    val nextCh = input.charAtOrNull(i + 1)
+                    if (nextCh is null || nextCh != '\n') {
+                        if (hasContent) {
+                            flushRow(rowBuf.compile(), rowStart) or error
+                            rowBuf = StringBuilder::empty()
+                            hasContent = false
+                        }
+                        lineNumber++
+                        rowStart = lineNumber
+                    }
+                } else if (ch == '\n') {
+                    if (hasContent) {
+                        flushRow(rowBuf.compile(), rowStart) or error
+                        rowBuf = StringBuilder::empty()
+                        hasContent = false
+                    }
+                    lineNumber++
+                    rowStart = lineNumber
+                } else {
+                    if (ch == '"') {
+                        inQuotes = true
+                    }
+                    rowBuf.append(ch)
+                    hasContent = true
+                }
+            }
+        }
+
+        if (hasContent || inQuotes) {
+            flushRow(rowBuf.compile(), rowStart) or error
+        }
+
+        if (!hasHeaders) {
+            return CsvError.EmptyInput
+        }
+
+        return CsvTable::{ headers = headers, rows = rows }
+    }
+}

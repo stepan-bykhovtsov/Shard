@@ -1,6 +1,6 @@
 # CLI-раннер и стандартная библиотека (`Shard.Cli/`)
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · CLI и STL · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen (C11)](codegen-c-design.md) · [CodeGen (C#)](codegen-csharp.md) · CLI и STL · [IntelliJ](intellij-plugin.md) · [Тесты](tests-and-verification.md)
 
 ## 1. Консольный раннер (`Shard.Cli/`)
 
@@ -8,16 +8,16 @@
 - [`ShardCliRunner.cs`](../../Shard.Cli/ShardCliRunner.cs):
   - Направляет подкоманды `build`, `run`, `--help`/`-h` в [`StandardCliDispatcher`](../../Shard.Cli/StandardCliDispatcher.cs), а для совместимости сохраняет legacy-режимы `Run`, `Ast`, `Test` (по умолчанию [`main.shard`](../../Shard.Cli/main.shard)).
 - [`StandardCliDispatcher.cs`](../../Shard.Cli/StandardCliDispatcher.cs) и [`DiagnosticFormatter.cs`](../../Shard.Cli/DiagnosticFormatter.cs):
-  - Реализуют [стандартный контракт CLI](../testing/compiler-cli-contract.md): `shard build <project-dir> [-o|--out <output-dir>]`, `shard run <project-dir>` и `shard run --artifact <output-dir>`.
+  - Реализуют [стандартный контракт CLI](../testing/compiler-cli-contract.md): `shard build <project-dir> [-o|--out <output-dir>] [--backend c|csharp]`, `shard run <project-dir> [--backend c|csharp]` и `shard run --artifact <output-dir>`. По умолчанию используется `c` (`CompileBackend.C`).
   - Форматируют диагностики, `ParseException` и ошибки CLI в единый вид `error[CODE]: location: message` / `warning[CODE]: location: message`.
 - [`ShardSourceCollector.cs`](../../Shard.Cli/ShardSourceCollector.cs):
   - Определяет базовую директорию (`Shard.Cli`, текущая рабочая директория или поиск `Shard.Cli/stl` вверх от бинарника).
   - **Загрузка STL и разрешение импортов:** автоматически собирает все `*.shard` из `stl/` рекурсивно (исключая `*.tests.shard` в обычном режиме и подключая их в режиме `--test`), вычисляет относительные пути модулей (`stl/collections/list.shard` и т. д.) и при запуске одного `.shard`-файла транзитивно подгружает файлы/папки, указанные в `import`.
   - Метод `CollectProject(...)` используется в `build`/`run` для сборки всех `*.shard` файлов внутри директории проекта (исключая `*.tests.shard`, `bin`, `obj`, `.git` и выходной каталог `-o`).
 - [`TempProjectRunner.cs`](../../Shard.Cli/TempProjectRunner.cs):
-  - `BuildArtifact(...)` собирает временный `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>` через `dotnet build -o <outputDir>`, пишет `shard-artifact.json` и хост `__ShardCliHost` (настраивает UTF-8, перехватывает `ShardPanicException` и выводит `panic: <message>` с кодом выхода `101`; для библиотечных проектов без `main()` собирает `Library`).
-  - `RunArtifact(...)` запускает собранный артефакт через `dotnet <entryAssembly>` с чистым пробросом `stdin`/`stdout`/`stderr`.
-  - `Execute(...)` сохраняет legacy-запуск через `dotnet run` с `__ShardCliConsoleEncodingInitializer`.
+  - `BuildArtifactC(...)` / `ExecuteC(...)` (по умолчанию): компилируют сгенерированный ISO C11 (со встроенным `libshard_rt`) через `SHARD_CC` либо автообнаруженный `gcc`/`clang`/`cc`/`C:\msys64\ucrt64\bin\gcc.exe` с флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm`, пишут `shard-artifact.json` (с `backend = "c11"`; для библиотечных проектов без `main()` выполняется проверка компиляции `-c`).
+  - `BuildArtifact(...)` / `Execute(...)` (`--backend csharp`): сохраняют сборку временного `.csproj` (`net10.0`) в `%TEMP%\shard-cli-build\<guid>` через `dotnet build -o <outputDir>`, пишут `shard-artifact.json` (`dotnet-csharp`) и хост `__ShardCliHost` (UTF-8, перехват `ShardPanicException` -> `panic: <message>`, код `101`).
+  - `RunArtifact(...)` запускает собранный артефакт (нативный бинарник C11 или `dotnet <entryAssembly>`) с чистым пробросом `stdin`/`stdout`/`stderr`.
 - Модульный дампер AST (`AstPrinter`):
   - [`AstPrinter.cs`](../../Shard.Cli/AstPrinting/AstPrinter.cs) — фасад печати `CompilationUnit` и токенов.
   - [`AstFormatHelpers.cs`](../../Shard.Cli/AstPrinting/AstFormatHelpers.cs) — форматирование модификаторов, отступов и списков параметров/типов (`TypeRef`, `CapabilityRequirement`).

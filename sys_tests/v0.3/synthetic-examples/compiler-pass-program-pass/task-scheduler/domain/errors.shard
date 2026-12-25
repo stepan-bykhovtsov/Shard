@@ -1,0 +1,33 @@
+// # File shard analysis
+// Defines the layered error hierarchy for `task-scheduler` in namespace `domain` with zero imports.
+// Follows Shard's exception-free error architecture: plan validation returns `ValidationError`, task execution returns `ExecError`, and the orchestrator wraps both explicitly into `ScheduleError`.
+
+// # Description
+// Closed error family for DAG plan validation failures: `EmptyId`, `DuplicateTask(taskId)`, `MissingDependency(taskId, dependencyId)`, and `CyclicDependency(taskId)`.
+// # Shard analysis
+// Mixes payload-free (`EmptyId`) and payload-carrying variants in one `error` union so `validateTasks` returns `void or ValidationError` with precise diagnostic context.
+error ValidationError {
+    EmptyId
+    DuplicateTask(string taskId)
+    MissingDependency(string taskId, string dependencyId)
+    CyclicDependency(string taskId)
+}
+
+// # Description
+// Closed error family for task execution failures: `TransientFailure(taskId, reason)`, `FatalFailure(taskId, reason)`, and `DeadlineExceeded(taskId, deadline, now)`.
+// # Shard analysis
+// Narrow service-layer error returned by `TaskExecutor.execute(...) -> string or ExecError`, allowing decorators like `Retrying:TaskExecutor` to retry only `TransientFailure` while propagating permanent errors untouched.
+error ExecError {
+    TransientFailure(string taskId, string reason)
+    FatalFailure(string taskId, string reason)
+    DeadlineExceeded(string taskId, int deadline, int now)
+}
+
+// # Description
+// Top-level orchestrator error union wrapping lower-layer errors: `InvalidPlan(ValidationError cause)` and `TaskFailed(string taskId, ExecError cause)`.
+// # Shard analysis
+// Compositional layered error design: `runSchedule` translates downstream failures via `or ScheduleError.InvalidPlan(error)` and `or { ...; return ScheduleError.TaskFailed(chosen.id, error) }`; callers copy `val cause = err.cause` before `if (cause is ...)`.
+error ScheduleError {
+    InvalidPlan(ValidationError cause)
+    TaskFailed(string taskId, ExecError cause)
+}

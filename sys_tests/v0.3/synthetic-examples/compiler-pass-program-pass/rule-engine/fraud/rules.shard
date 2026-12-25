@@ -1,0 +1,212 @@
+import stl/collections
+import stl/string
+import core
+
+// # File shard analysis
+// Fraud-domain `Rule<Transaction>` implementations, the `WeightedRule` record, and the `FraudRuleSet` factory library in namespace `fraud`.
+// Builds atomic domain predicates (`HighAmount`, `HighVelocity`, `RiskyCountry`, `NewAccount`, `UnverifiedDevice`), composes them with `AllOf<Transaction>` from `core`, validates rule configurations into `RuleError`, and wraps rule suites with `Traced<Transaction>`.
+
+// # Description
+// Transaction rule matching when `subject.amount` is greater than or equal to `threshold`.
+// # Shard analysis
+// Concrete specialization of generic `interface Rule<T>` (`HighAmount:Rule<Transaction>`), storing an immutable `double threshold` constructor parameter.
+HighAmount:Rule<Transaction>(double threshold) {
+    // # Description
+    // Returns `"high-amount"` as the logical rule name.
+    // # Shard analysis
+    // Expression-body implementation of `Rule<Transaction>.name()`.
+    fun name() -> string = "high-amount"
+    // # Description
+    // Formats the rule threshold condition as `"amount >= <threshold>"`.
+    // # Shard analysis
+    // Uses string interpolation directly over `double threshold`.
+    fun describe() -> string = "amount >= {threshold}"
+    // # Description
+    // Returns `true` when `subject.amount >= threshold`.
+    // # Shard analysis
+    // Pure read-only predicate reading immutable `Transaction.amount`.
+    fun evaluate(Transaction subject) -> bool = subject.amount >= threshold
+}
+
+// # Description
+// Transaction rule matching when `subject.velocityLastHour` strictly exceeds `maxTxPerHour`.
+// # Shard analysis
+// Uses composite `Impl:Rule<Transaction>` naming with no redundant `Rule` suffix.
+HighVelocity:Rule<Transaction>(int maxTxPerHour) {
+    // # Description
+    // Returns `"high-velocity"` as the logical rule name.
+    // # Shard analysis
+    // Expression-body override of `Rule<Transaction>.name()`.
+    fun name() -> string = "high-velocity"
+    // # Description
+    // Formats the velocity threshold as `"velocityLastHour > <maxTxPerHour>"`.
+    // # Shard analysis
+    // Pure string interpolation implementing `Rule<Transaction>.describe()`.
+    fun describe() -> string = "velocityLastHour > {maxTxPerHour}"
+    // # Description
+    // Returns `true` when `subject.velocityLastHour > maxTxPerHour`.
+    // # Shard analysis
+    // Read-only predicate comparing integer velocity counters.
+    fun evaluate(Transaction subject) -> bool = subject.velocityLastHour > maxTxPerHour
+}
+
+// # Description
+// Transaction rule matching when the normalized uppercase `subject.country` code belongs to `blockedCountries`.
+// # Shard analysis
+// Accepts an immutable read-only `Set<string>` rather than `mut Set<string>`, relying on Shard's ambient `Eq<string>` for `contains` and STL `string.trim().toUpper()` normalization.
+RiskyCountry:Rule<Transaction>(Set<string> blockedCountries) {
+    // # Description
+    // Returns `"risky-country"` as the logical rule name.
+    // # Shard analysis
+    // Expression-body override of `Rule<Transaction>.name()`.
+    fun name() -> string = "risky-country"
+    // # Description
+    // Formats a summary description showing how many blocked country codes are monitored.
+    // # Shard analysis
+    // Uses `Set.size()` inside string interpolation to keep descriptions compact and deterministic regardless of hash iteration order.
+    fun describe() -> string = "country in blocked set ({blockedCountries.size()} codes)"
+    // # Description
+    // Trims and uppercases `subject.country`, returning `true` if `blockedCountries` contains it.
+    // # Shard analysis
+    // Relies on ambient `Eq<string>` to satisfy `Set<string>.contains` without cluttering `Rule<T>.evaluate`.
+    fun evaluate(Transaction subject) -> bool =
+        blockedCountries.contains(subject.country.trim().toUpper())
+}
+
+// # Description
+// Transaction rule matching when `subject.accountAgeDays` is strictly below `minAgeDays`.
+// # Shard analysis
+// Stateless `Rule<Transaction>` implementation with immutable constructor configuration.
+NewAccount:Rule<Transaction>(int minAgeDays) {
+    // # Description
+    // Returns `"new-account"` as the logical rule name.
+    // # Shard analysis
+    // Expression-body override of `Rule<Transaction>.name()`.
+    fun name() -> string = "new-account"
+    // # Description
+    // Formats the account-age threshold as `"accountAgeDays < <minAgeDays>"`.
+    // # Shard analysis
+    // Pure string interpolation implementing `Rule<Transaction>.describe()`.
+    fun describe() -> string = "accountAgeDays < {minAgeDays}"
+    // # Description
+    // Returns `true` when `subject.accountAgeDays < minAgeDays`.
+    // # Shard analysis
+    // Read-only predicate over immutable `Transaction` fields.
+    fun evaluate(Transaction subject) -> bool = subject.accountAgeDays < minAgeDays
+}
+
+// # Description
+// Transaction rule matching when `subject.isVerifiedDevice` is `false`.
+// # Shard analysis
+// Zero-parameter `Rule<Transaction>` implementation encapsulating the unverified-device risk indicator.
+UnverifiedDevice:Rule<Transaction>() {
+    // # Description
+    // Returns `"unverified-device"` as the logical rule name.
+    // # Shard analysis
+    // Expression-body override of `Rule<Transaction>.name()`.
+    fun name() -> string = "unverified-device"
+    // # Description
+    // Returns the descriptive predicate string `"isVerifiedDevice == false"`.
+    // # Shard analysis
+    // Pure expression-body description for audit reporting.
+    fun describe() -> string = "isVerifiedDevice == false"
+    // # Description
+    // Returns `true` when `subject.isVerifiedDevice` is `false`.
+    // # Shard analysis
+    // Expression-body boolean negation over `Transaction.isVerifiedDevice`.
+    fun evaluate(Transaction subject) -> bool = !subject.isVerifiedDevice
+}
+
+// # Description
+// Immutable scoring entry pairing a `Rule<Transaction>` with its integer risk `weight` and human-readable `reason`.
+// # Shard analysis
+// Pure `data` record carrying an interface-typed field `Rule<Transaction> rule` without attaching methods to the `data` type.
+data WeightedRule {
+    Rule<Transaction> rule
+    int weight
+    string reason
+}
+
+// # Description
+// Pure factory and validation library for assembling, checking, and trace-decorating `WeightedRule` suites.
+// # Shard analysis
+// Uses `library` because rule validation and suite construction are stateless operations returning `T or RuleError` rather than mutable service state.
+library FraudRuleSet {
+    // # Description
+    // Validates that `rules` is non-empty, every rule has a non-blank name, and no rule carries a negative `weight`, returning `rules` or a specific `RuleError`.
+    // # Shard analysis
+    // Returns `List<WeightedRule> or RuleError` using early error returns with STL `String::isNullOrBlank` and preserving exact failing rule context in `RuleError.NegativeWeight`.
+    fun validate(List<WeightedRule> rules) -> List<WeightedRule> or RuleError {
+        if (rules.isEmpty()) return RuleError.EmptyRuleSet
+        for (wr in rules) {
+            val rName = wr.rule.name()
+            if (String::isNullOrBlank(rName)) return RuleError.EmptyRuleName
+            if (wr.weight < 0) return RuleError.NegativeWeight(rName, wr.weight)
+        }
+        return rules
+    }
+
+    // # Description
+    // Builds and validates the default fraud-scoring rule suite containing five atomic rules and one composite `AllOf<Transaction>` burst rule.
+    // # Shard analysis
+    // Demonstrates explicit `List<WeightedRule>` and `List<Rule<Transaction>>` typing so `WeightedRule::{ ... }` widens from `mut WeightedRule` and concrete rules widen to `Rule<Transaction>`, validated via `validate(...) or error`.
+    fun defaultRules() -> List<WeightedRule> or RuleError {
+        val blocked = Set::of<string>(["KP", "IR", "SY", "XX"])
+        val List<Rule<Transaction>> burstChildren = [
+            NewAccount:Rule<Transaction>(30),
+            UnverifiedDevice:Rule<Transaction>(),
+            HighAmount:Rule<Transaction>(500.0)
+        ]
+        val burstRule = AllOf<Transaction>:Rule<Transaction>("new-account-unverified-burst", burstChildren)
+
+        val List<WeightedRule> suite = [
+            WeightedRule::{
+                rule = HighAmount:Rule<Transaction>(1000.0),
+                weight = 35,
+                reason = "amount meets or exceeds 1000.0"
+            },
+            WeightedRule::{
+                rule = HighVelocity:Rule<Transaction>(5),
+                weight = 25,
+                reason = "hourly velocity exceeds 5"
+            },
+            WeightedRule::{
+                rule = RiskyCountry:Rule<Transaction>(blocked),
+                weight = 40,
+                reason = "originates from elevated-risk country"
+            },
+            WeightedRule::{
+                rule = NewAccount:Rule<Transaction>(30),
+                weight = 15,
+                reason = "account age is below 30 days"
+            },
+            WeightedRule::{
+                rule = UnverifiedDevice:Rule<Transaction>(),
+                weight = 15,
+                reason = "device fingerprint is unverified"
+            },
+            WeightedRule::{
+                rule = burstRule,
+                weight = 20,
+                reason = "new account on unverified device with amount >= 500.0"
+            }
+        ]
+        return validate(suite) or error
+    }
+
+    // # Description
+    // Returns a new list where every rule in `rules` is wrapped in `Traced<Transaction>` while keeping original `weight` and `reason` values.
+    // # Shard analysis
+    // Declares `with mut TraceCollector` so constructing `Traced<Transaction>(wr.rule)` captures the caller's active trace collector via `inner uses mut TraceCollector` while returning an immutable `List<WeightedRule>`.
+    fun wrapTraced(List<WeightedRule> rules) with mut TraceCollector -> List<WeightedRule> {
+        mut val List<WeightedRule> wrapped = List::empty<WeightedRule>()
+        for (wr in rules) {
+            wrapped.add(WeightedRule::{
+                rule = Traced<Transaction>:Rule<Transaction>(wr.rule),
+                weight = wr.weight,
+                reason = wr.reason
+            })
+        }
+        return wrapped
+    }
+}

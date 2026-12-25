@@ -1,0 +1,125 @@
+import stl/collections
+import stl/testing/expectations
+import eval
+
+use Expect
+
+// # File shard analysis
+// Unit tests for the `ast` namespace (`Token`, `TokenKind`, `EvalReport`, `Expr` implementations, and `EvalError`), co-located in `ast/ast.tests.shard` so sibling `ast` symbols are visible without `import`.
+// Demonstrates Shard's prefixed leaf test naming (`"Type.member: scenario"`), read-only anonymous `VariableStore` capability fixtures inside a parent `test` (crossing the `immut` boundary safely), and `or { expect(error is ...).toBeTrue(); return }; panic(...)` assertions for expected `EvalError` variants.
+
+// # Description
+// Test group verifying immutable `Token` construction with `TokenKind` constants and `EvalReport` default `usedApproxEq = false`.
+// # Shard analysis
+// Exercises `data` record construction (`Type::{ ... }`) and omitted default fields (`EvalReport.usedApproxEq`).
+test "AstModels" {
+    test "Token: stores kind, lexeme, and position" {
+        val tok = Token::{ kind = TokenKind::NUMBER, lexeme = "42.5", position = 3 }
+        expect(tok.kind).toBe("NUMBER")
+        expect(tok.lexeme).toBe("42.5")
+        expect(tok.position).toBe(3)
+    }
+
+    test "EvalReport: defaults usedApproxEq to false" {
+        val report = EvalReport::{ source = "1 + 2", value = 3.0, formattedAst = "(1 + 2)" }
+        expect(report.source).toBe("1 + 2")
+        expect(report.value).toBe(3.0)
+        expect(report.formattedAst).toBe("(1 + 2)")
+        expect(report.usedApproxEq).toBeFalse()
+    }
+}
+
+// # Description
+// Test group verifying polymorphic `Expr` node predicates (`isLiteral`, `isVariable`, `asNumberOrNull`), `format()`, and `eval()` across `NumberLit:Expr`, `VarRef:Expr`, `UnaryOp:Expr`, and `BinaryOp:Expr`, including all `EvalError` variants.
+// # Shard analysis
+// Installs a stateless anonymous `VariableStore` fixture (`x = 4.0`, `y = 0.0`) in the parent `test "Expr"` block because read-only capabilities cross Shard's `immut` test boundary cleanly without risking cross-test mutation.
+test "Expr" {
+    use VariableStore {
+        fun get(string name) -> double? {
+            if (name == "x") return 4.0
+            if (name == "y") return 0.0
+            return null
+        }
+        fun has(string name) -> bool = name == "x" || name == "y"
+        fun size() -> int = 2
+        mut fun define(string name, double value) {
+            panic("read-only test fixture")
+        }
+        mut fun remove(string name) -> double? = panic("read-only test fixture")
+    }
+
+    test "NumberLit: reports literal predicates and evaluates to constant" {
+        val node = NumberLit:Expr(2.5)
+        expect(node.kind()).toBe("number")
+        expect(node.isLiteral()).toBeTrue()
+        expect(node.isVariable()).toBeFalse()
+        expect(node.asNumberOrNull()).toBeSome(2.5)
+        val result = node.eval() or panic("unexpected eval failure")
+        expect(result).toBe(2.5)
+    }
+
+    test "VarRef: resolves defined variable and errors on undefined variable" {
+        val defined = VarRef:Expr("x")
+        expect(defined.kind()).toBe("var")
+        expect(defined.isLiteral()).toBeFalse()
+        expect(defined.isVariable()).toBeTrue()
+        expect(defined.asNumberOrNull()).toBeNull()
+        expect(defined.format()).toBe("x")
+        val value = defined.eval() or panic("unexpected eval failure")
+        expect(value).toBe(4.0)
+
+        val missing = VarRef:Expr("nope")
+        missing.eval() or {
+            val err = error
+            if (err is EvalError.UndefinedVariable) {
+                expect(err.name).toBe("nope")
+                return
+            }
+            panic("expected EvalError.UndefinedVariable")
+        }
+        panic("expected missing variable to fail")
+    }
+
+    test "UnaryOp: evaluates negation, plus, and rejects unknown operator" {
+        val neg = UnaryOp:Expr("-", VarRef:Expr("x"))
+        expect(neg.format()).toBe("(-x)")
+        val negVal = neg.eval() or panic("unexpected eval failure")
+        expect(negVal).toBe(-4.0)
+
+        val pos = UnaryOp:Expr("+", NumberLit:Expr(3.0))
+        val posVal = pos.eval() or panic("unexpected eval failure")
+        expect(posVal).toBe(3.0)
+
+        val bad = UnaryOp:Expr("~", NumberLit:Expr(1.0))
+        bad.eval() or {
+            expect(error is EvalError.UnknownOperator).toBeTrue()
+            return
+        }
+        panic("expected EvalError.UnknownOperator")
+    }
+
+    test "BinaryOp: formats, evaluates arithmetic and comparisons, and guards division by zero" {
+        val sum = BinaryOp:Expr("+", VarRef:Expr("x"), NumberLit:Expr(6.0))
+        expect(sum.format()).toBe("(x + 6)")
+        val sumVal = sum.eval() or panic("unexpected eval failure")
+        expect(sumVal).toBe(10.0)
+
+        val cmp = BinaryOp:Expr(">", VarRef:Expr("x"), NumberLit:Expr(1.0))
+        val cmpVal = cmp.eval() or panic("unexpected eval failure")
+        expect(cmpVal).toBe(1.0)
+
+        val divZero = BinaryOp:Expr("/", VarRef:Expr("x"), VarRef:Expr("y"))
+        divZero.eval() or {
+            expect(error is EvalError.DivisionByZero).toBeTrue()
+            return
+        }
+        panic("expected EvalError.DivisionByZero")
+
+        val badOp = BinaryOp:Expr("%", NumberLit:Expr(5.0), NumberLit:Expr(2.0))
+        badOp.eval() or {
+            expect(error is EvalError.UnknownOperator).toBeTrue()
+            return
+        }
+        panic("expected EvalError.UnknownOperator")
+    }
+}

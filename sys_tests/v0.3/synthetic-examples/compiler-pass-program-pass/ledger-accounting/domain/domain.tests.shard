@@ -1,0 +1,97 @@
+import stl/collections
+import stl/testing/expectations
+
+use Expect
+
+// # File shard analysis
+// Co-located unit tests for `domain/` (`Money`, `MoneyMath`, `Ord<TrialBalanceRow>`, and `sortRows`) in namespace `domain`.
+// Demonstrates scoped lexical `use MoneyMath::approxEq(...)` overrides leaving outer ambient `Eq<Money>` intact, nullable `Ord<T>` comparisons, and per-leaf mutable list construction respecting the nested `test` `immut` boundary.
+
+// # Description
+// Test group covering `Money` default currency, ambient exact `Eq<Money>`, and scoped tolerance overrides via `use MoneyMath::approxEq`.
+// # Shard analysis
+// Shows how `use MoneyMath::approxEq(0.01)` replaces `==` for `Money` strictly within the enclosing block while rejecting mismatched currencies and leaving sibling tests on exact structural equality.
+test "Money and MoneyMath" {
+    test "Money: defaults currency to USD" {
+        val m = Money::{ amount = 42.5 }
+        expect(m.currency).toBe("USD")
+        expect(MoneyMath::formatMoney(m)).toBe("42.5 USD")
+    }
+
+    test "MoneyMath.abs: handles positive, negative, and zero" {
+        expect(MoneyMath::abs(12.25)).toBe(12.25)
+        expect(MoneyMath::abs(-12.25)).toBe(12.25)
+        expect(MoneyMath::abs(0.0)).toBe(0.0)
+    }
+
+    test "MoneyMath.approxEq: distinguishes exact equality from tolerance" {
+        val computed = Money::{ amount = 0.1 + 0.2, currency = "USD" }
+        val expected = Money::{ amount = 0.3, currency = "USD" }
+        expect(computed == expected).toBeFalse()
+
+        use MoneyMath::approxEq(0.01)
+        expect(computed == expected).toBeTrue()
+        expect(computed == Money::{ amount = 0.32, currency = "USD" }).toBeFalse()
+    }
+
+    test "MoneyMath.approxEq: rejects currency mismatch even within tolerance" {
+        use MoneyMath::approxEq(1.0)
+        val usd = Money::{ amount = 100.0, currency = "USD" }
+        val eur = Money::{ amount = 100.0, currency = "EUR" }
+        expect(usd == eur).toBeFalse()
+    }
+
+    test "MoneyMath.isValidKind and netBalance follow accounting normal sides" {
+        expect(MoneyMath::isValidKind("ASSET")).toBeTrue()
+        expect(MoneyMath::isValidKind("EXPENSE")).toBeTrue()
+        expect(MoneyMath::isValidKind("LIABILITY")).toBeTrue()
+        expect(MoneyMath::isValidKind("EQUITY")).toBeTrue()
+        expect(MoneyMath::isValidKind("REVENUE")).toBeTrue()
+        expect(MoneyMath::isValidKind("OTHER")).toBeFalse()
+
+        expect(MoneyMath::netBalance("ASSET", 500.0, 120.0)).toBe(380.0)
+        expect(MoneyMath::netBalance("EXPENSE", 200.0, 50.0)).toBe(150.0)
+        expect(MoneyMath::netBalance("REVENUE", 50.0, 400.0)).toBe(350.0)
+        expect(MoneyMath::netBalance("LIABILITY", 100.0, 300.0)).toBe(200.0)
+    }
+}
+
+// # Description
+// Test group verifying `trialBalanceOrdByCode`, `trialBalanceOrdByAbsBalance`, and `sortRows` including `null` handling in `Ord<TrialBalanceRow>`.
+// # Shard analysis
+// Allocates fresh `mut val List<TrialBalanceRow>` instances inside each leaf `test` to obey the `immut` boundary on nested tests, and explicitly annotates list element type so `DataType::{ ... }` literals do not infer `mut TrialBalanceRow`.
+test "TrialBalanceRow ordering" {
+    test "sortRows: orders rows ascending by accountCode" {
+        mut val List<TrialBalanceRow> rows = [
+            TrialBalanceRow::{ accountCode = "3000", accountName = "Equity", kind = "EQUITY", totalDebit = 0.0, totalCredit = 1000.0, netBalance = 1000.0 },
+            TrialBalanceRow::{ accountCode = "1000", accountName = "Cash", kind = "ASSET", totalDebit = 1200.0, totalCredit = 200.0, netBalance = 1000.0 },
+            TrialBalanceRow::{ accountCode = "2000", accountName = "Payable", kind = "LIABILITY", totalDebit = 0.0, totalCredit = 200.0, netBalance = 200.0 }
+        ]
+        use trialBalanceOrdByCode()
+        sortRows(rows)
+        expect(rows[0].accountCode).toBe("1000")
+        expect(rows[1].accountCode).toBe("2000")
+        expect(rows[2].accountCode).toBe("3000")
+    }
+
+    test "sortRows: orders rows descending by absolute balance with code tie-break" {
+        mut val List<TrialBalanceRow> rows = [
+            TrialBalanceRow::{ accountCode = "2000", accountName = "Payable", kind = "LIABILITY", totalDebit = 0.0, totalCredit = 200.0, netBalance = 200.0 },
+            TrialBalanceRow::{ accountCode = "3000", accountName = "Equity", kind = "EQUITY", totalDebit = 0.0, totalCredit = 1000.0, netBalance = 1000.0 },
+            TrialBalanceRow::{ accountCode = "1000", accountName = "Cash", kind = "ASSET", totalDebit = 1200.0, totalCredit = 200.0, netBalance = 1000.0 }
+        ]
+        use trialBalanceOrdByAbsBalance()
+        sortRows(rows)
+        expect(rows[0].accountCode).toBe("1000")
+        expect(rows[1].accountCode).toBe("3000")
+        expect(rows[2].accountCode).toBe("2000")
+    }
+
+    test "trialBalanceOrdByCode: places null before non-null values" {
+        val ord = trialBalanceOrdByCode()
+        val row = TrialBalanceRow::{ accountCode = "1000", accountName = "Cash", kind = "ASSET", totalDebit = 10.0, totalCredit = 0.0, netBalance = 10.0 }
+        expect(ord.compare(null, null)).toBe(0)
+        expect(ord.compare(null, row)).toBe(-1)
+        expect(ord.compare(row, null)).toBe(1)
+    }
+}

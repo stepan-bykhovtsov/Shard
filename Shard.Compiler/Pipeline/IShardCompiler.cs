@@ -31,9 +31,20 @@ public enum CompileMode
 }
 
 /// <summary>
+/// Target backend selected for code emission.
+/// </summary>
+public enum CompileBackend
+{
+    C,
+    CSharp
+}
+
+/// <summary>
 /// Options controlling code generation behavior.
 /// </summary>
-public sealed record CompileOptions(CompileMode Mode = CompileMode.Run);
+public sealed record CompileOptions(
+    CompileMode Mode = CompileMode.Run,
+    CompileBackend Backend = CompileBackend.C);
 
 /// <summary>
 /// High-level compiler pipeline orchestrating lexing, parsing, symbol registration, semantic analysis, and code emission.

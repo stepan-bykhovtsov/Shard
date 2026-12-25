@@ -1,0 +1,224 @@
+import stl/collections
+import stl/testing/expectations
+import csv
+
+use Expect
+
+// # File shard analysis
+// Unit tests for `RecordLoader`, `Loaded:RecordSource`, `RegionFiltered:RecordSource`, and `SalesAnalytics` inside namespace `analytics`.
+// Demonstrates testing layered `AnalyticsError` variants via `val err = error` / `val cause = err.cause` narrowing, decorator delegation (`by next`), custom `Ord<GroupSummary>` sorting, and lexical `use SalesAnalytics::approxDoubleEq(0.01)` rollback verification.
+
+// # Description
+// Test suite verifying `RecordLoader::loadFromCsv` succeeds with reordered headers and optional `promo_code`, and reports `CsvFailed`, `MissingColumn`, and `InvalidRowField` on malformed inputs.
+// # Shard analysis
+// Uses local `val err = error` copies before `is` narrowing inside `or { ... }` blocks because `error` cannot be smart-cast directly in Shard.
+test "RecordLoader" {
+    test "RecordLoader.loadFromCsv: parses valid rows with reordered columns and optional promo" {
+        val raw = "product,region,unit_price,category,quantity,promo_code\nAtlas,North,15.5,Books,2,SAVE10\nPen,South,2.25,Office,4,"
+        val records = RecordLoader::loadFromCsv(raw) or {
+            expect(true).toBeFalse()
+            return
+        }
+
+        expect(records).toHaveSize(2)
+        expect(records[0].region).toBe("North")
+        expect(records[0].quantity).toBe(2)
+        expect(records[0].unitPrice).toBe(15.5)
+        expect(records[0].promoCode).toBeSome("SAVE10")
+        expect(records[1].promoCode).toBeNull()
+    }
+
+    test "RecordLoader.loadFromCsv: wraps CsvError in AnalyticsError.CsvFailed" {
+        var bool gotCsvEmpty = false
+        val _ = RecordLoader::loadFromCsv("   ") or {
+            val err = error
+            if (err is AnalyticsError.CsvFailed) {
+                val cause = err.cause
+                if (cause is CsvError.EmptyInput) {
+                    gotCsvEmpty = true
+                }
+            }
+            List::empty<SalesRecord>()
+        }
+
+        expect(gotCsvEmpty).toBeTrue()
+    }
+
+    test "RecordLoader.loadFromCsv: returns MissingColumn when required header absent" {
+        var string missing = ""
+        val raw = "region,category,product,quantity\nNorth,Books,Atlas,1"
+        val _ = RecordLoader::loadFromCsv(raw) or {
+            val err = error
+            if (err is AnalyticsError.MissingColumn) {
+                missing = err.name
+            }
+            List::empty<SalesRecord>()
+        }
+
+        expect(missing).toBe("unit_price")
+    }
+
+    test "RecordLoader.loadFromCsv: returns InvalidRowField for non-integer quantity" {
+        var int badRow = -1
+        var string badField = ""
+        var string badRaw = ""
+        val raw = "region,category,product,quantity,unit_price\nNorth,Books,Atlas,two,12.5"
+        val _ = RecordLoader::loadFromCsv(raw) or {
+            val err = error
+            if (err is AnalyticsError.InvalidRowField) {
+                badRow = err.rowNumber
+                badField = err.field
+                badRaw = err.raw
+            }
+            List::empty<SalesRecord>()
+        }
+
+        expect(badRow).toBe(2)
+        expect(badField).toBe("quantity")
+        expect(badRaw).toBe("two")
+    }
+
+    test "RecordLoader.loadFromCsv: returns InvalidRowField for negative unit_price" {
+        var string badField = ""
+        val raw = "region,category,product,quantity,unit_price\nNorth,Books,Atlas,1,-3.0"
+        val _ = RecordLoader::loadFromCsv(raw) or {
+            val err = error
+            if (err is AnalyticsError.InvalidRowField) {
+                badField = err.field
+            }
+            List::empty<SalesRecord>()
+        }
+
+        expect(badField).toBe("unit_price")
+    }
+
+    test "RecordLoader.loadFromCsv: returns InvalidRowField for blank required field" {
+        var int badRow = -1
+        var string badField = ""
+        val raw = "region,category,product,quantity,unit_price\nNorth,Books,   ,1,9.99"
+        val _ = RecordLoader::loadFromCsv(raw) or {
+            val err = error
+            if (err is AnalyticsError.InvalidRowField) {
+                badRow = err.rowNumber
+                badField = err.field
+            }
+            List::empty<SalesRecord>()
+        }
+
+        expect(badRow).toBe(2)
+        expect(badField).toBe("product")
+    }
+}
+
+// # Description
+// Test suite verifying `RegionFiltered:RecordSource` filters rows by `allowedRegion`, updates `Sized` counts accurately, and delegates `sourceName()` to the wrapped `RecordSource`.
+// # Shard analysis
+// Constructs explicit `List<SalesRecord>` literals so `SalesRecord::{ ... }` elements widen from `mut SalesRecord` to read-only `SalesRecord`, and tests `SizedExpectation` matchers (`toHaveSize`, `toBeEmpty`) directly on `RecordSource`.
+test "RegionFiltered" {
+    test "RegionFiltered: filters records and delegates sourceName via by next" {
+        val List<SalesRecord> seed = [
+            SalesRecord::{ region = "North", category = "Books", product = "Atlas", quantity = 2, unitPrice = 10.0 },
+            SalesRecord::{ region = "South", category = "Tech", product = "Cable", quantity = 5, unitPrice = 4.0 },
+            SalesRecord::{ region = "North", category = "Tech", product = "Mouse", quantity = 1, unitPrice = 25.0 }
+        ]
+        val base = Loaded:RecordSource(seed, "q1-sales.csv")
+        val northOnly = RegionFiltered:RecordSource(base, "North")
+        val missingRegion = RegionFiltered:RecordSource(base, "West")
+
+        expect(northOnly.sourceName()).toBe("q1-sales.csv")
+        expect(northOnly).toHaveSize(2)
+        expect(northOnly.isEmpty()).toBeFalse()
+        expect(missingRegion).toBeEmpty()
+    }
+}
+
+// # Description
+// Test suite verifying `SalesAnalytics` grouping, `summarizeGroups` math (count, units, sum, avg, min, max), `sortSummaries` with both `Ord<GroupSummary>` comparators, and scoped `approxDoubleEq` tolerance rollback.
+// # Shard analysis
+// Verifies block-scoped `use SalesAnalytics::approxDoubleEq(0.01)` overrides `==` inside `hasMatchingRevenue` and restores strict `Eq<double>` upon exiting the block.
+test "SalesAnalytics" {
+    test "SalesAnalytics.summarizeGroups: computes count units sum avg min and max per region" {
+        val List<SalesRecord> seed = [
+            SalesRecord::{ region = "North", category = "Books", product = "Atlas", quantity = 2, unitPrice = 10.0 },
+            SalesRecord::{ region = "North", category = "Tech", product = "Mouse", quantity = 1, unitPrice = 50.0 },
+            SalesRecord::{ region = "South", category = "Books", product = "Novel", quantity = 3, unitPrice = 15.0 }
+        ]
+        val grouped = SalesAnalytics::groupByRegion(seed)
+        mut val summaries = SalesAnalytics::summarizeGroups(grouped)
+
+        use SalesAnalytics::ordByKeyAsc()
+        SalesAnalytics::sortSummaries(summaries)
+
+        expect(summaries).toHaveSize(2)
+        expect(summaries[0].groupKey).toBe("North")
+        expect(summaries[0].orderCount).toBe(2)
+        expect(summaries[0].totalUnits).toBe(3)
+        expect(summaries[0].totalRevenue).toBe(70.0)
+        expect(summaries[0].avgOrderValue).toBe(35.0)
+        expect(summaries[0].minOrderValue).toBe(20.0)
+        expect(summaries[0].maxOrderValue).toBe(50.0)
+
+        expect(summaries[1].groupKey).toBe("South")
+        expect(summaries[1].orderCount).toBe(1)
+        expect(summaries[1].totalUnits).toBe(3)
+        expect(summaries[1].totalRevenue).toBe(45.0)
+        expect(summaries[1].avgOrderValue).toBe(45.0)
+        expect(summaries[1].minOrderValue).toBe(45.0)
+        expect(summaries[1].maxOrderValue).toBe(45.0)
+    }
+
+    test "SalesAnalytics.groupByCategory: groups records by category and sorts descending revenue" {
+        val List<SalesRecord> seed = [
+            SalesRecord::{ region = "North", category = "Books", product = "Atlas", quantity = 1, unitPrice = 20.0 },
+            SalesRecord::{ region = "South", category = "Tech", product = "Monitor", quantity = 2, unitPrice = 150.0 },
+            SalesRecord::{ region = "East", category = "Office", product = "Chair", quantity = 1, unitPrice = 120.0 }
+        ]
+        val grouped = SalesAnalytics::groupByCategory(seed)
+        mut val summaries = SalesAnalytics::summarizeGroups(grouped)
+
+        use SalesAnalytics::ordByRevenueDesc()
+        SalesAnalytics::sortSummaries(summaries)
+
+        expect(summaries[0].groupKey).toBe("Tech")
+        expect(summaries[1].groupKey).toBe("Office")
+        expect(summaries[2].groupKey).toBe("Books")
+    }
+
+    test "SalesAnalytics.summarizeGroups: skips empty bucket safely" {
+        mut val Map<string, List<SalesRecord>> groups = Map::empty<string, List<SalesRecord>>()
+        groups["Empty"] = List::empty<SalesRecord>()
+
+        val summaries = SalesAnalytics::summarizeGroups(groups)
+        expect(summaries).toBeEmpty()
+    }
+
+    test "SalesAnalytics.approxDoubleEq: applies tolerance strictly within lexical block" {
+        val a = GroupSummary::{
+            groupKey = "A",
+            orderCount = 1,
+            totalUnits = 1,
+            totalRevenue = 100.004,
+            avgOrderValue = 100.004,
+            minOrderValue = 100.004,
+            maxOrderValue = 100.004
+        }
+        val b = GroupSummary::{
+            groupKey = "B",
+            orderCount = 1,
+            totalUnits = 1,
+            totalRevenue = 100.009,
+            avgOrderValue = 100.009,
+            minOrderValue = 100.009,
+            maxOrderValue = 100.009
+        }
+
+        expect(SalesAnalytics::hasMatchingRevenue(a, b)).toBeFalse()
+
+        {
+            use SalesAnalytics::approxDoubleEq(0.01)
+            expect(SalesAnalytics::hasMatchingRevenue(a, b)).toBeTrue()
+        }
+
+        expect(SalesAnalytics::hasMatchingRevenue(a, b)).toBeFalse()
+    }
+}

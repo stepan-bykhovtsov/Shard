@@ -1,0 +1,253 @@
+import stl/collections
+import stl/testing/expectations
+import domain
+import parser
+
+use Expect
+
+// # File shard analysis
+// Unit tests for namespace `validator` covering valid `AppConfig` extraction (with and without optional fields), missing required keys, invalid scalar types (`int`, `double`, `bool`), numeric range checks, multi-issue `ValidationReport` accumulation, `FieldSpec` default values, `ConfigError` wrapping, `Redacted` vs `Plain` `SecretMasker`, both `select` `OutputFormat` strategies, `Display<AppConfig>`, and `Encode<AppConfig>` (including masked override).
+// Keeps every mutable `Ini:ConfigParser` and `mut val List<FieldSpec>` inside leaf tests to respect Shard's `immut` test boundary.
+
+// # Description
+// Test suite verifying `ConfigValidator`, `SecretMasker` implementations, `OutputFormat` strategies, `ConfigFmt` diagnostics, and `Display`/`Encode` formatting.
+// # Shard analysis
+// Demonstrates lexical `use Redacted:SecretMasker()` / `use Plain:SecretMasker()`, block-scoped `select EnvLines:OutputFormat` / `select SummaryBox:OutputFormat`, and custom `use ConfigFmt::maskedConfigEncoder(...)` inside unit tests.
+test "validator" {
+    test "ConfigValidator.buildAppConfig: builds full config with optional fields" {
+        val src = "[app]\nname = billing-api\n[server]\nhost = 0.0.0.0\nport = 8443\ntls_enabled = true\ntimeout_seconds = 12.5\n[auth]\napi_key = \"sk_live_123\"\n[retry]\nmax_retries = 3"
+        mut val parser = Ini:ConfigParser()
+        use parser
+        val cfg = ConfigValidator::buildAppConfig(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(cfg.appName).toBe("billing-api")
+        expect(cfg.host).toBe("0.0.0.0")
+        expect(cfg.port).toBe(8443)
+        expect(cfg.tlsEnabled).toBeTrue()
+        expect(cfg.timeoutSeconds).toBe(12.5)
+        expect(cfg.apiKey).toBeSome("sk_live_123")
+        expect(cfg.maxRetries).toBeSome(3)
+    }
+
+    test "ConfigValidator.buildAppConfig: allows omitting optional apiKey and maxRetries" {
+        val src = "[app]\nname = worker\n[server]\nhost = localhost\nport = 8080\ntls_enabled = false\ntimeout_seconds = 5.0"
+        mut val parser = Ini:ConfigParser()
+        use parser
+        val cfg = ConfigValidator::buildAppConfig(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        expect(cfg.appName).toBe("worker")
+        expect(cfg.apiKey).toBeNull()
+        expect(cfg.maxRetries).toBeNull()
+    }
+
+    test "ConfigValidator.buildAppConfig: wraps missing required field in SchemaFailed" {
+        val src = "[app]\nname = worker\n[server]\nport = 8080\ntls_enabled = false\ntimeout_seconds = 5.0"
+        mut val parser = Ini:ConfigParser()
+        use parser
+        val failed = ConfigValidator::buildAppConfig(src) or {
+            val err = error
+            expect(err is ConfigError.SchemaFailed).toBeTrue()
+            if (err is ConfigError.SchemaFailed) {
+                val cause = err.cause
+                expect(cause is SchemaError.MissingRequired).toBeTrue()
+                if (cause is SchemaError.MissingRequired) {
+                    expect(cause.path).toBe("server.host")
+                }
+            }
+            expect(ConfigFmt::formatConfigError(err).contains("server.host")).toBeTrue()
+            return
+        }
+        expect(failed.appName).toBe("")
+    }
+
+    test "ConfigValidator.buildAppConfig: wraps syntax failure in SyntaxFailed" {
+        val src = "[app\nname = broken"
+        mut val parser = Ini:ConfigParser()
+        use parser
+        val failed = ConfigValidator::buildAppConfig(src) or {
+            val err = error
+            expect(err is ConfigError.SyntaxFailed).toBeTrue()
+            if (err is ConfigError.SyntaxFailed) {
+                val cause = err.cause
+                expect(cause is SyntaxError.UnclosedSection).toBeTrue()
+            }
+            expect(ConfigFmt::formatConfigError(err).contains("SYNTAX[line 1]")).toBeTrue()
+            return
+        }
+        expect(failed.appName).toBe("")
+    }
+
+    test "ConfigValidator.readRequired*: reports InvalidInt, InvalidDouble, and InvalidBool" {
+        val src = "[server]\nport = abc\ntimeout_seconds = slow\ntls_enabled = maybe\n[retry]\nmax_retries = nope"
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+
+        val badPort = ConfigValidator::readRequiredInt(entries, "server", "port") or {
+            val err = error
+            expect(err is SchemaError.InvalidInt).toBeTrue()
+            if (err is SchemaError.InvalidInt) {
+                expect(err.raw).toBe("abc")
+            }
+            val badDouble = ConfigValidator::readRequiredDouble(entries, "server", "timeout_seconds") or {
+                val err2 = error
+                expect(err2 is SchemaError.InvalidDouble).toBeTrue()
+                val badBool = ConfigValidator::readRequiredBool(entries, "server", "tls_enabled") or {
+                    val err3 = error
+                    expect(err3 is SchemaError.InvalidBool).toBeTrue()
+                    val badOptInt = ConfigValidator::readOptionalInt(entries, "retry", "max_retries") or {
+                        val err4 = error
+                        expect(err4 is SchemaError.InvalidInt).toBeTrue()
+                        return
+                    }
+                    expect(badOptInt).toBeSome(0)
+                    return
+                }
+                expect(badBool).toBeTrue()
+                return
+            }
+            expect(badDouble).toBe(0.0)
+            return
+        }
+        expect(badPort).toBe(0)
+    }
+
+    test "ConfigValidator.validate*: enforces port, timeout, and maxRetries bounds" {
+        val lowPort = ConfigValidator::validatePort("server.port", 0) or {
+            val err = error
+            expect(err is SchemaError.OutOfRange).toBeTrue()
+            val highPort = ConfigValidator::validatePort("server.port", 70000) or {
+                val err2 = error
+                expect(err2 is SchemaError.OutOfRange).toBeTrue()
+                val badTimeout = ConfigValidator::validateTimeout("server.timeout_seconds", 0.0) or {
+                    val err3 = error
+                    expect(err3 is SchemaError.OutOfRange).toBeTrue()
+                    val highTimeout = ConfigValidator::validateTimeout("server.timeout_seconds", 301.0) or {
+                        val err4 = error
+                        expect(err4 is SchemaError.OutOfRange).toBeTrue()
+                        val badRetries = ConfigValidator::validateMaxRetries("retry.max_retries", 11) or {
+                            val err5 = error
+                            expect(err5 is SchemaError.OutOfRange).toBeTrue()
+                            val okRetries = ConfigValidator::validateMaxRetries("retry.max_retries", null) or {
+                                expect(false).toBeTrue()
+                                return
+                            }
+                            expect(okRetries).toBeNull()
+                            return
+                        }
+                        expect(badRetries).toBeSome(0)
+                        return
+                    }
+                    expect(highTimeout).toBe(0.0)
+                    return
+                }
+                expect(badTimeout).toBe(0.0)
+                return
+            }
+            expect(highPort).toBe(0)
+            return
+        }
+        expect(lowPort).toBe(0)
+    }
+
+    test "ConfigValidator.validateAgainstSchema: accumulates multiple issues in one pass" {
+        val src = "[server]\nport = 99999\ntls_enabled = nope\ntimeout_seconds = -2.0\n[retry]\nmax_retries = 25"
+        mut val parser = Ini:ConfigParser()
+        val entries = parser.parse(src) or {
+            expect(false).toBeTrue()
+            return
+        }
+        val report = ConfigValidator::validateAgainstSchema(entries, ConfigValidator::defaultAppSchema())
+        expect(report.isValid).toBeFalse()
+        expect(report.checkedFields).toBe(7)
+        expect(report.issues).toHaveSize(6)
+
+        val formatted = ConfigFmt::formatReport(report)
+        expect(formatted.contains("app.name")).toBeTrue()
+        expect(formatted.contains("server.host")).toBeTrue()
+        expect(formatted.contains("server.port")).toBeTrue()
+        expect(formatted.contains("server.tls_enabled")).toBeTrue()
+        expect(formatted.contains("server.timeout_seconds")).toBeTrue()
+        expect(formatted.contains("retry.max_retries")).toBeTrue()
+    }
+
+    test "ConfigValidator.validateAgainstSchema: accepts absent required field with defaultValue" {
+        mut val List<FieldSpec> schema = [
+            FieldSpec::{ section = "server", key = "host", valueType = "string", required = true, defaultValue = "localhost" },
+            FieldSpec::{ section = "server", key = "port", valueType = "int", required = true, defaultValue = "8080" }
+        ]
+        mut val Map<string, RawEntry> empty = Map::empty<string, RawEntry>()
+        val report = ConfigValidator::validateAgainstSchema(empty, schema)
+        expect(report.isValid).toBeTrue()
+        expect(report.checkedFields).toBe(2)
+        expect(report.issues).toBeEmpty()
+    }
+
+    test "SecretMasker and OutputFormat: masks secrets in EnvLines and SummaryBox" {
+        val cfg = AppConfig::{
+            appName = "payments",
+            host = "api.internal",
+            port = 8443,
+            tlsEnabled = true,
+            timeoutSeconds = 10.0,
+            apiKey = "secret-token-xyz",
+            maxRetries = 4
+        }
+
+        {
+            use Redacted:SecretMasker()
+            select EnvLines:OutputFormat
+            val envOut = OutputFormat::renderConfig(cfg)
+            expect(OutputFormat::formatName()).toBe("env-lines")
+            expect(envOut.contains("AUTH_API_KEY=***")).toBeTrue()
+            expect(envOut.contains("secret-token-xyz")).toBeFalse()
+
+            select SummaryBox:OutputFormat
+            val boxOut = OutputFormat::renderConfig(cfg)
+            expect(OutputFormat::formatName()).toBe("summary-box")
+            expect(boxOut.contains("https://api.internal:8443")).toBeTrue()
+            expect(boxOut.contains("api_key:  ***")).toBeTrue()
+            expect(boxOut.contains("secret-token-xyz")).toBeFalse()
+        }
+
+        {
+            use Plain:SecretMasker()
+            select EnvLines:OutputFormat
+            val plainOut = OutputFormat::renderConfig(cfg)
+            expect(plainOut.contains("AUTH_API_KEY=secret-token-xyz")).toBeTrue()
+        }
+    }
+
+    test "ConfigFmt: formats Display and Encode with optional masked Encode override" {
+        val cfg = AppConfig::{
+            appName = "notify",
+            host = "127.0.0.1",
+            port = 9000,
+            tlsEnabled = false,
+            timeoutSeconds = 2.5,
+            apiKey = "top-secret",
+            maxRetries = null
+        }
+
+        val displayed = ConfigFmt::formatDisplay<AppConfig>(cfg)
+        expect(displayed.contains("notify")).toBeTrue()
+
+        val rawEncoded = ConfigFmt::encodeText<AppConfig>(cfg)
+        expect(rawEncoded.contains("AppConfig")).toBeTrue()
+        expect(rawEncoded.contains("top-secret")).toBeTrue()
+        expect(rawEncoded.contains("maxRetries = null")).toBeTrue()
+
+        {
+            use ConfigFmt::maskedConfigEncoder(Redacted:SecretMasker())
+            val maskedEncoded = ConfigFmt::encodeText<AppConfig>(cfg)
+            expect(maskedEncoded.contains("apiKey = \"***\"")).toBeTrue()
+            expect(maskedEncoded.contains("top-secret")).toBeFalse()
+        }
+    }
+}

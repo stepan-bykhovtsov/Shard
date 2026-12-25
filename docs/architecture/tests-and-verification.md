@@ -1,6 +1,6 @@
 # Тестирование, верификация и CI
 
-> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · Тесты
+> [CODE_DOCS](../../CODE_DOCS.md) · [Документация](../README.md) · **Архитектура:** [Пайплайн и парсер](compiler-pipeline-and-ast.md) · [Семантика](semantics-and-type-system.md) · [CodeGen (C11)](codegen-c-design.md) · [CodeGen (C#)](codegen-csharp.md) · [CLI и STL](cli-and-stl.md) · [IntelliJ](intellij-plugin.md) · Тесты
 
 ## 1. Набор тестов .NET (`Shard.Tests/`, xUnit)
 
@@ -9,9 +9,9 @@
 ### Тестовая обвязка
 - [`ShardTestHarness.cs`](../../Shard.Tests/Integration/ShardTestHarness.cs):
   - `LoadStlSources()`: автоматически загружает STL из `Shard.Cli/stl/**/*.shard`, исключая `*.tests.shard` (либо с возможностью включения в тест-режиме).
-  - `Compile` / `CompileSingle` / `CompileAndRunMain`: запускает полный пайплайн `ShardCompiler`, затем компилирует полученный C# через Roslyn (`CSharpCompilation`) в сборку в памяти.
-  - **Строгий контроль предупреждений:** любое предупреждение C# (`DiagnosticSeverity.Warning`) в сгенерированном коде вызывает исключение теста.
-  - Исполняет `ShardApp.Program.Main` под синхронизированным перехватом `Console.In`/`Console.Out`.
+  - `Compile` / `CompileSingle` / `CompileAndRunMain`: запускает полный пайплайн `ShardCompiler` (по умолчанию C11-бэкенд `CompileBackend.C`), затем компилирует сгенерированный C11 через GCC/Clang с флагами `-std=c11 -O1 -Wall -Wextra -Werror -lm` и запускает бинарник (необработанная паника с кодом `101` и строкой `panic: <msg>` отображается на `ShardPanicException`).
+  - **Строгий контроль предупреждений:** любое предупреждение C11 (`-Werror`) в сгенерированном коде вызывает исключение теста (для опционального C#-бэкенда сохранена проверка через Roslyn с Warnings=Errors).
+  - Исполняет бинарник под перехватом `stdin`/`stdout`/`stderr`.
 
 ### Unit-тесты (`Shard.Tests/Unit/`)
 | Папка | Файлы | Что проверяется |

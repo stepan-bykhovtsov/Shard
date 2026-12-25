@@ -1,0 +1,61 @@
+import stl/collections
+import stl/system
+import stl/util
+import domain
+import services
+import engine
+
+// # File shard analysis
+// Composition root for the `OrderEngine` capstone project, sitting in the root namespace and importing the three layered folder namespaces (`domain`, `services`, `engine`) alongside targeted STL imports (`stl/collections`, `stl/system`, `stl/util`).
+// Demonstrates Shard's compile-time DI assembly: `main(System sys)` activates system capabilities (`sys.console`, `sys.clock`, `Clocked:Random()`), instantiates mutable services as `mut val`, wraps `Sandbox:PaymentGateway` inside `Audited:PaymentGateway`, handles per-order failures inline via `or { ...; continue }`, and activates domain `Ord`/`Display` policies locally via `use`.
+
+// # Description
+// Entry point of the `OrderEngine` sample application: wires system and business capabilities, processes a batch of raw order strings, sorts accepted `OrderReceipt` values by total, and prints receipts and the audit trail.
+// # Shard
+// Idiomatic Shard composition root: keeps `main(System sys)` focused on `use` wiring and batch orchestration rather than domain logic. Notice the dependency order (`use audit` before `use Audited:PaymentGateway(...)`, `use sys.clock` before `use Clocked:Random()`), `mut val` for stateful services/lists whose bindings never reassign, `or { ...; continue }` to skip rejected orders without aborting the loop, and lexical `use receiptOrdByTotal()` / `use receiptDisplay()` for sorting and rendering.
+fun main(System sys) {
+    use sys.console
+    use sys.clock
+    use Clocked:Random()
+
+    mut val audit = Memory:AuditLog()
+    mut val inventory = InMemory:Inventory()
+    inventory.restock("SKU-BOOK", 10)
+    inventory.restock("SKU-PEN", 25)
+    inventory.restock("SKU-LAPTOP", 1)
+
+    use audit
+    use inventory
+    use Audited:PaymentGateway(Sandbox:PaymentGateway(100000))
+
+    val inputs = [
+        "ORD-101|VIP|SKU-BOOK:2:1500,SKU-PEN:3:200",
+        "ORD-102|STD|SKU-LAPTOP:1:85000",
+        "ORD-103|STD|SKU-LAPTOP:1:85000",
+        "ORD-104|STD|SKU-PEN:five:200",
+        "ORD-105|VIP|SKU-BOOK:1:2000"
+    ]
+
+    mut val receipts = List::empty<OrderReceipt>()
+    for (raw in inputs) {
+        val receipt = submitOrder(raw) or {
+            Console.writeLine("REJECTED -> {formatOrderError(error)}")
+            continue
+        }
+        receipts.add(receipt)
+    }
+
+    use receiptOrdByTotal()
+    use receiptDisplay()
+    sortList<OrderReceipt>(receipts)
+
+    Console.writeLine("=== Accepted Receipts (sorted by total) ===")
+    for (r in receipts) {
+        Console.writeLine(Display<OrderReceipt>.display(r))
+    }
+
+    Console.writeLine("=== Audit Trail ===")
+    for (entry in audit.entries()) {
+        Console.writeLine("  {entry}")
+    }
+}

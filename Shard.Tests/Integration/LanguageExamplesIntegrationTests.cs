@@ -1846,10 +1846,10 @@ public sealed class LanguageExamplesIntegrationTests
 
         var compiled = ShardTestHarness.CompileProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
         Assert.DoesNotContain(compiled.Diagnostics, d => d.Severity == Shard.Compiler.Semantics.DiagnosticSeverity.Error);
-        Assert.NotNull(compiled.EmittedCSharp);
-        Assert.DoesNotContain("System.Reflection", compiled.EmittedCSharp);
-        Assert.DoesNotContain("Activator.CreateInstance", compiled.EmittedCSharp);
-        Assert.DoesNotContain("MakeGenericMethod", compiled.EmittedCSharp);
+        Assert.NotNull(compiled.EmittedCode);
+        Assert.DoesNotContain("System.Reflection", compiled.EmittedCode);
+        Assert.DoesNotContain("Activator.CreateInstance", compiled.EmittedCode);
+        Assert.DoesNotContain("MakeGenericMethod", compiled.EmittedCode);
 
         string output = ShardTestHarness.CompileAndRunProject([new Shard.Compiler.Pipeline.SourceFile("main.shard", source)]);
         Assert.Equal(
