@@ -14,7 +14,7 @@ public enum CliMode
     Test
 }
 
-public sealed record CliOptions(CliMode Mode, string TargetArg, CompileBackend Backend = CompileBackend.C);
+public sealed record CliOptions(CliMode Mode, string TargetArg, CompileBackend Backend = CompileBackend.C, bool Release = false);
 
 /// <summary>
 /// Entry point and mode dispatcher for the Shard CLI runner.
@@ -46,8 +46,8 @@ public static class ShardCliRunner
             return options.Mode switch
             {
                 CliMode.Ast => RunAstMode(sources, compiler, stdout),
-                CliMode.Test => RunTestMode(sources, compiler, options.Backend, stdout, stderr),
-                _ => RunCompileAndExecute(sources, compiler, options.Backend, stdout, stderr)
+                CliMode.Test => RunTestMode(sources, compiler, options.Backend, options.Release, stdout, stderr),
+                _ => RunCompileAndExecute(sources, compiler, options.Backend, options.Release, stdout, stderr)
             };
         }
         catch (ParseException ex)
@@ -73,6 +73,7 @@ public static class ShardCliRunner
     {
         CliMode mode = CliMode.Run;
         CompileBackend backend = CompileBackend.C;
+        bool release = false;
         string? targetArg = null;
         error = null;
         options = null;
@@ -93,6 +94,12 @@ public static class ShardCliRunner
                 continue;
             }
 
+            if (arg == "--release")
+            {
+                release = true;
+                continue;
+            }
+
             if (StandardCliDispatcher.IsBackendOption(arg))
             {
                 if (!StandardCliDispatcher.TryParseBackendOption(args, ref i, out backend, out error))
@@ -105,7 +112,7 @@ public static class ShardCliRunner
         }
 
         string defaultTarget = mode == CliMode.Test ? "." : "main.shard";
-        options = new CliOptions(mode, targetArg ?? defaultTarget, backend);
+        options = new CliOptions(mode, targetArg ?? defaultTarget, backend, release);
         return true;
     }
 
@@ -121,10 +128,11 @@ public static class ShardCliRunner
         IReadOnlyList<SourceFile> sources,
         IShardCompiler compiler,
         CompileBackend backend,
+        bool release,
         TextWriter stdout,
         TextWriter stderr)
     {
-        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Run, backend));
+        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Run, backend, release));
         ReportDiagnostics(result.Diagnostics, stdout, stderr);
         if (result.HasErrors || result.EmittedCode is null)
             return 1;
@@ -134,25 +142,26 @@ public static class ShardCliRunner
         stdout.WriteLine("--- Запуск программы ---");
 
         return backend == CompileBackend.CSharp
-            ? TempProjectRunner.Execute(result.EmittedCode, stdout, stderr)
-            : TempProjectRunner.ExecuteC(result.EmittedCode, stdout, stderr);
+            ? TempProjectRunner.Execute(result.EmittedCode, stdout, stderr, release)
+            : TempProjectRunner.ExecuteC(result.EmittedCode, stdout, stderr, release);
     }
 
     private static int RunTestMode(
         IReadOnlyList<SourceFile> sources,
         IShardCompiler compiler,
         CompileBackend backend,
+        bool release,
         TextWriter stdout,
         TextWriter stderr)
     {
-        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Test, backend));
+        var result = compiler.Compile(sources, options: new CompileOptions(CompileMode.Test, backend, release));
         ReportDiagnostics(result.Diagnostics, stdout, stderr);
         if (result.HasErrors || result.EmittedCode is null)
             return 1;
 
         return backend == CompileBackend.CSharp
-            ? TempProjectRunner.Execute(result.EmittedCode, stdout, stderr)
-            : TempProjectRunner.ExecuteC(result.EmittedCode, stdout, stderr);
+            ? TempProjectRunner.Execute(result.EmittedCode, stdout, stderr, release)
+            : TempProjectRunner.ExecuteC(result.EmittedCode, stdout, stderr, release);
     }
 
     private static void ReportDiagnostics(

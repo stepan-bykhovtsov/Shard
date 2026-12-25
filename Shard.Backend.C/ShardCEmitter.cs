@@ -70,6 +70,8 @@ public sealed class ShardCEmitter : IBackendEmitter
         var bodies = new StringBuilder(128 * 1024);
 
         // 1. Bundled C11 runtime (libshard_rt)
+        if (ir.Release)
+            header.AppendLine("#define SHARD_BUILD_RELEASE 1");
         header.AppendLine(ShardCRuntimeResources.GetBundledSource());
 
         // 2-4. Forward typedefs & ShardUnit

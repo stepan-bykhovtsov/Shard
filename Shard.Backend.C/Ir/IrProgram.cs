@@ -395,6 +395,7 @@ public sealed class IrProgram
     }
 
     public CompileMode Mode { get; init; } = CompileMode.Run;
+    public bool Release { get; init; }
     public List<IrInterfaceDecl> Interfaces { get; } = [];
     public List<IrDataDecl> DataTypes { get; } = [];
     public List<IrEnumDecl> Enums { get; } = [];

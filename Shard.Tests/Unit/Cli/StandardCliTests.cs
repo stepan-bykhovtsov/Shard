@@ -194,4 +194,109 @@ public sealed class StandardCliTests : IDisposable
         Assert.Equal(2, ShardCliRunner.Run(["run", "--artifact", outDir, "--backend", "c"], badOut2, badErr2, _tempDir));
         Assert.Contains("error[E_USAGE]:", badErr2.ToString());
     }
+
+    [Fact]
+    public void BuildAndRun_WithReleaseFlag_SetsReleaseProfile_AndPreservesSemantics()
+    {
+        string projDir = Path.Combine(_tempDir, "rel-proj");
+        string outDir = Path.Combine(_tempDir, "rel-out");
+        Directory.CreateDirectory(projDir);
+        File.WriteAllText(Path.Combine(projDir, "main.shard"), """
+            import std/system
+
+            fun sumTo(int n) -> int {
+                var acc = 0
+                for (i = 0..n) {
+                    acc = acc + i
+                }
+                return acc
+            }
+
+            fun main(System sys) -> void {
+                use sys.console
+                Console.writeLine("sum:{sumTo(10)}")
+            }
+            """);
+
+        using var buildOut = new StringWriter();
+        using var buildErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["build", projDir, "--release", "-o", outDir], buildOut, buildErr, _tempDir));
+        Assert.Equal(string.Empty, buildOut.ToString());
+        Assert.Equal(string.Empty, buildErr.ToString());
+        Assert.Contains("\"Profile\":\"release\"", File.ReadAllText(Path.Combine(outDir, "shard-artifact.json")));
+
+        using var runOut = new StringWriter();
+        using var runErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["run", "--artifact", outDir], TextReader.Null, runOut, runErr, _tempDir));
+        Assert.Equal("sum:55", runOut.ToString().TrimEnd('\r', '\n'));
+        Assert.Equal(string.Empty, runErr.ToString());
+
+        using var directOut = new StringWriter();
+        using var directErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["run", projDir, "--release"], TextReader.Null, directOut, directErr, _tempDir));
+        Assert.Equal("sum:55", directOut.ToString().TrimEnd('\r', '\n'));
+        Assert.Equal(string.Empty, directErr.ToString());
+
+        using var badOut = new StringWriter();
+        using var badErr = new StringWriter();
+        Assert.Equal(2, ShardCliRunner.Run(["run", "--artifact", outDir, "--release"], TextReader.Null, badOut, badErr, _tempDir));
+        Assert.Contains("error[E_USAGE]:", badErr.ToString());
+    }
+
+    [Fact]
+    public void Build_WithReleaseFlag_LibraryAndCSharpAndPanic_Succeed()
+    {
+        string libDir = Path.Combine(_tempDir, "rel-lib");
+        string libOut = Path.Combine(_tempDir, "rel-lib-out");
+        Directory.CreateDirectory(libDir);
+        File.WriteAllText(Path.Combine(libDir, "math.shard"), "fun mul(int a, int b) -> int = a * b");
+
+        using var libBuildOut = new StringWriter();
+        using var libBuildErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["build", libDir, "--release", "-o", libOut], libBuildOut, libBuildErr, _tempDir));
+        Assert.Contains("\"Profile\":\"release\"", File.ReadAllText(Path.Combine(libOut, "shard-artifact.json")));
+
+        string csDir = Path.Combine(_tempDir, "rel-cs");
+        string csOut = Path.Combine(_tempDir, "rel-cs-out");
+        Directory.CreateDirectory(csDir);
+        File.WriteAllText(Path.Combine(csDir, "main.shard"), "fun main() -> int = 3");
+
+        using var csBuildOut = new StringWriter();
+        using var csBuildErr = new StringWriter();
+        Assert.Equal(0, ShardCliRunner.Run(["build", csDir, "--release", "--backend", "csharp", "-o", csOut], csBuildOut, csBuildErr, _tempDir));
+        string csManifest = File.ReadAllText(Path.Combine(csOut, "shard-artifact.json"));
+        Assert.Contains("\"dotnet-csharp\"", csManifest);
+        Assert.Contains("\"Profile\":\"release\"", csManifest);
+
+        string panicDir = Path.Combine(_tempDir, "rel-panic");
+        Directory.CreateDirectory(panicDir);
+        File.WriteAllText(Path.Combine(panicDir, "main.shard"), """
+            fun div(int a, int b) -> int = a / b
+            fun main() -> int = div(1, 0)
+            """);
+
+        using var panicOut = new StringWriter();
+        using var panicErr = new StringWriter();
+        Assert.Equal(101, ShardCliRunner.Run(["run", panicDir, "--release"], TextReader.Null, panicOut, panicErr, _tempDir));
+        Assert.Equal("panic: division by zero", panicErr.ToString().TrimEnd('\r', '\n'));
+    }
+
+    [Fact]
+    public void BuildC11CompilerArgs_SelectsOptimizationFlagsForDebugAndRelease()
+    {
+        var debugExe = TempProjectRunner.BuildC11CompilerArgs([], "program.c", "app", isLibrary: false, release: false);
+        Assert.Contains("-O1", debugExe);
+        Assert.DoesNotContain("-O3", debugExe);
+        Assert.DoesNotContain("-DNDEBUG", debugExe);
+
+        var releaseExe = TempProjectRunner.BuildC11CompilerArgs([], "program.c", "app", isLibrary: false, release: true);
+        Assert.Contains("-O3", releaseExe);
+        Assert.Contains("-DNDEBUG", releaseExe);
+        Assert.DoesNotContain("-O1", releaseExe);
+
+        var releaseLib = TempProjectRunner.BuildC11CompilerArgs([], "program.c", "lib.o", isLibrary: true, release: true);
+        Assert.Contains("-O3", releaseLib);
+        Assert.Contains("-DNDEBUG", releaseLib);
+        Assert.Contains("-c", releaseLib);
+    }
 }

@@ -48,7 +48,7 @@ internal sealed class MonomorphizerState(ISymbolTable symbols, CompileOptions op
 
     public ISymbolTable Symbols { get; } = symbols;
     public CompileOptions Options { get; } = options;
-    public IrProgram Program { get; } = new() { Mode = options.Mode };
+    public IrProgram Program { get; } = new() { Mode = options.Mode, Release = options.Release };
     public Queue<Action> Worklist { get; } = new();
     public HashSet<string> EnqueuedImplMethods { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<IrGenericSlot>> SlotsByInterfaceKey { get; } = new(StringComparer.Ordinal);

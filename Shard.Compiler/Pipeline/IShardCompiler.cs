@@ -44,7 +44,8 @@ public enum CompileBackend
 /// </summary>
 public sealed record CompileOptions(
     CompileMode Mode = CompileMode.Run,
-    CompileBackend Backend = CompileBackend.C);
+    CompileBackend Backend = CompileBackend.C,
+    bool Release = false);
 
 /// <summary>
 /// Result returned by a backend code emitter.

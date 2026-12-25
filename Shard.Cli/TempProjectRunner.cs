@@ -26,7 +26,8 @@ internal static class TempProjectRunner
         string Backend,
         string? EntryExecutable = null,
         string? EntryAssembly = null,
-        bool HasEntryPoint = false);
+        bool HasEntryPoint = false,
+        string? Profile = null);
 
     private const string ConsoleEncodingInitializerSource = """
         using System;
@@ -52,13 +53,16 @@ internal static class TempProjectRunner
         }
         """;
 
-    public static int Execute(string csCode, TextWriter stdout, TextWriter stderr)
+    public static int Execute(string csCode, TextWriter stdout, TextWriter stderr, bool release = false)
     {
         string buildDir = CreateTempBuildDir();
         try
         {
             string csprojPath = WriteLegacyProjectFiles(buildDir, csCode);
-            return RunProcess("dotnet", ["run", "--project", csprojPath], stdin: null, stdout, stderr);
+            string[] runArgs = release
+                ? ["run", "-c", "Release", "--project", csprojPath]
+                : ["run", "--project", csprojPath];
+            return RunProcess("dotnet", runArgs, stdin: null, stdout, stderr);
         }
         finally
         {
@@ -66,7 +70,7 @@ internal static class TempProjectRunner
         }
     }
 
-    public static int ExecuteC(string cCode, TextWriter stdout, TextWriter stderr)
+    public static int ExecuteC(string cCode, TextWriter stdout, TextWriter stderr, bool release = false)
     {
         string buildDir = CreateTempBuildDir();
         try
@@ -76,7 +80,7 @@ internal static class TempProjectRunner
 
             string exeName = OperatingSystem.IsWindows() ? "app.exe" : "app";
             string exePath = Path.Combine(buildDir, exeName);
-            if (!TryCompileC11(cPath, exePath, isLibrary: false, stderr))
+            if (!TryCompileC11(cPath, exePath, isLibrary: false, release, stderr))
                 return StandardCliDispatcher.ExitError;
 
             return RunProcess(exePath, [], stdin: null, stdout, stderr);
@@ -91,7 +95,8 @@ internal static class TempProjectRunner
         string cCode,
         bool hasEntryPoint,
         string outputDir,
-        TextWriter stderr)
+        TextWriter stderr,
+        bool release = false)
     {
         string buildDir = CreateTempBuildDir();
         try
@@ -105,21 +110,22 @@ internal static class TempProjectRunner
             {
                 entryExecutable = OperatingSystem.IsWindows() ? "app.exe" : "app";
                 string exePath = Path.Combine(outputDir, entryExecutable);
-                if (!TryCompileC11(cPath, exePath, isLibrary: false, stderr))
+                if (!TryCompileC11(cPath, exePath, isLibrary: false, release, stderr))
                     return StandardCliDispatcher.ExitError;
             }
             else
             {
                 entryExecutable = string.Empty;
                 string objPath = Path.Combine(buildDir, "lib.o");
-                if (!TryCompileC11(cPath, objPath, isLibrary: true, stderr))
+                if (!TryCompileC11(cPath, objPath, isLibrary: true, release, stderr))
                     return StandardCliDispatcher.ExitError;
             }
 
             var manifest = new ArtifactManifest(
                 Backend: C11BackendId,
                 EntryExecutable: entryExecutable,
-                HasEntryPoint: hasEntryPoint);
+                HasEntryPoint: hasEntryPoint,
+                Profile: release ? "release" : null);
             WriteManifest(outputDir, manifest);
             return StandardCliDispatcher.ExitOk;
         }
@@ -134,7 +140,8 @@ internal static class TempProjectRunner
         bool hasEntryPoint,
         bool entryReturnsInt,
         string outputDir,
-        TextWriter stderr)
+        TextWriter stderr,
+        bool release = false)
     {
         string buildDir = CreateTempBuildDir();
         try
@@ -142,11 +149,15 @@ internal static class TempProjectRunner
             Directory.CreateDirectory(outputDir);
             string csprojPath = WriteArtifactProjectFiles(buildDir, csCode, hasEntryPoint, entryReturnsInt);
 
+            var buildArgs = new List<string> { "build", csprojPath, "--nologo", "-v", "quiet", "-clp:NoSummary", "-o", outputDir };
+            if (release)
+                buildArgs.AddRange(["-c", "Release"]);
+
             using var buildOut = new StringWriter();
             using var buildErr = new StringWriter();
             int exitCode = RunProcess(
                 "dotnet",
-                ["build", csprojPath, "--nologo", "-v", "quiet", "-clp:NoSummary", "-o", outputDir],
+                buildArgs,
                 stdin: null,
                 buildOut,
                 buildErr);
@@ -160,7 +171,8 @@ internal static class TempProjectRunner
             var manifest = new ArtifactManifest(
                 Backend: CSharpBackendId,
                 EntryAssembly: $"{AssemblyName}.dll",
-                HasEntryPoint: hasEntryPoint);
+                HasEntryPoint: hasEntryPoint,
+                Profile: release ? "release" : null);
             WriteManifest(outputDir, manifest);
             return StandardCliDispatcher.ExitOk;
         }
@@ -280,7 +292,51 @@ internal static class TempProjectRunner
         File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, ManifestJsonOptions), Utf8NoBom);
     }
 
-    private static bool TryCompileC11(string cPath, string outputPath, bool isLibrary, TextWriter stderr)
+    internal static IReadOnlyList<string> BuildC11CompilerArgs(
+        IReadOnlyList<string> compilerPrefixArgs,
+        string cPath,
+        string outputPath,
+        bool isLibrary,
+        bool release)
+    {
+        var args = new List<string>(compilerPrefixArgs.Count + 12);
+        args.AddRange(compilerPrefixArgs);
+        args.Add("-std=c11");
+        if (release)
+        {
+            args.Add("-O3");
+            args.Add("-O3");
+            args.Add("-DNDEBUG");
+        }
+        else if (!isLibrary)
+        {
+            args.Add("-O1");
+        }
+
+        args.Add("-Wall");
+        args.Add("-Wextra");
+        args.Add("-Werror");
+        if (isLibrary)
+        {
+            args.Add("-c");
+            args.Add(cPath);
+            args.Add("-o");
+            args.Add(outputPath);
+        }
+        else
+        {
+            args.Add("-o");
+            args.Add(outputPath);
+            args.Add(cPath);
+            args.Add("-lm");
+            if (!OperatingSystem.IsWindows())
+                args.Add("-lpthread");
+        }
+
+        return args;
+    }
+
+    private static bool TryCompileC11(string cPath, string outputPath, bool isLibrary, bool release, TextWriter stderr)
     {
         if (!TryResolveCCompiler(out string compilerExe, out var compilerArgs, out string? resolveError))
         {
@@ -291,32 +347,7 @@ internal static class TempProjectRunner
             return false;
         }
 
-        var args = new List<string>(compilerArgs.Count + 10);
-        args.AddRange(compilerArgs);
-        args.Add("-std=c11");
-        if (isLibrary)
-        {
-            args.Add("-c");
-            args.Add("-Wall");
-            args.Add("-Wextra");
-            args.Add("-Werror");
-            args.Add(cPath);
-            args.Add("-o");
-            args.Add(outputPath);
-        }
-        else
-        {
-            args.Add("-O1");
-            args.Add("-Wall");
-            args.Add("-Wextra");
-            args.Add("-Werror");
-            args.Add("-o");
-            args.Add(outputPath);
-            args.Add(cPath);
-            args.Add("-lm");
-            if (!OperatingSystem.IsWindows())
-                args.Add("-lpthread");
-        }
+        var args = BuildC11CompilerArgs(compilerArgs, cPath, outputPath, isLibrary, release);
 
         using var buildOut = new StringWriter();
         using var buildErr = new StringWriter();
