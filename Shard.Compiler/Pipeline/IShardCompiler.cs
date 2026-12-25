@@ -47,6 +47,22 @@ public sealed record CompileOptions(
     CompileBackend Backend = CompileBackend.C);
 
 /// <summary>
+/// Result returned by a backend code emitter.
+/// </summary>
+public sealed record EmitResult(
+    string? Code,
+    IReadOnlyList<Diagnostic> Diagnostics);
+
+/// <summary>
+/// Pluggable backend emitter translating a semantically validated <see cref="ISymbolTable"/> into target code.
+/// </summary>
+public interface IBackendEmitter
+{
+    CompileBackend Backend { get; }
+    EmitResult Emit(ISymbolTable symbols, CompileOptions? options = null);
+}
+
+/// <summary>
 /// High-level compiler pipeline orchestrating lexing, parsing, symbol registration, semantic analysis, and code emission.
 /// </summary>
 public interface IShardCompiler

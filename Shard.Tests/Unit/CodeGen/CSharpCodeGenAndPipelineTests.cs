@@ -1,6 +1,7 @@
-using Shard.Compiler.CodeGen;
-using Shard.Compiler.CodeGen.Expressions;
-using Shard.Compiler.CodeGen.Types;
+using Shard.Backend.C;
+using Shard.Backend.CSharp;
+using Shard.Backend.CSharp.Expressions;
+using Shard.Backend.CSharp.Types;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Pipeline;
@@ -29,7 +30,9 @@ public sealed class CSharpCodeGenAndPipelineTests
         var symbols = new SymbolTable();
         symbols.Register(unit);
 
+#pragma warning disable CS0618
         ICodeEmitter emitter = new ShardCSharpEmitter();
+#pragma warning restore CS0618
         string first = emitter.Emit(symbols);
         string second = emitter.Emit(symbols);
 
@@ -41,7 +44,9 @@ public sealed class CSharpCodeGenAndPipelineTests
     [Fact]
     public void ShardCompiler_HandlesParseCompileAndSkipCodeGen()
     {
-        IShardCompiler compiler = new ShardCompiler();
+#pragma warning disable CS0618
+        IShardCompiler compiler = new ShardCompiler(new ShardCEmitter(), new ShardCSharpEmitter());
+#pragma warning restore CS0618
 
         var parsed = compiler.Parse([new SourceFile("ok.shard", "fun id(int x) -> int = x")]);
         Assert.Single(parsed);
@@ -110,7 +115,9 @@ public sealed class CSharpCodeGenAndPipelineTests
         var symbols = new SymbolTable();
         symbols.Register(unit);
 
+#pragma warning disable CS0618
         string emitted = new ShardCSharpEmitter().Emit(symbols);
+#pragma warning restore CS0618
         Assert.Contains("main();", emitted);
         Assert.DoesNotContain("__RuntimeSystem", emitted);
     }
@@ -166,7 +173,9 @@ public sealed class CSharpCodeGenAndPipelineTests
             """;
 
         var sources = stlFiles.Append(new SourceFile("program.shard", program)).ToList();
-        var output = new ShardCompiler().Compile(sources, options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
+#pragma warning disable CS0618
+        var output = new ShardCompiler(new ShardCSharpEmitter()).Compile(sources, options: new CompileOptions(CompileMode.Run, CompileBackend.CSharp));
+#pragma warning restore CS0618
         Assert.False(output.HasErrors);
         Assert.NotNull(output.EmittedCode);
 

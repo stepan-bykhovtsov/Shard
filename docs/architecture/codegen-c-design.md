@@ -5,10 +5,10 @@
 > **Статус:** **реализовано и используется по умолчанию** (`CompileBackend.C` в `ShardCompiler`, `Shard.Cli`, `ShardTestHarness`).
 > Опциональный C#-бэкенд (`--backend csharp` / `CompileBackend.CSharp`, описан в [codegen-csharp.md](codegen-csharp.md)) сохранён для проверки паритета.
 >
-> **Модули реализации:**
-> - **Backend IR (`Shard.Compiler/CodeGen/Ir/`):** `IrMangler.cs`, `IrTypes.cs`, `IrProgram.cs`, `IrMonomorphizer.cs`, `IrEscapeAnalyzer.cs`, `IrCyclicAnalyzer.cs`, `IrPassRunner.cs`.
-> - **C11-эмиттер (`Shard.Compiler/CodeGen/C/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`.
-> - **Встроенный рантайм (`Shard.Compiler/CodeGen/C/Runtime/`, embedded resources):** `shard_rt.h`, `shard_rt_mem.c`, `shard_rt_unicode.c` (сгенерированные таблицы Unicode 16.0.0), `shard_rt_str.c`, `shard_rt_io.c`, `ShardCRuntimeResources.cs`.
+> **Модули реализации (`Shard.Backend.C/`):**
+> - **Backend IR (`Shard.Backend.C/Ir/`):** `IrMangler.cs`, `IrTypes.cs`, `IrProgram.cs`, `IrMonomorphizer.cs`, `IrEscapeAnalyzer.cs`, `IrCyclicAnalyzer.cs`, `IrPassRunner.cs`.
+> - **C11-эмиттер (`Shard.Backend.C/`):** `CEmissionState.cs`, `CTypeEmitter.cs`, `CAmbientEmitter.cs`, `CCallEmitter.cs`, `CExpressionEmitter.cs`, `CStatementEmitter.cs`, `CImplAndLambdaEmitter.cs`, `ShardCEmitter.cs`.
+> - **Встроенный рантайм (`Shard.Backend.C/Runtime/`, embedded resources):** `shard_rt.h`, `shard_rt_mem.c`, `shard_rt_unicode.c` (сгенерированные таблицы Unicode 16.0.0), `shard_rt_str.c`, `shard_rt_io.c`, `ShardCRuntimeResources.cs`.
 >
 > **За рамками первой фазы (будущие этапы языка):** синтаксис и семантика многопоточности (`spawn`, `Channel<T>`, `Shared<T>`), явные целочисленные типы `int8..int64` / `uint8..uint64` во фронтенде (сейчас `int` = `int64_t` с wrapping-арифметикой и проверками `/ 0`, `% 0`, `MIN / -1`), и пользовательский синтаксис `weak`-ссылок (примитивы `shard_weak_*` в `libshard_rt` уже реализованы).
 
@@ -94,7 +94,7 @@ stateDiagram-v2
 - **Правило совместимости:** `capturing -> scoped` (неявное расширение, симметрично `mut T -> T`). Обратное преобразование `scoped -> capturing` запрещено.
 - **Текущие конструкции STL:**
   - `use Interface { ... }` всегда является **`scoped`** (живёт строго в лексическом блоке, spy-моки с `inner var` и локальными `var` работают без кучи).
-  - Возвращаемые анонимные реализации — `Array<T>.iterator()` ([list.shard](../../Shard.Cli/stl/collections/list.shard#L33-L40)), `HashMap` ([map.shard](../../Shard.Cli/stl/collections/map.shard#L168-L243)), `Hash` ([set.shard](../../Shard.Cli/stl/collections/set.shard#L111-L136)) — являются **`capturing`**. При переезде захват `this` делается целиком через `retain`, устраняя текущую особенность [CaptureAnalyzer.cs](../../Shard.Compiler/CodeGen/Statements/CaptureAnalyzer.cs#L65-L73) / [CSharpImplementationEmitter.cs](../../Shard.Compiler/CodeGen/Statements/CSharpImplementationEmitter.cs#L250-L269), где поля вроде `_size` копируются в `readonly`-поле снимком.
+  - Возвращаемые анонимные реализации — `Array<T>.iterator()` ([list.shard](../../Shard.Cli/stl/collections/list.shard#L33-L40)), `HashMap` ([map.shard](../../Shard.Cli/stl/collections/map.shard#L168-L243)), `Hash` ([set.shard](../../Shard.Cli/stl/collections/set.shard#L111-L136)) — являются **`capturing`**. При переезде захват `this` делается целиком через `retain`, устраняя текущую особенность [CaptureAnalyzer.cs](../../Shard.Backend.CSharp/Statements/CaptureAnalyzer.cs#L65-L73) / [CSharpImplementationEmitter.cs](../../Shard.Backend.CSharp/Statements/CSharpImplementationEmitter.cs#L250-L269), где поля вроде `_size` копируются в `readonly`-поле снимком.
   - `TestRunner.runCatchingPanic` ([test_runner.shard](../../Shard.Cli/stl/testing/test_runner.shard#L5)) принимает `scoped`-лямбду.
   - `Default:ActionExpectation` ([expectations.shard](../../Shard.Cli/stl/testing/expectations.shard#L236-L267)) сейчас сохраняет `action` в поле; см. открытый вопрос в разделе 10.
 
@@ -112,7 +112,7 @@ stateDiagram-v2
 3. **Невидимое исключение для строк:** `string` иммутабельна — строковые литералы в `.rodata` помечаются `IMMORTAL`, динамические строки используют атомарный RC для бесплатного шаринга без копирования байт.
 4. **Большие общие read-only данные:** вместо изменения всей системы типов предоставляется библиотечный тип **`Shared<T>`** — при создании проверяет отсутствие `inner`, делает одну иммутабельную копию под атомарным RC и выдаёт наружу только read-only `T`.
 5. **Общее изменяемое состояние:** реализуется через поток-владелец (актор) и `Channel<T>`. Системные ресурсы рантайма (`Console` и т. п.) защищаются мьютексом внутри `libshard_rt`.
-6. **Тестовый раннер (`__ShardTests`):** глобальные `_roots` и `_stack` из текущего [CSharpRuntimeSupportEmitter.cs](../../Shard.Compiler/CodeGen/CSharpRuntimeSupportEmitter.cs#L393-L394) заменяются на `_Thread_local` контекст узла теста с агрегацией отчёта после завершения задач.
+6. **Тестовый раннер (`__ShardTests`):** глобальные `_roots` и `_stack` из текущего [CSharpRuntimeSupportEmitter.cs](../../Shard.Backend.CSharp/CSharpRuntimeSupportEmitter.cs#L393-L394) заменяются на `_Thread_local` контекст узла теста с агрегацией отчёта после завершения задач.
 
 *(При реальной необходимости в будущем можно добавить точечную оптимизацию `move` на границе `Channel.send`/`spawn`, не ломая простую модель.)*
 
@@ -134,7 +134,7 @@ stateDiagram-v2
 
 ### 5.2. `T?` внутри дженериков (`ShardOption<T>`)
 
-Чтобы сохранить семантическое различие `Some(null)` и `None` (как в [CSharpRuntimeSupportEmitter.cs](../../Shard.Compiler/CodeGen/CSharpRuntimeSupportEmitter.cs#L136-L150)):
+Чтобы сохранить семантическое различие `Some(null)` и `None` (как в [CSharpRuntimeSupportEmitter.cs](../../Shard.Backend.CSharp/CSharpRuntimeSupportEmitter.cs#L136-L150)):
 - для value-типов и вложенного nullable (`T = U?`) генерируется явная структура `{ bool has_value; T value; }`;
 - для плоских ссылочных `U?` без вложенности допускается голый указатель (`NULL` = `None`).
 
@@ -169,7 +169,7 @@ stateDiagram-v2
   - `double` ↔ `string` — строго **независимо от `LC_NUMERIC`**.
 - **Затронутые места текущей STL:**
   - [random.shard](../../Shard.Cli/stl/util/random.shard#L11) — сейчас зашит 32-битный LCG (`2147483647`), потребуется адаптация под `int32` или 64-битный алгоритм;
-  - `Clock.now()` ([CSharpRuntimeSupportEmitter.cs](../../Shard.Compiler/CodeGen/CSharpRuntimeSupportEmitter.cs#L295)) — сейчас режет timestamp через `unchecked((int)...)`, перейдёт на полноценный `int64` Unix timestamp.
+  - `Clock.now()` ([CSharpRuntimeSupportEmitter.cs](../../Shard.Backend.CSharp/CSharpRuntimeSupportEmitter.cs#L295)) — сейчас режет timestamp через `unchecked((int)...)`, перейдёт на полноценный `int64` Unix timestamp.
 
 ---
 
@@ -196,7 +196,7 @@ stateDiagram-v2
    - классификацию и escape-проверку `scoped`/`capturing`;
    - расчёт SCC и разметку `GREEN`-типов;
    - hoisting побочных эффектов (порядок вычисления аргументов слева направо — в C он не специфицирован);
-   - понижение `if`-/`block`-/`or`-выражений в преамбулу (развитие паттерна [`CSharpExpressionLowerer.cs`](../../Shard.Compiler/CodeGen/Expressions/CSharpExpressionLowerer.cs), так как в ISO C нет statement expressions);
+   - понижение `if`-/`block`-/`or`-выражений в преамбулу (развитие паттерна [`CSharpExpressionLowerer.cs`](../../Shard.Backend.CSharp/Expressions/CSharpExpressionLowerer.cs), так как в ISO C нет statement expressions);
    - расстановку `SHARD_RETAIN`/`SHARD_RELEASE` и unwind-проверок (`Test`/catching).
 2. **`RawArray<T>`:** flexible array member `{ rc_header; size_t length; T data[]; }`; обязательные bounds checks (`panic`); `memmove` (не `memcpy`) в `RawArray::copy` из-за возможного перекрытия.
 3. **`Compiler` ambient capability:** вместо `_Thread_local` стека `__callArgStack` имена и тексты аргументов передаются **скрытыми параметрами** только в функции, транзитивно использующие `Compiler`; `getTypeName<T>()` — константа `const char*`.

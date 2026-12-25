@@ -1,3 +1,5 @@
+using Shard.Backend.C;
+using Shard.Backend.CSharp;
 using Shard.Cli.AstPrinting;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
@@ -38,7 +40,7 @@ public static class ShardCliRunner
         if (sources is null)
             return 1;
 
-        IShardCompiler compiler = new ShardCompiler();
+        IShardCompiler compiler = CreateCompiler();
         try
         {
             return options.Mode switch
@@ -58,6 +60,13 @@ public static class ShardCliRunner
             stderr.WriteLine($"Ошибка компиляции: {ex.Message}");
             return 1;
         }
+    }
+
+    internal static IShardCompiler CreateCompiler()
+    {
+#pragma warning disable CS0618
+        return new ShardCompiler(new ShardCEmitter(), new ShardCSharpEmitter());
+#pragma warning restore CS0618
     }
 
     private static bool TryParseOptions(string[] args, out CliOptions? options, out string? error)

@@ -8,8 +8,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <EmbeddedResource Include="CodeGen\C\Runtime\*.h" />
-        <EmbeddedResource Include="CodeGen\C\Runtime\*.c" />
+        <InternalsVisibleTo Include="Shard.Backend.C" />
+        <InternalsVisibleTo Include="Shard.Backend.CSharp" />
     </ItemGroup>
 
 </Project>

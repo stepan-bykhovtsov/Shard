@@ -56,7 +56,7 @@
 
 ### DRY (поиск дублирования через `jscpd`)
 - Конфигурация: [`.jscpd.json`](../../.jscpd.json) и [`package.json`](../../package.json) (`jscpd`).
-- Область анализа: `Shard.Compiler`, `Shard.Cli`, `Shard.IntelliJ/src/main` (форматы `csharp` и `kotlin`; исключены `bin`, `obj`, `build`, `.gradle`, `TestResults`, `node_modules`).
+- Область анализа: `Shard.Compiler`, `Shard.Backend.C`, `Shard.Backend.CSharp`, `Shard.Cli`, `Shard.IntelliJ/src/main` (форматы `csharp` и `kotlin`; исключены `bin`, `obj`, `build`, `.gradle`, `TestResults`, `node_modules`).
 - Пороги: `minTokens: 50`, `minLines: 5`, `similarity: 0.8`, `threshold: 3`%.
 - Локальный запуск (после `npm.cmd ci`):
   ```powershell
@@ -65,7 +65,7 @@
 
 ### CRAP (`crap_report.py` и `check-quality.ps1`)
 - Скрипт [`tools/quality/crap_report.py`](../../tools/quality/crap_report.py) (unit-тесты: [`tools/quality/test_crap_report.py`](../../tools/quality/test_crap_report.py)) вычисляет метрику `CRAP(m) = comp(m)^2 * (1 - cov(m))^3 + comp(m)` по XML-отчётам:
-  - **Coverlet OpenCover (.NET):** собирается с настройками [`Shard.Tests/coverlet.runsettings`](../../Shard.Tests/coverlet.runsettings) в `TestResults/coverlet/**/coverage.opencover.xml`.
+  - **Coverlet OpenCover (.NET):** собирается с настройками [`Shard.Tests/coverlet.runsettings`](../../Shard.Tests/coverlet.runsettings) (`Shard.Compiler`, `Shard.Backend.C`, `Shard.Backend.CSharp`, `Shard.Cli`) в `TestResults/coverlet/**/coverage.opencover.xml`.
   - **JaCoCo (IntelliJ-плагин):** `Shard.IntelliJ/build/reports/jacoco/test/jacocoTestReport.xml`.
 - Оркестратор [`tools/quality/check-quality.ps1`](../../tools/quality/check-quality.ps1) запускает DRY (`jscpd`), `dotnet test` со сбором OpenCover и `crap_report.py` (поддерживает `-SkipTests`, `-SkipDry`, `-SkipCrap`, `-CrapThreshold`, `-FailOnCrap`, `-DryThreshold`, `-Top`, `-JacocoPath`).
   ```powershell

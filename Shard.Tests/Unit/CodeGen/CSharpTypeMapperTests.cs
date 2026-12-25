@@ -1,6 +1,6 @@
 using Shard.Compiler.Ast;
-using Shard.Compiler.CodeGen;
-using Shard.Compiler.CodeGen.Types;
+using Shard.Backend.CSharp;
+using Shard.Backend.CSharp.Types;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Semantics;

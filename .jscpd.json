@@ -1,6 +1,8 @@
 {
   "path": [
     "Shard.Compiler",
+    "Shard.Backend.C",
+    "Shard.Backend.CSharp",
     "Shard.Cli",
     "Shard.IntelliJ/src/main"
   ],

@@ -8,7 +8,9 @@
 
 ```text
 Shard/
-├── Shard.Compiler/        # Библиотека компилятора (.NET 10): Lexing -> Parsing -> Semantics -> CodeGen
+├── Shard.Compiler/        # Библиотека фронтенда (.NET 10): Lexing -> Parsing -> Semantics -> Pipeline (IBackendEmitter)
+├── Shard.Backend.C/       # Основной ISO C11 backend: IR (Ir/), C11-эмиттер и встроенный рантайм (Runtime/)
+├── Shard.Backend.CSharp/  # Deprecated C# backend (--backend csharp для проверки паритета)
 ├── Shard.Cli/             # CLI-раннер (стандартный build/run, AstPrinter, ShardSourceCollector, TempProjectRunner) и STL (stl/**/*.shard)
 ├── Shard.Tests/           # Unit- и интеграционные тесты (xUnit + сборка/запуск C11 через GCC/Clang)
 ├── Shard.SysTests/        # Независимый чёрно-ящиковый раннер системных тестов (только shard build / shard run)
@@ -38,9 +40,9 @@ Shard/
         ▼  ShardSemanticAnalyzer.Analyze(...)
   Анализ типов, mut/inner, capabilities (use/revoke/with/uses), select, T?, T or E, smart-casts, for-in, local fun, test
         │
-        ▼  ShardCEmitter.EmitWithDiagnostics(...) [по умолчанию]  /  ShardCSharpEmitter.Emit(...) [--backend csharp]
-  Чистый ISO C11 (через Shard.Compiler/CodeGen/Ir/ + встроенный рантайм libshard_rt)
-  либо C# исходник (namespace ShardApp; опциональный backend для проверки паритета)
+        ▼  IBackendEmitter: ShardCEmitter [по умолчанию]  /  ShardCSharpEmitter [deprecated, --backend csharp]
+  Чистый ISO C11 (через Shard.Backend.C/Ir/ + встроенный рантайм libshard_rt)
+  либо C# исходник (Shard.Backend.CSharp/, namespace ShardApp; опциональный backend для проверки паритета)
         │
         ├── ShardTestHarness (тесты): компиляция C11 (-std=c11 -O1 -Wall -Wextra -Werror -lm) и запуск
         └── ShardCliRunner / TempProjectRunner (CLI): сборка артефакта/запуск через C11-тулчейн (или dotnet при --backend csharp)
@@ -52,8 +54,8 @@ Shard/
 |---|---|
 | [Пайплайн, лексер, AST и парсер](docs/architecture/compiler-pipeline-and-ast.md) | Фасад `ShardCompiler` (`CompileOptions`, `CompileMode`), лексер с интерполяцией строк и сжатием переносов, узлы AST, Pratt- и рекурсивные парсеры (`ExpressionParser.Primary`, `LambdaAndAnonImplParser`) |
 | [Семантический анализ и система типов](docs/architecture/semantics-and-type-system.md) | `SymbolTable` + `SymbolTablePreparation`/`SymbolHierarchyResolver`/`FunctionMangleBuilder`, декомпозированные анализаторы выражений/вызовов/операторов/capabilities, `ForInPlanResolver`, `FlowNarrowing`, `OrElseAnalyzer`, `OverloadResolver` |
-| [Генерация C11-кода, IR и рантайм (по умолчанию)](docs/architecture/codegen-c-design.md) | Реализованный C11-бэкенд: `CodeGen/Ir/` (`IrMonomorphizer`, `IrEscapeAnalyzer`, `IrCyclicAnalyzer`), `CodeGen/C/` (`ShardCEmitter`, `CTypeEmitter`, `CAmbientEmitter`, `CCallEmitter`, `CExpressionEmitter`, `CStatementEmitter`, `CImplAndLambdaEmitter`), встроенный рантайм `libshard_rt` (`CodeGen/C/Runtime/`: RC + Bacon–Rajan CC + `GREEN`, UTF-8, unwind-флаг, locale-independent float) |
-| [Генерация C# кода (опциональный `--backend csharp`)](docs/architecture/codegen-csharp.md) | `ShardCSharpEmitter`, маппинг имён и `TypeMapperExtensions`, `CSharpCallEmitter`, `CSharpControlFlowEmitter`, `CSharpExpressionLowerer`/`CSharpOrElseLowerer`, `CSharpOptionHelper`/`CSharpOptionBridgeEmitter`, `CaptureAnalyzer`, `StructuralDataModel`, `CSharpCodecEmitter`, `__ShardRuntime`, ambient defaults |
+| [Генерация C11-кода, IR и рантайм (по умолчанию)](docs/architecture/codegen-c-design.md) | Реализованный C11-бэкенд (`Shard.Backend.C`): `Ir/` (`IrMonomorphizer`, `IrEscapeAnalyzer`, `IrCyclicAnalyzer`), C11-эмиттер (`ShardCEmitter`, `CTypeEmitter`, `CAmbientEmitter`, `CCallEmitter`, `CExpressionEmitter`, `CStatementEmitter`, `CImplAndLambdaEmitter`), встроенный рантайм `libshard_rt` (`Runtime/`: RC + Bacon–Rajan CC + `GREEN`, UTF-8, unwind-флаг, locale-independent float) |
+| [Генерация C# кода (deprecated, `--backend csharp`)](docs/architecture/codegen-csharp.md) | `Shard.Backend.CSharp`: `ShardCSharpEmitter` (`[Obsolete]`), маппинг имён и `TypeMapperExtensions`, `CSharpCallEmitter`, `CSharpControlFlowEmitter`, `CSharpExpressionLowerer`/`CSharpOrElseLowerer`, `CSharpOptionHelper`/`CSharpOptionBridgeEmitter`, `CaptureAnalyzer`, `StructuralDataModel`, `CSharpCodecEmitter`, `__ShardRuntime`, ambient defaults |
 | [CLI-раннер и стандартная библиотека (STL)](docs/architecture/cli-and-stl.md) | `ShardCliRunner`, `StandardCliDispatcher` (`build`/`run`), `DiagnosticFormatter`, `ShardSourceCollector`, `TempProjectRunner` (`__ShardCliHost` + UTF-8), модульный `AstPrinter`, модули STL |
 | [Плагин для IntelliJ IDEA](docs/architecture/intellij-plugin.md) | Архитектура `Shard.IntelliJ`: лексер состояний, модульный PSI-парсер (`ShardParserContext`, `ShardParserLookahead`, `ShardTypeParser`, `ShardDeclarationParser`, `ShardStatementParser`, `ShardExpressionParser`), PSI-узлы (`ShardDeclPsiElements`, `ShardStmtExprPsiElements`), `ShardAnnotator`, форматер (`ShardFormattingBlocks`) |
 | [Тестирование и верификация](docs/architecture/tests-and-verification.md) | Организация `Shard.Tests` (Unit + Integration), `Shard.SysTests` + `sys_tests/`, `ShardTestHarness`, тесты `Shard.IntelliJ` и CI-пайплайн `.github/workflows/ci.yml` |

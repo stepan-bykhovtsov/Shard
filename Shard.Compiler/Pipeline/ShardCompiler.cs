@@ -1,6 +1,4 @@
 using Shard.Compiler.Ast;
-using Shard.Compiler.CodeGen;
-using Shard.Compiler.CodeGen.C;
 using Shard.Compiler.Lexing;
 using Shard.Compiler.Parsing;
 using Shard.Compiler.Semantics;
@@ -12,8 +10,14 @@ public sealed class ShardCompiler : IShardCompiler
 {
     private readonly ILexerFactory _lexerFactory = new ShardLexerFactory();
     private readonly IParserFactory _parserFactory = new ShardParserFactory();
-    private readonly ICodeEmitter _csharpEmitter = new ShardCSharpEmitter();
-    private readonly ShardCEmitter _cEmitter = new ShardCEmitter();
+    private readonly Dictionary<CompileBackend, IBackendEmitter> _backends;
+
+    public ShardCompiler(params IBackendEmitter[] backends)
+    {
+        _backends = new Dictionary<CompileBackend, IBackendEmitter>(backends.Length);
+        foreach (var backend in backends)
+            _backends[backend.Backend] = backend;
+    }
 
     public IReadOnlyList<CompilationUnit> Parse(IReadOnlyList<SourceFile> sources)
     {
@@ -40,23 +44,19 @@ public sealed class ShardCompiler : IShardCompiler
         if (!skipCodeGen && !hasErrors)
         {
             var backend = options?.Backend ?? CompileBackend.C;
-            if (backend == CompileBackend.CSharp)
-            {
-                code = _csharpEmitter.Emit(symbols, options);
-            }
-            else
-            {
-                var (cCode, emitDiagnostics) = _cEmitter.EmitWithDiagnostics(symbols, options);
-                if (emitDiagnostics.Count > 0)
-                {
-                    var merged = new List<Diagnostic>(diagnostics.Count + emitDiagnostics.Count);
-                    merged.AddRange(diagnostics);
-                    merged.AddRange(emitDiagnostics);
-                    diagnostics = merged;
-                }
+            if (!_backends.TryGetValue(backend, out var emitter))
+                throw new InvalidOperationException($"No code generator registered for backend '{backend}'.");
 
-                code = diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? null : cCode;
+            var emitResult = emitter.Emit(symbols, options);
+            if (emitResult.Diagnostics.Count > 0)
+            {
+                var merged = new List<Diagnostic>(diagnostics.Count + emitResult.Diagnostics.Count);
+                merged.AddRange(diagnostics);
+                merged.AddRange(emitResult.Diagnostics);
+                diagnostics = merged;
             }
+
+            code = diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? null : emitResult.Code;
         }
 
         return new CompilationOutput(units, symbols, diagnostics, code);

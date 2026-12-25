@@ -4,6 +4,8 @@ using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Shard.Backend.C;
+using Shard.Backend.CSharp;
 using Shard.Compiler.Ast;
 using Shard.Compiler.Pipeline;
 using Shard.Compiler.Semantics;
@@ -20,7 +22,14 @@ internal sealed class ShardPanicException(string message) : Exception(message);
 internal static class ShardTestHarness
 {
     public const int PanicExitCode = 101;
-    private static readonly IShardCompiler Compiler = new ShardCompiler();
+    private static readonly IShardCompiler Compiler = CreateCompiler();
+
+    private static IShardCompiler CreateCompiler()
+    {
+#pragma warning disable CS0618
+        return new ShardCompiler(new ShardCEmitter(), new ShardCSharpEmitter());
+#pragma warning restore CS0618
+    }
     private static readonly Lock ConsoleSync = new();
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 

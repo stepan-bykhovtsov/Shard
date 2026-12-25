@@ -1,7 +1,5 @@
 using System.Text;
 using Shard.Compiler.Ast;
-using Shard.Compiler.CodeGen;
-using Shard.Compiler.CodeGen.Types;
 
 namespace Shard.Cli.AstPrinting;
 
@@ -48,7 +46,14 @@ internal static class AstFormatHelpers
     public static string FormatCaps(List<CapabilityRequirement> caps) =>
         string.Join(", ", caps.Select(c => c.Alias is null ? FormatType(c.Type) : $"{FormatType(c.Type)} {c.Alias}"));
 
-    public static string Escape(string s) => CSharpTypeMapper.EscapeString(s);
+    public static string Escape(string s) => s
+        .Replace("\\", "\\\\")
+        .Replace("\"", "\\\"")
+        .Replace("\n", "\\n")
+        .Replace("\r", "\\r")
+        .Replace("\t", "\\t")
+        .Replace("\b", "\\b")
+        .Replace("\f", "\\f");
 
     private static string FormatFunctionType(TypeRef t)
     {

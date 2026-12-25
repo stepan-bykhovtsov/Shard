@@ -111,7 +111,7 @@ internal static class StandardCliDispatcher
             return ExitError;
         }
 
-        IShardCompiler compiler = new ShardCompiler();
+        IShardCompiler compiler = ShardCliRunner.CreateCompiler();
         CompilationOutput result;
         try
         {
